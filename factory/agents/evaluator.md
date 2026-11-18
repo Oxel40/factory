@@ -39,3 +39,6 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
 - Arithmetic and state over time are where this implementer most often goes wrong. Trace one
   concrete example through the code by hand.
 - "Compiles and tests pass" is not "works". Ask what would break if the tests were wrong.
+- Kill the tests before approving: in a `$TMPDIR` copy, mutate the implementation (flip a bound,
+  the endianness, validate-after-advance) and confirm a test fails for each mutant. T-001's
+  evaluator killed 11/11; that is the evidence an APPROVE rests on.

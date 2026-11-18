@@ -53,3 +53,7 @@ works instead, plan and state the assumption.
   where the implementer makes mistakes.
 - Zig 0.17 APIs differ from older Zig. Check `AGENTS.md` and the standard library source before
   naming a std function in the plan.
+- Build the plan before writing it: compile the design sketch in a scratch copy of the repo under
+  `$TMPDIR` and run `fitness/run.sh` there; T-001's one-round approval came from this. Put
+  *measured* numbers in `fitness-prediction`, over the whole tree (the analyzer counts all of
+  `src/`, not just the new file).
