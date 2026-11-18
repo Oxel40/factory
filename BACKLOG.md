@@ -98,7 +98,7 @@ Add `src/gguf/metadata.zig`:
   each entry; an unknown type id; a nested array; truncation inside an array of strings.
 
 ## T-004: GGUF tensor types
-status: todo
+status: in-progress
 
 Milestone M0. The tensor types our model uses, and their exact block sizes.
 
