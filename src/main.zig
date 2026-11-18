@@ -17,3 +17,7 @@ pub fn main(init: std.process.Init) !void {
 test "the product builds and its test step runs" {
     try std.testing.expect(true);
 }
+
+test {
+    _ = @import("gguf/cursor.zig");
+}

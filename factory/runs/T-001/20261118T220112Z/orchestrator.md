@@ -1,0 +1,3 @@
+- 22:01:16Z started T-001: GGUF byte cursor (branch factory/T-001-20261118T220112Z, base 1db410853557)
+- 22:25:23Z round 1: fitness gates pass
+- 22:32:23Z round 1: evaluator verdict APPROVE
