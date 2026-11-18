@@ -1,0 +1,115 @@
+# Roadmap: a hypertuned LLM runtime for one machine
+
+**Goal:** a Zig runtime, built by the factory, that runs Qwen3.8-Flash-Next (`qwen4exp`) on the
+factory host at about 120k context, as fast as possible. **Strata** (on the same host) is the
+reference for both correctness and speed. The end state is that the factory runs on the
+runtime it built.
+
+Scope stays small: text only (no vision), MTP speculation late, one model, one machine.
+
+## The machine
+
+| Part | What it is | Ceiling that matters |
+|---|---|---|
+| CPU | Ryzen 7 7700X, Zen 4, 8 cores / 16 threads, AVX-512 (F, BW, VL, VNNI, BF16, VBMI) | L2 1 MiB/core, L3 32 MiB |
+| RAM | 64 GB DDR5 | ~60 GB/s (to be measured) |
+| GPU | Radeon RX 7800 XT, RDNA3 (Navi 32, gfx1101), 16 GB | ~620 GB/s VRAM (to be measured) |
+| Link | PCIe 4.0 x16 | ~25 GB/s (to be measured) |
+| Disk | model on a SATA SSD (Samsung 870 EVO) | ~0.5 GB/s; NVMe later |
+
+The model is 83.6 GB, more than RAM and VRAM together, so where each weight lives is the core
+design problem: hot weights in VRAM, all experts in RAM, the n-gram table on disk.
+
+## The model (from the GGUF metadata)
+
+`/home/erik/Documents/gits/Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf`
+
+- **48 blocks**, hidden size 2560, vocabulary 248,320, trained context 262,144.
+- **Mixers:** 36 Gated DeltaNet (linear attention) layers and 12 full-attention layers, every
+  4th (`full_attention_interval = 4`).
+  - DeltaNet: conv kernel 4, state 128, 16 groups, 48 heads (`time_step_rank`), inner size 6144.
+  - Attention: 24 query heads and 2 KV heads of dim 256, q/k RMSNorm, an output gate, partial
+    mRoPE (64 rotary dims, sections 11/11/10, base 1e7), a sparse-attention **indexer** (4 heads
+    of dim 128, top 2048), and KV compressed 4x on the attention layers.
+- **MoE in every block:** 512 experts, 10 used, expert size 640, a shared expert of 640, and a
+  BF16 router.
+- **Hyper-connections:** 4 residual streams, low rank 320, around both the mixer and the FFN.
+- **PLE:** a hashed 3-gram per-layer embedding (8 heads per n-gram, 16 hash tables of ~20M
+  rows, 160 dims) injected at layer 1. It is the 28.8 GB second shard; a token reads a few rows.
+- **Weights:** 13 formats, mixed per tensor: F32, F16, BF16, Q8_0, Q2_0, Q4_K, Q5_K, Q6_K,
+  IQ4_NL, IQ4_XS, IQ3_XXS, IQ3_S, IQ2_S. See `docs/GGUF.md`.
+
+**Strata today:** ~46-56 tok/s decode at 40k context, over 1,000 tok/s prefill. It keeps an
+expert cache filling VRAM (~4,500 experts, 72-78% hit rate), computes the other experts on the
+CPU in parallel, and drafts with the MTP head (2.4-3.2 tokens per pass). Its source, with the
+ggml it builds on (MIT), is at `/home/erik/Documents/gits/Strata`: a functional and
+performance reference to read and port from, never a dependency.
+
+## How we build it
+
+1. **Correct first, then fast, always measured.** Every op gets a plain scalar reference
+   implementation, tested against golden data from Strata's ggml. Optimized variants are tested
+   against the reference implementation (a gate) and benchmarked (the score).
+2. **Speed as a fraction of the hardware ceiling.** A kernel benchmark reports the fraction of
+   the relevant roofline it reaches (for example, matvec bytes moved per second over the
+   measured DDR5 bandwidth). That stays stable across runs, and it shows the headroom left.
+3. **One task, one thing:** one op, one format or one kernel variant, with a template to copy.
+4. **GPU kernels in Zig,** compiled for `amdgcn-amd-amdhsa` (gfx1101) and launched through the
+   HIP runtime, behind a small backend interface. That interface leaves room for a Vulkan
+   backend later, and the two can then compete on the same fitness functions.
+
+## Milestones
+
+Each milestone ends with a holistic fitness function that shows it is done.
+"Ours" are prerequisites the humans build, because agents may not change `fitness/`.
+
+| # | Milestone | Done when | Ours first |
+|---|---|---|---|
+| M0 | **GGUF loading**: cursor, header, metadata, tensor infos, file, shards and mmap, model config, `inspect` CLI | `app inspect` on the real model matches this page | - |
+| M1 | **Quant formats**: dequantize each of the 13 formats to f32 | every format bit-exact against golden blocks | golden generator |
+| M2 | **CPU reference ops**: RMSNorm, quantized matvec, SwiGLU, mRoPE, router top-k, causal conv1d, DeltaNet step, gated attention, hyper-connections, PLE lookup, indexer | every op matches its golden output | per-op goldens |
+| M3 | **First token**: each layer type assembled, a full forward pass for one token on the CPU | logits match Strata within tolerance | per-layer goldens, exclusive window |
+| M4 | **Generation**: KV and DeltaNet state, greedy sampling, BPE tokenizer, chat template, CLI chat | the same greedy continuation as Strata | - |
+| M5 | **CPU speed**: AVX-512/VNNI matvec per format, static thread pool, parallel experts, batched prefill | CPU decode tok/s trend; kernels near the DDR5 roofline | bench harness, roofline measurement |
+| M6 | **GPU**: HIP bring-up from Zig, kernels per format, attention and DeltaNet on the GPU, VRAM expert cache with CPU experts in parallel | decode tok/s versus Strata | Zig→amdgcn feasibility spike, VRAM budget |
+| M7 | **Long context**: int8 KV, efficient indexer, chunked prefill, context reuse | decode and prefill at 120k | - |
+| M8 | **Speculation**: MTP draft, verifying several tokens in one pass, prompt lookup | tokens per pass versus Strata | - |
+| M9 | **Serve and dogfood**: OpenAI-compatible server, then the factory runs on it | the factory's own metrics hold on its own runtime | promotion and rollback |
+
+## Testing under contention
+
+The factory's brain (Strata) and the runtime under test share one machine. The orchestrator
+runs one step at a time, so whenever fitness runs, Strata is not generating: CPU, memory
+bandwidth and GPU compute are free. What competes is **capacity**: a loaded Strata holds its
+experts in RAM and fills VRAM with its expert cache. So tests come in three tiers:
+
+| Tier | What | When | Budget |
+|---|---|---|---|
+| 1. Unit and golden tests | `zig build test`: tiny synthetic tensors and checked-in golden blocks | every round (triggered) | trivial |
+| 2. Micro-benchmarks | `zig build bench`: one kernel at a time on synthetic weights, median of N, reported as roofline fraction | every round (triggered) | RAM ≤ 4 GB, VRAM ≤ the reserve Strata leaves (`--vram-reserve-mib`), ≤ 60 s |
+| 3. Holistic runs | the real model end to end: logits parity, tok/s at 4k/32k/120k, memory, side by side with Strata | in an **exclusive window**: every N merges or when idle | the whole machine |
+
+**The exclusive window** runs inside the outer loop, between iterations, so it never overlaps
+a task. It asks Strata to unload (`POST /unload?wait=1`), runs the holistic suite, records the
+results in `fitness/holistic.jsonl`, and lets Strata reload on the next agent request (about 2
+minutes). Holistic results are **continual** fitness functions: they don't gate a single task,
+but a regression beyond the noise becomes a task or a question automatically, naming the
+commits in between.
+
+## Dogfooding
+
+Only one engine fits in RAM at a time, so dogfooding swaps the whole factory over, not one role.
+
+- **Stable channel:** the factory's brain runs a *promoted* build, never `main`. A build is
+  promoted in the exclusive window when it matches Strata's quality (top-1 agreement and KL on
+  a fixed prompt set) and is at least as fast as the current brain. The previous build is kept
+  for rollback.
+- **The ultimate fitness function:** when the factory runs on its own runtime, its own metrics
+  (approval rate, rounds to approval, stalls) must hold. If they degrade over the next tasks,
+  it rolls back to the previous brain (Strata at first) and asks us.
+
+## Open items
+
+- How much VRAM to reserve in Strata for tier-2 GPU benchmarks (costs ~700 expert-cache slots
+  per GB).
+- Move the model to the NVMe drive (planned), then add a cold-start fitness function.

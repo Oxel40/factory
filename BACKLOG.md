@@ -29,3 +29,234 @@ What and why, in a few sentences.
 ```
 
 ---
+
+## T-001: GGUF byte cursor
+status: todo
+
+Milestone M0 (GGUF loading); see `docs/ROADMAP.md` and `docs/GGUF.md`. Every GGUF parser in the
+following tasks reads through this cursor, so it must be bounds-checked and simple.
+
+Add `src/gguf/cursor.zig` with `pub const Cursor = struct { bytes: []const u8, position: u64 }`
+and these methods, all little-endian:
+
+- `read_u8`, `read_u16`, `read_u32`, `read_u64`, `read_i8`, `read_i16`, `read_i32`, `read_i64`,
+  `read_f32`, `read_f64`
+- `read_bool`: one byte; 0 is false, 1 is true, anything else is `error.InvalidBool`.
+- `read_string`: a `u64` length, then that many bytes, returned as a slice into `bytes` (no
+  copy). Longer than `string_length_max = 1 << 20` is `error.StringTooLong`.
+- `skip(count: u64)`
+
+When fewer bytes remain than a read needs, it returns `error.Truncated` and **leaves `position`
+unchanged**, for every method. Reference this file from the test block in `src/main.zig`.
+
+### Acceptance
+- Tests: a sequence of mixed reads at known offsets; `error.Truncated` for every width when one
+  byte is missing, with `position` unchanged afterwards; an empty string; a string at exactly
+  `string_length_max` and one byte over; `read_bool` with 0, 1 and 2.
+
+## T-002: GGUF header
+status: todo
+
+Milestone M0. Parse the fixed GGUF header (`docs/GGUF.md`, "Layout") with the cursor from T-001.
+
+Add `src/gguf/header.zig`: `pub const Header = struct { version: u32, tensor_count: u64,
+metadata_count: u64 }` and `pub fn parse(cursor: *Cursor) !Header`.
+
+- The magic is the 4 bytes `G G U F` (`u32` 0x46554747): otherwise `error.InvalidMagic`.
+- `version` must be 3: otherwise `error.UnsupportedVersion`.
+- Limits: `tensor_count_max = 4096` (our model has 1,223), `metadata_count_max = 1024` (it has
+  67). Over a limit: `error.TooManyTensors` or `error.TooManyMetadata`.
+- Truncated input passes `error.Truncated` through from the cursor.
+
+### Acceptance
+- Tests: a valid header built byte by byte in the test; a wrong magic; version 2; each count at
+  its limit and one over; input truncated inside each field.
+
+## T-003: GGUF metadata entries
+status: todo
+
+Milestone M0. Parse one metadata entry: a key and a typed value (`docs/GGUF.md`, "Metadata value
+types").
+
+Add `src/gguf/metadata.zig`:
+
+- `pub const ValueType = enum(u32)` with the 13 ids from `docs/GGUF.md` (0 = uint8 ... 12 =
+  float64). An unknown id is `error.InvalidValueType`.
+- `pub const Value = union(enum)` with one variant per scalar type, `string: []const u8`, and
+  `array: Array`, where `Array = struct { element_type: ValueType, count: u64, bytes: []const u8 }`.
+  An array is **not decoded**: `bytes` is the raw slice of its elements, so the 248,320-entry
+  tokenizer arrays cost nothing to parse.
+- `pub const Entry = struct { key: []const u8, value: Value }` and
+  `pub fn parse_entry(cursor: *Cursor) !Entry`.
+- To find an array's end: fixed-size element types take `count × size` bytes; for string
+  elements, walk each one (`u64` length plus bytes). A nested array is `error.NestedArray`.
+  More than `array_count_max = 1 << 24` elements is `error.ArrayTooLong`.
+
+### Acceptance
+- Tests: one entry of every scalar type; a string; an array of u32 and an array of strings,
+  checking `count` and that `bytes` covers exactly the elements; the cursor's position after
+  each entry; an unknown type id; a nested array; truncation inside an array of strings.
+
+## T-004: GGUF tensor types
+status: todo
+
+Milestone M0. The tensor types our model uses, and their exact block sizes.
+
+Add `src/gguf/tensor_type.zig`:
+
+- `pub const TensorType = enum(u32)` with exactly the 13 types in the table in `docs/GGUF.md`
+  ("Tensor types in our model"), with those ids. `pub fn from_u32(id: u32) !TensorType` returns
+  `error.UnsupportedTensorType` for any other id.
+- `pub fn block_elements(t: TensorType) u32` and `pub fn block_bytes(t: TensorType) u32`: the
+  values from that table, copied exactly.
+- `pub fn row_bytes(t: TensorType, elements: u64) !u64`: `elements` must be a multiple of
+  `block_elements` (otherwise `error.NotBlockAligned`).
+- Add `comptime` assertions for the layouts the sizes come from, e.g. Q8_0 = 2 + 32,
+  Q4_K = 2 + 2 + 12 + 128, Q2_0 = 2 + 64 / 4.
+
+### Acceptance
+- Tests: every type's block elements and bytes against the table; `row_bytes` for a 2560-element
+  row of Q4_K (1440 bytes) and of Q8_0 (2720 bytes); a non-multiple; unknown ids 2 and 43.
+
+## T-005: GGUF tensor infos
+status: todo
+
+Milestone M0. Parse one tensor info (`docs/GGUF.md`, "Layout").
+
+Add `src/gguf/tensor_info.zig`:
+
+- `pub const TensorInfo = struct { name: []const u8, dimensions: [4]u64, dimension_count: u8,
+  tensor_type: TensorType, offset: u64 }`. Unused dimensions are 1.
+- `pub fn parse(cursor: *Cursor, alignment: u32) !TensorInfo`: a dimension count outside 1-4 is
+  `error.InvalidDimensionCount`; a zero dimension is `error.ZeroDimension`; an offset that is
+  not a multiple of `alignment` is `error.MisalignedTensor`.
+- `pub fn element_count(info: *const TensorInfo) u64` and `pub fn byte_count(info: *const
+  TensorInfo) !u64`: `row_bytes(type, dimensions[0])` times the product of the other dimensions,
+  with overflow checked (`error.Overflow`).
+- `pub fn data_start(position: u64, alignment: u32) u64`: `position` rounded up to a multiple of
+  `alignment`.
+
+### Acceptance
+- Tests: a 2-D Q4_K tensor `[2560, 512]` (byte count 737,280); a 3-D expert tensor
+  `[2560, 640, 512]` IQ3_S (`2560 / 256 × 110 × 640 × 512` bytes); each error; `data_start` at,
+  just below and just above a multiple of 32.
+
+## T-006: GGUF test builder
+status: todo
+
+Milestone M0. Later tests need small but complete GGUF files in memory. Add a writer that
+builds them, used only by tests.
+
+Add `src/gguf/builder.zig`: `pub const Builder` that writes into a caller-provided buffer
+(`[]u8`; no allocation) and returns `error.BufferFull` when it runs out:
+
+- `init(buffer: []u8, tensor_count: u64, metadata_count: u64)` writes the header.
+- `add_u32(key, value)`, `add_string(key, value)`, `add_string_array(key, values: []const []const u8)`.
+- `add_tensor(name, dimensions: []const u64, tensor_type: TensorType, offset: u64)`.
+- `finish(alignment: u32, data: []const u8) ![]const u8` pads to the alignment, appends `data`,
+  and returns the written bytes.
+- It asserts that exactly `metadata_count` entries and `tensor_count` tensors were added before
+  `finish`.
+
+### Acceptance
+- Tests round-trip through the parsers of T-002, T-003 and T-005: a file with 3 metadata entries
+  (one a string array) and 2 tensors parses back to the same values, and the data section starts
+  at a multiple of the alignment. `error.BufferFull` when the buffer is one byte short.
+
+## T-007: GGUF file
+status: todo
+
+Milestone M0. Parse a whole GGUF file from bytes, and look things up in it.
+
+Add `src/gguf/file.zig`: `pub const File` and
+`pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) !File`. It allocates the arrays of
+`Entry` and `TensorInfo` once, sized by the header counts, and never again.
+
+- Alignment is `general.alignment` (u32) when present, otherwise 32.
+- `pub fn find_metadata(file: *const File, key: []const u8) ?Value` and
+  `pub fn find_tensor(file: *const File, name: []const u8) ?TensorInfo`.
+- `pub fn tensor_data(file: *const File, info: *const TensorInfo) ![]const u8`: the slice of the
+  tensor's bytes. Data beyond the end of `bytes` is `error.TensorOutOfBounds`, checked for every
+  tensor in `parse`.
+- `deinit(file: *File, allocator)`.
+
+### Acceptance
+- Tests, with files from the T-006 builder: lookups of present and missing keys and tensors; a
+  custom `general.alignment = 64`; a tensor whose bytes run past the end; `tensor_data` returns
+  exactly the bytes the builder wrote.
+
+## T-008: Model shards and memory mapping
+status: todo
+
+Milestone M0. Open the real model: two shards, memory-mapped read-only (`docs/GGUF.md`, "Split
+files").
+
+Add `src/gguf/model_files.zig`: `pub const ModelFiles` and
+`pub fn open(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !ModelFiles`:
+
+- Memory-map `path` read-only (`std.Io.File.MemoryMap`) and parse it with T-007.
+- If its metadata has `split.count` (u16) greater than 1, derive each sibling's path by replacing
+  `-00001-of-0000N.gguf` with `-0000K-of-0000N.gguf` (5 digits, 1-based) and open those too. A
+  path that doesn't end in that pattern while `split.count > 1` is `error.InvalidShardName`.
+  More than `shard_count_max = 8` is `error.TooManyShards`.
+- `pub fn find_tensor(files: *const ModelFiles, name: []const u8) ?Tensor`, where
+  `Tensor = struct { info: TensorInfo, data: []const u8 }` (it searches every shard).
+- `close(files: *ModelFiles, io)` unmaps everything.
+
+### Acceptance
+- Unit tests build the shard names from a path: valid names, a non-split name, and a malformed
+  one. Opening files is covered by T-010's CLI against the real model, not by unit tests.
+
+## T-009: Model configuration
+status: todo
+
+Milestone M0. Read the `qwen4exp` hyperparameters from metadata into a validated struct. Every
+later layer reads its shapes from here.
+
+Add `src/model/config.zig`: `pub const Config` and
+`pub fn from_metadata(file: *const gguf.File) !Config`. `general.architecture` must be
+`qwen4exp` (otherwise `error.UnsupportedArchitecture`). Read these keys, each prefixed with
+`qwen4exp.`; a missing one is `error.MissingKey`:
+
+`block_count`, `context_length`, `embedding_length`, `attention.head_count`,
+`attention.head_count_kv`, `attention.key_length`, `attention.value_length`,
+`attention.layer_norm_rms_epsilon` (f32), `rope.dimension_count`, `rope.freq_base` (f32),
+`expert_count`, `expert_used_count`, `expert_feed_forward_length`,
+`expert_shared_feed_forward_length`, `full_attention_interval`, `ssm.conv_kernel`,
+`ssm.state_size`, `ssm.group_count`, `ssm.time_step_rank`, `ssm.inner_size`,
+`hyper_connection.count`, `hyper_connection.low_rank`, `attention.indexer.head_count`,
+`attention.indexer.key_length`, `attention.indexer.top_k`.
+
+- Integer keys go through one helper, `get_u32`, that accepts any GGUF integer type and returns
+  `error.OutOfRange` when the value doesn't fit in a u32. The file's exact types are not fixed.
+- Validate relationships with errors, not assertions (it's input): `head_count` is a multiple
+  of `head_count_kv`; `expert_used_count <= expert_count`; `block_count` is a multiple of
+  `full_attention_interval`.
+- `pub fn is_full_attention(config: *const Config, layer: u32) bool`: true for layers 3, 7, 11,
+  ... (`(layer + 1) % full_attention_interval == 0`).
+
+### Acceptance
+- Tests with a T-006-built file holding the real model's values (`docs/ROADMAP.md`): every
+  field; a missing key; a wrong architecture; a value over u32; a broken relationship.
+  `is_full_attention` for layers 0-7 and 47.
+
+## T-010: `inspect` command
+status: todo
+
+Milestone M0, the last task: the first command that touches the real model.
+
+Make `src/main.zig` parse its arguments: `app inspect <path-to-first-shard.gguf>` opens the
+model with T-008, reads the config with T-009, and prints:
+
+- the architecture, shard count, and total tensor count over all shards;
+- every `Config` field, one per line, as `name = value`;
+- bytes per tensor type over all shards, in GiB with 2 decimals, sorted by bytes, descending.
+
+Any other arguments print a one-line usage message and exit with status 2.
+
+### Acceptance
+- A test of argument parsing: `inspect` with a path, no arguments, and an unknown command.
+- On the real model (`AGENTS.md` has the path), `zig build run -- inspect <path>` prints 2
+  shards, 1,224 tensors, `block_count = 48`, `embedding_length = 2560`, `expert_count = 512`,
+  `expert_used_count = 10`, `full_attention_interval = 4`. The implementer and the evaluator
+  both run it.

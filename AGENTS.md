@@ -33,6 +33,9 @@ zig fmt src build.zig              # format
 fitness/run.sh . /tmp/fitness      # evaluate every fitness function; prints a table
 ```
 
+In a read-only sandbox (planner, evaluator), `zig build` cannot write `zig-out/` in the tree.
+Install elsewhere: `zig build run --prefix "$TMPDIR/zig-out" -- <args>`.
+
 ## Zig 0.17 notes
 
 Zig 0.17 differs a lot from the Zig in most training data. When unsure, read the standard
@@ -55,6 +58,29 @@ library source: `zig env` prints `std_dir`; grep there for `pub fn <name>`.
 - `std.mem.find` is the new name of `std.mem.indexOf` (the old name is an alias).
 - **Build API:** `b.addExecutable(.{ .name = ..., .root_module = b.createModule(.{ ... }) })`.
   See `build.zig`.
+- **Tests of a new file only run if the file is referenced.** Zig compiles only what is
+  reachable, so add each new file to the test block in `src/main.zig`:
+  `test { _ = @import("gguf/cursor.zig"); }`.
+- **Memory-mapped files:** `std.Io.File.MemoryMap.create(io, file, options)`; see
+  `std/Io/File/MemoryMap.zig`.
+
+## The product: an LLM runtime
+
+We are building a runtime for one model on one machine. **Read `docs/ROADMAP.md` first:** it
+covers the model's architecture, the milestones, and how testing works under resource limits.
+`docs/GGUF.md` describes the model file format, with exact type sizes.
+
+- **The model files** (read-only, 83.6 GB, never copy them):
+  `/home/erik/Documents/gits/Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf`
+- **Reference implementations** to read and port from (MIT, never a build dependency):
+  Strata at `/home/erik/Documents/gits/Strata`, and its ggml at
+  `/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml/src` (`gguf.cpp`,
+  `ggml-quants.c`, `ggml-cpu/`). When you port code, cite the source file and function in a
+  comment.
+- **Tests never read the real model.** They build small synthetic inputs in memory, or use
+  golden files under `tests/golden/`. Only CLI commands and holistic runs touch the real files.
+- Layout: one directory per area under `src/` (`gguf/`, `quant/`, `ops/`, `model/`), one
+  concern per file.
 
 ## Rules for every agent
 
