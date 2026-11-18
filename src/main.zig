@@ -21,3 +21,7 @@ test "the product builds and its test step runs" {
 test {
     _ = @import("gguf/cursor.zig");
 }
+
+test {
+    _ = @import("gguf/header.zig");
+}
