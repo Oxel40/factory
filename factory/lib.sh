@@ -1,0 +1,345 @@
+# factory/lib.sh: shared functions for the orchestrator. Sourced; defines functions only.
+# shellcheck shell=bash
+
+FACTORY_HOME=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=factory/config.sh
+. "$FACTORY_HOME/factory/config.sh"
+if [ -f "$HOME/.config/factory/env" ]; then
+	# shellcheck disable=SC1091
+	. "$HOME/.config/factory/env"
+fi
+mkdir -p "$FACTORY_STATE"/{logs,worktrees,prompts,sessions,tmp,zig}
+
+# ---------------------------------------------------------------------------------------------
+# Logging, assertions, notifications.
+
+log() {
+	printf '%s [%s] %s\n' "$(date -u +%FT%TZ)" "${FACTORY_TASK:-factory}" "$*" |
+		tee -a "$FACTORY_STATE/factory.log" >&2
+}
+
+die() {
+	log "FATAL: $*"
+	notify "Factory stopped" "$*" urgent
+	exit 1
+}
+
+# assert CMD...: the orchestrator's invariants. A failed assertion is a bug, so stop loudly.
+assert() { "$@" || die "assertion failed: $*"; }
+
+# notify TITLE MESSAGE [PRIORITY] [CLICK_URL]
+notify() {
+	[ -n "$NTFY_TOPIC" ] || return 0
+	local args=(-fsS -m 10 -H "Title: $1" -H "Priority: ${3:-default}" -H "Tags: factory")
+	[ -n "${4:-}" ] && args+=(-H "Click: $4")
+	curl "${args[@]}" -d "$2" "$NTFY_SERVER/$NTFY_TOPIC" >/dev/null 2>&1 || log "ntfy failed: $1"
+}
+
+online() { [ "$FACTORY_OFFLINE" != 1 ]; }
+
+# ---------------------------------------------------------------------------------------------
+# Git. The main clone ($FACTORY_HOME) is only ever on main and always clean between steps.
+
+g() { git -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
+
+main_sync() {
+	assert test -z "$(g -C "$FACTORY_HOME" status --porcelain)"
+	online || return 0
+	g -C "$FACTORY_HOME" pull --rebase --quiet origin main
+}
+
+# push_main DIR: push DIR's HEAD to origin/main, rebasing on concurrent human pushes.
+push_main() {
+	local dir=$1 attempt
+	online || return 0
+	for attempt in 1 2 3; do
+		g -C "$dir" push --quiet origin HEAD:main && return 0
+		log "push to main rejected (attempt $attempt); rebasing"
+		g -C "$dir" pull --rebase --quiet origin main || return 1
+	done
+	return 1
+}
+
+# main_commit MESSAGE PATH...: commit PATHs in the main clone and publish them.
+main_commit() {
+	local message=$1
+	shift
+	g -C "$FACTORY_HOME" add -- "$@"
+	if g -C "$FACTORY_HOME" diff --cached --quiet; then return 0; fi
+	g -C "$FACTORY_HOME" commit --quiet -m "$message"
+	push_main "$FACTORY_HOME" || die "could not push to main: $message"
+}
+
+# worktree_create NAME BRANCH: fresh worktree on BRANCH from the latest main; prints its path.
+worktree_create() {
+	local path=$FACTORY_STATE/worktrees/$1 base=main
+	online && base=origin/main
+	worktree_remove "$path"
+	online && g -C "$FACTORY_HOME" fetch --quiet origin main
+	g -C "$FACTORY_HOME" worktree add --quiet -B "$2" "$path" "$base" >&2
+	assert test -d "$path/.git" -o -f "$path/.git"
+	printf '%s\n' "$path"
+}
+
+worktree_remove() {
+	[ -e "$1" ] || return 0
+	g -C "$FACTORY_HOME" worktree remove --force "$1" 2>/dev/null || rm -rf "$1"
+	g -C "$FACTORY_HOME" worktree prune
+}
+
+# worktree_commit DIR MESSAGE: stage everything in DIR and commit if anything changed.
+worktree_commit() {
+	g -C "$1" add -A
+	if g -C "$1" diff --cached --quiet; then return 0; fi
+	g -C "$1" commit --quiet -m "$2"
+}
+
+# ---------------------------------------------------------------------------------------------
+# Backlog. Tasks are "## T-NNN: Title" sections with a "status:" line. File order is priority.
+
+backlog_file() { printf '%s\n' "$FACTORY_HOME/BACKLOG.md"; }
+
+backlog_next() {
+	awk '/^## T-[0-9]+/ { id = $2; sub(":", "", id) }
+		/^status:[[:space:]]*todo[[:space:]]*$/ && id != "" { print id; exit }' "$(backlog_file)"
+}
+
+backlog_ids_with_status() {
+	awk -v want="$1" '/^## T-[0-9]+/ { id = $2; sub(":", "", id) }
+		/^status:/ && id != "" { s = $2; if (s == want) print id; id = "" }' "$(backlog_file)"
+}
+
+backlog_task() {
+	awk -v want="$1" '/^## T-[0-9]+/ { id = $2; sub(":", "", id); on = (id == want) }
+		/^## / && !/^## T-[0-9]+/ { on = 0 }
+		on' "$(backlog_file)"
+}
+
+# backlog_title ID and backlog_status ID read the file in one awk pass each. Piping backlog_task
+# into head or an early-exiting awk would risk SIGPIPE, which fails the pipe under pipefail.
+backlog_title() {
+	awk -v want="$1" '/^## T-[0-9]+/ { id = $2; sub(":", "", id)
+		if (id == want) { sub(/^## T-[0-9]+:?[[:space:]]*/, ""); print; exit } }' "$(backlog_file)"
+}
+
+backlog_status() {
+	awk -v want="$1" '/^## T-[0-9]+/ { id = $2; sub(":", "", id) }
+		/^status:/ && id == want { print $2; exit }' "$(backlog_file)"
+}
+
+backlog_set_status() {
+	local file tmp
+	file=$(backlog_file)
+	tmp=$(mktemp)
+	awk -v want="$1" -v status="$2" '/^## T-[0-9]+/ { id = $2; sub(":", "", id); done = 0 }
+		/^status:/ && id == want && !done { print "status: " status; done = 1; next }
+		{ print }' "$file" >"$tmp"
+	mv "$tmp" "$file"
+	assert test "$(backlog_status "$1")" = "$2"
+}
+
+# backlog_next_id: one past the highest task number in use, e.g. T-007.
+backlog_next_id() {
+	awk '/^## T-[0-9]+/ { n = $2; sub(":", "", n); sub("T-", "", n); if (n + 0 > max) max = n + 0 }
+		END { printf "T-%03d\n", max + 1 }' "$(backlog_file)"
+}
+
+# backlog_check: prints problems (duplicate ids, missing or unknown status); empty when valid.
+backlog_check() {
+	awk '/^## T-[0-9]+/ { if (id != "" && !seen_status) print id ": no status line"
+			id = $2; sub(":", "", id); seen_status = 0
+			if (id in ids) print id ": duplicate id"; ids[id] = 1 }
+		/^status:/ && id != "" && !seen_status { seen_status = 1
+			if ($2 !~ /^(todo|in-progress|blocked|done)$/) print id ": unknown status " $2 }
+		END { if (id != "" && !seen_status) print id ": no status line" }' "$(backlog_file)"
+}
+
+# ---------------------------------------------------------------------------------------------
+# Agents. Each role runs headless pi under guard in a worktree, with a scrubbed environment, and
+# must write exactly one result file. The orchestrator owns stopping it.
+
+# run_agent ROLE WORKTREE RESULT_FILE TIMEOUT_S MODE PROMPT_FILE
+# MODE is "readonly" (writes only to the result directory) or "write" (writes in the worktree).
+# Returns 0 when the result file was written, 1 if pi exited without it, 2 on timeout, 3 when
+# an implementer stalled (diff unchanged for STALL_S).
+run_agent() {
+	local role=$1 worktree=$2 result=$3 timeout_s=$4 mode=$5 prompt_file=$6
+	assert test -d "$worktree"
+	assert test -s "$prompt_file"
+	local model_var="MODEL_${role^^}"
+	local model=${!model_var}
+	local stamp
+	stamp=$(date -u +%Y%m%dT%H%M%SZ)
+	local log_file=$FACTORY_STATE/logs/${FACTORY_TASK:-adhoc}/$role-$stamp.log
+	local sessions=$FACTORY_STATE/sessions/${FACTORY_TASK:-adhoc}
+	local tmp=$FACTORY_STATE/tmp/$role-$stamp
+	mkdir -p "$(dirname "$log_file")" "$sessions" "$tmp" "$(dirname "$result")"
+	rm -f "$result"
+
+	local guard_args=(--allow "$(dirname "$result")" --allow "$sessions"
+		--allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer")
+	local tools=read,write,edit,ls,grep,find,bash
+	if [ "$mode" = readonly ]; then
+		guard_args=(--readonly "${guard_args[@]}")
+		tools=read,write,ls,grep,find,bash
+	fi
+
+	log "$role: starting ($model, $mode, timeout ${timeout_s}s)"
+	(cd "$worktree" && exec setsid env -i HOME="$HOME" PATH="$PATH" TERM=dumb LANG=C.UTF-8 \
+		TMPDIR="$tmp" PI_SUBAGENT=1 FACTORY_STATE="$FACTORY_STATE" \
+		ZIG_GLOBAL_CACHE_DIR="$FACTORY_STATE/zig/global" \
+		ZIG_LOCAL_CACHE_DIR="$FACTORY_STATE/zig/local-${FACTORY_TASK:-adhoc}" \
+		guard "${guard_args[@]}" pi -p --session-dir "$sessions" \
+		--provider "${model%%/*}" --model "${model#*/}" --tools "$tools" \
+		--append-system-prompt "$FACTORY_HOME/factory/agents/$role.md" \
+		--append-system-prompt "$FACTORY_HOME/factory/lessons.md" \
+		"$(cat "$prompt_file")") >"$log_file" 2>&1 &
+	local pid=$!
+	agent_watch "$role" "$worktree" "$result" "$timeout_s" "$pid"
+	local status=$?
+	log "$role: finished with status $status (log: $log_file)"
+	return $status
+}
+
+# agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID: the watchdog behind run_agent.
+agent_watch() {
+	local role=$1 worktree=$2 result=$3 timeout_s=$4 pid=$5
+	local started=$SECONDS written_at=0 stable_since=$SECONDS hash='' hash_now status=1
+	while kill -0 "$pid" 2>/dev/null; do
+		sleep "$WATCH_INTERVAL_S"
+		if [ -s "$result" ]; then
+			[ "$written_at" -eq 0 ] && written_at=$SECONDS
+			if [ $((SECONDS - written_at)) -ge "$DONE_GRACE_S" ]; then
+				log "$role: result written; stopping it"
+				break
+			fi
+		fi
+		if [ $((SECONDS - started)) -ge "$timeout_s" ]; then
+			log "$role: timeout after ${timeout_s}s"
+			status=2
+			break
+		fi
+		[ "$role" = implementer ] || continue
+		hash_now=$(worktree_hash "$worktree")
+		if [ "$hash_now" != "$hash" ]; then
+			hash=$hash_now
+			stable_since=$SECONDS
+		elif [ "$hash" != "$(empty_hash)" ] && [ $((SECONDS - stable_since)) -ge "$STALL_S" ]; then
+			log "$role: diff unchanged for ${STALL_S}s; stopping it"
+			status=3
+			break
+		fi
+	done
+	kill_group "$pid"
+	if [ -s "$result" ]; then return 0; fi
+	return $status
+}
+
+worktree_hash() {
+	(cd "$1" && {
+		g diff HEAD
+		g ls-files --others --exclude-standard -z | xargs -0 -r cat --
+	} | sha256sum | cut -c1-16)
+}
+
+empty_hash() { printf '' | sha256sum | cut -c1-16; }
+
+# kill_group PID: stop pi and everything it spawned (it runs as its own session leader).
+kill_group() {
+	kill -TERM -- "-$1" 2>/dev/null || true
+	local waited=0
+	while kill -0 "$1" 2>/dev/null && [ "$waited" -lt 10 ]; do
+		sleep 1
+		waited=$((waited + 1))
+	done
+	kill -KILL -- "-$1" 2>/dev/null || true
+	wait "$1" 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------------------------------------
+# Enforcement: what each role may change. Checked after every agent step; violations are
+# reverted and reported, never trusted.
+
+# role_allows ROLE PATH RESULT: may ROLE change PATH? RESULT is the role's own result file.
+role_allows() {
+	local role=$1 path=$2 result=$3
+	[ "$path" = "$result" ] && return 0
+	case "$role:$path" in
+	implementer:src/* | implementer:tests/* | implementer:bench/*) return 0 ;;
+	implementer:build.zig | implementer:build.zig.zon) return 0 ;;
+	retro:factory/lessons.md | retro:fitness/manifest.json) return 0 ;;
+	retro:factory/agents/*.md) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+# enforce_paths ROLE WORKTREE RESULT: revert disallowed changes; print them, one per line.
+enforce_paths() {
+	local role=$1 worktree=$2 result=$3 path
+	g -C "$worktree" add -A
+	while IFS= read -r path; do
+		role_allows "$role" "$path" "$result" && continue
+		printf '%s\n' "$path"
+		g -C "$worktree" reset --quiet HEAD -- "$path"
+		if g -C "$worktree" cat-file -e "HEAD:$path" 2>/dev/null; then
+			g -C "$worktree" checkout --quiet HEAD -- "$path"
+		else
+			rm -rf "${worktree:?}/$path"
+		fi
+	done < <(g -C "$worktree" diff --cached --name-only HEAD)
+}
+
+# contract_of FILE: the orchestrator-owned section of an agent prompt.
+contract_of() { sed -n '/<!-- contract:begin -->/,/<!-- contract:end -->/p' "$1"; }
+
+# enforce_contracts WORKTREE: restore any agent prompt whose contract section changed.
+enforce_contracts() {
+	local worktree=$1 file
+	for file in "$worktree"/factory/agents/*.md; do
+		local rel=${file#"$worktree"/}
+		if ! diff -q <(contract_of "$file") \
+			<(g -C "$worktree" show "HEAD:$rel" | contract_of /dev/stdin) >/dev/null; then
+			printf '%s (contract section changed)\n' "$rel"
+			g -C "$worktree" checkout --quiet HEAD -- "$rel"
+		fi
+	done
+}
+
+# ---------------------------------------------------------------------------------------------
+# Fitness.
+
+build_analyzer() {
+	local prefix=$FACTORY_STATE/analyzer
+	(cd "$FACTORY_HOME/fitness/analyzer" &&
+		ZIG_LOCAL_CACHE_DIR=$prefix/cache zig build --prefix "$prefix" >&2)
+}
+
+# run_fitness WORKTREE OUT_PREFIX: sandboxed, because it runs agent-written code (tests).
+run_fitness() {
+	local worktree=$1 out=$2
+	mkdir -p "$(dirname "$out")"
+	(cd "$worktree" && env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 TMPDIR="$FACTORY_STATE/tmp" \
+		FACTORY_STATE="$FACTORY_STATE" ZIG_GLOBAL_CACHE_DIR="$FACTORY_STATE/zig/global" \
+		guard --allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer" \
+		--allow "$FACTORY_STATE/tmp" "$FACTORY_HOME/fitness/run.sh" . "$out") >/dev/null
+}
+
+# ---------------------------------------------------------------------------------------------
+# GitHub. Every call is skipped in offline mode.
+
+gh_ensure_labels() {
+	online || return 0
+	local label
+	for label in factory:task factory:question factory:proposal factory:status; do
+		gh label create "$label" --repo "$FACTORY_REPO" --force --color 5319e7 >/dev/null 2>&1 || true
+	done
+}
+
+# gh_issue TITLE BODY_FILE LABEL: open an issue; prints its URL.
+gh_issue() {
+	online || { log "offline: would open issue '$1'"; return 0; }
+	gh issue create --repo "$FACTORY_REPO" --title "$1" --body-file "$2" --label "$3"
+}
+
+# truncate_for_github FILE: GitHub caps bodies at 65536 characters.
+truncate_for_github() { head -c 60000 "$1"; }

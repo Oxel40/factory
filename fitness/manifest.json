@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "notes": "Fitness functions for the product. Gates block approval; advisory ones are tracked as trends. Ops: <=, >=, ==, track (record only), no_decrease, no_increase (temporal: compared with the last entry in fitness/history.jsonl). The retro agent may only tighten (ratchet); see factory/ratchet.sh.",
+  "functions": [
+    {
+      "id": "build",
+      "description": "zig build succeeds.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "build_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true
+    },
+    {
+      "id": "tests",
+      "description": "zig build test succeeds.",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "test_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true
+    },
+    {
+      "id": "format",
+      "description": "zig fmt --check passes on all Zig sources.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "fmt_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true
+    },
+    {
+      "id": "function-length",
+      "description": "TigerStyle: no function longer than 70 lines.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "fn_lines_max",
+      "op": "<=",
+      "threshold": 70,
+      "gate": true
+    },
+    {
+      "id": "line-length",
+      "description": "TigerStyle: no line longer than 100 columns.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "line_length_max",
+      "op": "<=",
+      "threshold": 100,
+      "gate": true
+    },
+    {
+      "id": "assertion-density",
+      "description": "TigerStyle: average of at least 2 assertions per function (functions of 5+ lines; vacuous when there are none).",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "assert_density",
+      "op": ">=",
+      "threshold": 2.0,
+      "gate": true
+    },
+    {
+      "id": "no-recursion",
+      "description": "TigerStyle: no directly recursive functions (bounded control flow).",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "recursive_fns",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true
+    },
+    {
+      "id": "zero-dependencies",
+      "description": "TigerStyle: no external dependencies in build.zig.zon.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "dependencies",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true
+    },
+    {
+      "id": "parse-errors",
+      "description": "Every source file parses.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "parse_errors",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true
+    },
+    {
+      "id": "tests-never-shrink",
+      "description": "The number of test declarations never decreases (guards against deleting tests to pass).",
+      "kind": ["atomic", "temporal", "static", "automated"],
+      "metric": "tests",
+      "op": "no_decrease",
+      "gate": true
+    },
+    {
+      "id": "explicit-int-sizes",
+      "description": "TigerStyle: prefer explicitly-sized integers over usize. Advisory: std APIs force some usize at boundaries.",
+      "kind": ["atomic", "temporal", "static", "automated"],
+      "metric": "usize_count",
+      "op": "no_increase",
+      "gate": false
+    },
+    {
+      "id": "todo-markers",
+      "description": "Outstanding TODO/FIXME/XXX markers. Advisory trend.",
+      "kind": ["atomic", "continual", "static", "automated"],
+      "metric": "todo_count",
+      "op": "no_increase",
+      "gate": false
+    },
+    {
+      "id": "size",
+      "description": "Lines of Zig source. Advisory trend, not a target.",
+      "kind": ["holistic", "continual", "static", "automated"],
+      "metric": "loc",
+      "op": "track",
+      "gate": false
+    }
+  ]
+}

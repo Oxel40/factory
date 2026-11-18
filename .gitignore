@@ -1,0 +1,4 @@
+.zig-cache/
+zig-out/
+fitness/analyzer/.zig-cache/
+fitness/analyzer/zig-out/

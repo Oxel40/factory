@@ -1,0 +1,61 @@
+# AGENTS.md
+
+Context for every agent working in this repository: the factory's own agents (pi) and Claude
+Code sessions used to steer it.
+
+## What this repository is
+
+A **software factory**: an autonomous loop that takes the top task from `BACKLOG.md`, plans it,
+implements it, evaluates it against **fitness functions** and TigerStyle, revises for at most 5
+rounds, merges on approval, and then runs a **retro** that improves the factory itself. The
+product it builds is a Zig program in `src/`.
+
+```
+BACKLOG.md            prioritized tasks (file order is priority); humans own order and text
+src/ tests/ bench/    the product (Zig 0.17, TigerStyle)
+docs/TIGER_STYLE.md   the style contract
+fitness/              fitness functions: manifest.json (thresholds), run.sh, analyzer/
+fitness/history.jsonl product fitness after every merged task (temporal fitness functions)
+factory/              the orchestrator (bash), agent prompts, lessons, run journals, metrics
+factory/runs/<task>/  per-attempt journals: task, plan, rounds, fitness, verdicts, retro
+factory/metrics.jsonl the factory's own fitness: rounds, outcomes, durations, models
+```
+
+## Commands
+
+```sh
+zig build                          # build the product
+zig build test                     # run all tests
+zig build run                      # run the product
+zig fmt src build.zig              # format
+fitness/run.sh . /tmp/fitness      # evaluate every fitness function; prints a table
+```
+
+## Zig 0.17 notes
+
+Zig 0.17 differs a lot from the Zig in most training data. When unsure, read the standard
+library source: `zig env` prints `std_dir`; grep there for `pub fn <name>`.
+
+- **Entry point:** `pub fn main(init: std.process.Init) !void`. `init.io` is the I/O interface,
+  `init.gpa` a general-purpose allocator, `init.arena` a process-lifetime arena,
+  `init.minimal.args.toSlice(arena)` the arguments.
+- **I/O goes through `std.Io`:** files are `std.Io.File` and directories `std.Io.Dir`, and
+  their functions take `io`, e.g. `std.Io.Dir.cwd().readFileAlloc(io, path, gpa, .limited(n))`.
+- **Writers are buffered interfaces.** You must flush:
+  ```zig
+  var buffer: [4096]u8 = undefined;
+  var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
+  try stdout.interface.print("{d}\n", .{value});
+  try stdout.interface.flush();
+  ```
+- **Containers are unmanaged:** `var list: std.ArrayList(u32) = .empty;` and every call takes
+  the allocator: `try list.append(gpa, 1); list.deinit(gpa);`.
+- `std.mem.find` is the new name of `std.mem.indexOf` (the old name is an alias).
+- **Build API:** `b.addExecutable(.{ .name = ..., .root_module = b.createModule(.{ ... }) })`.
+  See `build.zig`.
+
+## Rules for every agent
+
+- Follow `docs/TIGER_STYLE.md`. The fitness functions in `fitness/manifest.json` must pass.
+- Stay inside the paths your role allows. The orchestrator reverts anything else.
+- Write your one result file last, then stop.

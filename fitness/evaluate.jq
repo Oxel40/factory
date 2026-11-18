@@ -1,0 +1,57 @@
+# Applies fitness/manifest.json thresholds to raw measurements. Invoked by fitness/run.sh.
+# Inputs: $analysis[0], $manifest[0], $previous (metrics of the last history entry or null),
+# step results, log files, $root (project path prefix to strip), $tail (log lines to keep).
+
+def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
+def rel: ltrimstr($root);
+
+def check($op; $value; $threshold; $before):
+  if $op == "track" then true
+  elif $value == null then true
+  elif $op == "<=" then $value <= $threshold
+  elif $op == ">=" then $value >= $threshold
+  elif $op == "==" then $value == $threshold
+  elif $op == "no_decrease" then ($before == null or $value >= $before)
+  elif $op == "no_increase" then ($before == null or $value <= $before)
+  else error("unknown op \($op)") end;
+
+# Concrete offenders per metric, so feedback names files and functions instead of numbers.
+def offenders($metric; $threshold):
+  if $metric == "fn_lines_max" then
+    [$analysis[0].functions[] | select(.lines > $threshold)
+      | "\(.file | rel):\(.line) \(.name)() is \(.lines) lines"]
+  elif $metric == "line_length_max" then
+    [$analysis[0].files[] | select(.line_length_max > $threshold)
+      | "\(.path | rel):\(.line_length_max_line) is \(.line_length_max) columns"]
+  elif $metric == "assert_density" then
+    [$analysis[0].functions[] | select(.lines >= 5 and .asserts < 2)
+      | "\(.file | rel):\(.line) \(.name)() has \(.asserts) assertions"] | .[:15]
+  elif $metric == "recursive_fns" then
+    [$analysis[0].functions[] | select(.recursive) | "\(.file | rel):\(.line) \(.name)()"]
+  elif $metric == "parse_errors" then
+    [$analysis[0].files[] | select(.parse_errors > 0) | "\(.path | rel)"]
+  else [] end;
+
+($analysis[0].summary + {
+  build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies
+}) as $metrics
+| [$manifest[0].functions[] | . as $f
+    | ($metrics[$f.metric]) as $value
+    | ($previous // {} | .[$f.metric]) as $before
+    | check($f.op; $value; $f.threshold; $before) as $pass
+    | {
+        id: $f.id, metric: $f.metric, op: $f.op, threshold: $f.threshold, gate: $f.gate,
+        value: $value, previous: $before, pass: $pass,
+        offenders: (if $pass then [] else offenders($f.metric; $f.threshold) end)
+      }
+  ] as $results
+| {
+    pass: ([$results[] | select(.gate and (.pass | not))] | length == 0),
+    metrics: $metrics,
+    results: $results,
+    logs: {
+      build: tail_lines($build_log),
+      test: tail_lines($test_log),
+      fmt: ($fmt_log | split("\n") | map(rel) | join("\n"))
+    }
+  }
