@@ -1,10 +1,11 @@
 # factory/config.sh: tunables for the orchestrator. Sourced by factory/lib.sh.
 # shellcheck shell=bash
-# Secrets (GH_TOKEN, NTFY_TOPIC) live in ~/.config/factory/env on the host, never in the repo.
+# Host-specific settings (NTFY_TOPIC) live in ~/.config/factory/env, never in the repo.
 
-# GitHub login whose issue comments the factory trusts as guidance. Everyone else is ignored.
-FACTORY_OWNER=${FACTORY_OWNER:-Oxel40}
+# Git access is a deploy key scoped to this one repository: no GitHub API, no account.
 FACTORY_REPO=${FACTORY_REPO:-Oxel40/factory}
+FACTORY_DEPLOY_KEY=${FACTORY_DEPLOY_KEY:-$HOME/.config/factory/deploy_key}
+export GITHUB_URL=https://github.com/$FACTORY_REPO
 
 # Models per role, as provider/model from ~/.pi/agent/models.json. Changing these is how we A/B
 # models: factory/metrics.jsonl records which model played each role.
@@ -33,11 +34,12 @@ IDLE_SLEEP_S=${IDLE_SLEEP_S:-300}
 RETRY_SLEEP_S=${RETRY_SLEEP_S:-120}
 ERRORS_CONSECUTIVE_MAX=${ERRORS_CONSECUTIVE_MAX:-3}
 
-# Notifications: set NTFY_TOPIC (in ~/.config/factory/env) to enable; empty disables.
+# Notifications: the factory's only push channel. setup-host.sh generates a random NTFY_TOPIC in
+# ~/.config/factory/env (ntfy.sh topics are public to anyone who knows the name). Empty disables.
 NTFY_SERVER=${NTFY_SERVER:-https://ntfy.sh}
 NTFY_TOPIC=${NTFY_TOPIC:-}
 
-# FACTORY_OFFLINE=1 runs the full loop locally: no GitHub, no push, merges into the local main.
+# FACTORY_OFFLINE=1 runs the full loop locally: no fetch or push, merges into the local main.
 FACTORY_OFFLINE=${FACTORY_OFFLINE:-0}
 
 FACTORY_STATE=${FACTORY_STATE:-$HOME/.local/state/factory}

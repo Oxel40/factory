@@ -14,23 +14,24 @@ BACKLOG.md ──► planner ──► implementer ──► fitness gates ─�
   (top todo)     │            ▲                │ fail            │ revise        │
                  │            └────────────────┴─────────────────┘ (≤5 rounds)   │
                  │ needs guidance                                                │
-                 └──────────► GitHub issue ◄── not approved ──────────────────────┤
-                                  │ owner replies                                 ▼
+                 └──────► factory/questions/ ◄── not approved ────────────────────┤
+                                  │ you answer & push                             ▼
                                   └──► guidance, task re-queued        retro (always) ──► lessons,
                                                                         prompts, tighter thresholds
 ```
 
 1. **Pick**: the first `todo` task in `BACKLOG.md`. File order is priority.
 2. **Plan**: the planner writes a spec precise enough that few decisions remain. It can answer
-   `NEEDS_GUIDANCE` instead, which opens a question issue and moves on to the next task.
+   `NEEDS_GUIDANCE` instead, which writes a question file and moves on to the next task.
 3. **Implement, measure, evaluate**, for at most 5 rounds. The implementer works in a git
    worktree. The orchestrator reverts any change outside the allowed paths, then runs the
    fitness functions. **If a gate fails, the evaluator doesn't run.** The failing fitness
    table goes back as feedback: what can be measured is never left to the model's judgment.
    Once the gates pass, the evaluator judges the rest: plan conformance, correctness,
    TigerStyle judgment, metric gaming.
-4. **Merge**: approval means all gates pass and the verdict is APPROVE. The PR is squash-merged,
-   the task is marked `done`, and the fitness is appended to `fitness/history.jsonl`.
+4. **Merge**: approval means all gates pass and the verdict is APPROVE. The task branch is
+   squash-merged into `main` and pushed, the task is marked `done`, and the fitness is appended
+   to `fitness/history.jsonl`. Nits from an approved evaluation become a follow-up task.
 5. **Retro, always**: the retro agent reads the run journal and the factory's own metrics, then
    improves the factory (see below).
 
@@ -70,52 +71,52 @@ The retro may edit `factory/lessons.md` (which every agent reads; capped at 150 
 - A tightened manifest must still pass on main, or it is reverted.
 
 Anything the retro may not do itself (new measurements, loosening, process changes) becomes a
-`factory:proposal` issue for us.
+file in `factory/proposals/` for us.
 
 ## Feedback and steering
 
-- **One PR per task**, with a comment per round showing the fitness table and verdict.
-  Approved PRs are merged automatically.
-- **Questions**: `factory:question` issues. Reply in a comment. Only comments from
-  `FACTORY_OWNER` count as guidance. The task is re-queued with your answer attached.
-- **Status**: a pinned `Factory status` issue, rewritten as the factory works.
-- **ntfy.sh** push notifications, optional: set `NTFY_TOPIC`.
+Everything the factory says to us lives in git, so it is diffable and `/steer` can read it. ntfy
+pushes the events to your phone.
+
+- **Task branches** `factory/<task>-<stamp>` are pushed after every step, so work in progress
+  is visible on GitHub. A merged branch is deleted; a failed one is kept for inspection.
+- **Questions**: `factory/questions/<task>.md`. Write your answer under `## Answer` and push
+  (or edit the file on github.com). On its next iteration the factory turns the answer into
+  guidance for the task and queues it again.
+- **Proposals**: `factory/proposals/<task>-<stamp>.md`, from the retro. We review them in
+  `/steer` and set `status:` to `accepted` or `rejected`.
+- **ntfy.sh**: task started, each round's verdict (low priority), merged, question waiting
+  (high), proposals, and failures. The topic is random and lives only on the host.
+- **Status**: `~/.local/state/factory/status.md` on the host, rewritten as the factory works.
 - **`/steer`** in Claude Code: a status review, then we decide and push changes together.
 
 ## Host setup
 
-The factory needs its **own GitHub account**, a machine user (GitHub allows one per person). If
-it used your token, everything it did would appear as you, GitHub would never notify you
-about it, and its comments would look like your answers.
+Git access is a **deploy key** with write access to this one repository. It has no GitHub API
+access and needs no account. If it leaks, the damage is limited to git operations on this repo.
 
-1. **Create the machine account** in a browser (sign-up can't be scripted). A plus-alias of
-   your email works for its address.
-2. **Log it in on the host** with its own gh config directory. Open the printed URL in a
-   private window where you are logged in as the machine account:
-   ```sh
-   GH_CONFIG_DIR=~/.config/factory/gh gh auth login -h github.com -p https --web
-   ```
-   The orchestrator reads the token from there (`gh auth token`). It never uses your own gh
-   login, and no token is copied into any file.
-3. **Invite it** (from your laptop, as yourself):
-   `gh api -X PUT repos/Oxel40/factory/collaborators/<bot> -f permission=push`
-4. **Clone and set up** on the host. `setup-host.sh` accepts the invitation, sets the commit
-   identity to the bot's noreply address, and checks git, labels, Strata and fitness:
-   ```sh
-   GH_CONFIG_DIR=~/.config/factory/gh gh repo clone Oxel40/factory ~/factory
-   ~/factory/factory/setup-host.sh
-   tmux new -s factory '~/factory/factory/run.sh'
-   ```
-5. Optional: set `NTFY_TOPIC=` in `~/.config/factory/env` for push notifications.
-6. Stop gracefully with `touch ~/.local/state/factory/stop`.
+```sh
+git clone https://github.com/Oxel40/factory.git ~/factory   # or copy it over; see below
+~/factory/factory/setup-host.sh   # 1st run: creates the key and prints the public half
+gh repo deploy-key add key.pub --repo Oxel40/factory --allow-write --title factory-host  # laptop
+~/factory/factory/setup-host.sh   # 2nd run: proves fetch+push, creates the ntfy topic, checks
+tmux new -s factory '~/factory/factory/run.sh'
+```
 
-The repo is set to squash merges only. Branch protection is not available for private repos on
-the free plan; the orchestrator never force-pushes `main`, and every clone is a full backup.
+The repo is private, so the first clone needs some credential. Either clone with the deploy key
+(`GIT_SSH_COMMAND="ssh -i ~/.config/factory/deploy_key -o IdentitiesOnly=yes" git clone
+git@github.com:Oxel40/factory.git ~/factory`), or create the key first with `ssh-keygen`.
+`setup-host.sh` points `origin` at SSH with only that key (never your agent or `~/.ssh/config`)
+and turns off commit signing. Subscribe to the printed ntfy topic in the ntfy app. Stop
+gracefully with `touch ~/.local/state/factory/stop`.
+
+The repo allows squash merges only. Branch protection is not available for private repos on the
+free plan; the orchestrator never force-pushes `main`, and every clone is a full backup.
 
 **Try it offline first**: `FACTORY_OFFLINE=1 factory/run.sh --once` runs the whole loop
 against the local `main` without touching GitHub.
 
 **Trust boundaries:** `guard` limits writes, not reads, so agents can read anything your user
-can, including `~/.config/factory/env`. The token's reach is limited to this one repo by the
-machine account, and the laptop and host clones are full backups of the history. For stronger
+can, including the deploy key. Its reach is git on this one repo, and the laptop and host
+clones are full backups of the history. For stronger
 isolation, run the factory as a separate Unix user.

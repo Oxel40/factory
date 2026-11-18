@@ -4,8 +4,8 @@ The factory picks the **first** task whose status is `todo`. File order is prior
 section up to prioritize it.
 
 Humans own the order and text of tasks. The factory changes only the `status:` lines:
-`todo` → `in-progress` → `done`, or `blocked` (waiting for an answer on a GitHub issue labelled
-`factory:question`).
+`todo` → `in-progress` → `done`, or `blocked` (waiting for your answer in
+`factory/questions/<task>.md`).
 
 How to write a good task (the planner works from it):
 

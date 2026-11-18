@@ -7,24 +7,19 @@ set -euo pipefail
 # shellcheck source=factory/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-# Hidden marker on everything the factory posts, so its own comments are never read as answers.
-MARKER='<!-- factory -->'
-
 preflight() {
 	local cmd
 	for cmd in git jq awk curl zig pi guard setsid sha256sum timeout; do
 		command -v "$cmd" >/dev/null || die "missing command: $cmd"
 	done
-	if online; then
-		command -v gh >/dev/null || die "missing command: gh"
-		[ -n "${GH_TOKEN:-}" ] || die "no GitHub login for the factory (run factory/setup-host.sh)"
+	if online && [ ! -f "$FACTORY_DEPLOY_KEY" ]; then
+		die "no deploy key at $FACTORY_DEPLOY_KEY (run factory/setup-host.sh)"
 	fi
 	if ! curl -fsS -m 10 "$STRATA_URL/models" >/dev/null; then
 		log "Strata is not reachable at $STRATA_URL"
 		return 75
 	fi
 	build_analyzer || die "the fitness analyzer does not build"
-	gh_ensure_labels
 }
 
 # A crash can leave a task in-progress. run.sh holds the only lock, so nothing else owns it.
@@ -37,38 +32,40 @@ reset_stale() {
 	main_commit "factory: reset stale in-progress tasks" BACKLOG.md
 }
 
-# Turn answers from the owner on open question issues into guidance and re-queue the task.
+# Questions live in factory/questions/<task>.md. A human writes the answer under "## Answer" and
+# pushes to main; on the next iteration the answer becomes guidance and the task is queued again.
 process_answers() {
-	online || return 0
-	local issue number title body id answers guidance
-	while IFS= read -r issue; do
-		number=$(jq -r .number <<<"$issue")
-		title=$(jq -r .title <<<"$issue")
-		body=$(jq -r .body <<<"$issue")
-		id=$(grep -oE 'T-[0-9]+' <<<"$title" | head -n 1 || true)
-		[ -n "$id" ] || continue
-		answers=$(gh issue view "$number" --repo "$FACTORY_REPO" --json comments --jq \
-			"[.comments[] | select(.author.login == \"$FACTORY_OWNER\")
-			| select(.body | contains(\"$MARKER\") | not) | .body] | join(\"\n\n---\n\n\")")
-		[ -n "$answers" ] || continue
+	local file id guidance
+	for file in "$FACTORY_HOME"/factory/questions/T-*.md; do
+		[ -f "$file" ] || continue
+		grep -q '^status: open' "$file" || continue
+		[ -n "$(question_answer "$file")" ] || continue
+		id=$(basename "$file" .md)
 		guidance=factory/runs/$id/guidance.md
 		mkdir -p "$FACTORY_HOME/factory/runs/$id"
-		printf '## Guidance from issue #%s (%s)\n\n### Question\n\n%s\n\n### Answer\n\n%s\n\n' \
-			"$number" "$(date -u +%F)" "${body//$MARKER/}" "$answers" >>"$FACTORY_HOME/$guidance"
-		[ "$(backlog_status "$id")" = blocked ] &&
-			backlog_set_status "$id" todo
-		main_commit "factory: guidance for $id from #$number" "$guidance" BACKLOG.md
-		gh issue close "$number" --repo "$FACTORY_REPO" \
-			--comment "$MARKER Thanks. $id is queued again with this guidance." >/dev/null
-		log "guidance for $id received from #$number"
-	done < <(gh issue list --repo "$FACTORY_REPO" --label factory:question --state open \
-		--json number,title,body --limit 50 | jq -c '.[]')
+		{
+			printf '## Guidance received %s\n\n' "$(date -u +%F)"
+			sed -e '/^status: /d' -e '/^<!-- answer below/d' -e 's/^#/###/' "$file"
+			printf '\n'
+		} >>"$FACTORY_HOME/$guidance"
+		sed -i 's/^status: open$/status: answered/' "$file"
+		[ "$(backlog_status "$id")" = blocked ] && backlog_set_status "$id" todo
+		main_commit "factory: guidance for $id" "$guidance" "factory/questions/$id.md" BACKLOG.md
+		log "guidance for $id received; queued again"
+		notify "Guidance received for $id" "Queued again with your answer." low
+	done
+}
+
+# question_answer FILE: the non-empty, non-comment text under "## Answer".
+question_answer() {
+	awk '/^## Answer[[:space:]]*$/ { on = 1; next } on' "$1" |
+		grep -v '^[[:space:]]*<!--.*-->[[:space:]]*$' | grep -v '^[[:space:]]*$' || true
 }
 
 # ---------------------------------------------------------------------------------------------
 # Per-task state. One task per iteration, so plain globals are the simplest correct choice.
 
-ID='' TITLE='' STAMP='' RUN_REL='' WT='' BRANCH='' BASE='' PR_URL=''
+ID='' TITLE='' STAMP='' RUN_REL='' WT='' BRANCH='' BASE=''
 OUTCOME='' REASON='' ROUNDS=0 QUESTION_FILE='' VERDICT=''
 SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0
 FITNESS_FAIL_ROUNDS=0 REVISE_ROUNDS=0 VIOLATIONS=0 STALLS=0 TIMEOUTS=0 FIRST_ROUND_PASS=false
@@ -148,24 +145,13 @@ plan_phase() {
 		return 1
 	fi
 	worktree_commit "$WT" "$ID: plan"
-	pr_open
+	branch_push
 }
 
-pr_open() {
+# Task branches are pushed after every step, so work in progress is visible on GitHub.
+branch_push() {
 	online || return 0
-	g -C "$WT" push --quiet -u origin "$BRANCH"
-	local body=$FACTORY_STATE/prompts/$ID-pr.md
-	{
-		printf '%s\nAutomated by the factory. Each round posts its fitness results and verdict ' "$MARKER"
-		printf 'below; on approval this PR is squash-merged.\n\n## Task\n\n'
-		cat "$WT/$RUN_REL/task.md"
-		printf '\n\n## Plan\n\n'
-		cat "$WT/$RUN_REL/plan.md"
-	} >"$body"
-	truncate_for_github "$body" >"$body.cut"
-	PR_URL=$(gh pr create --repo "$FACTORY_REPO" --head "$BRANCH" --base main \
-		--title "[$ID] $TITLE" --body-file "$body.cut" --label factory:task)
-	note "opened $PR_URL"
+	g -C "$WT" push --quiet -u origin "$BRANCH" || log "could not push $BRANCH"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -280,20 +266,14 @@ evaluate_step() {
 	VERDICT=$verdict
 }
 
-round_comment() {
-	local round=$1 verdict=$2 dir=$WT/$RUN_REL/round-$1 file
-	online && [ -n "$PR_URL" ] || return 0
-	file=$FACTORY_STATE/prompts/$ID-comment-$round.md
-	{
-		printf '%s\n## Round %s of %s: %s\n\n' "$MARKER" "$round" "$ROUNDS_MAX" "$verdict"
-		cat "$dir/fitness.md"
-		printf '\n<details><summary>Feedback</summary>\n\n'
-		cat "$dir/feedback.md"
-		printf '\n</details>\n'
-	} >"$file"
-	truncate_for_github "$file" >"$file.cut"
-	gh pr comment "$PR_URL" --body-file "$file.cut" >/dev/null || log "could not comment on PR"
+round_notify() {
+	local round=$1 verdict=$2 fitness=$WT/$RUN_REL/round-$1/fitness.json summary
+	summary=$(jq -r '[.results[] | select(.gate and (.pass | not)) | .id] |
+		if length == 0 then "all gates pass" else "failing: " + join(", ") end' "$fitness")
+	notify "$ID round $round/$ROUNDS_MAX: $verdict" "$TITLE ($summary)" low "$(branch_url)"
 }
+
+branch_url() { printf '%s/tree/%s\n' "$GITHUB_URL" "$BRANCH"; }
 
 rounds_phase() {
 	local round verdict
@@ -308,8 +288,8 @@ rounds_phase() {
 			verdict=$VERDICT
 		fi
 		worktree_commit "$WT" "$ID: round $round ($verdict)"
-		online && g -C "$WT" push --quiet origin "$BRANCH"
-		round_comment "$round" "$verdict"
+		branch_push
+		round_notify "$round" "$verdict"
 		case $verdict in
 		APPROVE) OUTCOME=approved && return 0 ;;
 		NEEDS_GUIDANCE)
@@ -334,24 +314,25 @@ finish_approved() {
 		'{task: $task, date: $date, rounds: $rounds, metrics: .metrics}' "$fitness" \
 		>>"$WT/fitness/history.jsonl"
 	worktree_commit "$WT" "$ID: record fitness history"
-	if online; then
-		g -C "$WT" push --quiet origin "$BRANCH"
-		(cd "$FACTORY_STATE" && gh pr merge "$PR_URL" --repo "$FACTORY_REPO" --squash \
-			--delete-branch --subject "$ID: $TITLE") || {
-			OUTCOME=blocked REASON="approved, but the merge failed (conflict with main?)"
-			QUESTION_FILE=$WT/$RUN_REL/orchestrator.md
-			return 1
-		}
-		main_sync
-	else
-		g -C "$FACTORY_HOME" merge --squash --quiet "$BRANCH"
-		g -C "$FACTORY_HOME" commit --quiet -m "$ID: $TITLE"
+	branch_push
+	main_sync
+	if ! g -C "$FACTORY_HOME" merge --squash --quiet "$BRANCH" >/dev/null 2>&1; then
+		g -C "$FACTORY_HOME" reset --quiet --hard HEAD
+		OUTCOME=blocked REASON="approved, but it no longer merges cleanly into main"
+		QUESTION_FILE=$WT/$RUN_REL/orchestrator.md
+		return 1
 	fi
+	g -C "$FACTORY_HOME" commit --quiet -m "$ID: $TITLE"
+	local commit
+	commit=$(g -C "$FACTORY_HOME" rev-parse HEAD)
 	backlog_set_status "$ID" "done"
 	nits_followup
 	main_commit "factory: $ID done" BACKLOG.md
-	note "merged after $ROUNDS round(s)"
-	notify "Merged $ID" "$TITLE: approved after $ROUNDS round(s)" default "$PR_URL"
+	push_main "$FACTORY_HOME" || die "could not push the merge of $ID"
+	online && { g -C "$FACTORY_HOME" push --quiet origin --delete "$BRANCH" || true; }
+	note "merged after $ROUNDS round(s) as ${commit:0:12}"
+	notify "Merged $ID" "$TITLE: approved after $ROUNDS round(s)" default \
+		"$GITHUB_URL/commit/$commit"
 }
 
 # Nits from an approved evaluation become a follow-up task at the bottom of the backlog, so they
@@ -378,26 +359,28 @@ nits_followup() {
 	note "nits queued as $next"
 }
 
+# Ask the humans: a question file on main. The task stays blocked until it is answered.
 finish_unapproved() {
-	local body=$FACTORY_STATE/prompts/$ID-question.md url
+	local rel=factory/questions/$ID.md
 	note "not approved: $REASON"
-	if online && [ -n "$PR_URL" ]; then
-		gh pr close "$PR_URL" --comment "$MARKER Closed: $REASON. The branch is kept." >/dev/null ||
-			true
-	fi
+	mkdir -p "$FACTORY_HOME/factory/questions"
 	{
-		printf '%s\nTask **%s** (%s) needs guidance: %s.\n\n' "$MARKER" "$ID" "$TITLE" "$REASON"
-		[ -n "$PR_URL" ] && printf 'Pull request: %s\n\n' "$PR_URL"
-		printf 'Run journal: `%s` (on main once the retro lands).\n\n' "$RUN_REL"
-		[ -n "$QUESTION_FILE" ] && [ -f "$QUESTION_FILE" ] && cat "$QUESTION_FILE"
-		printf '\n\n---\nReply with a comment. The factory reads comments from the owner, '
-		printf 'adds them to the task as guidance and queues the task again.\n'
-	} >"$body"
-	truncate_for_github "$body" >"$body.cut"
-	url=$(gh_issue "[$ID] Guidance needed: $TITLE" "$body.cut" factory:question)
+		printf '# %s: %s\n\nstatus: open\nasked: %s\nreason: %s\n\n' \
+			"$ID" "$TITLE" "$(date -u +%FT%TZ)" "$REASON"
+		printf 'Run journal: `%s` (on main once the retro lands). ' "$RUN_REL"
+		printf 'Branch: `%s`.\n\n## Question\n\n' "$BRANCH"
+		# Quoted, so nothing in it can be mistaken for the Answer heading.
+		if [ -n "$QUESTION_FILE" ] && [ -f "$QUESTION_FILE" ]; then
+			sed 's/^/> /' "$QUESTION_FILE"
+		else
+			printf '> %s\n' "$REASON"
+		fi
+		printf '\n## Answer\n\n<!-- answer below this line, then push to main. '
+		printf 'The factory reads it on its next iteration and queues %s again. -->\n' "$ID"
+	} >"$FACTORY_HOME/$rel"
 	backlog_set_status "$ID" blocked
-	main_commit "factory: $ID blocked ($REASON)" BACKLOG.md
-	notify "$ID needs guidance" "$REASON" high "$url"
+	main_commit "factory: $ID blocked ($REASON)" BACKLOG.md "$rel"
+	notify "$ID needs guidance" "$REASON. Answer in $rel" high "$GITHUB_URL/blob/main/$rel"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -504,9 +487,9 @@ retro_phase() {
 			>>"$retro_wt/$RUN_REL/retro.md"
 		log "retro changes reverted: ${reverted//$'\n'/, }"
 	fi
+	retro_proposals "$retro_wt"
 	worktree_commit "$retro_wt" "factory: retro for $ID"
 	retro_publish "$retro_wt" "$branch"
-	retro_proposals "$retro_wt/$RUN_REL/retro.md"
 	worktree_remove "$retro_wt"
 }
 
@@ -521,24 +504,31 @@ retro_publish() {
 	g -C "$FACTORY_HOME" branch -D "$branch" >/dev/null 2>&1 || true
 }
 
-# Proposals need the humans: new fitness functions, process changes, backlog tasks.
+# Proposals need the humans (new measurements, loosening, process changes): a file in
+# factory/proposals/ that we review in /steer and mark accepted or rejected.
 retro_proposals() {
-	local retro=$1 proposals body=$FACTORY_STATE/prompts/$ID-proposals.md
+	local retro_wt=$1 retro=$1/$RUN_REL/retro.md proposals rel
 	[ -s "$retro" ] || return 0
 	proposals=$(awk '/^## Proposals/ { on = 1; next } /^## / { on = 0 } on' "$retro")
-	grep -qvE '^[[:space:]]*(-[[:space:]]*)?(none\.?)?[[:space:]]*$' -i <<<"$proposals" || return 0
-	printf '%s\nFrom the retro for %s (%s).\n\n%s\n' "$MARKER" "$ID" "$TITLE" "$proposals" >"$body"
-	gh_issue "[$ID] Retro proposals" "$body" factory:proposal >/dev/null
-	notify "Retro proposals from $ID" "$(head -c 300 <<<"$proposals")"
+	grep -qviE '^[[:space:]]*(-[[:space:]]*)?(none\.?)?[[:space:]]*$' <<<"$proposals" || return 0
+	rel=factory/proposals/$ID-$STAMP.md
+	mkdir -p "$retro_wt/factory/proposals"
+	{
+		printf '# Proposals from the retro for %s: %s\n\nstatus: open\n' "$ID" "$TITLE"
+		printf 'date: %s\nretro: `%s/retro.md`\n\n' "$(date -u +%F)" "$RUN_REL"
+		printf '%s\n' "$proposals"
+	} >"$retro_wt/$rel"
+	notify "Retro proposals from $ID" "$(head -c 300 <<<"$proposals")" default \
+		"$GITHUB_URL/blob/main/$rel"
 }
 
 # ---------------------------------------------------------------------------------------------
-# Status: one pinned issue (online) and $FACTORY_STATE/status.md, rewritten as work progresses.
+# Status: $FACTORY_STATE/status.md on the host, rewritten as work progresses. /steer reads it.
 
 status_body() {
 	local metrics=$FACTORY_HOME/factory/metrics.jsonl
-	printf '%s\n# Factory status\n\n_Updated %s on %s_\n\n**Now:** %s\n\n' \
-		"$MARKER" "$(date -u '+%F %TZ')" "$(hostname)" "$1"
+	printf '# Factory status\n\n_Updated %s on %s_\n\n**Now:** %s\n\n' \
+		"$(date -u '+%F %TZ')" "$(hostname)" "$1"
 	printf '## Backlog\n\n| task | title | status |\n|---|---|---|\n'
 	awk '/^## T-[0-9]+/ { id = $2; sub(":", "", id); t = $0; sub(/^## T-[0-9]+:?[ ]*/, "", t) }
 		/^status:/ && id != "" { print "| " id " | " t " | " $2 " |"; id = "" }' "$(backlog_file)"
@@ -555,19 +545,8 @@ status_body() {
 }
 
 status_update() {
-	local body=$FACTORY_STATE/status.md number
-	status_body "$1" >"$body"
-	online || return 0
-	number=$(gh issue list --repo "$FACTORY_REPO" --label factory:status --state open \
-		--json number --jq '.[0].number // empty' 2>/dev/null || true)
-	if [ -z "$number" ]; then
-		gh issue create --repo "$FACTORY_REPO" --title "Factory status" --body-file "$body" \
-			--label factory:status >/dev/null 2>&1 || return 0
-		number=$(gh issue list --repo "$FACTORY_REPO" --label factory:status --state open \
-			--json number --jq '.[0].number // empty')
-		gh issue pin "$number" --repo "$FACTORY_REPO" >/dev/null 2>&1 || true
-	fi
-	gh issue edit "$number" --repo "$FACTORY_REPO" --body-file "$body" >/dev/null 2>&1 || true
+	status_body "$1" >"$FACTORY_STATE/status.md.tmp"
+	mv "$FACTORY_STATE/status.md.tmp" "$FACTORY_STATE/status.md"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -582,7 +561,7 @@ run_task() {
 	retro_phase
 	status_update "Finished $ID ($OUTCOME). Picking the next task."
 	worktree_remove "$WT"
-	# Keep unmerged work reachable: online it lives on the remote branch, offline only locally.
+	# Keep unmerged work reachable: online it lives on the pushed branch, offline only locally.
 	if online || [ "$OUTCOME" = approved ]; then
 		g -C "$FACTORY_HOME" branch -D "$BRANCH" >/dev/null 2>&1 || true
 	fi

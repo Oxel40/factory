@@ -10,14 +10,6 @@ if [ -f "$HOME/.config/factory/env" ]; then
 fi
 mkdir -p "$FACTORY_STATE"/{logs,worktrees,prompts,sessions,tmp,zig}
 
-# The factory's GitHub identity is its machine account, logged in with gh under its own config
-# directory, so it never acts with the host user's own gh login. GH_TOKEN in the env file wins.
-export GH_CONFIG_DIR=${GH_CONFIG_DIR:-$HOME/.config/factory/gh}
-if [ -z "${GH_TOKEN:-}" ] && [ -d "$GH_CONFIG_DIR" ]; then
-	GH_TOKEN=$(gh auth token 2>/dev/null || true)
-fi
-export GH_TOKEN=${GH_TOKEN:-}
-
 # ---------------------------------------------------------------------------------------------
 # Logging, assertions, notifications.
 
@@ -331,23 +323,3 @@ run_fitness() {
 		guard --allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer" \
 		--allow "$FACTORY_STATE/tmp" "$FACTORY_HOME/fitness/run.sh" . "$out") >/dev/null
 }
-
-# ---------------------------------------------------------------------------------------------
-# GitHub. Every call is skipped in offline mode.
-
-gh_ensure_labels() {
-	online || return 0
-	local label
-	for label in factory:task factory:question factory:proposal factory:status; do
-		gh label create "$label" --repo "$FACTORY_REPO" --force --color 5319e7 >/dev/null 2>&1 || true
-	done
-}
-
-# gh_issue TITLE BODY_FILE LABEL: open an issue; prints its URL.
-gh_issue() {
-	online || { log "offline: would open issue '$1'"; return 0; }
-	gh issue create --repo "$FACTORY_REPO" --title "$1" --body-file "$2" --label "$3"
-}
-
-# truncate_for_github FILE: GitHub caps bodies at 65536 characters.
-truncate_for_github() { head -c 60000 "$1"; }

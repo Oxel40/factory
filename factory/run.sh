@@ -17,7 +17,7 @@ main() {
 	exec 9>"$FACTORY_STATE/lock"
 	flock -n 9 || die "another factory loop is running (lock: $FACTORY_STATE/lock)"
 	rm -f "$FACTORY_STATE/stop"
-	log "factory loop started (offline=$FACTORY_OFFLINE, owner=$FACTORY_OWNER)"
+	log "factory loop started (offline=$FACTORY_OFFLINE, repo=$FACTORY_REPO)"
 	notify "Factory started" "on $(hostname)"
 	while :; do
 		if online; then

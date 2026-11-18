@@ -18,6 +18,8 @@ fitness/              fitness functions: manifest.json (thresholds), run.sh, ana
 fitness/history.jsonl product fitness after every merged task (temporal fitness functions)
 factory/              the orchestrator (bash), agent prompts, lessons, run journals, metrics
 factory/runs/<task>/  per-attempt journals: task, plan, rounds, fitness, verdicts, retro
+factory/questions/    the factory's questions to the humans; answered under "## Answer"
+factory/proposals/    retro proposals that need a human decision
 factory/metrics.jsonl the factory's own fitness: rounds, outcomes, durations, models
 ```
 
