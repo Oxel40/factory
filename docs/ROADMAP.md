@@ -108,8 +108,25 @@ Only one engine fits in RAM at a time, so dogfooding swaps the whole factory ove
   (approval rate, rounds to approval, stalls) must hold. If they degrade over the next tasks,
   it rolls back to the previous brain (Strata at first) and asks us.
 
+## Human work queue
+
+Prerequisites the factory may not build on its own today, because they are the measuring
+instrument or the orchestrator, or because they are open-ended. In order of need:
+
+| # | Item | Needed by | Notes |
+|---|---|---|---|
+| 1 | Golden data generator (ggml dumps of quant blocks, op outputs, per-layer activations) | M1 | Could be a factory task with a `scope:` extension (below) |
+| 2 | Zig → amdgcn (gfx1101) feasibility spike, loaded through HIP | M6 design | Open-ended toolchain work: best done by a human with Claude Code |
+| 3 | Exclusive window in `factory/run.sh` (unload Strata, run the holistic suite) | M3 | Orchestrator code |
+| 4 | Bench harness: `bench_*` metrics in `fitness/run.sh`, roofline-fraction and noise-tolerant ops, ratchet rules for them | M5 | Measuring instrument |
+| 5 | Measure the hardware ceilings (DDR5, VRAM, PCIe bandwidth) and fix them as constants | M5 | The factory may write the tool; humans confirm the numbers |
+| 6 | Decide Strata's `--vram-reserve-mib` for tier-2 GPU benchmarks (suggested 1-2 GB, ~700 expert slots per GB) | M6 | |
+
+**Considered but deferred (2026-11-18):** two task fields that would let the factory build most
+of the above itself. `scope:` would extend one task's allowed paths (never to `factory/*.sh`,
+`fitness/` code or prompt contracts). `review: human` would make an approved task push its
+branch and ask for review instead of merging, for changes to the protected parts.
+
 ## Open items
 
-- How much VRAM to reserve in Strata for tier-2 GPU benchmarks (costs ~700 expert-cache slots
-  per GB).
 - Move the model to the NVMe drive (planned), then add a cold-start fitness function.
