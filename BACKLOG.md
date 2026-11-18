@@ -55,7 +55,7 @@ unchanged**, for every method. Reference this file from the test block in `src/m
   `string_length_max` and one byte over; `read_bool` with 0, 1 and 2.
 
 ## T-002: GGUF header
-status: in-progress
+status: done
 
 Milestone M0. Parse the fixed GGUF header (`docs/GGUF.md`, "Layout") with the cursor from T-001.
 
@@ -280,6 +280,30 @@ The evaluator approved T-001 (GGUF byte cursor) with these non-blocking nits. Fi
 > 3. `cursor.zig:52,148` — slicing with `u64` indices relies on u64 being the target's index
 >    width. The implementer flagged it and the target is one x86_64 machine; if a 32-bit build ever
 >    matters, this is where it breaks.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-012: Follow up the evaluator nits from T-002
+status: todo
+origin: nits of T-002
+
+The evaluator approved T-002 (GGUF header) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `src/gguf/header.zig:46` — `assert(header_size_bytes == 4 + 4 + 8 + 8)` restates the
+>    constant's own definition verbatim, so it is textually a tautology as written (it caught the
+>    off-by-one only because the mutation rewrote one site). `assert(header_size_bytes == 24)`
+>    pins the byte count itself.
+> 2. `src/gguf/header.zig:110` — `write_header`'s round-trip assert re-reads offset 0 with the
+>    same endianness it just wrote, so it checks std's `readInt`/`writeInt` pair rather than the
+>    layout. Asserting `target[0] == 'G'`, or the round-trip at all four widths/offsets, would
+>    make the helper's own contract explicit. (The layout is still covered: mutant M13 died.)
+> 3. `src/gguf/header.zig:90-92` — the three postcondition asserts restate the four checks three
+>    lines above; they are deliberate future-refactor guards (plan §8) and cost nothing, but a
+>    reader could mistake them for independent coverage.
+> 4. `src/gguf/header.zig:238` — the truncation list's length `0` is "before any field", not
+>    "inside magic"; the comment labels it as cutting the magic. Cosmetic.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
