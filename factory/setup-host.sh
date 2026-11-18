@@ -48,8 +48,9 @@ configure_git() {
 	g -C "$FACTORY_HOME" fetch --quiet origin main
 	# Prove write access with a throwaway ref, so a read-only key fails here and not mid-task.
 	local probe=refs/heads/factory/setup-probe
-	g -C "$FACTORY_HOME" push --quiet origin "HEAD:$probe"
-	g -C "$FACTORY_HOME" push --quiet origin --delete "$probe"
+	g -C "$FACTORY_HOME" push --quiet origin "HEAD:$probe" 2>/dev/null ||
+		{ echo "git: the deploy key cannot push; was it added with --allow-write?"; exit 1; }
+	g -C "$FACTORY_HOME" push --quiet origin --delete "$probe" 2>/dev/null
 	echo "git: deploy key can fetch and push"
 }
 
