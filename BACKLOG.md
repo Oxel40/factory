@@ -31,7 +31,7 @@ What and why, in a few sentences.
 ---
 
 ## T-001: GGUF byte cursor
-status: todo
+status: in-progress
 
 Milestone M0 (GGUF loading); see `docs/ROADMAP.md` and `docs/GGUF.md`. Every GGUF parser in the
 following tasks reads through this cursor, so it must be bounds-checked and simple.
