@@ -55,7 +55,7 @@ unchanged**, for every method. Reference this file from the test block in `src/m
   `string_length_max` and one byte over; `read_bool` with 0, 1 and 2.
 
 ## T-002: GGUF header
-status: todo
+status: in-progress
 
 Milestone M0. Parse the fixed GGUF header (`docs/GGUF.md`, "Layout") with the cursor from T-001.
 
