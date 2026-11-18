@@ -25,3 +25,7 @@ test {
 test {
     _ = @import("gguf/header.zig");
 }
+
+test {
+    _ = @import("gguf/metadata.zig");
+}
