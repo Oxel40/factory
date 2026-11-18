@@ -88,22 +88,34 @@ The factory needs its **own GitHub account**, a machine user (GitHub allows one 
 it used your token, everything it did would appear as you, GitHub would never notify you
 about it, and its comments would look like your answers.
 
-1. Create the machine account and invite it to this repo as a collaborator with **Write**
-   access. Then create a **classic PAT** for it with the `repo` scope (fine-grained tokens
-   cannot target a repository owned by another user). The account can only reach this repo.
-2. Protect `main` on GitHub: block force pushes and deletion. Allow squash merges.
-3. On the host:
+1. **Create the machine account** in a browser (sign-up can't be scripted). A plus-alias of
+   your email works for its address.
+2. **Log it in on the host** with its own gh config directory. Open the printed URL in a
+   private window where you are logged in as the machine account:
    ```sh
-   git clone https://github.com/Oxel40/factory.git ~/factory && cd ~/factory
-   factory/setup-host.sh    # creates ~/.config/factory/env; add GH_TOKEN (+ NTFY_TOPIC), re-run
-   tmux new -s factory 'factory/run.sh'
+   GH_CONFIG_DIR=~/.config/factory/gh gh auth login -h github.com -p https --web
    ```
-4. Stop gracefully with `touch ~/.local/state/factory/stop`.
+   The orchestrator reads the token from there (`gh auth token`). It never uses your own gh
+   login, and no token is copied into any file.
+3. **Invite it** (from your laptop, as yourself):
+   `gh api -X PUT repos/Oxel40/factory/collaborators/<bot> -f permission=push`
+4. **Clone and set up** on the host. `setup-host.sh` accepts the invitation, sets the commit
+   identity to the bot's noreply address, and checks git, labels, Strata and fitness:
+   ```sh
+   GH_CONFIG_DIR=~/.config/factory/gh gh repo clone Oxel40/factory ~/factory
+   ~/factory/factory/setup-host.sh
+   tmux new -s factory '~/factory/factory/run.sh'
+   ```
+5. Optional: set `NTFY_TOPIC=` in `~/.config/factory/env` for push notifications.
+6. Stop gracefully with `touch ~/.local/state/factory/stop`.
+
+The repo is set to squash merges only. Branch protection is not available for private repos on
+the free plan; the orchestrator never force-pushes `main`, and every clone is a full backup.
 
 **Try it offline first**: `FACTORY_OFFLINE=1 factory/run.sh --once` runs the whole loop
 against the local `main` without touching GitHub.
 
 **Trust boundaries:** `guard` limits writes, not reads, so agents can read anything your user
 can, including `~/.config/factory/env`. The token's reach is limited to this one repo by the
-machine account, and branch protection limits the damage it can do there. For stronger
+machine account, and the laptop and host clones are full backups of the history. For stronger
 isolation, run the factory as a separate Unix user.

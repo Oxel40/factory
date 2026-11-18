@@ -10,6 +10,14 @@ if [ -f "$HOME/.config/factory/env" ]; then
 fi
 mkdir -p "$FACTORY_STATE"/{logs,worktrees,prompts,sessions,tmp,zig}
 
+# The factory's GitHub identity is its machine account, logged in with gh under its own config
+# directory, so it never acts with the host user's own gh login. GH_TOKEN in the env file wins.
+export GH_CONFIG_DIR=${GH_CONFIG_DIR:-$HOME/.config/factory/gh}
+if [ -z "${GH_TOKEN:-}" ] && [ -d "$GH_CONFIG_DIR" ]; then
+	GH_TOKEN=$(gh auth token 2>/dev/null || true)
+fi
+export GH_TOKEN=${GH_TOKEN:-}
+
 # ---------------------------------------------------------------------------------------------
 # Logging, assertions, notifications.
 

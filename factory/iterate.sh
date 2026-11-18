@@ -17,7 +17,7 @@ preflight() {
 	done
 	if online; then
 		command -v gh >/dev/null || die "missing command: gh"
-		[ -n "${GH_TOKEN:-}" ] || die "GH_TOKEN is not set (see README: host setup)"
+		[ -n "${GH_TOKEN:-}" ] || die "no GitHub login for the factory (run factory/setup-host.sh)"
 	fi
 	if ! curl -fsS -m 10 "$STRATA_URL/models" >/dev/null; then
 		log "Strata is not reachable at $STRATA_URL"
