@@ -73,7 +73,7 @@ metadata_count: u64 }` and `pub fn parse(cursor: *Cursor) !Header`.
   its limit and one over; input truncated inside each field.
 
 ## T-003: GGUF metadata entries
-status: todo
+status: in-progress
 
 Milestone M0. Parse one metadata entry: a key and a typed value (`docs/GGUF.md`, "Metadata value
 types").
