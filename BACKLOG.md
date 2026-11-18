@@ -31,7 +31,7 @@ What and why, in a few sentences.
 ---
 
 ## T-001: GGUF byte cursor
-status: in-progress
+status: done
 
 Milestone M0 (GGUF loading); see `docs/ROADMAP.md` and `docs/GGUF.md`. Every GGUF parser in the
 following tasks reads through this cursor, so it must be bounds-checked and simple.
@@ -260,3 +260,26 @@ Any other arguments print a one-line usage message and exit with status 2.
   shards, 1,224 tensors, `block_count = 48`, `embedding_length = 2560`, `expert_count = 512`,
   `expert_used_count = 10`, `full_attention_interval = 4`. The implementer and the evaluator
   both run it.
+
+## T-011: Follow up the evaluator nits from T-001
+status: todo
+origin: nits of T-001
+
+The evaluator approved T-001 (GGUF byte cursor) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `cursor.zig:44` — `assert(left <= length)` is implied by the assert on the line above plus
+>    unsigned arithmetic; it is the weakest of the set. It reads as the style's "pair the
+>    assertion", so keep it, but do not treat this pattern as license for more of the same in
+>    T-002+.
+> 2. `cursor.zig:39-41` — `available()` asserts `position <= bytes.len`. Today `position` is only
+>    ever moved by the cursor itself, so that is a programmer-error assert and is correct. It
+>    becomes a panic path the moment T-002/T-003 set `position` from an offset read out of the
+>    file. Whatever helper does that must validate first (or the cursor must return
+>    `error.Truncated`); carry this forward in the T-002 plan rather than changing it here.
+> 3. `cursor.zig:52,148` — slicing with `u64` indices relies on u64 being the target's index
+>    width. The implementer flagged it and the target is one x86_64 machine; if a 32-bit build ever
+>    matters, this is where it breaks.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
