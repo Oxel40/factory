@@ -73,7 +73,7 @@ metadata_count: u64 }` and `pub fn parse(cursor: *Cursor) !Header`.
   its limit and one over; input truncated inside each field.
 
 ## T-003: GGUF metadata entries
-status: in-progress
+status: done
 
 Milestone M0. Parse one metadata entry: a key and a typed value (`docs/GGUF.md`, "Metadata value
 types").
@@ -304,6 +304,39 @@ The evaluator approved T-002 (GGUF header) with these non-blocking nits. Fix the
 >    reader could mistake them for independent coverage.
 > 4. `src/gguf/header.zig:238` — the truncation list's length `0` is "before any field", not
 >    "inside magic"; the comment labels it as cutting the magic. Cosmetic.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-013: Follow up the evaluator nits from T-003
+status: todo
+origin: nits of T-003
+
+The evaluator approved T-003 (GGUF metadata entries) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `src/gguf/metadata.zig:65` — `array_header_size_bytes` is declared and documented but
+>    referenced nowhere (the parser reads the header through the cursor; the tests hard-code 12).
+>    Delete it, or use it in an assert about where `first` sits relative to the array header.
+> 2. `src/gguf/metadata.zig:231-233` — three asserts restate the two lines above them: `bytes.len ==
+>    cursor.position - first` and `bytes.ptr == cursor.bytes.ptr + first` follow from
+>    `bytes = cursor.bytes[first..cursor.position]`, and `count <= array_count_max` restates the
+>    guard at :206. None can ever fail. The independent one is :234 (`bytes.len == count * width`);
+>    the properties themselves are pinned properly by the tests (`buffer + 28`, the literal element
+>    bytes). Replace the two tautologies with something independent — e.g. assert `first` equals the
+>    entry head plus the array header, computed from `key.len` — or drop them.
+> 3. `src/gguf/metadata.zig:456-469` — the test says nesting is refused "whatever its count says",
+>    but both cases hand the cursor a complete 8-byte count, so moving the `NestedArray` check after
+>    `read_u64` **survives** my mutation run. Add a case whose buffer stops right after the element
+>    type id (21 bytes for key `"k"`): `NestedArray`, not `Truncated`.
+> 4. `src/gguf/metadata.zig:586,593` — the comment claims bool array elements are not validated, but
+>    the buffer is `@splat(0)`, so an implementation that validated them (`read_bool` per element)
+>    also passes (survives). Fill that buffer with `0xff` instead.
+> 5. Comment accuracy — `src/gguf/metadata.zig:10` and `:387` say a string array costs "twelve bytes
+>    of parsing": true for fixed-size elements (one `skip`), but a string array costs one length read
+>    per element (~2 MB of reads for the 248,320-token array; still trivial, just not twelve bytes).
+>    And `:268`'s comment says "the low byte of the length is 0" while the assert compares against
+>    `@truncate(length)`, which is 1 for `string_length_max + 1`.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
