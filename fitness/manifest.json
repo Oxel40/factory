@@ -49,11 +49,11 @@
     },
     {
       "id": "assertion-density",
-      "description": "TigerStyle: average of at least 2 assertions per function (functions of 5+ lines; vacuous when there are none).",
+      "description": "TigerStyle: average of at least 2 assertions per function (functions of 5+ lines; vacuous when there are none). Ratcheted to 2.2 (T-001 2.375, T-002 2.6).",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "assert_density",
       "op": ">=",
-      "threshold": 2.0,
+      "threshold": 2.2,
       "gate": true
     },
     {
