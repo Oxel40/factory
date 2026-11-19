@@ -222,13 +222,15 @@ implement_step() {
 	run_agent implementer "$WT" "$WT/$dir/implementer.md" "$TIMEOUT_IMPLEMENTER_S" write \
 		"$(prompt_implementer "$round")" || status=$?
 	SECONDS_IMPLEMENTER=$((SECONDS_IMPLEMENTER + SECONDS - started))
+	# Enforce before any note: note() appends to the run journal in this worktree, and a journal
+	# line written first would be reverted as the implementer's violation and fail the round.
+	violations=$(enforce_paths implementer "$WT" "$dir/implementer.md")
 	case $status in
 	0) ;;
 	2) TIMEOUTS=$((TIMEOUTS + 1)) && note "round $round: implementer timed out" ;;
 	3) STALLS=$((STALLS + 1)) && note "round $round: implementer stalled; evaluating its diff" ;;
 	*) note "round $round: implementer exited without a report" ;;
 	esac
-	violations=$(enforce_paths implementer "$WT" "$dir/implementer.md")
 	if [ -n "$violations" ]; then
 		VIOLATIONS=$((VIOLATIONS + 1))
 		printf '%s\n' "$violations" >"$WT/$dir/violations.txt"
