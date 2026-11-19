@@ -266,7 +266,7 @@ Add `src/model/config.zig`: `pub const Config` and
   `is_full_attention` for layers 0-7 and 47.
 
 ## T-010: `inspect` command
-status: in-progress
+status: done
 
 Milestone M0, the last task: the first command that touches the real model.
 
@@ -287,7 +287,7 @@ Any other arguments print a one-line usage message and exit with status 2.
   both run it.
 
 ## T-022: Kill or explain every surviving mutant in M0
-status: todo
+status: in-progress
 
 Milestone M0 is done; before M1 builds on it, make its tests pin what the code does. Until now
 mutants were planted by hand, a few per task. `fitness/mutate.sh` now plants them mechanically
@@ -300,6 +300,8 @@ on 2026-11-19 (before T-018), 17 of the 183 that compiled survived. Among them:
 - `gguf/file.zig:209`: deleting `tensor_data`'s `data_start > length` guard survives (a
   hand-assembled `File` with `data_start` past the end, expecting `error.TensorOutOfBounds`).
 - `gguf/tensor_info.zig:171`: `>` survives as `>=` in `byte_count`'s overflow guard.
+- `main.zig:230` (added by T-010): negating `if (argv.len == 0) &no_arguments else argv[1..]`
+  survives every test. A test that reaches `main`'s argument handling, or one line on why none can.
 
 Also still open from earlier reviews, which the operators cannot plant:
 
@@ -339,8 +341,14 @@ Clean-up before M1, so the next tasks copy good patterns:
   it keeps `maps[shard_count..]` null (the `shard_count = 0` below is what makes a second `close`
   a no-op); the slot loop needs one `@intCast`, not two; delete the `open` anchor now that the
   `inspect` command (T-010) calls `open`.
+- **From T-010's review:** `main.zig`: put `main` first in the code section, above its helpers
+  (TigerStyle: important things near the top). `assert(path.len > 0)` in `inspect` restates
+  `parse_args`'s empty-path guard a few lines up; keep it only as the pair across the `Action`
+  boundary, with a comment saying so, or delete it.
 
 ### Acceptance
-- `vacuous_asserts` is 0 and `recursive_fns` stays 0.
+- `vacuous_asserts` is 0 and `recursive_fns` stays 0. Once it merges, the retro moves
+  `no-vacuous-asserts` in `fitness/manifest.json` from `no_increase` to `<=` 0, so the count
+  cannot drift back.
 - `grep -nE 'T-[0-9]{3}' src -r` finds nothing.
 - No test is removed, and no product behaviour changes.

@@ -8,7 +8,11 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 - Zig 0.17 is not the Zig most training data shows. When unsure of a std API, grep the
   standard library source (`zig env` prints `lib_dir`). Guessed signatures cost whole rounds.
   Confirmed 0.17 gotchas: array repeat `**` is gone (use `@splat`); `@typeInfo` tags are
-  lowercase (`.int`); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice: `raw[0..N]`);
+  lowercase (`.int`) and both `@"struct"` and `@"enum"` give `field_names`/`field_values`, never
+  `.fields` (T-010's plan knew the struct form and got the enum form wrong); a range whose start
+  exceeds its end panics with "integer overflow", so `for (1..n)` dies at `n <= 1` — bound such a
+  loop with a `while` over an explicitly-sized index (T-010's sort, pinned by its zero/one-type
+  test); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice: `raw[0..N]`);
   at container scope write `comptime { assert(x); }`, not `comptime assert(x);`; a `for (a..b) |x|`
   variable is `usize`, so `for (2..(count + 1)) |n|` cannot reach a `u16` parameter without
   `@intCast` (T-018's §4 shipped that as a hard compile error). `zig fmt` never
@@ -39,12 +43,17 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   `assert(fits_size > capacity)`, `assert(fits_size <= data_bytes)` — T-007 round 2, and the reason
   its boundary case was checkable at all). `assertion-density` is TigerStyle's 2.0 and fixed, so
   never write a restatement to reach it, and delete the vacuous ones you find: T-007 shipped six
-  that all three roles called vacuous, back when the gate stood at 2.5. Two shapes still slip past
-  every role: a constant compared with its own value (`assert(maxInt(u32) == 4_294_967_295)`,
-  `assert(infos_end % 32 == 18)` — T-009 deleted four), a constant compared with the sum of the
-  constants that *define* it (`assert(first_data_bytes == first_shared_offset + first_shared_bytes)`
-  — T-008 deleted two, and the moved offset left a stale `// 98` beside them), and a runtime twin of
-  a `comptime` assert.
+  that all three roles called vacuous, back when the gate stood at 2.5. The `no-vacuous-asserts`
+  gate now measures four shapes mechanically (`fitness/analyzer/src/vacuous.zig`) and fails a round
+  on any new one: a constant compared with its own value (`assert(maxInt(u32) == 4_294_967_295)`,
+  `assert(infos_end % 32 == 18)` — T-009 deleted four; T-010's plan dictated
+  `assert(gib_bytes == 1_073_741_824)` against a constant declared `1 << 30`), a constant compared
+  with the sum of the constants that *define* it
+  (`assert(first_data_bytes == first_shared_offset + first_shared_bytes)` — T-008 deleted two, and
+  the moved offset left a stale `// 98` beside them), a restated assignment, and a runtime twin of
+  a `comptime` assert. What it cannot see stays a judgment: a guard restated a few lines above
+  across a boundary (`assert(path.len > 0)` under `parse_args`'s own empty-path guard, the one nit
+  T-010 shipped).
   Byte arithmetic belongs on the bytes the writer built (`position`, the returned slice's `len`),
   never on the constants that define it — that is also how the number comes out right. And a
   fixture's keys are literal strings, not the `key_*` constants the code reads: shared constants
@@ -108,7 +117,12 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 
 ## Evaluator
 
-- Operand, boundary and guard mutants are planted for you: the Mutation section of `fitness.md`
-  lists the survivors on the changed lines (`length - data_start` → `length` is the operand
-  operator). In T-007, round 1 killed 14 of 15 guard mutants and still shipped two operands no
-  test pinned; every survivor needs a verdict. Report counts only from runs in this session.
+- Run the mutation tool before judging mutants, even though `fitness.md` has never carried its
+  output: `run_fitness` in `factory/lib.sh` never sets `FITNESS_MUTATION_BASE` (it runs `env -i`),
+  so the Mutation section the contract refers to is absent — run
+  `FACTORY_STATE="$TMPDIR/state" fitness/mutate.sh . "$TMPDIR/mutation" <base>` yourself (14 s for
+  T-010's 13 mutants). Hand-planting only covers the lines you thought of: T-010's evaluator
+  reported "12 mutants — 12 killed" while the tool's 13th, negating `argv.len == 0` at
+  `main.zig:230`, survives. Every survivor needs a verdict: a missing test (name the input that
+  kills it) or an equivalent mutant (say why no test can tell). Report counts only from runs in
+  this session.

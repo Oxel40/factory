@@ -7,7 +7,9 @@
 # src/ lines changed since <base-rev> (every src/ line without one), runs `zig build test` on a
 # copy of the project, and records which mutants the tests kill. A mutant that does not compile
 # is `invalid` and counts for nothing. Writes <out-prefix>.json and <out-prefix>.md, prints the
-# markdown, and exits 0 when it could run (whatever survived), 2 when it could not.
+# markdown, and exits 0 when it could run (whatever survived), 2 when it could not. At most
+# MUTANTS_MAX mutants run, and none starts after MUTATION_BUDGET_S seconds; the rest are reported
+# as not run.
 #
 # A surviving mutant is either a missing test or an equivalent mutant (one no test can tell apart
 # from the original); the evaluator decides which. This replaces hand-planted mutants: the
@@ -18,6 +20,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 state=${FACTORY_STATE:-$HOME/.local/state/factory}
 mutants_max=${MUTANTS_MAX:-400}
 mutant_timeout_min_s=${MUTANT_TIMEOUT_MIN_S:-60}
+mutation_budget_s=${MUTATION_BUDGET_S:-1200} # No mutant starts after this many seconds.
 
 export GIT_OPTIONAL_LOCKS=0 # Read-only: never refresh the index of a worktree under review.
 
@@ -134,17 +137,18 @@ main() {
 	local mutant result
 	: >"$work/results.jsonl"
 	while IFS= read -r mutant; do
+		[ $((SECONDS - started)) -lt "$mutation_budget_s" ] || break
 		result=$(run_mutant "$mutant")
 		jq -c --arg result "$result" '. + {result: $result}' <<<"$mutant" >>"$work/results.jsonl"
 	done <"$work/selected.jsonl"
 
-	jq -s --arg base "$base" --argjson total "$total" --argjson max "$mutants_max" \
+	jq -s --arg base "$base" --argjson total "$total" \
 		--argjson seconds "$((SECONDS - started))" '
 		(map(select(.result != "invalid"))) as $valid
 		| {
 			base: (if $base == "" then null else $base end),
 			mutants_generated: $total,
-			mutants_truncated: ($total > $max),
+			mutants_truncated: ($total > length),
 			mutants_planted: ($valid | length),
 			mutants_killed: ($valid | map(select(.result == "killed")) | length),
 			mutants_survived: ($valid | map(select(.result == "survived")) | length),

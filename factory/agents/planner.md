@@ -95,7 +95,13 @@ works instead, plan and state the assumption.
   plan skipped Steps/Tests/Fitness risks, so no `fitness-prediction` block was parsed and the
   factory recorded `plan_prediction: null` — the plan-vs-actual signal was lost for that task.
 - Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
-  fixture-shape claims in tests. Never a constant against its own value: T-009's §4 carried four
+  fixture-shape claims in tests. The scratch-copy `fitness/run.sh` you already run now measures them
+  (`no-vacuous-asserts`, gate, `no_increase` off the 8 merged ones T-023 removes) and lists every
+  one as `file:line — assert can never fire (shape)`, so your own §4 asserts show up there once the
+  count rises above the baseline; fix them in the plan instead of leaving them in the implementer's
+  deviations (T-010 dictated two:
+  a `1 << 30` constant compared with `1_073_741_824`, and `slots[used - 1].bytes == bytes` two lines
+  under the assignment). Never a constant against its own value: T-009's §4 carried four
   (`maxInt(u32) == 4_294_967_295`, `fixture_infos_end % 32 == 18`) and the evaluator spent round-1
   feedback item 2 deleting them. A `comptime` byte map is fireable against a measured literal
   (`assert(first_data_bytes == 486)`) or against something from another source
