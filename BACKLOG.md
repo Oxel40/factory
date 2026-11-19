@@ -185,27 +185,52 @@ Add `src/gguf/file.zig`: `pub const File` and
   custom `general.alignment = 64`; a tensor whose bytes run past the end; `tensor_data` returns
   exactly the bytes the builder wrote.
 
-## T-008: Model shards and memory mapping
+## T-008: Model shard names and tensor lookup
 status: blocked
 
-Milestone M0. Open the real model: two shards, memory-mapped read-only (`docs/GGUF.md`, "Split
-files").
+Milestone M0. The pure half of opening the real model (`docs/GGUF.md`, "Split files"). Split
+from the original T-008, whose planner ran out of time: memory mapping is now T-018. Everything
+here is unit-testable without touching a file.
 
-Add `src/gguf/model_files.zig`: `pub const ModelFiles` and
+Add `src/gguf/model_files.zig`:
+
+- `pub fn shard_path(buffer: []u8, first: []const u8, index: u16, count: u16) ![]const u8`:
+  given the first shard's path, return the path of shard `index` (1-based) by replacing
+  `-00001-of-0000N.gguf` with `-0000K-of-0000N.gguf` (5 digits each). A path that doesn't end in
+  that pattern while `count > 1` is `error.InvalidShardName`; `count` over
+  `shard_count_max = 8` is `error.TooManyShards`; a `buffer` too short is `error.PathTooLong`.
+- `pub const ModelFiles` holding up to `shard_count_max` parsed `File`s (T-007) with their bytes,
+  and `pub fn find_tensor(files: *const ModelFiles, name: []const u8) ?Tensor`, where
+  `Tensor = struct { info: TensorInfo, data: []const u8 }`. It searches every shard in order.
+- No file I/O and no memory mapping in this task.
+
+### Acceptance
+- Tests for `shard_path`: shard 1 and shard 2 of a two-shard name, the last shard of an 8-shard
+  name, a non-split name with `count == 1` returned unchanged, a malformed name, `count` 9, and a
+  buffer one byte short.
+- Tests for `find_tensor` over a `ModelFiles` of two shards built in memory with the T-006
+  builder: a tensor found in each shard, its `data` slice is the right bytes, and a missing name
+  is `null`.
+
+## T-018: Memory-map the model shards
+status: todo
+
+Milestone M0. The I/O half of the original T-008, on top of T-008's `shard_path` and
+`ModelFiles`.
+
+In `src/gguf/model_files.zig`, add
 `pub fn open(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !ModelFiles`:
 
 - Memory-map `path` read-only (`std.Io.File.MemoryMap`) and parse it with T-007.
-- If its metadata has `split.count` (u16) greater than 1, derive each sibling's path by replacing
-  `-00001-of-0000N.gguf` with `-0000K-of-0000N.gguf` (5 digits, 1-based) and open those too. A
-  path that doesn't end in that pattern while `split.count > 1` is `error.InvalidShardName`.
-  More than `shard_count_max = 8` is `error.TooManyShards`.
-- `pub fn find_tensor(files: *const ModelFiles, name: []const u8) ?Tensor`, where
-  `Tensor = struct { info: TensorInfo, data: []const u8 }` (it searches every shard).
-- `close(files: *ModelFiles, io)` unmaps everything.
+- If its metadata has `split.count` (u16) greater than 1, open and map each sibling from
+  `shard_path` too.
+- `close(files: *ModelFiles, io)` unmaps everything; on an error part-way through `open`, every
+  shard mapped so far is unmapped.
 
 ### Acceptance
-- Unit tests build the shard names from a path: valid names, a non-split name, and a malformed
-  one. Opening files is covered by T-010's CLI against the real model, not by unit tests.
+- Opening files is covered by T-010's CLI against the real model, not by unit tests. Plan only
+  `open` and `close`: a signature and prose are enough, with no prototype or mutants for code no
+  unit test can reach.
 
 ## T-009: Model configuration
 status: in-progress
@@ -246,7 +271,7 @@ status: todo
 Milestone M0, the last task: the first command that touches the real model.
 
 Make `src/main.zig` parse its arguments: `app inspect <path-to-first-shard.gguf>` opens the
-model with T-008, reads the config with T-009, and prints:
+model with T-018, reads the config with T-009, and prints:
 
 - the architecture, shard count, and total tensor count over all shards;
 - every `Config` field, one per line, as `name = value`;
