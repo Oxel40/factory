@@ -1,0 +1,2 @@
+- 17:26:47Z started T-026: Comments say what the code does, not where it came from (branch factory/T-026-20261119T172641Z, base 495c756bf3f5)
+- 17:40:04Z not approved: the planner needs guidance
