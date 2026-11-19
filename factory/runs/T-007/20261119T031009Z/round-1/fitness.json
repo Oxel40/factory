@@ -1,0 +1,172 @@
+{
+  "pass": true,
+  "metrics": {
+    "files": 8,
+    "functions": 66,
+    "tests": 80,
+    "loc": 3461,
+    "fn_lines_max": 40,
+    "line_length_max": 98,
+    "asserts": 138,
+    "assert_density": 2.6037735849056602,
+    "density_functions": 53,
+    "recursive_fns": 0,
+    "usize_count": 0,
+    "todo_count": 0,
+    "parse_errors": 0,
+    "build_ok": 1,
+    "test_ok": 1,
+    "fmt_ok": 1,
+    "dependencies": 0
+  },
+  "results": [
+    {
+      "id": "build",
+      "metric": "build_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "tests",
+      "metric": "test_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "format",
+      "metric": "fmt_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "function-length",
+      "metric": "fn_lines_max",
+      "op": "<=",
+      "threshold": 45,
+      "gate": true,
+      "value": 40,
+      "previous": 40,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "line-length",
+      "metric": "line_length_max",
+      "op": "<=",
+      "threshold": 100,
+      "gate": true,
+      "value": 98,
+      "previous": 98,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "assertion-density",
+      "metric": "assert_density",
+      "op": ">=",
+      "threshold": 2.5,
+      "gate": true,
+      "value": 2.6037735849056602,
+      "previous": 2.738095238095238,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "no-recursion",
+      "metric": "recursive_fns",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "zero-dependencies",
+      "metric": "dependencies",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "parse-errors",
+      "metric": "parse_errors",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "tests-never-shrink",
+      "metric": "tests",
+      "op": "no_decrease",
+      "threshold": null,
+      "gate": true,
+      "value": 80,
+      "previous": 65,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "explicit-int-sizes",
+      "metric": "usize_count",
+      "op": "no_increase",
+      "threshold": null,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "todo-markers",
+      "metric": "todo_count",
+      "op": "no_increase",
+      "threshold": null,
+      "gate": false,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "size",
+      "metric": "loc",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 3461,
+      "previous": 2725,
+      "pass": true,
+      "offenders": []
+    }
+  ],
+  "logs": {
+    "build": "",
+    "test": "",
+    "fmt": ""
+  }
+}

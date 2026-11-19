@@ -41,3 +41,7 @@ test {
 test {
     _ = @import("gguf/builder.zig");
 }
+
+test {
+    _ = @import("gguf/file.zig");
+}
