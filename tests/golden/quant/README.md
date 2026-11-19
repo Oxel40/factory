@@ -32,33 +32,33 @@ for the two synthetic samples, the number of boundary values written.
 
 | file | sample | tensor | element offset | ggml call |
 | --- | --- | --- | --- | --- |
-| f32.bin | first | `output_hc_norm.weight` | 0 | `none: ggml gives F32 no to_float, so its bytes are copied` |
-| f32.bin | middle | `blk.0.ssm_conv1d.weight` | 20480 | `none: ggml gives F32 no to_float, so its bytes are copied` |
-| f16.bin | first | `blk.1.ple_conv1d.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| f16.bin | middle | `blk.1.ple_conv1d.weight` | 20480 | `ggml_get_type_traits(<type>)->to_float` |
+| f32.bin | first | `output_hc_norm.weight` | 0 | `none: ggml gives f32 no to_float, so its bytes are copied` |
+| f32.bin | middle | `blk.0.ssm_conv1d.weight` | 20480 | `none: ggml gives f32 no to_float, so its bytes are copied` |
+| f16.bin | first | `blk.1.ple_conv1d.weight` | 0 | `ggml_get_type_traits(f16)->to_float` |
+| f16.bin | middle | `blk.1.ple_conv1d.weight` | 20480 | `ggml_get_type_traits(f16)->to_float` |
 | f16.bin | synthetic | `written here, not read from the model` | 0 | `ggml_fp16_to_fp32` |
-| bf16.bin | first | `output_hc_down.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| bf16.bin | middle | `blk.1.ple_key.weight` | 13107200 | `ggml_get_type_traits(<type>)->to_float` |
+| bf16.bin | first | `output_hc_down.weight` | 0 | `ggml_get_type_traits(bf16)->to_float` |
+| bf16.bin | middle | `blk.1.ple_key.weight` | 13107200 | `ggml_get_type_traits(bf16)->to_float` |
 | bf16.bin | synthetic | `written here, not read from the model` | 0 | `ggml_bf16_to_fp32` |
-| q8_0.bin | first | `blk.47.ffn_down_shexp.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| q8_0.bin | middle | `blk.47.ffn_down_shexp.weight` | 819200 | `ggml_get_type_traits(<type>)->to_float` |
-| q2_0.bin | first | `blk.1.ffn_down_exps.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| q2_0.bin | middle | `blk.1.ffn_down_exps.weight` | 419430400 | `ggml_get_type_traits(<type>)->to_float` |
-| q4_k.bin | first | `blk.0.attn_gate.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| q4_k.bin | middle | `blk.11.attn_q.weight` | 15728640 | `ggml_get_type_traits(<type>)->to_float` |
-| q5_k.bin | first | `blk.1.attn_qkv.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| q5_k.bin | middle | `blk.19.attn_q.weight` | 15728640 | `ggml_get_type_traits(<type>)->to_float` |
-| q6_k.bin | first | `output.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| q6_k.bin | middle | `output.weight` | 317849600 | `ggml_get_type_traits(<type>)->to_float` |
-| iq4_nl.bin | first | `blk.0.ffn_down_exps.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| iq4_nl.bin | middle | `per_layer_token_embd.weight` | 25600122880 | `ggml_get_type_traits(<type>)->to_float` |
-| iq4_xs.bin | first | `token_embd.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| iq4_xs.bin | middle | `blk.47.ffn_gate_exps.weight` | 419430400 | `ggml_get_type_traits(<type>)->to_float` |
-| iq3_xxs.bin | first | `blk.0.ffn_gate_exps.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| iq3_xxs.bin | middle | `blk.0.ffn_gate_exps.weight` | 419430400 | `ggml_get_type_traits(<type>)->to_float` |
-| iq3_s.bin | first | `blk.17.ffn_gate_exps.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| iq3_s.bin | middle | `blk.17.ffn_gate_exps.weight` | 419430400 | `ggml_get_type_traits(<type>)->to_float` |
-| iq2_s.bin | first | `blk.1.ffn_gate_exps.weight` | 0 | `ggml_get_type_traits(<type>)->to_float` |
-| iq2_s.bin | middle | `blk.1.ffn_gate_exps.weight` | 419430400 | `ggml_get_type_traits(<type>)->to_float` |
+| q8_0.bin | first | `blk.47.ffn_down_shexp.weight` | 0 | `ggml_get_type_traits(q8_0)->to_float` |
+| q8_0.bin | middle | `blk.47.ffn_down_shexp.weight` | 819200 | `ggml_get_type_traits(q8_0)->to_float` |
+| q2_0.bin | first | `blk.1.ffn_down_exps.weight` | 0 | `ggml_get_type_traits(q2_0)->to_float` |
+| q2_0.bin | middle | `blk.1.ffn_down_exps.weight` | 419430400 | `ggml_get_type_traits(q2_0)->to_float` |
+| q4_k.bin | first | `blk.0.attn_gate.weight` | 0 | `ggml_get_type_traits(q4_K)->to_float` |
+| q4_k.bin | middle | `blk.11.attn_q.weight` | 15728640 | `ggml_get_type_traits(q4_K)->to_float` |
+| q5_k.bin | first | `blk.1.attn_qkv.weight` | 0 | `ggml_get_type_traits(q5_K)->to_float` |
+| q5_k.bin | middle | `blk.19.attn_q.weight` | 15728640 | `ggml_get_type_traits(q5_K)->to_float` |
+| q6_k.bin | first | `output.weight` | 0 | `ggml_get_type_traits(q6_K)->to_float` |
+| q6_k.bin | middle | `output.weight` | 317849600 | `ggml_get_type_traits(q6_K)->to_float` |
+| iq4_nl.bin | first | `blk.0.ffn_down_exps.weight` | 0 | `ggml_get_type_traits(iq4_nl)->to_float` |
+| iq4_nl.bin | middle | `per_layer_token_embd.weight` | 25600122880 | `ggml_get_type_traits(iq4_nl)->to_float` |
+| iq4_xs.bin | first | `token_embd.weight` | 0 | `ggml_get_type_traits(iq4_xs)->to_float` |
+| iq4_xs.bin | middle | `blk.47.ffn_gate_exps.weight` | 419430400 | `ggml_get_type_traits(iq4_xs)->to_float` |
+| iq3_xxs.bin | first | `blk.0.ffn_gate_exps.weight` | 0 | `ggml_get_type_traits(iq3_xxs)->to_float` |
+| iq3_xxs.bin | middle | `blk.0.ffn_gate_exps.weight` | 419430400 | `ggml_get_type_traits(iq3_xxs)->to_float` |
+| iq3_s.bin | first | `blk.17.ffn_gate_exps.weight` | 0 | `ggml_get_type_traits(iq3_s)->to_float` |
+| iq3_s.bin | middle | `blk.17.ffn_gate_exps.weight` | 419430400 | `ggml_get_type_traits(iq3_s)->to_float` |
+| iq2_s.bin | first | `blk.1.ffn_gate_exps.weight` | 0 | `ggml_get_type_traits(iq2_s)->to_float` |
+| iq2_s.bin | middle | `blk.1.ffn_gate_exps.weight` | 419430400 | `ggml_get_type_traits(iq2_s)->to_float` |
 
 Strata commit: `c77572806996349b49995e4f98d41b5294d36a21`

@@ -103,10 +103,10 @@ static uint64_t block_elements_of(enum ggml_type type) {
 
 /* Elements to sample from a tensor of `tensor_elements`: a full sample when the tensor is big
  * enough, the whole tensor when it is smaller. A tensor's element count is always a whole
- * number of blocks of its type, because gguf.cpp refuses a first dimension that is not. */
+ * number of blocks of its type, because gguf.cpp refuses a first dimension that is not, and
+ * `scan_shard` refuses a tensor with a dimension below 1, so this is never called with 0. */
 static uint64_t sample_element_count(uint64_t tensor_elements) {
     const uint64_t elements = tensor_elements < sample_elements ? tensor_elements : sample_elements;
-    assert(elements >= 1);
     return elements;
 }
 
@@ -129,9 +129,10 @@ static uint64_t sample_offset_elements(uint64_t tensor_elements, uint64_t elemen
 }
 
 /* The tensors of one shard, recorded in scan order: the first tensor of a format seen anywhere
- * stays "first", and "largest" keeps the one with the most elements. */
-static void scan_shard(const struct gguf_context * ctx, uint32_t shard_index,
-                       struct format_scan * scans) {
+ * stays "first", and "largest" keeps the one with the most elements. A tensor with a dimension
+ * below 1 is refused with a message: it would make every later size of the sample zero. */
+static int scan_shard(const struct gguf_context * ctx, uint32_t shard_index,
+                      struct format_scan * scans) {
     const int64_t tensor_count = gguf_get_n_tensors(ctx);
     assert(tensor_count >= 0);
     for (int64_t tensor_id = 0; tensor_id < tensor_count; ++tensor_id) {
@@ -139,8 +140,12 @@ static void scan_shard(const struct gguf_context * ctx, uint32_t shard_index,
         const int64_t * ne = gguf_get_tensor_ne(ctx, tensor_id);
         uint64_t elements = 1;
         for (uint32_t dim = 0; dim < GGML_MAX_DIMS; ++dim) {
-            assert(ne[dim] >= 1); // gguf.cpp fills the unused dimensions with 1
-            elements *= (uint64_t) ne[dim];
+            if (ne[dim] < 1) {
+                fprintf(stderr, "tensor '%s' has dimension %d of %" PRId64 "\n",
+                        gguf_get_tensor_name(ctx, tensor_id), (int) dim, ne[dim]);
+                return 1;
+            }
+            elements *= (uint64_t) ne[dim]; // gguf.cpp fills the unused dimensions with 1
         }
         for (uint32_t index = 0; index < format_count; ++index) {
             if (formats[index].type != type) {
@@ -162,6 +167,7 @@ static void scan_shard(const struct gguf_context * ctx, uint32_t shard_index,
             }
         }
     }
+    return 0;
 }
 
 static int write_u32(FILE * file, uint32_t value) {
@@ -172,13 +178,18 @@ static int write_u64(FILE * file, uint64_t value) {
     return fwrite(&value, sizeof value, 1, file) == 1 ? 0 : 1;
 }
 
-/* How ggml made the values of a model sample, for the README's function column. */
-static const char * model_ggml_call(enum ggml_type type) {
+/* How ggml made the values of a model sample, for the README's function column. The name in the
+ * text is the type at hand, so a format ggml gives no `to_float` is named as itself rather than
+ * as whatever format happens to be the one without it today. */
+static const char * model_ggml_call(enum ggml_type type, char * buf, size_t buf_size) {
     const struct ggml_type_traits * traits = ggml_get_type_traits(type);
     if (traits->to_float == NULL) {
-        return "none: ggml gives F32 no to_float, so its bytes are copied";
+        snprintf(buf, buf_size, "none: ggml gives %s no to_float, so its bytes are copied",
+                 ggml_type_name(type));
+    } else {
+        snprintf(buf, buf_size, "ggml_get_type_traits(%s)->to_float", ggml_type_name(type));
     }
-    return "ggml_get_type_traits(<type>)->to_float";
+    return buf;
 }
 
 /* One model sample: seek to its blocks in the shard, read them, let ggml make the values, write
@@ -320,12 +331,14 @@ int main(int argc, char ** argv) {
 
     struct format_scan scans[format_count];
     memset(scans, 0, sizeof scans);
-    for (uint32_t index = 0; index < shard_count; ++index) {
-        scan_shard(contexts[index], index, scans);
+    int failed = 0;
+    for (uint32_t index = 0; index < shard_count && !failed; ++index) {
+        if (scan_shard(contexts[index], index, scans)) {
+            failed = 1;
+        }
     }
 
     /* One README row per sample written, matching the table header run.sh prints. */
-    int failed = 0;
     for (uint32_t index = 0; index < format_count && !failed; ++index) {
         const enum ggml_type type = formats[index].type;
         char file_name[512];
@@ -356,6 +369,7 @@ int main(int argc, char ** argv) {
             const struct tensor_ref * ref = middle ? largest : first;
             const struct gguf_context * ctx = contexts[ref->shard_index];
             const char * tensor_name = gguf_get_tensor_name(ctx, ref->tensor_id);
+            char ggml_call[128]; // the longest text the column writes is 57 bytes
             uint64_t sample_elements_written = 0;
             uint64_t offset = 0;
             if (emit_model_sample(out, shards[ref->shard_index], ctx, ref, middle, blocks,
@@ -365,7 +379,7 @@ int main(int argc, char ** argv) {
             }
             assert(sample_elements_written <= sample_elements);
             print_row(table_name, sample_kind(middle), tensor_name, offset,
-                      model_ggml_call(type));
+                      model_ggml_call(type, ggml_call, sizeof ggml_call));
         }
         const uint16_t * specials = specials_of(type);
         if (specials != NULL) {

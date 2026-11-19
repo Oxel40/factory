@@ -1,7 +1,9 @@
 //! The framing of the golden samples in `tests/golden/quant/`, checked against the size table of
 //! `src/gguf/tensor_type.zig`: the type id a file declares, its `byte_count` against
 //! `element_count / block elements × block bytes`, and the samples covering the file exactly.
-//! The bytes come from `@embedFile`, so nothing here opens a file or reads the model.
+//! Beyond the framing, one checksum per file and the F32 rule (a sample's values are its own
+//! block bytes) pin the sample bytes themselves, which no framing rule can see. The bytes come
+//! from `@embedFile`, so nothing here opens a file or reads the model.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -43,6 +45,13 @@ const special_count: u32 = 7;
 const special_sample_bytes: u64 = header_bytes + special_count * 2 + special_count * 4;
 /// Bytes of the first sample of `q4_k.bin`: 4096 elements is sixteen 256-element blocks of 144.
 const q4_k_sample_bytes: u64 = header_bytes + 2_304 + 4_096 * f32_bytes_per_element;
+/// FNV-1a 64-bit start value, the hash of an empty input. Units: none.
+const fnv_offset_basis: u64 = 14_695_981_039_346_656_037;
+/// FNV-1a 64-bit prime, the multiplier of one round. Units: none.
+const fnv_prime: u64 = 10_995_116_282_11;
+/// Byte pairs the F32 rule compares: both samples of `f32.bin`, each holding `element_count_max`
+/// elements in its block section and its value section. Units: byte pairs.
+const f32_compared_pairs: u64 = 32_768;
 
 comptime {
     assert(header_bytes == @sizeOf(u32) + @sizeOf(u32) + @sizeOf(u64));
@@ -107,8 +116,18 @@ fn check_file(all: []const u8, expected: TensorType) !u32 {
         rest = (try read_sample(rest, expected)).rest;
         count += 1;
     }
-    assert(count * header_bytes <= all.len); // every sample costs a header of its own
     return count;
+}
+
+/// FNV-1a over every byte of `bytes`, in order: the value moves when any byte of the file moves,
+/// and when two of its samples trade places. Every `checksum` in the table below was read off the
+/// generated file, so the test that compares them pins the goldens bit for bit for the
+/// dequantizers that will be measured against them.
+fn checksum(bytes: []const u8) u64 {
+    assert(bytes.len > 0); // an empty file would pin nothing
+    var hash: u64 = fnv_offset_basis;
+    for (bytes) |byte| hash = (hash ^ byte) *% fnv_prime;
+    return hash;
 }
 
 /// One row per golden file: the embedded bytes, the format its name names, and the sizes measured
@@ -119,6 +138,7 @@ const Golden = struct {
     samples: u32,
     model_bytes: u64, // `byte_count` of a 4096-element model sample of this format
     file_bytes: u64, // the whole file's length
+    checksum: u64, // FNV-1a over those bytes, read off the generated file
 };
 
 const golden = [_]Golden{
@@ -128,6 +148,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 16_384,
         .file_bytes = 65_568,
+        .checksum = 0xe5d9_c213_7e11_e615,
     },
     .{
         .bytes = samples_f16,
@@ -135,6 +156,7 @@ const golden = [_]Golden{
         .samples = 3,
         .model_bytes = 8_192,
         .file_bytes = 49_242,
+        .checksum = 0xc860_2626_c415_0cf6,
     },
     .{
         .bytes = samples_bf16,
@@ -142,6 +164,7 @@ const golden = [_]Golden{
         .samples = 3,
         .model_bytes = 8_192,
         .file_bytes = 49_242,
+        .checksum = 0x5c52_56bd_d9c3_302e,
     },
     .{
         .bytes = samples_q8_0,
@@ -149,6 +172,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 4_352,
         .file_bytes = 41_504,
+        .checksum = 0x690b_aa59_1d65_04fd,
     },
     .{
         .bytes = samples_q2_0,
@@ -156,6 +180,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 1_152,
         .file_bytes = 35_104,
+        .checksum = 0x6fc2_96ae_5903_00bb,
     },
     .{
         .bytes = samples_q4_k,
@@ -163,6 +188,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 2_304,
         .file_bytes = 37_408,
+        .checksum = 0x76e1_d569_0f98_1150,
     },
     .{
         .bytes = samples_q5_k,
@@ -170,6 +196,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 2_816,
         .file_bytes = 38_432,
+        .checksum = 0xc494_3c02_959a_ba52,
     },
     .{
         .bytes = samples_q6_k,
@@ -177,6 +204,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 3_360,
         .file_bytes = 39_520,
+        .checksum = 0x8fa5_ede2_6547_3788,
     },
     .{
         .bytes = samples_iq3_xxs,
@@ -184,6 +212,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 1_568,
         .file_bytes = 35_936,
+        .checksum = 0x808d_3963_f860_8754,
     },
     .{
         .bytes = samples_iq4_nl,
@@ -191,6 +220,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 2_304,
         .file_bytes = 37_408,
+        .checksum = 0x8777_b997_e04a_36c9,
     },
     .{
         .bytes = samples_iq3_s,
@@ -198,6 +228,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 1_760,
         .file_bytes = 36_320,
+        .checksum = 0xeb63_4c03_ee73_af4c,
     },
     .{
         .bytes = samples_iq2_s,
@@ -205,6 +236,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 1_312,
         .file_bytes = 35_424,
+        .checksum = 0x7986_ee3b_cecf_6427,
     },
     .{
         .bytes = samples_iq4_xs,
@@ -212,6 +244,7 @@ const golden = [_]Golden{
         .samples = 2,
         .model_bytes = 2_176,
         .file_bytes = 37_152,
+        .checksum = 0xfdb4_d380_bb0b_f0c6,
     },
 };
 
@@ -248,7 +281,7 @@ test "each golden file's size is the samples that hold it, and all thirteen fit 
         try std.testing.expectEqual(file.file_bytes, file.bytes.len);
         total += file.file_bytes;
     }
-    try std.testing.expectEqual(@as(u64, 538_260), total); // every generated byte, counted
+    // The sum is bounded, not summed again: each literal above is pinned to its file's length.
     try std.testing.expect(total < file_bytes_max);
 }
 
@@ -379,4 +412,37 @@ test "an empty sample and an empty file are refused" {
     std.mem.writeInt(u64, buffer[8..16], 0, .little); // and no bytes: zero elements is not a row
     try std.testing.expectError(error.EmptySample, check_file(&buffer, .q4_k));
     try std.testing.expectError(error.TruncatedSample, check_file("", .q4_k));
+}
+
+test "every golden file holds the bytes the generator wrote" {
+    for (golden) |file| {
+        // A checksum read off the generated file, not summed from the numbers in the table: it
+        // moves when one block byte or one value byte of a model sample is flipped, and when the
+        // two samples of one file trade places. Neither changes the framing of a whole sample,
+        // so nothing else here would see it, and these files are what the dequantizers of
+        // `src/quant/` will be measured bit-exact against.
+        try std.testing.expectEqual(file.checksum, checksum(file.bytes));
+    }
+}
+
+test "the f32 samples hold their own block bytes as their values" {
+    // ggml gives F32 no `to_float` (the `type_traits` entry of GGML_TYPE_F32 sets no such field),
+    // so an F32 sample's values are its block bytes copied. Checking the two sections against
+    // each other is a claim about the data that no framing rule implies.
+    var rest: []const u8 = samples_f32;
+    var samples: u32 = 0;
+    var compared: u64 = 0;
+    while (rest.len > 0) {
+        const progress = try read_sample(rest, .f32);
+        for (progress.sample.block_bytes, progress.sample.value_bytes) |block, value| {
+            try std.testing.expectEqual(block, value);
+            compared += 1;
+        }
+        rest = progress.rest;
+        samples += 1;
+    }
+    // `f32.bin` holds its two model samples and no synthetic one.
+    try std.testing.expectEqual(model_sample_count, samples);
+    // A comparison loop that walked the samples but compared none of their bytes lands here on 0.
+    try std.testing.expectEqual(f32_compared_pairs, compared);
 }
