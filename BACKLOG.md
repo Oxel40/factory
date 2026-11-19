@@ -266,7 +266,7 @@ Add `src/model/config.zig`: `pub const Config` and
   `is_full_attention` for layers 0-7 and 47.
 
 ## T-010: `inspect` command
-status: in-progress
+status: done
 
 Milestone M0, the last task: the first command that touches the real model.
 
@@ -344,3 +344,23 @@ Clean-up before M1, so the next tasks copy good patterns:
 - `vacuous_asserts` is 0 and `recursive_fns` stays 0.
 - `grep -nE 'T-[0-9]{3}' src -r` finds nothing.
 - No test is removed, and no product behaviour changes.
+
+## T-024: Follow up the evaluator nits from T-010
+status: todo
+origin: nits of T-010
+
+The evaluator approved T-010 (`inspect` command) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `src/main.zig:229` — `main` sits at the bottom of the code section; the DE section says
+>    "important things near the top, `main` first". The plan's design placed it last; move it up (or
+>    above its helpers) if the file grows another command.
+> 2. `src/main.zig:245` — `assert(path.len > 0)` restates `parse_args`'s empty-path guard a few
+>    lines up. It is defensible as the pair across the `Action` union boundary, but it is the one
+>    assert in the file closest to the shape the lessons forbid.
+> 3. `print_config` has no unit test (content and separator are pinned only by the real-model run);
+>    the plan states this trade openly and `config.zig`'s comptime `field_names.len == 25` pairs
+>    with `printed == 25`, so a field added without a line breaks loudly — acceptable as declared.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
