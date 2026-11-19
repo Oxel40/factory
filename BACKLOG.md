@@ -164,7 +164,7 @@ Add `src/gguf/builder.zig`: `pub const Builder` that writes into a caller-provid
   at a multiple of the alignment. `error.BufferFull` when the buffer is one byte short.
 
 ## T-007: GGUF file
-status: todo
+status: in-progress
 
 Milestone M0. Parse a whole GGUF file from bytes, and look things up in it.
 
