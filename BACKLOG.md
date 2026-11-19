@@ -98,7 +98,7 @@ Add `src/gguf/metadata.zig`:
   each entry; an unknown type id; a nested array; truncation inside an array of strings.
 
 ## T-004: GGUF tensor types
-status: in-progress
+status: done
 
 Milestone M0. The tensor types our model uses, and their exact block sizes.
 
@@ -337,6 +337,33 @@ The evaluator approved T-003 (GGUF metadata entries) with these non-blocking nit
 >    per element (~2 MB of reads for the 248,320-token array; still trivial, just not twelve bytes).
 >    And `:268`'s comment says "the low byte of the length is 0" while the assert compares against
 >    `@truncate(length)`, which is 1 for `string_length_max + 1`.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-014: Follow up the evaluator nits from T-004
+status: todo
+origin: nits of T-004
+
+The evaluator approved T-004 (GGUF tensor types) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `tensor_type.zig:161-165` — the plan makes guard order (limit, then divisor, then remainder) a
+>    design point, but no test distinguishes it: moving the `TooManyElements` check after the
+>    alignment check survives the suite (verified). One line in test 6 would pin it:
+>    `row_bytes(.q4_k, row_elements_max + 1)` must be `error.TooManyElements`, not
+>    `error.NotBlockAligned`. Cheap insurance for T-005, which will reorder this code.
+> 2. `tensor_type.zig:243` — test name says "for every type" but the loop covers 8 of 13 types
+>    (plan-specified). Either name it `"... for the types with 1, 32, 64 and 256 element blocks"` or
+>    loop all 13; the current title overclaims slightly, and comments are supposed to be true.
+> 3. `tensor_type.zig:40,43,47` — `block_elements_max`, `block_bytes_max`, `element_bytes_max` are
+>    `pub` but have no reader outside this file; `metadata.zig:60` sets the precedent of making the
+>    analogous internal bound (`element_size_bytes_max`) private. Make them `pub` when T-005 wants
+>    them.
+> 4. `tensor_type.zig:253` — `aligned_max` doesn't say what it counts; `aligned_max_elements` would
+>    follow the units-last rule.
+> 5. `tensor_type.zig:163-164` — the two `elements_per_block` asserts restate `block_elements`'s own
+>    pair. Defensible as pair-across-a-boundary, but they are the least independent asserts here.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
