@@ -530,7 +530,7 @@ The evaluator approved T-026 (Comments say what the code does, not where it came
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-030: Dequantize F32, F16 and BF16, and the golden harness
-status: in-progress
+status: done
 
 Milestone M1 (quant formats; see `docs/ROADMAP.md`): dequantize each of the 13 weight formats to
 f32, **bit-exact** against the golden samples in `tests/golden/quant/` (layout in its
@@ -734,3 +734,39 @@ returning the exit status, so that `main` only gathers its inputs and calls `run
 - `zig build run -- inspect <path>` on the real model still prints exactly
   `fitness/holistic/inspect.expected` (the `real-model-inspect` gate checks this).
 - The `main.zig:70` mutant is killed.
+
+## T-041: Follow up the evaluator nits from T-030
+status: todo
+origin: nits of T-030
+
+The evaluator approved T-030 (Dequantize F32, F16 and BF16, and the golden harness) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `src/quant/float.zig:172` — false fact: `0x0100` is not bf16's smallest normal and is not 2⁻¹²⁶.
+>    bf16's exponent field is bits 14..7, so `0x0100` carries exponent field 2 → `0x0100_0000` →
+>    2⁻¹²⁵; the smallest normal bf16 is `0x0080` → `0x0080_0000` → 2⁻¹²⁶. Rewrite the clause, or
+>    switch the case to `0x0080` and its literal. Rename the local at `src/quant/float.zig:177`
+>    `subnormal`: `0x0100` has a nonzero exponent field, so it is subnormal in neither format (the
+>    `0x0001` row of §4.5, `0x0001_0000`, is the subnormal one).
+> 2. `tests/golden/dequantize_test.zig:171-173` — the comment claims "a printed mismatch names the
+>    format it was made from". It does not: `compare_sample` prints sample index, element index and
+>    both patterns only (`sample 0 element 12: expected 3af30000, dequantized 3af20000`). Reword to
+>    say that the loop walks each file as the kind its name names, or pass `file.kind` into
+>    `compare_sample` and print it.
+> 3. `tests/golden/dequantize_test.zig:83` — `byte_count != block_bytes` survives becoming `>`. Add
+>    to test 14 a header with `elements = 4096` (`.f16`) and `byte_count = 8_191`, one short of
+>    `row_bytes(.f16, 4096) = 8_192`, expecting `error.ByteCountMismatch`; with `>` that input falls
+>    through to `error.TruncatedSample` instead.
+> 4. `tests/golden/dequantize_test.zig:78,79` — two refusals no input reaches. Add both to test 14:
+>    a 16-byte header with `elements = 0`, `byte_count = 0` → `error.EmptySample` (without the guard
+>    the walk returns `Walk{ .samples = 0, .elements = 0 }`); and a copied buffer long enough that
+>    only the limit refuses — e.g. `samples_f32` in a `[file_bytes_max]u8` with its first header
+>    rewritten to 4097 elements and `byte_count = 16_388` — → `error.TooManyElements` (without the
+>    guard the same input walks past it and answers `TruncatedSample` or `ValueMismatch`).
+> 5. `tests/golden/dequantize_test.zig:126` — `error.SampleCountTooLarge` is never reached. Walk a
+>    four-sample buffer, e.g. `const doubled = samples_f16 ++ samples_f16;` (98 368 bytes, static)
+>    with `check_file(&doubled, .f16)` → `error.SampleCountTooLarge`; without the guard that input
+>    returns a walk of six samples.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
