@@ -23,4 +23,21 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{ .root_module = exe.root_module });
     const test_step = b.step("test", "Run all tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
+
+    // The golden samples of `tests/golden/quant/` are embedded by a test module rooted in
+    // `tests/golden/`, which needs the size table of `src/gguf/tensor_type.zig` handed to it.
+    const tensor_type_module = b.createModule(.{
+        .root_source_file = b.path("src/gguf/tensor_type.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const golden_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/framing_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    golden_tests.root_module.addImport("tensor_type", tensor_type_module);
+    test_step.dependOn(&b.addRunArtifact(golden_tests).step);
 }

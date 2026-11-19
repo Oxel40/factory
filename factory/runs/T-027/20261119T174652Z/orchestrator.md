@@ -1,0 +1,3 @@
+- 17:46:58Z started T-027: Golden dequantization data for the 13 weight formats (branch factory/T-027-20261119T174652Z, base 8c55beb29a5b)
+- 18:48:38Z round 1: fitness gates pass
+- 19:13:08Z round 1: evaluator verdict APPROVE
