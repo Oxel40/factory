@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notes": "Fitness functions for the product. Gates block approval; advisory ones are tracked as trends. Ops: <=, >=, ==, track (record only), no_decrease, no_increase (temporal: compared with the last entry in fitness/history.jsonl). The retro agent may only tighten (ratchet); see factory/ratchet.sh.",
+  "notes": "Fitness functions for the product. Gates block approval; advisory ones are tracked as trends. Ops: <=, >=, ==, track (record only), no_decrease, no_increase (temporal: compared with the last entry in fitness/history.jsonl). The retro agent may only tighten (ratchet), and never a function marked fixed: those encode docs/TIGER_STYLE.md, whose numbers are the style contract, not a target. See factory/ratchet.sh.",
   "functions": [
     {
       "id": "build",
@@ -31,12 +31,13 @@
     },
     {
       "id": "function-length",
-      "description": "TigerStyle cap is 70 lines; ratcheted to 45 (tree max has been 40 since T-003; the T-005 plan adopted 45 for `parse` itself).",
+      "description": "TigerStyle: no function longer than 70 lines. Fixed: a lower cap only makes code split functions to pass the gate.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "fn_lines_max",
       "op": "<=",
-      "threshold": 45,
-      "gate": true
+      "threshold": 70,
+      "gate": true,
+      "fixed": true
     },
     {
       "id": "line-length",
@@ -45,16 +46,18 @@
       "metric": "line_length_max",
       "op": "<=",
       "threshold": 100,
-      "gate": true
+      "gate": true,
+      "fixed": true
     },
     {
       "id": "assertion-density",
-      "description": "TigerStyle: average of at least 2 assertions per function (functions of 5+ lines; vacuous when there are none). Ratcheted to 2.5: measured tree values T-002..T-006 are 2.6, 2.72, 2.64, 2.90, 2.74, so the old floor 2.2 sat below every number ever measured and enforced nothing. Plans meet it with real asserts, never density-only tautologies.",
+      "description": "TigerStyle: average of at least 2 assertions per function (functions of 5+ lines; vacuous when there are none). Fixed: the metric counts asserts, not meaningful ones, so a higher bar rewards asserts that restate the code; the evaluator judges whether they are meaningful.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "assert_density",
       "op": ">=",
-      "threshold": 2.5,
-      "gate": true
+      "threshold": 2,
+      "gate": true,
+      "fixed": true
     },
     {
       "id": "no-recursion",
@@ -63,7 +66,8 @@
       "metric": "recursive_fns",
       "op": "<=",
       "threshold": 0,
-      "gate": true
+      "gate": true,
+      "fixed": true
     },
     {
       "id": "zero-dependencies",
@@ -72,7 +76,8 @@
       "metric": "dependencies",
       "op": "<=",
       "threshold": 0,
-      "gate": true
+      "gate": true,
+      "fixed": true
     },
     {
       "id": "parse-errors",
@@ -93,11 +98,12 @@
     },
     {
       "id": "explicit-int-sizes",
-      "description": "TigerStyle: prefer explicitly-sized integers over usize. Ratcheted to a gate: usize_count has been 0 for all six merged tasks (2725 lines), so the assumed std pressure never materialised; lengths cross to usize with @intCast/@as.",
+      "description": "TigerStyle: prefer explicitly-sized integers over usize, except where std forces usize at an API boundary. Advisory trend, as docs/TIGER_STYLE.md says: memory mapping and slices legitimately bring usize in.",
       "kind": ["atomic", "temporal", "static", "automated"],
       "metric": "usize_count",
       "op": "no_increase",
-      "gate": true
+      "gate": false,
+      "fixed": true
     },
     {
       "id": "todo-markers",

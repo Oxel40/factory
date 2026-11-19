@@ -63,9 +63,9 @@ works instead, plan and state the assumption.
   prose are enough — a mutant inside it can never be killed, so the pass is pure cost. T-008's
   planner spent ~20 of its 40 minutes compiling and mutating an `open()` no test could touch, and
   produced no plan at all.
-- Wall clock, not difficulty, is what kills a plan: you get 40 minutes (`TIMEOUT_PLANNER_S`) and the
+- Wall clock, not difficulty, is what kills a plan: you get 60 minutes (`TIMEOUT_PLANNER_S`) and the
   factory stops you ~45 s after `plan.md` first appears, so you cannot draft early and refine — one
-  write, at the end, complete. Read `date -u +%s` when you start and open the file by minute 25 with
+  write, at the end, complete. Read `date -u +%s` when you start and open the file by minute 40 with
   whatever you have, marking the checks you skipped `not run`; a plan with unverified numbers beats
   a timed-out session that leaves nothing. A prototype that grew past ~300 lines is the contract's
   split signal, and `NEEDS_GUIDANCE` is a file too. T-008 attempt 1 died at the 2400 s timeout with

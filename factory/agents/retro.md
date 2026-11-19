@@ -29,6 +29,10 @@ product.
   raise a `>=` threshold, turn an advisory function into a gate, or add a fitness function
   over a metric the analyzer already measures. Only tighten what the current code already
   meets with some margin. Loosening is reverted automatically and must go under Proposals.
+  Functions marked `"fixed": true` are rules of `docs/TIGER_STYLE.md` (function length,
+  line length, assertion density, ...): their numbers are the style contract, not a target,
+  so you may not change them in either direction. Ratchet what should never get worse (tests,
+  trends, benchmarks), not the style limits.
 
 Everything else is reverted. Writing `retro.md` is your last action. Stop right after.
 

@@ -6,6 +6,11 @@
 # Prints one line per loosening and exits 1 if there is any. Loosening means: removing a fitness
 # function, changing its metric or op, turning a gate into advisory, or moving a threshold in the
 # permissive direction. Adding new fitness functions is allowed. Humans loosen by hand.
+#
+# A function marked "fixed": true encodes a rule of docs/TIGER_STYLE.md (a 70-line cap, at least
+# two asserts per function). Its numbers are the style contract, not a target to improve on, so
+# any change to it is a violation: tightening a style limit only pushes code to game the metric.
+# Only humans change a fixed function, by editing the style contract and the manifest together.
 set -euo pipefail
 
 main() {
@@ -15,6 +20,8 @@ main() {
 		($new[0].functions | map({key: .id, value: .}) | from_entries) as $by_id
 		| $old[0].functions[] | . as $o | $by_id[$o.id] as $n
 		| if $n == null then "\($o.id): removed"
+		  elif ($o.fixed // false) and ($n != $o) then
+		    "\($o.id): fixed by TigerStyle, only humans change it"
 		  elif $n.metric != $o.metric then "\($o.id): metric changed \($o.metric) -> \($n.metric)"
 		  elif $n.op != $o.op then "\($o.id): op changed \($o.op) -> \($n.op)"
 		  elif ($o.gate and ($n.gate | not)) then "\($o.id): gate turned advisory"
