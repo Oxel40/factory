@@ -164,7 +164,7 @@ Add `src/gguf/builder.zig`: `pub const Builder` that writes into a caller-provid
   at a multiple of the alignment. `error.BufferFull` when the buffer is one byte short.
 
 ## T-007: GGUF file
-status: in-progress
+status: done
 
 Milestone M0. Parse a whole GGUF file from bytes, and look things up in it.
 
@@ -415,6 +415,36 @@ The evaluator approved T-006 (GGUF test builder) with these non-blocking nits. F
 > - `finish` can be called twice on one builder (a second call would pad and append again rather
 >   than fail). Harmless for a test-only writer and unspecified by the task; if T-007 ever builds
 >   files for real, consider asserting `finished == false` once a caller appears.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-017: Follow up the evaluator nits from T-007
+status: todo
+origin: nits of T-007
+
+The evaluator approved T-007 (GGUF file) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `tensor_data`'s `data_start > length` guard (file.zig:209) is pinned by no test: replacing it
+>    with `if (false)` passes all 81 (measured). The mutant underflows `length - file.data_start`
+>    at :210 and then panics slicing at :216 — the same hand-assembled-`File` panic surface as the
+>    round-1 alignment-assert nit (:207, which also divides by zero when `alignment == 0`), and it
+>    sits directly under the module doc's promise that this file re-checks "because a `File` can
+>    also be assembled by hand". One hand-assembled `File` over a small buffer
+>    (`data_start = 4_096`) expecting `error.TensorOutOfBounds` would pin it; whether
+>    `:207`'s assert should become `error.MisalignedTensor` is a plan decision, not this round's.
+> 2. The §4-mandated tautologies stay (`:142`/`:143` restate the guards at :139-141, `:123`
+>    restates `check_data`'s guard, `:159` restates `byte_count`'s postcondition, `:229`/`:230`
+>    restate the two assignments above). Density floor (2.5 vs 2.604) blocks deleting them, so the
+>    plan has to replace them with independent postconditions — the retro owns that, as round 1
+>    said.
+> 3. `assert(many_names.len == many_offsets.len)` (file.zig:327) compares two adjacent literals of
+>    the same length; it can only fire if a future edit desynchronizes them. Harmless, but it is
+>    decoration rather than a check.
+> 4. The module doc claims "allocates exactly twice" (file.zig:2); no test pins that (a counting
+>    allocator wrapper would). The code visibly has two `alloc`s and two `free`s and both
+>    `errdefer` paths are leak-tested, so this is a missing claim, not a defect.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
