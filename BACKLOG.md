@@ -266,7 +266,7 @@ Add `src/model/config.zig`: `pub const Config` and
   `is_full_attention` for layers 0-7 and 47.
 
 ## T-010: `inspect` command
-status: todo
+status: in-progress
 
 Milestone M0, the last task: the first command that touches the real model.
 
