@@ -381,7 +381,7 @@ The evaluator approved T-022 (Kill or explain every surviving mutant in M0) with
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-025: Follow up the evaluator nits from T-023
-status: in-progress
+status: done
 origin: nits of T-023
 
 The evaluator approved T-023 (Remove M0's vacuous asserts, stale workarounds and history comments) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
