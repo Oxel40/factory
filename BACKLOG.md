@@ -354,7 +354,7 @@ Clean-up before M1, so the next tasks copy good patterns:
 - No test is removed, and no product behaviour changes.
 
 ## T-024: Follow up the evaluator nits from T-022
-status: in-progress
+status: done
 origin: nits of T-022
 
 The evaluator approved T-022 (Kill or explain every surviving mutant in M0) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
