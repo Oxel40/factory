@@ -1,0 +1,4 @@
+- 04:59:25Z started T-008: Model shards and memory mapping (branch factory/T-008-20261119T045919Z, base b9b88607ff08)
+- 05:39:26Z planner attempt 1 produced no plan (status 2)
+- 05:52:42Z planner attempt 2 produced no plan (status 1)
+- 05:52:42Z not approved: the planner produced no plan
