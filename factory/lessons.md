@@ -100,10 +100,14 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   constants table against the §4 code below it: T-004 listed `tensor_type_id_max` as read by "a
   `from_u32` postcondition" its `from_u32` does not contain, leaving `assert(tensor_type_id_max ==
   42)` — a constant compared to its own value, unfireable — as the only reader. The implementer
-  repaired it by pairing the limit with something independent
+  paired the limit with something independent instead
   (`@backingInt(TensorType.q2_0) == tensor_type_id_max`); the plan should have written that.
-- Never write a test literal from mental arithmetic — compute every expected number in the scratch
-  copy and state the division next to boundary constants. T-005 shipped three wrong ones: a factor
+- Never write a number or a grep result from mental arithmetic — compute it in the scratch copy and
+  state the division next to boundary constants. §7's greps are predictions too: run each over the
+  current tree, copy the real output, and never dictate text holding a forbidden string.
+  T-025's §4.3 listed "widest" at four sites that do not exist, §7 expected 3 lines with `Units:`,
+  and §4.6 dictated a comment holding `alignment_max == 4_096` while §7 required that exact grep to
+  return nothing (two deviations, no round lost). T-005 shipped three wrong literals: a factor
   `493_297` expected to overflow when `maxInt(u64) / row = 493_447` (so the boundary pair
   `493_447`/`493_448` is what pins the guard); `element_count` infos holding non-`1` in their
   undeclared slots, tripping the very contract the function asserts; a round-up loop expecting
@@ -112,13 +116,21 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 - A sweep task ("remove every X from `src/`") is defined by its *class*, not by the examples the task
   text gives, and the class grep — not the example grep — decides §3 Files. T-023's bullet said "task
   ids and review history"; its §4.5 listed 12 exact rewrites and its only check was `grep -rnE
-  'T-[0-9]{3}' src`, which cannot see "a **mutant** that deleted the guard", "the three relations
-  **the task** names", or a quoted `pub const tensor_count_max` source line. 11 such lines merged in
-  round 1 and cost the round. Run `grep -rnE 'T-[0-9]{3}|\bmutants?\b|\btask\b|\bthe acceptance\b'
-  src` over the whole tree *before* §3: that grep being clean is what put `src/model/config.zig` on
-  §9's off-limits list, so the implementer found two veiled references it was forbidden to fix and
-  asked; only the evaluator could answer, one round later. Rule on the borderline instances in
-  §Assumptions, with the rewrite.
+  'T-[0-9]{3}' src`, which cannot see "a **mutant** that deleted the guard" or a quoted
+  `pub const tensor_count_max` source line; 11 such lines merged and cost the round. The
+  `history_refs` gate counts that class now, so run its own grep over the whole tree *before* §3:
+  that grep being clean is what put `src/model/config.zig` on §9's off-limits list, so the
+  implementer found two veiled references it was forbidden to fix and asked — only the evaluator
+  could answer, one round later. Rule on the borderline instances in §Assumptions, with the rewrite.
+- A comment the plan dictates is a claim, judged true or false exactly like an assert; compiling the
+  scratch copy proves nothing about it. For each one name the line that makes it true, and give a
+  stated position its coordinate system. T-025 — whose only deliverable was true comments — shipped
+  `const second_offset: u64 = dup_data_start; // the second tensor sits exactly at that start`:
+  false, because a tensor's `offset` is relative to `data_start`, so equal numbers put that tensor's
+  bytes at file byte 384, and `expectEqual(@as(u64, 0), t.offset); // not second_offset`, 34 lines
+  below, says so — that cost the round. Its other comment claimed the alignment loop "would also fail
+  on a bad ceiling, because `read_alignment` refuses what is ... over the ceiling"; that loop walks
+  only values ≤ the ceiling, so the clause can never fire (a nit). No gate catches a wrong fact.
 
 ## Implementer
 
