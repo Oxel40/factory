@@ -186,7 +186,7 @@ Add `src/gguf/file.zig`: `pub const File` and
   exactly the bytes the builder wrote.
 
 ## T-008: Model shard names and tensor lookup
-status: in-progress
+status: done
 
 Milestone M0. The pure half of opening the real model (`docs/GGUF.md`, "Split files"). Split
 from the original T-008, whose planner ran out of time: memory mapping is now T-018. Everything
@@ -500,6 +500,27 @@ The evaluator approved T-009 (Model configuration) with these non-blocking nits.
 >   more assertion-free 5-line function would breach it is correct, and belongs to the next plan.
 > - Plan §7 says 12 tests; the file has 13. The plan file is outside the implementer's paths, so the
 >   discrepancy is documentary only.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-020: Follow up the evaluator nits from T-008
+status: todo
+origin: nits of T-008
+
+The evaluator approved T-008 (Model shard names and tensor lookup) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> - `src/gguf/model_files.zig:630-633`: the reflowed comment strands three words — "…but is **not**"
+>   / "registered, so a" / "search that ran past…". Reflow the sentence so no comment line ends on a
+>   connector; `zig fmt` will not do it.
+> - `src/gguf/model_files.zig:397`: `assert(count > shard_count_max)` inside the loop over
+>   `{ shard_count_max + 1, 9, 100, maxInt(u16) }` is a fixture-shape assert that can only fire if
+>   `shard_count_max` changes. Legitimate (it names the negative space of the table), but it is the
+>   weakest assert in the file; keep or drop as the retro prefers.
+> - For the record, strengthening round 1's acceptance of `catch unreachable`: its precondition is
+>   enforced upstream at `src/gguf/tensor_info.zig:99` as well as `check_data`, so T-018 can keep the
+>   `?Tensor` signature with confidence, or revisit it when it owns construction.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
