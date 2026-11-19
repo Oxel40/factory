@@ -142,7 +142,7 @@ Add `src/gguf/tensor_info.zig`:
   just below and just above a multiple of 32.
 
 ## T-006: GGUF test builder
-status: in-progress
+status: done
 
 Milestone M0. Later tests need small but complete GGUF files in memory. Add a writer that
 builds them, used only by tests.
@@ -398,6 +398,23 @@ The evaluator approved T-005 (GGUF tensor infos) with these non-blocking nits. F
 > 5. Carried from round 1 and outside these paths: `alignment == 0` is an `assert` here on a
 >    file-derived value, and T-007 owns refusing it. Put that in T-007's task text so the precondition
 >    is not inherited silently.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-016: Follow up the evaluator nits from T-006
+status: todo
+origin: nits of T-006
+
+The evaluator approved T-006 (GGUF test builder) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> - `factory/runs/T-006/.../round-1/implementer.md`, "Deviations from the plan": the report says
+>   the plan called `finish(example_alignment, data)`; plan §7.1 actually writes
+>   `builder.finish(alignment, data)`, which is what the code does. Report bookkeeping only.
+> - `finish` can be called twice on one builder (a second call would pad and append again rather
+>   than fail). Harmless for a test-only writer and unspecified by the task; if T-007 ever builds
+>   files for real, consider asserting `finished == false` once a caller appears.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
