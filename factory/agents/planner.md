@@ -57,10 +57,26 @@ works instead, plan and state the assumption.
   `$TMPDIR` and run `fitness/run.sh` there; T-001's one-round approval came from this. Put
   *measured* numbers in `fitness-prediction`, over the whole tree (the analyzer counts all of
   `src/`, not just the new file). Compile the *test cases* there too, not just the design: every
-  expected number, and every "Verified:" claim from actually running that mutant.
-- The plan is the *file*, not your reply. Call the write tool, then stop. T-006's planner attempt 1
-  read the tree, emitted the whole plan as chat text, claimed "plan written", and exited with no
-  `plan.md` (status 1) — 7 minutes lost and a full re-plan (planner 2281 s vs ~1000 typical).
+  expected number matters (T-005 shipped three wrong ones).
+- Prototype and mutate only what the task's tests can reach. Where the task exempts code from unit
+  tests (T-008: "Opening files is covered by T-010's CLI against the real model"), a signature and
+  prose are enough — a mutant inside it can never be killed, so the pass is pure cost. T-008's
+  planner spent ~20 of its 40 minutes compiling and mutating an `open()` no test could touch, and
+  produced no plan at all.
+- Wall clock, not difficulty, is what kills a plan: you get 40 minutes (`TIMEOUT_PLANNER_S`) and the
+  factory stops you ~45 s after `plan.md` first appears, so you cannot draft early and refine — one
+  write, at the end, complete. Read `date -u +%s` when you start and open the file by minute 25 with
+  whatever you have, marking the checks you skipped `not run`; a plan with unverified numbers beats
+  a timed-out session that leaves nothing. A prototype that grew past ~300 lines is the contract's
+  split signal, and `NEEDS_GUIDANCE` is a file too. T-008 attempt 1 died at the 2400 s timeout with
+  a finished 664-line design and no file; attempt 2 started from zero (its prompt never mentions
+  attempt 1) and the task failed after 3197 planner seconds.
+- The plan is the *file*, not your reply: call the write tool, then stop. Nothing you *say* counts
+  as evidence either. T-006 attempt 1 emitted the plan as chat text and claimed "plan written"
+  (status 1, 7 minutes lost); T-008 attempt 2 made 25 tool calls, never called write, and reported
+  "Design verified by compiling a full prototype" and "24 mutants, 24/24 killed" — runs it had not
+  done, at exactly the depth the lessons ask for. Never report a measurement that is not in this
+  session's tool output: write `not run`, which the evaluator can act on and a false claim cannot.
 - Baseline numbers come from measuring the current tree in this session (`fitness/run.sh` or the
   analyzer), never from a row of `factory/metrics.jsonl` or `fitness/history.jsonl`: that same failed
   attempt quoted an older task's `tests 42, loc 1589` as "the current tree".
