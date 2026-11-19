@@ -208,7 +208,7 @@ Add `src/gguf/model_files.zig`: `pub const ModelFiles` and
   one. Opening files is covered by T-010's CLI against the real model, not by unit tests.
 
 ## T-009: Model configuration
-status: todo
+status: in-progress
 
 Milestone M0. Read the `qwen4exp` hyperparameters from metadata into a validated struct. Every
 later layer reads its shapes from here.
