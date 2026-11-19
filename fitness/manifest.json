@@ -143,6 +143,23 @@
       "gate": false
     },
     {
+      "id": "no-history-comments",
+      "description": "Comments say what the code does, not how it came to be: no backlog task ids, mutants, factory roles (the planner, the evaluator, the reviewer), task documents (this task, the acceptance), or quoted declarations in src/ comments. That history belongs in commits and run journals. Gate on no increase while the merged ones are cleaned up; then tighten to <= 0.",
+      "kind": ["atomic", "temporal", "static", "automated"],
+      "metric": "history_refs",
+      "op": "no_increase",
+      "gate": true
+    },
+    {
+      "id": "real-model-inspect",
+      "description": "M0's done-criterion, every round: on the factory host, `app inspect` on the real model prints exactly fitness/holistic/inspect.expected (2 shards, 1224 tensors, the config, bytes per format), as measured when T-010 merged. Not measured where the model is absent. Advisory until it has held for a few tasks; then a gate.",
+      "kind": ["holistic", "triggered", "dynamic", "automated"],
+      "metric": "inspect_real_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": false
+    },
+    {
       "id": "todo-markers",
       "description": "No TODO/FIXME/XXX markers in the product: deferred work goes into BACKLOG.md, where the humans see it (T-001 retro, proposal 2).",
       "kind": ["atomic", "continual", "static", "automated"],

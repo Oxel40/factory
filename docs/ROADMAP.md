@@ -115,7 +115,7 @@ instrument or the orchestrator, or because they are open-ended. In order of need
 
 | # | Item | Needed by | Notes |
 |---|---|---|---|
-| 1 | Golden data generator (ggml dumps of quant blocks, op outputs, per-layer activations) | M1 | Could be a factory task with a `scope:` extension (below) |
+| 1 | Golden data generator (ggml dumps of quant blocks, op outputs, per-layer activations) | M1 | Quant blocks queued as T-027 (factory-built in `tests/golden/`, every value from Strata's ggml; we review it before M1 relies on it). Op and layer goldens later |
 | 2 | Zig → amdgcn (gfx1101) feasibility spike, loaded through HIP | M6 design | Open-ended toolchain work: best done by a human with Claude Code |
 | 3 | Exclusive window in `factory/run.sh` (unload Strata, run the holistic suite) | M3 | Orchestrator code |
 | 4 | Bench harness: `bench_*` metrics in `fitness/run.sh`, roofline-fraction and noise-tolerant ops, ratchet rules for them | M5 | Measuring instrument |

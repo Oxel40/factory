@@ -28,6 +28,7 @@ const vacuous = @import("vacuous.zig");
 const files_max = 4096;
 const file_size_max = 4 * 1024 * 1024;
 const lines_per_file_max = 1 << 20;
+const comment_scan_bytes_max = 512; // Longer comments are checked on their first 512 bytes.
 const functions_max = 1 << 16;
 const calls_max = 1 << 20;
 
@@ -63,6 +64,8 @@ const FileStats = struct {
     line_length_max: u32,
     line_length_max_line: u32,
     todos: u32,
+    history_refs: u32,
+    history_refs_first_line: u32,
     usizes: u32,
     tests: u32,
     parse_errors: u32,
@@ -85,6 +88,7 @@ const Summary = struct {
     recursive_fns: u32,
     usize_count: u32,
     todo_count: u32,
+    history_refs: u32,
     parse_errors: u32,
     unbounded_loops: u32,
     swallowed_errors: u32,
@@ -282,6 +286,7 @@ const Span = struct {
 
 /// Every node with `tag` in the tree, sorted by first token.
 fn collect_spans(arena: std.mem.Allocator, tree: *const Ast, tag: Ast.Node.Tag) ![]const Span {
+    assert(tree.nodes.len <= std.math.maxInt(u32)); // Node indexes are u32.
     var spans: std.ArrayList(Span) = .empty;
     for (0..tree.nodes.len) |index| {
         const node: Ast.Node.Index = @fromBackingInt(@intCast(@as(u32, @intCast(index))));
@@ -609,6 +614,7 @@ fn span_starting_at(spans: []const Span, token: Ast.TokenIndex) ?Span {
     var high: usize = spans.len;
     while (low < high) {
         const middle = low + (high - low) / 2;
+        assert(middle < high);
         if (spans[middle].first == token) return spans[middle];
         if (spans[middle].first < token) low = middle + 1 else high = middle;
     }
@@ -629,6 +635,10 @@ fn scan_lines(path: []const u8, source: []const u8) FileStats {
             stats.line_length_max_line = stats.lines;
         }
         if (contains_marker(line)) stats.todos += 1;
+        if (narrates_history(comment_of(line))) {
+            if (stats.history_refs == 0) stats.history_refs_first_line = stats.lines;
+            stats.history_refs += 1;
+        }
     }
     assert(stats.lines >= 1);
     return stats;
@@ -642,6 +652,65 @@ fn contains_marker(line: []const u8) bool {
         assert(marker.len > 0);
         if (std.mem.find(u8, line, marker) != null) return true;
     }
+    return false;
+}
+
+/// The `//` comment on a line, without the slashes, or "" when there is none. Skips string and
+/// character literals, and multiline string lines (`\\`), so "//" inside them is not a comment.
+fn comment_of(line: []const u8) []const u8 {
+    const trimmed = std.mem.trimStart(u8, line, " \t");
+    if (std.mem.startsWith(u8, trimmed, "\\\\")) return "";
+    var quote: u8 = 0;
+    var index: usize = 0;
+    while (index < line.len) : (index += 1) {
+        const char = line[index];
+        if (quote != 0) {
+            if (char == '\\') index += 1 else if (char == quote) quote = 0;
+        } else if (char == '"' or char == '\'') {
+            quote = char;
+        } else if (char == '/' and index + 1 < line.len and line[index + 1] == '/') {
+            assert(index + 2 <= line.len);
+            return line[index + 2 ..];
+        }
+    }
+    assert(index >= line.len);
+    return "";
+}
+
+/// Whether a comment narrates how the code came to be instead of what it does: a backlog task
+/// id, a mutant, the factory's roles or task documents, or a quoted declaration. That history
+/// belongs in commits and run journals, where it cannot go stale.
+fn narrates_history(comment: []const u8) bool {
+    if (comment.len == 0) return false;
+    const scanned = comment[0..@min(comment.len, comment_scan_bytes_max)];
+    if (contains_task_id(scanned)) return true;
+    const phrases = [_][]const u8{
+        "mutant",      "this task",    "the acceptance", "the evaluator",
+        "the planner", "the reviewer", "pub const ",     "pub fn ",
+    };
+    comptime assert(phrases.len == 8);
+    var lower_buffer: [comment_scan_bytes_max]u8 = undefined;
+    const length = @min(comment.len, lower_buffer.len);
+    const lower = std.ascii.lowerString(lower_buffer[0..length], comment[0..length]);
+    assert(lower.len == length);
+    for (phrases) |phrase| {
+        if (std.mem.find(u8, lower, phrase) != null) return true;
+    }
+    return false;
+}
+
+/// Whether the text holds "T-" and at least three digits, not preceded by a letter or digit.
+fn contains_task_id(text: []const u8) bool {
+    assert(text.len <= comment_scan_bytes_max);
+    var index: usize = 0;
+    while (index + 5 <= text.len) : (index += 1) {
+        if (text[index] != 'T' or text[index + 1] != '-') continue;
+        if (index > 0 and std.ascii.isAlphanumeric(text[index - 1])) continue;
+        const digits = text[index + 2 ..][0..3];
+        if (std.ascii.isDigit(digits[0]) and std.ascii.isDigit(digits[1]) and
+            std.ascii.isDigit(digits[2])) return true;
+    }
+    assert(index + 5 > text.len);
     return false;
 }
 
@@ -694,6 +763,7 @@ fn summarize(files: []const FileStats, functions: []const Function) Summary {
         summary.line_length_max = @max(summary.line_length_max, file.line_length_max);
         summary.usize_count += file.usizes;
         summary.todo_count += file.todos;
+        summary.history_refs += file.history_refs;
         summary.parse_errors += file.parse_errors;
         summary.unbounded_loops += file.unbounded_loops;
         summary.swallowed_errors += file.swallowed_errors;
@@ -896,6 +966,24 @@ test "vacuous asserts are counted per file, by line" {
 test {
     _ = mutants;
     _ = vacuous;
+}
+
+test "comment_of" {
+    try std.testing.expectEqualStrings(" what it does", comment_of("x = 1; // what it does"));
+    try std.testing.expectEqualStrings("", comment_of("const url = \"http://x\";"));
+    try std.testing.expectEqualStrings(" c", comment_of("const q = '\"'; // c"));
+    try std.testing.expectEqualStrings("", comment_of("    \\\\ a // b"));
+    try std.testing.expectEqualStrings("/ doc", comment_of("/// doc"));
+}
+
+test "narrates_history" {
+    try std.testing.expect(narrates_history(" kills the mutant that dropped the guard"));
+    try std.testing.expect(narrates_history(" added for T-" ++ "023"));
+    try std.testing.expect(narrates_history(" the three relations This Task names"));
+    try std.testing.expect(narrates_history(" was `pub const tensor_count_max: u64 = 4096`"));
+    try std.testing.expect(!narrates_history(" the shard count is at most 8"));
+    try std.testing.expect(!narrates_history(" a T-shaped split; LT-1234 is not an id"));
+    try std.testing.expect(!narrates_history(""));
 }
 
 test "contains_marker" {

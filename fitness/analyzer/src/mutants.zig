@@ -136,6 +136,7 @@ fn replaced(
 /// Whether the `+` or `-` at `token` has a left operand, so it is not a negation.
 fn binary(tree: *const Ast, token: Ast.TokenIndex) bool {
     assert(token < tree.tokens.len);
+    assert(tree.tokenTag(token) != .eof);
     if (token == 0) return false;
     return switch (tree.tokenTag(token - 1)) {
         .identifier, .number_literal, .r_paren, .r_bracket, .period_asterisk => true,
@@ -167,14 +168,17 @@ fn operand_end(tree: *const Ast, first: Ast.TokenIndex) ?Ast.TokenIndex {
 fn operator_start(tree: *const Ast, token: Ast.TokenIndex) u32 {
     const start = tree.tokenStart(token);
     assert(start > 0); // A binary operator has a left operand before it.
+    assert(start < tree.source.len);
     return if (tree.source[start - 1] == ' ') start - 1 else start;
 }
 
 fn boolean_flip(name: []const u8) ?[]const u8 {
     assert(name.len > 0);
-    if (std.mem.eql(u8, name, "true")) return "false";
-    if (std.mem.eql(u8, name, "false")) return "true";
-    return null;
+    const flipped: ?[]const u8 = if (std.mem.eql(u8, name, "true"))
+        "false"
+    else if (std.mem.eql(u8, name, "false")) "true" else null;
+    if (flipped) |with| assert(!std.mem.eql(u8, with, name));
+    return flipped;
 }
 
 /// `if (...) return error.X;` lines: each one deleted, and each adjacent pair swapped.
@@ -210,6 +214,7 @@ fn guard_mutants(arena: std.mem.Allocator, source: Source, mutants: *std.ArrayLi
 
 fn is_guard(text: []const u8) bool {
     const trimmed = std.mem.trim(u8, text, " \t");
+    assert(trimmed.len <= text.len);
     if (!std.mem.startsWith(u8, trimmed, "if (")) return false;
     const end = std.mem.find(u8, trimmed, ";") orelse return false;
     assert(end < trimmed.len);
@@ -235,6 +240,7 @@ fn limit_mutants(
     while (token + pattern.len <= tree.tokens.len) : (token += 1) {
         if (!tags_match(tree, token, &pattern)) continue;
         const literal = token + 6;
+        assert(literal < tree.tokens.len);
         if (!wanted[line_of_token(source, literal)]) continue;
         const digits = try std.mem.replaceOwned(u8, arena, tree.tokenSlice(literal), "_", "");
         const value = std.fmt.parseInt(u64, digits, 0) catch continue; // Hex floats and such.
@@ -296,6 +302,7 @@ fn exclude(tree: *const Ast, line_starts: []const u32, eligible: []bool) void {
 
 /// Whether the doc comment of the declaration starting at `first` begins with "Test helper".
 fn test_helper(tree: *const Ast, first: Ast.TokenIndex) bool {
+    assert(first < tree.tokens.len);
     var token = first;
     while (token > 0 and tree.tokenTag(token - 1) == .doc_comment) token -= 1;
     if (token == first) return false;
@@ -310,6 +317,7 @@ fn brace_after(tree: *const Ast, token: Ast.TokenIndex) ?Ast.TokenIndex {
         if (tree.tokenTag(index) == .l_brace) return index;
         if (tree.tokenTag(index) == .semicolon) return null;
     }
+    assert(index == tree.tokens.len);
     return null;
 }
 
@@ -321,6 +329,7 @@ fn matching_brace(tree: *const Ast, open: Ast.TokenIndex) ?Ast.TokenIndex {
         switch (tree.tokenTag(token)) {
             .l_brace => depth += 1,
             .r_brace => {
+                assert(depth > 0); // The scan starts at an opening brace.
                 depth -= 1;
                 if (depth == 0) return token;
             },
@@ -367,12 +376,14 @@ fn line_of(line_starts: []const u32, offset: u32) u32 {
 }
 
 fn mutants_of(arena: std.mem.Allocator, source: [:0]const u8) ![]const Mutant {
+    assert(source.len < std.math.maxInt(u32)); // Line starts are u32 offsets.
     const tree = try Ast.parse(arena, source, .{});
     var starts: std.ArrayList(u32) = .empty;
     try starts.append(arena, 0);
     for (source, 0..) |byte, offset| {
         if (byte == '\n') try starts.append(arena, @intCast(offset + 1));
     }
+    assert(starts.items.len <= source.len + 1);
     const wanted = try arena.alloc(bool, starts.items.len);
     @memset(wanted, true);
     return generate(arena, &tree, starts.items, wanted);

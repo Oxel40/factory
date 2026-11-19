@@ -202,6 +202,7 @@ fn constant_only(tree: *const Ast, range: Range) bool {
 
 /// Arithmetic and bitwise operators, brackets and the separators of a call.
 fn operator(tag: Tag) bool {
+    assert(tag != .invalid);
     const operators = [_]Tag{
         .plus,                              .minus,     .asterisk, .slash, .percent,
         .angle_bracket_angle_bracket_left,  .ampersand, .pipe,     .caret, .tilde,
@@ -217,6 +218,7 @@ fn operator(tag: Tag) bool {
 /// `std`, `math`, and the primitive integer types: what a `maxInt` call is spelled with.
 fn constant_identifier(name: []const u8) bool {
     assert(name.len > 0);
+    assert(std.ascii.isAlphabetic(name[0]) or name[0] == '_' or name[0] == '@');
     if (std.mem.eql(u8, name, "std") or std.mem.eql(u8, name, "math")) return true;
     if (std.mem.eql(u8, name, "usize") or std.mem.eql(u8, name, "isize")) return true;
     if (name.len < 2 or (name[0] != 'u' and name[0] != 'i')) return false;

@@ -12,6 +12,10 @@
 # With FITNESS_MUTATION_BASE set to a revision (the orchestrator sets the task's base), the src/
 # lines changed since it are mutation-tested too (fitness/mutate.sh), once build and tests pass.
 #
+# When the real model is on this machine (the factory host), `app inspect` runs on it and its
+# output must match fitness/holistic/inspect.expected: M0's done-criterion, checked every round.
+# Elsewhere `inspect_real_ok` is null. Tests never read the model; this check is the only reader.
+#
 # The result records which instrument measured it: `manifest` is a hash of the manifest that set
 # the thresholds and `analyzer` a hash of the analyzer's source, so history stays comparable when
 # either changes during a task.
@@ -21,6 +25,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 state=${FACTORY_STATE:-$HOME/.local/state/factory}
 step_timeout_s=${FITNESS_STEP_TIMEOUT_S:-900}
 log_tail_lines=60
+model_dir=/home/erik/Documents/gits/Strata-data/models/IQ3_S
+model=${FITNESS_MODEL:-$model_dir/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf}
 
 die() { printf 'fitness: %s\n' "$*" >&2; exit 2; }
 
@@ -43,6 +49,33 @@ run_step() {
 		printf '0'
 	fi
 	[ -f "$log" ] || die "step $name produced no log"
+}
+
+# inspect_real: 1 when `app inspect` on the real model prints the expected output, 0 when not
+# (the diff goes to $work/inspect.md), null when the model is not on this machine.
+inspect_real() {
+	local expected=$here/holistic/inspect.expected
+	if [ ! -f "$model" ] || [ "$build_ok" -ne 1 ]; then
+		printf 'null'
+		return 0
+	fi
+	[ -s "$expected" ] || die "no expected output at $expected"
+	if (cd "$project" && timeout "$step_timeout_s" zig build --prefix "$work/zig-out") \
+		>"$work/inspect.log" 2>&1 &&
+		timeout 120 "$work/zig-out/bin/app" inspect "$model" \
+			>"$work/inspect.out" 2>>"$work/inspect.log" &&
+		cmp -s "$expected" "$work/inspect.out"; then
+		printf '1'
+		return 0
+	fi
+	{
+		printf '### Real model: `app inspect` differs from fitness/holistic/inspect.expected\n\n'
+		printf '```diff\n'
+		diff -u "$expected" "$work/inspect.out" 2>/dev/null | tail -n +3 | head -n 40 || true
+		tail -n 20 "$work/inspect.log"
+		printf '```\n'
+	} >"$work/inspect.md"
+	printf '0'
 }
 
 main() {
@@ -91,6 +124,10 @@ main() {
 			printf '### Mutation: could not run\n' >"$work/mutation.md"
 	fi
 
+	: >"$work/inspect.md"
+	local inspect_real_ok
+	inspect_real_ok=$(inspect_real)
+
 	local manifest_hash analyzer_hash
 	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
 	analyzer_hash=$(cat "$here"/analyzer/src/*.zig | sha256sum | cut -c 1-12)
@@ -111,12 +148,14 @@ main() {
 		--argjson previous "$previous" \
 		--argjson build_ok "$build_ok" --argjson test_ok "$test_ok" \
 		--argjson fmt_ok "$fmt_ok" --argjson dependencies "$dependencies" \
+		--argjson inspect_real_ok "$inspect_real_ok" \
 		--rawfile build_log "$work/build.log" --rawfile test_log "$work/test.log" \
 		--rawfile fmt_log "$work/fmt.log" --arg root "$project/" \
 		--argjson tail "$log_tail_lines" \
 		-f "$here/evaluate.jq" >"$out.json"
 
-	{ jq -r -f "$here/markdown.jq" "$out.json" && cat "$work/mutation.md"; } | tee "$out.md"
+	{ jq -r -f "$here/markdown.jq" "$out.json" && cat "$work/inspect.md" "$work/mutation.md"; } |
+		tee "$out.md"
 	[ "$(jq -r '.pass' "$out.json")" = "true" ]
 }
 

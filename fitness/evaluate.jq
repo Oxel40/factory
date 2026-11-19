@@ -37,12 +37,17 @@ def offenders($metric; $threshold):
       | "\(.path | rel) swallows \(.swallowed_errors) errors with catch {}"]
   elif $metric == "vacuous_asserts" then
     [$analysis[0].vacuous[] | "\(.file | rel):\(.line) assert can never fire (\(.shape))"]
+  elif $metric == "history_refs" then
+    [$analysis[0].files[] | select(.history_refs > 0)
+      | "\(.path | rel):\(.history_refs_first_line) narrates history" +
+        (if .history_refs > 1 then " (\(.history_refs) comments in this file)" else "" end)]
   elif $metric == "parse_errors" then
     [$analysis[0].files[] | select(.parse_errors > 0) | "\(.path | rel)"]
   else [] end;
 
 ($analysis[0].summary + {
-  build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies
+  build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies,
+  inspect_real_ok: $inspect_real_ok
 } + ($mutation[0]
   | {mutants_planted, mutants_killed, mutants_survived, mutation_score}
   | with_entries(select(.value != null)))) as $metrics
