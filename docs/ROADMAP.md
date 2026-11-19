@@ -116,7 +116,7 @@ instrument or the orchestrator, or because they are open-ended. In order of need
 | # | Item | Needed by | Notes |
 |---|---|---|---|
 | 1 | Golden data generator (ggml dumps of quant blocks, op outputs, per-layer activations) | M1 | Quant blocks done (T-027, factory-built in `tests/golden/`, every value from Strata's ggml). Reviewed 2026-11-19: reproduced byte for byte with `-mcpu=baseline -ffp-contract=off`, so they follow plain C float semantics. Op goldens (M2) and layer goldens (M3) still to do |
-| 2 | Zig → amdgcn (gfx1101) feasibility spike, loaded through HIP | M6 design | Open-ended toolchain work: best done by a human with Claude Code |
+| 2 | Zig → amdgcn (gfx1101) feasibility spike, loaded through HIP | M6 design | Done 2026-11-19: feasible with Zig alone (no C, no ROCm toolchain at build time). Code, findings and pitfalls in `docs/spikes/zig-amdgcn/` |
 | 3 | Exclusive window in `factory/run.sh` (unload Strata, run the holistic suite) | M3 | Orchestrator code |
 | 4 | Bench harness: `bench_*` metrics in `fitness/run.sh`, roofline-fraction and noise-tolerant ops, ratchet rules for them | M5 | Measuring instrument |
 | 5 | Measure the hardware ceilings (DDR5, VRAM, PCIe bandwidth) and fix them as constants | M5 | The factory may write the tool; humans confirm the numbers |
