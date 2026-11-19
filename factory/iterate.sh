@@ -240,7 +240,7 @@ implement_step() {
 fitness_step() {
 	local round=$1 dir=$WT/$RUN_REL/round-$1
 	local pass=0
-	run_fitness "$WT" "$dir/fitness" || pass=1
+	run_fitness "$WT" "$dir/fitness" "$BASE" || pass=1
 	[ -f "$dir/fitness.json" ] || die "fitness produced no result for round $round"
 	[ -f "$dir/violations.txt" ] && pass=1
 	if [ "$pass" -ne 0 ]; then
@@ -332,7 +332,8 @@ rounds_phase() {
 finish_approved() {
 	local fitness=$WT/$RUN_REL/round-$ROUNDS/fitness.json
 	jq -c --arg task "$ID" --arg date "$(date -u +%FT%TZ)" --argjson rounds "$ROUNDS" \
-		'{task: $task, date: $date, rounds: $rounds, metrics: .metrics}' "$fitness" \
+		'{task: $task, date: $date, rounds: $rounds, manifest: .manifest, analyzer: .analyzer,
+			metrics: .metrics}' "$fitness" \
 		>>"$WT/fitness/history.jsonl"
 	worktree_commit "$WT" "$ID: record fitness history"
 	branch_push
@@ -424,11 +425,26 @@ plan_actual() {
 	jq -c --argjson p "$1" '.metrics as $m | $p | with_entries(.value = $m[.key])' "$fitness"
 }
 
+# last_mutation: the last round's mutation counts ({planted, killed, survived}), or null.
+last_mutation() {
+	local fitness
+	fitness=$(ls "$WT/$RUN_REL"/round-*/fitness.json 2>/dev/null | sort -V | tail -n 1 || true)
+	if [ -z "$fitness" ]; then
+		echo null
+		return 0
+	fi
+	jq -c '.mutation // null | if . == null then null else
+		{planted: .mutants_planted, killed: .mutants_killed, survived: .mutants_survived} end' \
+		"$fitness" 2>/dev/null || echo null
+}
+
 record_metrics() {
-	local file=$1 predicted actual
+	local file=$1 predicted actual mutation
 	predicted=$(plan_prediction)
 	actual=$(plan_actual "$predicted")
+	mutation=$(last_mutation)
 	jq -nc --argjson predicted "$predicted" --argjson actual "$actual" --arg task "$ID" --arg attempt "$STAMP" --arg title "$TITLE" --arg outcome "$OUTCOME" \
+		--argjson mutation "$mutation" \
 		--arg reason "$REASON" --argjson rounds "$ROUNDS" --arg date "$(date -u +%FT%TZ)" \
 		--argjson planner "$SECONDS_PLANNER" --argjson implementer "$SECONDS_IMPLEMENTER" \
 		--argjson evaluator "$SECONDS_EVALUATOR" --argjson first "$FIRST_ROUND_PASS" \
@@ -443,7 +459,7 @@ record_metrics() {
 			first_round_fitness_pass: $first, fitness_fail_rounds: $fitness_fail,
 			revise_rounds: $revise, path_violations: $violations, stalls: $stalls,
 			timeouts: $timeouts, planner_attempts: $planner_attempts,
-			plan_prediction: $predicted, plan_actual: $actual,
+			plan_prediction: $predicted, plan_actual: $actual, mutation: $mutation,
 			models: {planner: $mp, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"
 }
