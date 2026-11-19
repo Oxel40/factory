@@ -16,9 +16,12 @@ build=${TMPDIR:-/tmp}/golden-gen # objects and the binary, never inside the tree
 mkdir -p "$build" "$out"
 # ggml.c includes the generated ggml-version.h; the checkout has only the .in file.
 printf '#pragma once\n#define GGML_VERSION ""\n#define GGML_COMMIT ""\n' > "$build/ggml-version.h"
-cflags=( -O2 -ffunction-sections -fdata-sections -I"$ggml/src" -I"$ggml/include" -I"$build" )
-# A fixed optimization level and no -march=native: the dequantizers ggml compiles, and so every
-# byte this writes, must not depend on the machine that ran it.
+cflags=( -O2 -mcpu=baseline -ffp-contract=off -ffunction-sections -fdata-sections
+	-I"$ggml/src" -I"$ggml/include" -I"$build" )
+# A fixed optimization level, the baseline CPU (zig cc targets the native one by default), and no
+# fused multiply-add: the dequantizers ggml compiles, and so every byte this writes, must not
+# depend on the machine that ran it, and must follow plain C float semantics that a Zig port
+# reproduces operation for operation.
 zig cc "${cflags[@]}" -c "$ggml/src/ggml.c" -o "$build/ggml.o"
 zig cc "${cflags[@]}" -c "$ggml/src/ggml-quants.c" -o "$build/ggml-quants.o"
 zig c++ "${cflags[@]}" -c "$ggml/src/gguf.cpp" -o "$build/gguf.o"

@@ -528,3 +528,173 @@ The evaluator approved T-026 (Comments say what the code does, not where it came
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
+
+## T-030: Dequantize F32, F16 and BF16, and the golden harness
+status: todo
+
+Milestone M1 (quant formats; see `docs/ROADMAP.md`): dequantize each of the 13 weight formats to
+f32, **bit-exact** against the golden samples in `tests/golden/quant/` (layout in its
+`README.md`). This first task sets up the pattern the next seven copy: one file per format under
+`src/quant/`, one dispatch, and one golden test.
+
+- Add `src/quant/dequantize.zig` with
+  `pub fn dequantize(tensor_type: TensorType, blocks: []const u8, out: []f32) !void`. `blocks`
+  must be exactly `row_bytes(tensor_type, out.len)` bytes (`error.SizeMismatch` otherwise). A
+  format with no dequantizer yet is `error.UnsupportedTensorType`; the following tasks remove
+  that case one format at a time.
+- `src/quant/float.zig`: F32 (a copy), F16 and BF16. Reproduce ggml exactly, including NaN
+  payloads and subnormals: cite `ggml_fp16_to_fp32` and `ggml_bf16_to_fp32`
+  (`ggml/src/ggml-impl.h`) in a comment.
+- Golden test: `tests/golden/dequantize_test.zig` walks every sample of a golden file, runs its
+  block bytes through `dequantize`, and compares each value **by bit pattern** (`@bitCast` to
+  `u32`), so that NaN and -0 count. On a mismatch it reports the sample, the element index, and
+  both bit patterns. Today it covers `f32.bin`, `f16.bin` and `bf16.bin`, the synthetic samples
+  included. Zig modules cannot import files outside their root's directory, so `build.zig` may
+  add a module rooted in `src/` (for example `src/quant.zig`) for the test module to import, as
+  it already does for `tensor_type`.
+- Reference `src/quant/` from the test block in `src/main.zig`.
+
+### Acceptance
+- `zig build test` runs the golden test over all three files, and it passes bit for bit.
+- A unit test per error: blocks one byte short, and a format that is not implemented yet.
+- The golden test fails if one value byte of `f16.bin` is flipped. The evaluator checks this in
+  a scratch copy.
+
+## T-031: Dequantize Q8_0 and Q2_0
+status: todo
+
+Milestone M1. Two block formats of the form "one f16 scale times a small integer", on the
+pattern of T-030.
+
+- `src/quant/q8_0.zig`: port `dequantize_row_q8_0`. `src/quant/q2_0.zig`: port
+  `dequantize_row_q2_0` (2 bits per element, `00 = -1, 01 = 0, 10 = +1, 11 = +2`, 64 elements
+  per block). Q2_0 is Strata's own format: port it from
+  `/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml/src/ggml-quants.c`, not from
+  upstream ggml. The block structs are in `ggml-common.h` next to it.
+- **Bit-exact means the same float operations in the same order.** Convert to float where ggml
+  does and multiply in ggml's order. Don't use `@mulAdd` and don't reassociate. The goldens were
+  verified to follow plain C float semantics, with no fused multiply-add.
+- Add both formats to `dequantize` and to the golden test (`q8_0.bin`, `q2_0.bin`).
+
+### Acceptance
+- The golden test passes bit for bit on both files.
+- Unit tests on hand-built blocks: Q8_0 at q = -128 and 127; Q2_0 with each of the four 2-bit
+  codes in each of the four positions of a byte.
+
+## T-032: Dequantize Q4_K and Q5_K
+status: todo
+
+Milestone M1. The 256-element K-quants with 6-bit scales and mins, on the pattern of T-030.
+
+- `src/quant/k_quants.zig`: port `get_scale_min_k4`, `dequantize_row_q4_K` and
+  `dequantize_row_q5_K` (`ggml-quants.c`). The scale unpacking is the error-prone part: 12 bytes
+  hold 8 six-bit scales and 8 six-bit mins, and sub-blocks 0-3 and 4-7 are packed differently.
+  Unit-test it by itself.
+- Keep ggml's operation order exactly: `d1 = d * sc`, `m1 = dmin * m`, then `d1 * q - m1`. No
+  `@mulAdd`.
+- Add both formats to `dequantize` and to the golden test.
+
+### Acceptance
+- The golden test passes bit for bit on `q4_k.bin` and `q5_k.bin`.
+- A unit test of the scale unpacking for all 8 sub-blocks, with scales and mins at 0 and 63.
+
+## T-033: Dequantize Q6_K
+status: todo
+
+Milestone M1. On the pattern of T-032: port `dequantize_row_q6_K` (`ggml-quants.c`) into
+`src/quant/k_quants.zig`. Each element has 4 low bits in `ql` and 2 high bits in `qh`, and the
+signed 8-bit scales come one per 16 elements. Follow ggml's index arithmetic over the two
+128-element halves exactly: this is where a port goes wrong.
+
+### Acceptance
+- The golden test passes bit for bit on `q6_k.bin`.
+- A unit test on a hand-built block whose element `i` decodes to a value that identifies `i`, so
+  any mixed-up index shows which one.
+
+## T-034: Dequantize IQ4_NL and IQ4_XS
+status: todo
+
+Milestone M1. The two non-linear 4-bit formats share the 16-entry table `kvalues_iq4nl`
+(`ggml-common.h`).
+
+- `src/quant/iq4.zig`: the table, `dequantize_row_iq4_nl` (32-element blocks, one f16 scale)
+  and `dequantize_row_iq4_xs` (256-element blocks, 6-bit scales split into `scales_l` and
+  `scales_h`, with an offset of 32).
+- Copy the table exactly and cite its source.
+- Add both formats to `dequantize` and to the golden test.
+
+### Acceptance
+- The golden test passes bit for bit on `iq4_nl.bin` and `iq4_xs.bin`.
+- A unit test of IQ4_XS's scale reconstruction for sub-blocks 0 and 7, at both ends of the
+  6-bit range.
+
+## T-035: Dequantize IQ3_XXS, with checked lookup tables
+status: todo
+
+Milestone M1. The IQ formats decode through large lookup tables from `ggml-common.h`. A typo
+in a table entry that no golden sample touches would pass every test, so this task also gives
+tables a golden of their own.
+
+- Extend `tests/golden/gen/dequant.c` to write each table the IQ formats use, straight from
+  ggml's arrays, to `tests/golden/quant/tables/<name>.bin` (raw little-endian elements):
+  `ksigns_iq2xs`, `kmask_iq2xs`, `iq3xxs_grid`, `iq3s_grid` and `iq2s_grid`. `run.sh` must
+  still reproduce every file byte for byte. Document the files in the README it writes.
+- `src/quant/iq_tables.zig`: the tables the IQ dequantizers need, copied exactly. A test
+  compares every Zig table, entry for entry, with its golden file.
+- `src/quant/iq3_xxs.zig`: port `dequantize_row_iq3_xxs` (`ggml-quants.c`): `iq3xxs_grid`
+  (256 × u32), signs from `ksigns_iq2xs` and `kmask_iq2xs`, and the scale from the top 4 bits of
+  `aux32`, as `d * (0.5f + (aux32 >> 28)) * 0.5f`, in that order.
+- Add it to `dequantize` and to the golden test.
+
+### Acceptance
+- The golden test passes bit for bit on `iq3_xxs.bin`.
+- The table test fails if any one entry is changed. The evaluator checks this in a scratch copy.
+- `tests/golden/gen/run.sh` reproduces `tests/golden/quant/` byte for byte, tables included.
+
+## T-036: Dequantize IQ3_S
+status: todo
+
+Milestone M1. On the pattern of T-035: port `dequantize_row_iq3_s` (`ggml-quants.c`) into
+`src/quant/iq3_s.zig`, with `iq3s_grid` (512 × u32) added to `src/quant/iq_tables.zig` and to
+its table test if T-035 didn't add it. The 9-bit grid index takes its high bit from `qh`, and
+the signs come from `signs` directly. Port the two-halves loop exactly as ggml writes it.
+
+### Acceptance
+- The golden test passes bit for bit on `iq3_s.bin`.
+- The table test covers `iq3s_grid`.
+
+## T-037: Dequantize IQ2_S
+status: todo
+
+Milestone M1. On the pattern of T-035: port `dequantize_row_iq2_s` (`ggml-quants.c`) into
+`src/quant/iq2_s.zig`, with `iq2s_grid` (1024 × u64) added to `src/quant/iq_tables.zig` and to
+its table test if T-035 didn't add it. The 10-bit grid index takes its high bits from `qh`, and
+each 16-element half has its own 4-bit scale: `db = d * (0.5f + (scale & 0xf)) * 0.25f`.
+
+### Acceptance
+- The golden test passes bit for bit on `iq2_s.bin`. With this, all 13 golden files are covered.
+- `dequantize` returns `error.UnsupportedTensorType` for no type in `TensorType`. Delete that
+  case, and the test of it from T-030, if nothing can reach it any more.
+
+## T-038: Dequantize rows of a model tensor
+status: todo
+
+Milestone M1, the last task: the API that M2's reference ops read weights through.
+
+In `src/quant/dequantize.zig`, add
+`pub fn dequantize_rows(tensor: gguf.Tensor, first_row: u64, out: []f32) !void`, where
+`gguf.Tensor` is the `Tensor` from `model_files.zig`. A row is `dimensions[0]` elements, and
+`out.len` must be a whole number of rows (`error.NotWholeRows`). Rows past the tensor's last row
+are `error.RowOutOfRange`. Compute every offset with overflow checking: the largest tensor has
+over 2^32 elements.
+
+Then add an `app dequantize <path-to-first-shard.gguf> <tensor> <row>` command that prints the
+first 8 values of that row (`{e}` formatting).
+
+### Acceptance
+- Tests on tensors built with the T-006 builder: the first row, the last row, several rows at
+  once, one row past the end, and an `out` that isn't a whole number of rows. Use at least two
+  formats.
+- On the real model, the implementer and the evaluator both run
+  `zig build run -- dequantize <path> blk.0.attn_gate.weight 0`. The values must equal the first
+  8 values of the first sample in `tests/golden/quant/q4_k.bin`, which comes from that same row.
