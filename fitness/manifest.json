@@ -91,10 +91,11 @@
     },
     {
       "id": "no-vacuous-asserts",
-      "description": "TigerStyle: assertions must be able to fire. Counts asserts that compare a value with itself: literal against literal, a constant against the expression that defines it, a restatement of an assignment just above, or a runtime copy of a comptime assert (fitness/analyzer/src/vacuous.zig). Gate on no increase, so new code adds none while the 8 already merged are cleaned up; then tighten to <= 0.",
+      "description": "TigerStyle: assertions must be able to fire. Counts asserts that compare a value with itself: literal against literal, a constant against the expression that defines it, a restatement of an assignment just above, or a runtime copy of a comptime assert (fitness/analyzer/src/vacuous.zig). T-023 removed the last ones, so the gate is a hard zero.",
       "kind": ["atomic", "temporal", "static", "automated"],
       "metric": "vacuous_asserts",
-      "op": "no_increase",
+      "op": "<=",
+      "threshold": 0,
       "gate": true
     },
     {
