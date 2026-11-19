@@ -286,268 +286,61 @@ Any other arguments print a one-line usage message and exit with status 2.
   `expert_used_count = 10`, `full_attention_interval = 4`. The implementer and the evaluator
   both run it.
 
-## T-011: Follow up the evaluator nits from T-001
+## T-022: Kill or explain every surviving mutant in M0
 status: todo
-origin: nits of T-001
 
-The evaluator approved T-001 (GGUF byte cursor) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+Milestone M0 is done; before M1 builds on it, make its tests pin what the code does. Until now
+mutants were planted by hand, a few per task. `fitness/mutate.sh` now plants them mechanically
+(bounds, negations, `and`/`or`, operands, guard deletion and order, limits). Over all of `src/`
+on 2026-11-19 (before T-018), 17 of the 183 that compiled survived. Among them:
 
-> 
-> 1. `cursor.zig:44` — `assert(left <= length)` is implied by the assert on the line above plus
->    unsigned arithmetic; it is the weakest of the set. It reads as the style's "pair the
->    assertion", so keep it, but do not treat this pattern as license for more of the same in
->    T-002+.
-> 2. `cursor.zig:39-41` — `available()` asserts `position <= bytes.len`. Today `position` is only
->    ever moved by the cursor itself, so that is a programmer-error assert and is correct. It
->    becomes a panic path the moment T-002/T-003 set `position` from an offset read out of the
->    file. Whatever helper does that must validate first (or the cursor must return
->    `error.Truncated`); carry this forward in the T-002 plan rather than changing it here.
-> 3. `cursor.zig:52,148` — slicing with `u64` indices relies on u64 being the target's index
->    width. The implementer flagged it and the target is one x86_64 machine; if a 32-bit build ever
->    matters, this is where it breaks.
+- `model/config.zig:201`: `value < 0` survives as `value <= 0`: no integer key is tested at 0.
+- `gguf/model_files.zig:129`: `digit > '9'` survives as `>= '9'`: no count field contains a 9.
+- `gguf/file.zig:140` and `gguf/tensor_info.zig:130`: swapping adjacent guards survives.
+- `gguf/file.zig:209`: deleting `tensor_data`'s `data_start > length` guard survives (a
+  hand-assembled `File` with `data_start` past the end, expecting `error.TensorOutOfBounds`).
+- `gguf/tensor_info.zig:171`: `>` survives as `>=` in `byte_count`'s overflow guard.
+
+Also still open from earlier reviews, which the operators cannot plant:
+
+- `gguf/metadata.zig`: moving the `NestedArray` check after the count read passes every test; a
+  buffer that stops right after the element type id must answer `NestedArray`, not `Truncated`.
+- `gguf/metadata.zig`: the "bool array elements are not validated" test uses `@splat(0)`, so a
+  parser that validates them passes too; fill it with `0xff`.
+
+Some survivors are equivalent (`file.zig:162`: at `offset == capacity` the next guard refuses
+the same input) or sit in test-only code; those are explained, not tested.
 
 ### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
+- `FACTORY_STATE="$TMPDIR/state" fitness/mutate.sh . "$TMPDIR/mutation"` over all of `src/`
+  (no base revision): every survivor is killed by a new test, or the implementer's report lists
+  it with one line on why it is equivalent or unreachable from a test.
+- The two metadata cases above are tests.
+- Only tests and test fixtures change; no product behaviour does.
 
-## T-012: Follow up the evaluator nits from T-002
+## T-023: Remove M0's vacuous asserts, stale workarounds and history comments
 status: todo
-origin: nits of T-002
 
-The evaluator approved T-002 (GGUF header) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+Clean-up before M1, so the next tasks copy good patterns:
 
-> 
-> 1. `src/gguf/header.zig:46` — `assert(header_size_bytes == 4 + 4 + 8 + 8)` restates the
->    constant's own definition verbatim, so it is textually a tautology as written (it caught the
->    off-by-one only because the mutation rewrote one site). `assert(header_size_bytes == 24)`
->    pins the byte count itself.
-> 2. `src/gguf/header.zig:110` — `write_header`'s round-trip assert re-reads offset 0 with the
->    same endianness it just wrote, so it checks std's `readInt`/`writeInt` pair rather than the
->    layout. Asserting `target[0] == 'G'`, or the round-trip at all four widths/offsets, would
->    make the helper's own contract explicit. (The layout is still covered: mutant M13 died.)
-> 3. `src/gguf/header.zig:90-92` — the three postcondition asserts restate the four checks three
->    lines above; they are deliberate future-refactor guards (plan §8) and cost nothing, but a
->    reader could mistake them for independent coverage.
-> 4. `src/gguf/header.zig:238` — the truncation list's length `0` is "before any field", not
->    "inside magic"; the comment labels it as cutting the magic. Cosmetic.
+- **Vacuous asserts:** the `no-vacuous-asserts` gate lists 8 (`file.zig:229,230,593,694-696`,
+  `header.zig:46`, `tensor_type.zig:59`). Replace each with an assert that can fire (a byte size
+  measured on built bytes, a postcondition the caller relies on), or delete it if
+  `assertion-density` stays at or above 2.0.
+- **Stale aliases:** `file.zig` aliases `parse_header`/`parse_tensor_info` and `model_files.zig`
+  aliases `find_tensor_info`/`find_tensor_data`, each with a comment saying the no-recursion check
+  would flag `module.name(` as recursion. It has not since the analyzer resolves `alias.name(`
+  through `@import` (verified: `recursive_fns` stays 0 with the direct calls). Call the functions
+  by their module names and delete the aliases and their comments.
+- **History in comments:** `docs/TIGER_STYLE.md` now says comments describe the code as it is.
+  Remove task ids and review history from `src/` comments ("T-018's job", "as of T-018", "counted,
+  not derived", what an evaluator found), keeping the *why* where there is one.
+- **From T-018's review:** `model_files.zig` `close`: the comment on `slot.* = null` should say
+  it keeps `maps[shard_count..]` null (the `shard_count = 0` below is what makes a second `close`
+  a no-op); the slot loop needs one `@intCast`, not two; delete the `open` anchor now that the
+  `inspect` command (T-010) calls `open`.
 
 ### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
-
-## T-013: Follow up the evaluator nits from T-003
-status: todo
-origin: nits of T-003
-
-The evaluator approved T-003 (GGUF metadata entries) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
-
-> 
-> 1. `src/gguf/metadata.zig:65` — `array_header_size_bytes` is declared and documented but
->    referenced nowhere (the parser reads the header through the cursor; the tests hard-code 12).
->    Delete it, or use it in an assert about where `first` sits relative to the array header.
-> 2. `src/gguf/metadata.zig:231-233` — three asserts restate the two lines above them: `bytes.len ==
->    cursor.position - first` and `bytes.ptr == cursor.bytes.ptr + first` follow from
->    `bytes = cursor.bytes[first..cursor.position]`, and `count <= array_count_max` restates the
->    guard at :206. None can ever fail. The independent one is :234 (`bytes.len == count * width`);
->    the properties themselves are pinned properly by the tests (`buffer + 28`, the literal element
->    bytes). Replace the two tautologies with something independent — e.g. assert `first` equals the
->    entry head plus the array header, computed from `key.len` — or drop them.
-> 3. `src/gguf/metadata.zig:456-469` — the test says nesting is refused "whatever its count says",
->    but both cases hand the cursor a complete 8-byte count, so moving the `NestedArray` check after
->    `read_u64` **survives** my mutation run. Add a case whose buffer stops right after the element
->    type id (21 bytes for key `"k"`): `NestedArray`, not `Truncated`.
-> 4. `src/gguf/metadata.zig:586,593` — the comment claims bool array elements are not validated, but
->    the buffer is `@splat(0)`, so an implementation that validated them (`read_bool` per element)
->    also passes (survives). Fill that buffer with `0xff` instead.
-> 5. Comment accuracy — `src/gguf/metadata.zig:10` and `:387` say a string array costs "twelve bytes
->    of parsing": true for fixed-size elements (one `skip`), but a string array costs one length read
->    per element (~2 MB of reads for the 248,320-token array; still trivial, just not twelve bytes).
->    And `:268`'s comment says "the low byte of the length is 0" while the assert compares against
->    `@truncate(length)`, which is 1 for `string_length_max + 1`.
-
-### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
-
-## T-014: Follow up the evaluator nits from T-004
-status: todo
-origin: nits of T-004
-
-The evaluator approved T-004 (GGUF tensor types) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
-
-> 
-> 1. `tensor_type.zig:161-165` — the plan makes guard order (limit, then divisor, then remainder) a
->    design point, but no test distinguishes it: moving the `TooManyElements` check after the
->    alignment check survives the suite (verified). One line in test 6 would pin it:
->    `row_bytes(.q4_k, row_elements_max + 1)` must be `error.TooManyElements`, not
->    `error.NotBlockAligned`. Cheap insurance for T-005, which will reorder this code.
-> 2. `tensor_type.zig:243` — test name says "for every type" but the loop covers 8 of 13 types
->    (plan-specified). Either name it `"... for the types with 1, 32, 64 and 256 element blocks"` or
->    loop all 13; the current title overclaims slightly, and comments are supposed to be true.
-> 3. `tensor_type.zig:40,43,47` — `block_elements_max`, `block_bytes_max`, `element_bytes_max` are
->    `pub` but have no reader outside this file; `metadata.zig:60` sets the precedent of making the
->    analogous internal bound (`element_size_bytes_max`) private. Make them `pub` when T-005 wants
->    them.
-> 4. `tensor_type.zig:253` — `aligned_max` doesn't say what it counts; `aligned_max_elements` would
->    follow the units-last rule.
-> 5. `tensor_type.zig:163-164` — the two `elements_per_block` asserts restate `block_elements`'s own
->    pair. Defensible as pair-across-a-boundary, but they are the least independent asserts here.
-
-### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
-
-## T-015: Follow up the evaluator nits from T-005
-status: todo
-origin: nits of T-005
-
-The evaluator approved T-005 (GGUF tensor infos) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
-
-> 
-> 1. `src/gguf/tensor_info.zig:166` — `byte_count`'s factor guard `bytes > maxInt(u64) / factor`
->    survives a `>=` mutation: `maxInt/493_447` = 37,383,435,452,459 > `row`, so the `fits` case cannot
->    tell the two apart. The false-positive band is a byte total within `factor` of `maxInt(u64)`, which
->    no real tensor reaches, so this is not worth a case; note it so a later task does not read the
->    `factor_max` pair as pinning the comparison form.
-> 2. `:137` and `:146` — deleting the spare-slot loop, or `element_count`'s
->    `dimension_count <= dimension_count_max` precondition, changes no test outcome. Both are live
->    guards (each fires when its own expectation is flipped), and asserting programmer contracts is
->    what TigerStyle asks for, so keeping them is right; they are simply not exercised by data.
-> 3. `:143` — `element_count`'s doc says a hand-built info past the limit "is the caller's bug", but
->    `product` at `:149` is the unchecked four-way multiply: calling it on the `huge` info this file
->    itself hand-builds at `:565` (`{element_count_max, element_count_max, 1, 1}`) panics with an
->    integer overflow rather than tripping an assert. Unchanged from round 1 and harmless today; if
->    T-009 hand-builds infos, give it a real bound then.
-> 4. `parse` uses an inferred error set, so its five validation tags
->    (`InvalidDimensionCount`, `ZeroDimension`, `MisalignedTensor`, plus the inherited
->    `TooManyElements`/`UnsupportedTensorType`) are named nowhere in one place, unlike
->    `header.zig:20`/`metadata.zig:25` (though `tensor_type.zig` matches `parse`'s form). The task text
->    specifies `!TensorInfo`, so this is the plan's call, not the implementer's; worth a line in T-007
->    where the caller has to name them.
-> 5. Carried from round 1 and outside these paths: `alignment == 0` is an `assert` here on a
->    file-derived value, and T-007 owns refusing it. Put that in T-007's task text so the precondition
->    is not inherited silently.
-
-### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
-
-## T-016: Follow up the evaluator nits from T-006
-status: todo
-origin: nits of T-006
-
-The evaluator approved T-006 (GGUF test builder) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
-
-> 
-> - `factory/runs/T-006/.../round-1/implementer.md`, "Deviations from the plan": the report says
->   the plan called `finish(example_alignment, data)`; plan §7.1 actually writes
->   `builder.finish(alignment, data)`, which is what the code does. Report bookkeeping only.
-> - `finish` can be called twice on one builder (a second call would pad and append again rather
->   than fail). Harmless for a test-only writer and unspecified by the task; if T-007 ever builds
->   files for real, consider asserting `finished == false` once a caller appears.
-
-### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
-
-## T-017: Follow up the evaluator nits from T-007
-status: todo
-origin: nits of T-007
-
-The evaluator approved T-007 (GGUF file) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
-
-> 
-> 1. `tensor_data`'s `data_start > length` guard (file.zig:209) is pinned by no test: replacing it
->    with `if (false)` passes all 81 (measured). The mutant underflows `length - file.data_start`
->    at :210 and then panics slicing at :216 — the same hand-assembled-`File` panic surface as the
->    round-1 alignment-assert nit (:207, which also divides by zero when `alignment == 0`), and it
->    sits directly under the module doc's promise that this file re-checks "because a `File` can
->    also be assembled by hand". One hand-assembled `File` over a small buffer
->    (`data_start = 4_096`) expecting `error.TensorOutOfBounds` would pin it; whether
->    `:207`'s assert should become `error.MisalignedTensor` is a plan decision, not this round's.
-> 2. The §4-mandated tautologies stay (`:142`/`:143` restate the guards at :139-141, `:123`
->    restates `check_data`'s guard, `:159` restates `byte_count`'s postcondition, `:229`/`:230`
->    restate the two assignments above). Density floor (2.5 vs 2.604) blocks deleting them, so the
->    plan has to replace them with independent postconditions — the retro owns that, as round 1
->    said.
-> 3. `assert(many_names.len == many_offsets.len)` (file.zig:327) compares two adjacent literals of
->    the same length; it can only fire if a future edit desynchronizes them. Harmless, but it is
->    decoration rather than a check.
-> 4. The module doc claims "allocates exactly twice" (file.zig:2); no test pins that (a counting
->    allocator wrapper would). The code visibly has two `alloc`s and two `free`s and both
->    `errdefer` paths are leak-tested, so this is a missing claim, not a defect.
-
-### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
-
-## T-019: Follow up the evaluator nits from T-009
-status: todo
-origin: nits of T-009
-
-The evaluator approved T-009 (Model configuration) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
-
-> 
-> - `src/model/config.zig:383` — `assert(fixture_specs.len == fixture_entry_count)` is the verbatim
->   mirror of the comptime assert at `:333`, so it can never fire: the comptime copy fails the build
->   first. Measured free: deleting it leaves `assert_density` at **2.5385** (still ≥ 2.5) and all 95
->   tests pass. Round-1 feedback said to keep "`fixture_entry_count == fixture_specs.len`", which is
->   the `:333` one; a future task may drop the runtime twin if it needs density room.
-> - `src/model/config.zig:150` — `assert(file.entries.len >= 26)` restates the 26 successful lookups
->   a few lines above; a `find_metadata` that ignored the key would still reach it with 26 entries,
->   so it detects nothing the tests do not. Inside a function body, so the 2.5 floor makes deletion
->   awkward; leave it, but do not copy the shape.
-> - `src/model/config.zig:165` and `:189` — `assert(name.len == architecture_name.len)` and
->   `assert(widened <= 4_294_967_295)` restate a guard two lines above (`:164`, `:187`). The bound
->   mutant dies to `:188`, not to `:189`. Already noted in round 1; kept for the thin density margin.
-> - `src/gguf/builder.zig:155-156` — both `add_int` asserts are comptime-true by construction (the
->   switch maps every `T` to a same-width unsigned type). Carried over from round 1 by instruction;
->   T-010 should not imitate it.
-> - The density floor is now the binding constraint (2.5538 vs 2.5): the implementer's note that one
->   more assertion-free 5-line function would breach it is correct, and belongs to the next plan.
-> - Plan §7 says 12 tests; the file has 13. The plan file is outside the implementer's paths, so the
->   discrepancy is documentary only.
-
-### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
-
-## T-020: Follow up the evaluator nits from T-008
-status: todo
-origin: nits of T-008
-
-The evaluator approved T-008 (Model shard names and tensor lookup) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
-
-> 
-> - `src/gguf/model_files.zig:630-633`: the reflowed comment strands three words — "…but is **not**"
->   / "registered, so a" / "search that ran past…". Reflow the sentence so no comment line ends on a
->   connector; `zig fmt` will not do it.
-> - `src/gguf/model_files.zig:397`: `assert(count > shard_count_max)` inside the loop over
->   `{ shard_count_max + 1, 9, 100, maxInt(u16) }` is a fixture-shape assert that can only fire if
->   `shard_count_max` changes. Legitimate (it names the negative space of the table), but it is the
->   weakest assert in the file; keep or drop as the retro prefers.
-> - For the record, strengthening round 1's acceptance of `catch unreachable`: its precondition is
->   enforced upstream at `src/gguf/tensor_info.zig:99` as well as `check_data`, so T-018 can keep the
->   `?Tensor` signature with confidence, or revisit it when it owns construction.
-
-### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
-
-## T-021: Follow up the evaluator nits from T-018
-status: todo
-origin: nits of T-018
-
-The evaluator approved T-018 (Memory-map the model shards) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
-
-> 
-> 1. `src/gguf/model_files.zig:333` — `slot.* = null; // so a second 'close' releases nothing
->    twice` overstates: `files.shard_count = 0` at the end is what makes a second `close` a no-op
->    (dropping `slot.* = null` changed nothing across two `close` calls in a run). Keep the line —
->    it maintains the doc's own invariant that `maps[shard_count..]` are null — and say that instead.
-> 2. `:300` — `number_from_range` → `number` → `slot` is two `@intCast`s where plan §4 needed one.
->    `for (1..count) |slot_index|` with `const number: u16 = @intCast(slot_index + 1);` keeps the
->    index/count distinction the feedback asked for in one conversion. Cosmetic.
-> 3. `:86` — the anchor is redundant the moment T-010's CLI calls `open`; delete it then rather
->    than leaving a reference that looks like dead code.
-> 4. `:83` `assert(key_split_count.len > 0)` fires only if the key literal becomes `""`. Consistent
->    with `file.zig:71`, so fine as it stands.
-> 5. Coverage boundary, for T-010 to inherit (task-sanctioned, not a REVISE item): no gate covers
->    `.populate = false`, the read-only protection, or the unmap-before-close order — I checked
->    those by hand this session. T-010's CLI must print `shard_count`, each shard's mapped length,
->    and a tensor resolving in the last shard, and be run against the real model, or a future
->    regression in exactly those three facts goes unnoticed.
-
-### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
+- `vacuous_asserts` is 0 and `recursive_fns` stays 0.
+- `grep -nE 'T-[0-9]{3}' src -r` finds nothing.
+- No test is removed, and no product behaviour changes.
