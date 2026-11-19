@@ -1,0 +1,5 @@
+- 08:23:36Z started T-008: Model shard names and tensor lookup (branch factory/T-008-20261119T082330Z, base 7022b5360419)
+- 09:16:13Z round 1: fitness gates pass
+- 09:27:44Z round 1: evaluator verdict REVISE
+- 09:32:49Z round 2: fitness gates pass
+- 09:40:19Z round 2: evaluator verdict APPROVE

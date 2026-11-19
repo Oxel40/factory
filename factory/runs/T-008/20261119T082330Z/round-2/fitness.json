@@ -1,0 +1,208 @@
+{
+  "pass": true,
+  "metrics": {
+    "files": 10,
+    "functions": 88,
+    "tests": 106,
+    "loc": 5019,
+    "fn_lines_max": 40,
+    "line_length_max": 98,
+    "asserts": 184,
+    "assert_density": 2.591549295774648,
+    "density_functions": 71,
+    "recursive_fns": 0,
+    "usize_count": 0,
+    "todo_count": 0,
+    "parse_errors": 0,
+    "unbounded_loops": 0,
+    "swallowed_errors": 0,
+    "allocation_sites": 2,
+    "build_ok": 1,
+    "test_ok": 1,
+    "fmt_ok": 1,
+    "dependencies": 0
+  },
+  "results": [
+    {
+      "id": "build",
+      "metric": "build_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "tests",
+      "metric": "test_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "format",
+      "metric": "fmt_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "function-length",
+      "metric": "fn_lines_max",
+      "op": "<=",
+      "threshold": 70,
+      "gate": true,
+      "value": 40,
+      "previous": 40,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "line-length",
+      "metric": "line_length_max",
+      "op": "<=",
+      "threshold": 100,
+      "gate": true,
+      "value": 98,
+      "previous": 98,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "assertion-density",
+      "metric": "assert_density",
+      "op": ">=",
+      "threshold": 2,
+      "gate": true,
+      "value": 2.591549295774648,
+      "previous": 2.5538461538461537,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "no-recursion",
+      "metric": "recursive_fns",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "bounded-loops",
+      "metric": "unbounded_loops",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": null,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "handled-errors",
+      "metric": "swallowed_errors",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": null,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "zero-dependencies",
+      "metric": "dependencies",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "parse-errors",
+      "metric": "parse_errors",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "tests-never-shrink",
+      "metric": "tests",
+      "op": "no_decrease",
+      "threshold": null,
+      "gate": true,
+      "value": 106,
+      "previous": 95,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "explicit-int-sizes",
+      "metric": "usize_count",
+      "op": "no_increase",
+      "threshold": null,
+      "gate": false,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "allocation-sites",
+      "metric": "allocation_sites",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 2,
+      "previous": null,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "todo-markers",
+      "metric": "todo_count",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "size",
+      "metric": "loc",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 5019,
+      "previous": 4370,
+      "pass": true,
+      "offenders": []
+    }
+  ],
+  "logs": {
+    "build": "",
+    "test": "",
+    "fmt": ""
+  }
+}
