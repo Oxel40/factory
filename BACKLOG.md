@@ -530,7 +530,7 @@ The evaluator approved T-026 (Comments say what the code does, not where it came
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-030: Dequantize F32, F16 and BF16, and the golden harness
-status: todo
+status: in-progress
 
 Milestone M1 (quant formats; see `docs/ROADMAP.md`): dequantize each of the 13 weight formats to
 f32, **bit-exact** against the golden samples in `tests/golden/quant/` (layout in its
