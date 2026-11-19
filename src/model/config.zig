@@ -311,6 +311,8 @@ const Fixture = struct {
     omitted_key: ?[]const u8 = null,
     replaced_key: ?[]const u8 = null,
     replacement: Value = .{ .uint32 = 0 },
+    replaced_key2: ?[]const u8 = null, // a second key: two broken relations in one file
+    replacement2: Value = .{ .uint32 = 0 },
 };
 
 /// The fixture declares no tensors, so it has no data section: `finish` only pads.
@@ -395,13 +397,16 @@ fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
         if (matches(spec.key, fixture.omitted_key)) continue;
         var value: Value = spec.value;
         if (matches(spec.key, fixture.replaced_key)) value = fixture.replacement;
+        if (matches(spec.key, fixture.replaced_key2)) value = fixture.replacement2;
         try write_entry(&builder, spec.key, value);
     }
     // The promise `init` was given, counted independently above. The absolute byte map — 1_202
     // bytes of entries — only describes the unmodified fixture: dropping an entry or writing a
     // narrower value under one moves every entry after it.
     assert(builder.metadata_written == entries);
-    if (fixture.omitted_key == null and fixture.replaced_key == null) {
+    const plain_file = fixture.omitted_key == null and fixture.replaced_key == null and
+        fixture.replaced_key2 == null; // the third key a test may rewrite, in a file of its own
+    if (plain_file) {
         assert(builder.position == fixture_infos_end);
     }
     return builder.finish(gguf.alignment_default, no_data);
@@ -416,7 +421,9 @@ fn parse_fixture(allocator: std.mem.Allocator, buffer: []u8, fixture: Fixture) !
     const bytes: []const u8 = try build_fixture(buffer, fixture);
     const dropped: u64 = @as(u64, @intFromBool(fixture.omitted_key != null));
     assert(@as(u64, bytes.len) < fixture_buffer_bytes); // A prefix, never the whole buffer.
-    if (fixture.omitted_key == null and fixture.replaced_key == null) {
+    const plain_bytes = fixture.omitted_key == null and fixture.replaced_key == null and
+        fixture.replaced_key2 == null; // the third key a test may rewrite, in a file of its own
+    if (plain_bytes) {
         // The unmodified fixture, byte for byte: 1_202 of entries plus the padding to 1_216.
         assert(@as(u64, bytes.len) == fixture_bytes);
     }
@@ -447,6 +454,49 @@ test "the parsed fixture's keys and values view the caller's own buffer" {
     try std.testing.expect(name_start >= low); // the value the architecture name points at too
     try std.testing.expect(name_start + @as(u64, architecture.string.len) <= high);
     try std.testing.expectEqualStrings("qwen4exp", architecture.string);
+}
+
+test "the fixture's byte map moves with the fixture, and the helper's guard knows it" {
+    // Both fixture helpers assert where the plain fixture's bytes end — 1_202 of entries, padded
+    // to 1_216 — and both switch that assert off for a modified fixture. Every modification the
+    // other tests make lands inside the same 32-byte padding window (1_185..1_216), so a helper
+    // that asserted on a *modified* fixture still passed. These three shapes leave the window, so
+    // each one is an input a wrongly-timed byte-map assert panics on.
+
+    // A dropped key: `general.architecture` costs 8 + 20 key bytes + 4 type id + 8 + 8 value = 48
+    // bytes, so the entries stop at 1_202 - 48 = 1_154 and the file at 1_184, one alignment step
+    // below the plain fixture. And a file with no architecture key misses a key.
+    var dropped_buffer: [fixture_buffer_bytes]u8 = undefined;
+    var dropped: gguf.File = try parse_fixture(std.testing.allocator, &dropped_buffer, .{
+        .omitted_key = "general.architecture",
+    });
+    defer gguf.deinit(&dropped, std.testing.allocator);
+    try std.testing.expectEqual(@as(u64, 1_184), @as(u64, dropped.bytes.len)); // 1_154 rounded up
+    try std.testing.expectError(error.MissingKey, from_metadata(&dropped)); // all 26 are required
+
+    // A longer architecture name: the value grows from 16 bytes (a `u64` length plus "qwen4exp")
+    // to 37 (a length plus 29 bytes), so the entries end at 1_202 + 21 = 1_223 and the file at
+    // 1_248, one alignment step *above* the plain fixture. The name is still not this runtime's.
+    const other_name: []const u8 = "qwen4exp-not-the-architecture"; // 29 bytes, 21 more
+    var longer_buffer: [fixture_buffer_bytes]u8 = undefined;
+    var longer: gguf.File = try parse_fixture(std.testing.allocator, &longer_buffer, .{
+        .replaced_key = "general.architecture",
+        .replacement = .{ .string = other_name },
+    });
+    defer gguf.deinit(&longer, std.testing.allocator);
+    try std.testing.expectEqual(@as(u64, 1_248), @as(u64, longer.bytes.len)); // 1_223 rounded up
+    try std.testing.expectError(error.UnsupportedArchitecture, from_metadata(&longer));
+
+    // The same move through the fixture's *second* replacement, which no other test combines with
+    // a length change: both helpers must keep their byte-map assert switched off for it too.
+    var second_buffer: [fixture_buffer_bytes]u8 = undefined;
+    var second: gguf.File = try parse_fixture(std.testing.allocator, &second_buffer, .{
+        .replaced_key2 = "general.architecture",
+        .replacement2 = .{ .string = other_name },
+    });
+    defer gguf.deinit(&second, std.testing.allocator);
+    try std.testing.expectEqual(@as(u64, 1_248), @as(u64, second.bytes.len)); // one step above
+    try std.testing.expectError(error.UnsupportedArchitecture, from_metadata(&second));
 }
 
 test "the real model's hyperparameters parse into every Config field" {
@@ -565,6 +615,51 @@ test "an integer key is accepted in every GGUF integer type" {
         defer gguf.deinit(&file, std.testing.allocator);
         const config: Config = try from_metadata(&file);
         try std.testing.expectEqual(entry.want, config.context_length);
+    }
+}
+
+test "an integer key accepts zero in every signed GGUF type" {
+    // Zero is the value `widen_signed`'s `value < 0` guard lets through: the smallest value that
+    // is not negative, in each of the four signed GGUF types. `context_length` carries it because
+    // it enters no relation in `validate`, so an accepted zero here is accepted by the whole of
+    // `from_metadata`, not by one guard on its own. A guard weakened to `value <= 0` refuses
+    // every one of the four zeros below, which is the mutant this test exists to kill.
+    const zeros = [_]Value{
+        .{ .int8 = 0 },
+        .{ .int16 = 0 },
+        .{ .int32 = 0 },
+        .{ .int64 = 0 },
+    };
+    for (zeros) |value| {
+        var buffer: [fixture_buffer_bytes]u8 = undefined;
+        var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{
+            .replaced_key = "qwen4exp.context_length",
+            .replacement = value,
+        });
+        defer gguf.deinit(&file, std.testing.allocator);
+        const config: Config = try from_metadata(&file);
+        try std.testing.expectEqual(@as(u32, 0), config.context_length);
+        // The key this test did not touch still holds the fixture's own 48: an arm that read the
+        // wrong signed tag would have moved the reads around it.
+        try std.testing.expectEqual(@as(u32, 48), config.block_count);
+    }
+
+    // One below zero, same four types: the guard stays pinned, so the four cases above are a
+    // boundary and not a missing check.
+    const below_zero = [_]Value{
+        .{ .int8 = -1 },
+        .{ .int16 = -1 },
+        .{ .int32 = -1 },
+        .{ .int64 = -1 },
+    };
+    for (below_zero) |value| {
+        var buffer: [fixture_buffer_bytes]u8 = undefined;
+        var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{
+            .replaced_key = "qwen4exp.context_length",
+            .replacement = value,
+        });
+        defer gguf.deinit(&file, std.testing.allocator);
+        try std.testing.expectError(error.OutOfRange, from_metadata(&file));
     }
 }
 
@@ -737,6 +832,31 @@ test "block_count must be a whole multiple of full_attention_interval, which may
     const config: Config = try from_metadata(&six);
     try std.testing.expect(is_full_attention(&config, 5)); // layers 5 and 11, not 3 and 7
     try std.testing.expect(!is_full_attention(&config, 4));
+}
+
+test "two broken relations report the first one: head count before experts" {
+    // The fixture's own numbers, from the untouched file: 24 attention heads and 10 experts used.
+    // They are what the two replacements below break, each in a different guard of `validate`.
+    var plain_buffer: [fixture_buffer_bytes]u8 = undefined;
+    var plain: gguf.File = try parse_fixture(std.testing.allocator, &plain_buffer, .{});
+    defer gguf.deinit(&plain, std.testing.allocator);
+    const model: Config = try from_metadata(&plain);
+    try std.testing.expectEqual(@as(u32, 24), model.head_count);
+    try std.testing.expectEqual(@as(u32, 10), model.expert_used_count);
+
+    // Both relations broken in the same file: 24 heads are not tiled by 5 KV heads (24 / 5 leaves
+    // 4 over), and 10 experts are used out of 1. The head guard comes first in `validate`, so it
+    // is the error that reaches the caller; a `validate` that asked the expert question first
+    // answers `TooManyExperts` here, and no single-relation test can tell.
+    var buffer: [fixture_buffer_bytes]u8 = undefined;
+    var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{
+        .replaced_key = "qwen4exp.attention.head_count_kv",
+        .replacement = .{ .uint32 = 5 }, // 24 heads, and 5 does not tile 24
+        .replaced_key2 = "qwen4exp.expert_count",
+        .replacement2 = .{ .uint32 = 1 }, // below the fixture's 10 experts used
+    });
+    defer gguf.deinit(&file, std.testing.allocator);
+    try std.testing.expectError(error.HeadCountNotMultiple, from_metadata(&file));
 }
 
 test "is_full_attention is true for layers 3, 7, ... 47 of the real model" {

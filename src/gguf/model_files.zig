@@ -637,6 +637,78 @@ test "a buffer shorter than the path is PathTooLong, before the name is read" {
     try std.testing.expectEqualStrings(first, whole); // the length at the boundary does fit
 }
 
+test "the count field of a shard name only has to be digits" {
+    // A count field holding a `9`: the only name in this file whose count field would trip a
+    // digit test shifted by one, because `digit > '9'` accepts a 9 and `digit >= '9'` refuses it.
+    // The declared count (8) and the name's field (00090) disagree, and `shard_path` never
+    // compares them: it checks the field's *shape* and rewrites only the index field.
+    var buffer: [path_bytes_max]u8 = undefined;
+    const first: []const u8 = "model-00001-of-00090.gguf";
+    const path: []const u8 = try shard_path(&buffer, first, 2, 8);
+    try std.testing.expectEqualStrings("model-00002-of-00090.gguf", path);
+
+    // The two bytes just outside the digit range, in the same position: ':' is `'9' + 1` and '/'
+    // is `'0' - 1`, so an operand shifted either way refuses the name above and accepts one of
+    // these. Both are refused, and by the name's own error, not by the shard-count ceiling.
+    const after_nine: []const u8 = "model-00001-of-000:0.gguf"; // ':' follows '9'
+    const before_zero: []const u8 = "model-00001-of-000/0.gguf"; // '/' precedes '0'
+    for ([_][]const u8{ after_nine, before_zero }) |name| {
+        try std.testing.expectError(error.InvalidShardName, shard_path(&buffer, name, 2, 8));
+    }
+}
+
+test "split_count reads the declared shard count and bounds it" {
+    // `split_count` is private and takes a plain `*const File`, so a hand-assembled file with one
+    // metadata entry is the whole input: no path, no mapping, no file I/O. Each case writes the
+    // key as a literal, never as `key_split_count`, so a typo cannot agree with itself on
+    // both sides of a fixture.
+    const Declared = struct { value: Value, expected: u16 };
+    const declared = [_]Declared{
+        .{ .value = .{ .uint16 = 1 }, .expected = 1 }, // the lower boundary is *inside* the limit
+        .{ .value = .{ .uint16 = 8 }, .expected = 8 }, // shard_count_max, the upper one, inside
+    };
+    for (declared) |case| {
+        var entries = [_]gguf_metadata.Entry{.{ .key = "split.count", .value = case.value }};
+        const file: File = .{
+            .bytes = &.{},
+            .alignment = gguf_file.alignment_default,
+            .data_start = 0,
+            .entries = &entries,
+            .tensors = &.{},
+        };
+        try std.testing.expectEqual(case.expected, try split_count(&file));
+    }
+
+    // A file that declares no count at all is an unsplit model.
+    try std.testing.expectEqual(@as(u16, 1), try split_count(&empty_file));
+
+    // Zero is refused as itself, not returned: a model of no shards cannot be opened. The `9`
+    // reaches the ceiling instead, one past the 8 that fits, so that ceiling is pinned against
+    // `shard_count_max` and not against one less than it. Every other tag is refused before its
+    // number is read: a count decoded wider than `u16` is never truncated to one, and a
+    // non-integer never becomes one. Each carries a value that would be legal had the tag been
+    // right, so only the tag guard can refuse it.
+    const Refusal = struct { value: Value, expected: OpenError };
+    const refusals = [_]Refusal{
+        .{ .value = .{ .uint16 = 0 }, .expected = error.InvalidSplitCount },
+        .{ .value = .{ .uint16 = 9 }, .expected = error.TooManyShards },
+        .{ .value = .{ .uint32 = 2 }, .expected = error.InvalidSplitCount },
+        .{ .value = .{ .uint8 = 2 }, .expected = error.InvalidSplitCount },
+        .{ .value = .{ .string = "2" }, .expected = error.InvalidSplitCount },
+    };
+    for (refusals) |case| {
+        var entries = [_]gguf_metadata.Entry{.{ .key = "split.count", .value = case.value }};
+        const file: File = .{
+            .bytes = &.{},
+            .alignment = gguf_file.alignment_default,
+            .data_start = 0,
+            .entries = &entries,
+            .tensors = &.{},
+        };
+        try std.testing.expectError(case.expected, split_count(&file));
+    }
+}
+
 test "find_tensor finds a tensor in each of two shards and its data is that shard's bytes" {
     // The 32 is the widest padding the alignment can need between the infos and the data.
     var first_buffer: [first_infos_bytes + 32 + first_data_bytes]u8 = @splat(0xa5); // 725 bytes

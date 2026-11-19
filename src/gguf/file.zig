@@ -468,6 +468,42 @@ test "tensor_data returns exactly the bytes the builder wrote" {
     try std.testing.expectEqual(@as(u8, 100), bias_bytes[67]); // data[355] = 356 truncated
 }
 
+test "tensor_data re-checks a File assembled by hand whose data section is empty or missing" {
+    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
+    var data: [acceptance_data_bytes]u8 = undefined;
+    write_pattern(&data);
+    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    var file: File = try parse(std.testing.allocator, bytes);
+    defer deinit(&file, std.testing.allocator);
+
+    const bias: TensorInfo = find_tensor(&file, "blk.bias") orelse
+        return error.TestUnexpectedResult; // the fixture holds it: 68 bytes at offset 288
+
+    // Capacity zero: the bytes stop exactly where the data section begins. A tensor of zero
+    // elements at offset 0 is inside that section, with `offset == capacity == 0`, which is the
+    // one place `>` and `>=` on those two guards answer differently: `>=` refuses it.
+    var empty: File = file; // assembled by hand, exactly as the file's doc comment allows
+    empty.bytes = bytes[0..acceptance_data_start]; // every header and no data section at all
+    const zero: TensorInfo = .{
+        .name = "zero",
+        .dimensions = .{ 0, 1, 1, 1 },
+        .dimension_count = 1,
+        .tensor_type = .q8_0,
+        .offset = 0,
+    };
+    try std.testing.expectEqual(@as(u64, 288), @as(u64, empty.bytes.len)); // the fixture's map
+    try std.testing.expectEqual(@as(u64, 0), try gguf_tensor_info.byte_count(&zero));
+    const slice: []const u8 = try tensor_data(&empty, &zero); // on the boundary: accepted
+    try std.testing.expectEqual(@as(u64, 0), @as(u64, slice.len)); // and it holds no bytes
+
+    // One header byte gone: `data_start` (288) now points past the end (287), so `capacity`
+    // would be `length - data_start`, a negative `u64`, if the guard that refuses this were not
+    // there. The answer is the out-of-bounds error, and it comes before any subtraction.
+    var broken: File = file;
+    broken.bytes = bytes[0 .. acceptance_data_start - 1]; // one byte short of the padding
+    try std.testing.expectError(error.TensorOutOfBounds, tensor_data(&broken, &bias));
+}
+
 // The one-entry, one-tensor file the alignment tests build: `general.alignment` as a `u32` entry
 // (8 + 17 + 4 + 4 = 33 bytes, so its value sits at 53) and one tensor "t" of 256 IQ4_NL elements
 // (8 + 1 + 4 + 8 + 4 + 8 = 33 bytes). Units: bytes.

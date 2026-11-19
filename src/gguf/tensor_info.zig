@@ -610,6 +610,42 @@ test "byte_count guards each factor at the boundary where a u64 product stops fi
     try std.testing.expectError(error.Overflow, byte_count(&second));
 }
 
+test "byte_count accepts the factor that fills a u64 exactly" {
+    // The exact-fit partner of the test above. The guard is `bytes > maxInt(u64) / factor`, so
+    // `>` and `>=` answer differently only where the two sides are equal, and that needs
+    // `maxInt(u64) % factor < factor`. For a 32-element Q8_0 row (34 bytes) the factor
+    // maxInt(u64) / 34 = 542_551_296_285_575_047 does it: 34 == maxInt(u64) / factor, so the
+    // product 34 * factor is accepted. That product is maxInt(u64) - 17, pinned below.
+    comptime {
+        assert(34 * 542_551_296_285_575_047 == std.math.maxInt(u64) - 17);
+    }
+    const exact_factor: u64 = 542_551_296_285_575_047; // maxInt(u64) / 34, the row's own price
+
+    const fits: TensorInfo = .{
+        .name = "hand-built",
+        .dimensions = .{ 32, exact_factor, 1, 1 },
+        .dimension_count = 4,
+        .tensor_type = .q8_0,
+        .offset = 0,
+    };
+    try std.testing.expectEqual(@as(u64, 34), try row_bytes(.q8_0, 32)); // the row this rests on
+    try std.testing.expectEqual(
+        @as(u64, 18_446_744_073_709_551_598), // 34 * exact_factor, maxInt(u64) - 17
+        try byte_count(&fits),
+    );
+
+    // One more: the true product is past maxInt(u64), so the same guard refuses it. Without this
+    // case a mutant that deleted the guard outright would return a wrapped total instead.
+    const over: TensorInfo = .{
+        .name = "hand-built",
+        .dimensions = .{ 32, exact_factor + 1, 1, 1 },
+        .dimension_count = 4,
+        .tensor_type = .q8_0,
+        .offset = 0,
+    };
+    try std.testing.expectError(error.Overflow, byte_count(&over));
+}
+
 test "element_count multiplies the declared dimensions and nothing else" {
     // Four infos over the same shape: each holds 1 in every slot its count does not declare, so
     // `elements` is the product of the declared ones. The fourth is the only one where a spare

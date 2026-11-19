@@ -477,6 +477,29 @@ test "a nested array is rejected and consumes nothing" {
     try std.testing.expectEqual(@as(u64, 6), shifted.position);
 }
 
+test "a nested array is refused before its element count is read" {
+    var buffer: [32]u8 = undefined;
+    const head: u64 = write_entry_head(&buffer, "k", 9); // an array entry,
+    write_array_head(buffer[head..], 9, 1); // whose element type is an array: NestedArray
+    assert(head == 13); // 13 bytes of entry head, so the array header starts at 13
+
+    // Only the element type id is there: the 13-byte entry head plus the 4-byte element id, and
+    // the 8-byte count is missing. An implementation that read the count first would run out of
+    // bytes here and answer `Truncated`; `NestedArray` is the answer that says the count was
+    // never looked at. And it consumes nothing, guard or no guard.
+    var cut: Cursor = .{ .bytes = buffer[0 .. head + 4], .position = 0 };
+    try std.testing.expectError(error.NestedArray, parse_entry(&cut));
+    try std.testing.expectEqual(@as(u64, 0), cut.position);
+
+    // The same cut buffer with a *flat* element type: there the count is what is missing, so the
+    // answer is `Truncated`. Without this case a buffer that answered `Truncated` for every
+    // short array would pass the case above for the wrong reason.
+    write_array_head(buffer[head..], 4, 1); // uint32 elements: the count follows the id
+    var flat: Cursor = .{ .bytes = buffer[0 .. head + 4], .position = 0 };
+    try std.testing.expectError(error.Truncated, parse_entry(&flat));
+    try std.testing.expectEqual(@as(u64, 0), flat.position);
+}
+
 test "an array count over array_count_max is rejected before any walking" {
     for ([_]u64{ array_count_max + 1, 1 << 40, std.math.maxInt(u64) }) |count| {
         assert(count > array_count_max);
@@ -590,7 +613,7 @@ test "an array of every fixed element type takes exactly count times its width" 
     };
     const count: u64 = 3;
     for (cases) |case| {
-        var buffer: [64]u8 = @splat(0); // 13 entry head, 12 array header, at most 24 elements
+        var buffer: [64]u8 = @splat(0xff); // 13 entry head, 12 array header, 24 elements max
         const head: u64 = write_entry_head(&buffer, "k", 9);
         write_array_head(buffer[head..], case.id, count);
         const end: u64 = 25 + count * case.width; // where this array's bytes stop
@@ -599,6 +622,10 @@ test "an array of every fixed element type takes exactly count times its width" 
         var cursor: Cursor = .{ .bytes = &buffer, .position = 0 };
         const entry = try parse_entry(&cursor);
         try std.testing.expectEqual(count, entry.value.array.count);
+        // The elements are 0xff on purpose: not a valid bool, and not a zero of any width, so an
+        // implementation that validated element *values* would refuse this fixture instead of
+        // agreeing with it. The two writes above cover the head and the array header only.
+        try std.testing.expectEqual(@as(u8, 0xff), buffer[end - 1]); // the last element's byte
         // The raw slice is `count × width` bytes, and the cursor stops right after the elements:
         // a wrong width would either leave bytes behind or run past this entry.
         try std.testing.expectEqual(count * case.width, entry.value.array.bytes.len);

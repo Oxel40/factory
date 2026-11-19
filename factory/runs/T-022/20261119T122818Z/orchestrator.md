@@ -1,0 +1,5 @@
+- 12:28:23Z started T-022: Kill or explain every surviving mutant in M0 (branch factory/T-022-20261119T122818Z, base 759c6e90bf6e)
+- 13:43:02Z round 1: reverted changes outside the allowed paths: factory/runs/T-022/20261119T122818Z/orchestrator.md
+- 13:43:03Z round 1: fitness gates failed
+- 14:04:37Z round 2: fitness gates pass
+- 14:19:38Z round 2: evaluator verdict APPROVE

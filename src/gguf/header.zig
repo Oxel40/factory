@@ -205,6 +205,55 @@ test "metadata_count one over its maximum is rejected" {
     }
 }
 
+test "the two count limits are the literals 4096 and 1024" {
+    // The two maxima as literal numbers, not as the constants. A `limit` mutant moves a constant
+    // (`pub const tensor_count_max: u64 = 4096` becoming 4097) and every test that reads the
+    // constant follows it; only a literal number pins where the limit sits. The pair of numbers
+    // also pins *which* limit belongs to which field: 4096 tensors with 1024 KV pairs is the
+    // widest legal header, and those two numbers with the fields exchanged are not. Both limits
+    // are arithmetic on `maxInt(u32)`: tensors at 4_294_967_296 / 1_048_576 = 4096, metadata at
+    // 4_294_967_296 / 4_194_304 = 1024.
+    const tensors_at_max: u64 = 4096; // 4_294_967_296 / 1_048_576
+    const metadata_at_max: u64 = 1024; // 4_294_967_296 / 4_194_304
+
+    var buffer: [header_size_bytes]u8 = undefined;
+    write_header(&buffer, magic_gguf, version_supported, tensors_at_max, metadata_at_max);
+    var cursor: Cursor = .{ .bytes = &buffer, .position = 0 };
+    const at_max = try parse(&cursor);
+    try std.testing.expectEqual(@as(u64, 4096), at_max.tensor_count);
+    try std.testing.expectEqual(@as(u64, 1024), at_max.metadata_count);
+
+    // One past each maximum, the other count still sitting at its own.
+    const tensors_one_past: u64 = 4097;
+    const metadata_one_past: u64 = 1025;
+
+    write_header(&buffer, magic_gguf, version_supported, tensors_one_past, metadata_at_max);
+    cursor.position = 0;
+    try std.testing.expectError(error.TooManyTensors, parse(&cursor));
+
+    write_header(&buffer, magic_gguf, version_supported, tensors_at_max, metadata_one_past);
+    cursor.position = 0;
+    try std.testing.expectError(error.TooManyMetadata, parse(&cursor));
+
+    // The wrong-operand pair. The same two numbers with the fields exchanged are legal (the
+    // parse above takes 4096 tensors with 1024 KV pairs), while 1024 tensors with 4096 KV pairs
+    // is refused as `TooManyMetadata`. A parse that compared the tensor count against
+    // `metadata_count_max`, or the KV count against `tensor_count_max`, refuses the legal pair
+    // and reads this one.
+    const tensors_at_metadata_max: u64 = 1024;
+    const metadata_at_tensor_max: u64 = 4096;
+
+    write_header(
+        &buffer,
+        magic_gguf,
+        version_supported,
+        tensors_at_metadata_max,
+        metadata_at_tensor_max,
+    );
+    cursor.position = 0;
+    try std.testing.expectError(error.TooManyMetadata, parse(&cursor));
+}
+
 test "the first broken field is the one reported" {
     var buffer: [header_size_bytes]u8 = undefined;
 
