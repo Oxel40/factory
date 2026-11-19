@@ -414,7 +414,7 @@ The evaluator approved T-023 (Remove M0's vacuous asserts, stale workarounds and
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-026: Comments say what the code does, not where it came from
-status: in-progress
+status: done
 
 The `no-history-comments` fitness function (`history_refs`) counts `src/` comments that narrate
 how the code came to be: backlog task ids, mutants, the factory's roles (the planner, the
@@ -510,6 +510,21 @@ The evaluator approved T-027 (Golden dequantization data for the 13 weight forma
 > 5. `tests/golden/framing_test.zig:251` — `expectEqual(@as(u64, 538_260), total)` restates the
 >    sum of the thirteen `file_bytes` literals the same loop just pinned against `bytes.len`; only
 >    the following `total < file_bytes_max` is a real bound. (Dictated by plan §4.3.)
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-029: Follow up the evaluator nits from T-026
+status: todo
+origin: nits of T-026
+
+The evaluator approved T-026 (Comments say what the code does, not where it came from) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> - Nothing to fix in this change. For the retro's flip to `<= 0`: the analyzer's phrase list at
+>   `fitness/analyzer/src/main.zig` counts `the acceptance` but not the new `the example file`
+>   naming, which is correct — the new phrases describe the fixture; noted only so the flip is not
+>   mistaken for over-permissiveness.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
