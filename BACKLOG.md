@@ -186,7 +186,7 @@ Add `src/gguf/file.zig`: `pub const File` and
   exactly the bytes the builder wrote.
 
 ## T-008: Model shards and memory mapping
-status: todo
+status: in-progress
 
 Milestone M0. Open the real model: two shards, memory-mapped read-only (`docs/GGUF.md`, "Split
 files").
