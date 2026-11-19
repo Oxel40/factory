@@ -58,11 +58,11 @@ works instead, plan and state the assumption.
   *measured* numbers in `fitness-prediction`, over the whole tree (the analyzer counts all of
   `src/`, not just the new file). Compile the *test cases* there too, not just the design: every
   expected number matters (T-005 shipped three wrong ones).
-- Prototype and mutate only what the task's tests can reach. Where the task exempts code from unit
-  tests (T-008: "Opening files is covered by T-010's CLI against the real model"), a signature and
-  prose are enough — a mutant inside it can never be killed, so the pass is pure cost. T-008's
-  planner spent ~20 of its 40 minutes compiling and mutating an `open()` no test could touch, and
-  produced no plan at all.
+- Prototype to verify Zig APIs and to compute expected numbers, nothing more. Do not run mutation
+  passes: whether the tests catch bugs is the evaluator's check, on the real code, and a
+  prototype's mutants are thrown away with it. Where the task exempts code from unit tests, a
+  signature and prose are enough. T-008's planner spent ~20 of its 40 minutes compiling and
+  mutating an `open()` no test could touch, and produced no plan at all.
 - Wall clock, not difficulty, is what kills a plan: you get 60 minutes (`TIMEOUT_PLANNER_S`) and the
   factory stops you ~45 s after `plan.md` first appears, so you cannot draft early and refine — one
   write, at the end, complete. Read `date -u +%s` when you start and open the file by minute 40 with
@@ -83,12 +83,7 @@ works instead, plan and state the assumption.
 - Keep all the contract's numbered sections even when §Design carries the tests inline. T-005's
   plan skipped Steps/Tests/Fitness risks, so no `fitness-prediction` block was parsed and the
   factory recorded `plan_prediction: null` — the plan-vs-actual signal was lost for that task.
-- The scratch mutation pass must change comparison **operands**, not only delete or reorder guards:
-  a derived limit replaced by its source (`length - data_start` → `length`), a count replaced by the
-  other count or by `@min` of both, a subtrahend dropped. T-007's plan ran 9 guard mutants, killed
-  all 9, and still lost a round (23 min) to two operand mutants its fixtures could not distinguish.
-- Clear `assertion-density` with asserts that can fire — postconditions on ranges the writes cannot
-  reach, `comptime` byte maps, fixture-shape claims in tests. The gate counts asserts in function
-  bodies only, so a §4 restatement is what clears it, and once written nobody downstream may delete
-  it without failing a gate: T-007 shipped six the plan, implementer and evaluator all called
-  vacuous.
+- Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
+  `comptime` byte maps, fixture-shape claims in tests. `assertion-density` is TigerStyle's 2.0 and
+  fixed; never author a restatement to reach it. T-007 shipped six that the plan, the implementer
+  and the evaluator all called vacuous.

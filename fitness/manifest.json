@@ -135,11 +135,12 @@
     },
     {
       "id": "todo-markers",
-      "description": "Outstanding TODO/FIXME/XXX markers. Advisory trend.",
+      "description": "No TODO/FIXME/XXX markers in the product: deferred work goes into BACKLOG.md, where the humans see it (T-001 retro, proposal 2).",
       "kind": ["atomic", "continual", "static", "automated"],
       "metric": "todo_count",
-      "op": "no_increase",
-      "gate": false
+      "op": "<=",
+      "threshold": 0,
+      "gate": true
     },
     {
       "id": "size",

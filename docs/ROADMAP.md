@@ -121,6 +121,7 @@ instrument or the orchestrator, or because they are open-ended. In order of need
 | 4 | Bench harness: `bench_*` metrics in `fitness/run.sh`, roofline-fraction and noise-tolerant ops, ratchet rules for them | M5 | Measuring instrument |
 | 5 | Measure the hardware ceilings (DDR5, VRAM, PCIe bandwidth) and fix them as constants | M5 | The factory may write the tool; humans confirm the numbers |
 | 6 | Decide Strata's `--vram-reserve-mib` for tier-2 GPU benchmarks (suggested 1-2 GB, ~700 expert slots per GB) | M6 | |
+| 7 | Mutation fitness function: `fitness/run.sh` applies a fixed set of operator and operand mutations to the lines a task changed, runs `zig build test` per mutant, and reports `mutants_planted`/`mutants_killed` | Now (advisory), later a gate | Measuring instrument. Replaces the agents' self-reported mutation counts, which the T-008 planner fabricated |
 
 **Considered but deferred (2026-11-18):** two task fields that would let the factory build most
 of the above itself. `scope:` would extend one task's allowed paths (never to `factory/*.sh`,
