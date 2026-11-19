@@ -423,7 +423,7 @@ fn parse_fixture(allocator: std.mem.Allocator, buffer: []u8, fixture: Fixture) !
     const dropped: u64 = @as(u64, @intFromBool(fixture.omitted_key != null));
     assert(@as(u64, bytes.len) < fixture_buffer_bytes); // A prefix, never the whole buffer.
     const plain_bytes = fixture.omitted_key == null and fixture.replaced_key == null and
-        fixture.replaced_key2 == null; // the third key a test may rewrite, in a file of its own
+        fixture.replaced_key2 == null;
     if (plain_bytes) {
         // The unmodified fixture, byte for byte: 1_202 of entries plus the padding to 1_216.
         assert(@as(u64, bytes.len) == fixture_bytes);
@@ -836,14 +836,15 @@ test "block_count must be a whole multiple of full_attention_interval, which may
 }
 
 test "two broken relations report the first one: head count before experts" {
-    // The fixture's own numbers, from the untouched file: 24 attention heads and 10 experts used.
-    // They are what the two replacements below break, each in a different guard of `validate`.
+    // The fixture's own numbers, from the untouched file: 24 attention heads, and 10 of its 512
+    // experts used. They are what the two replacements below break, one per guard of `validate`.
     var plain_buffer: [fixture_buffer_bytes]u8 = undefined;
     var plain: gguf.File = try parse_fixture(std.testing.allocator, &plain_buffer, .{});
     defer gguf.deinit(&plain, std.testing.allocator);
     const model: Config = try from_metadata(&plain);
     try std.testing.expectEqual(@as(u32, 24), model.head_count);
     try std.testing.expectEqual(@as(u32, 10), model.expert_used_count);
+    try std.testing.expectEqual(@as(u32, 512), model.expert_count);
 
     // Both relations broken in the same file: 24 heads are not tiled by 5 KV heads (24 / 5 leaves
     // 4 over), and 10 experts are used out of 1. The head guard comes first in `validate`, so it

@@ -626,6 +626,23 @@ test "a buffer shorter than the path is PathTooLong, before the name is read" {
     try std.testing.expectEqualStrings(first, whole); // the length at the boundary does fit
 }
 
+test "open refuses a path longer than path_bytes_max before it opens anything" {
+    // Neither path is opened: over the limit this file's length guard answers, and at the limit's
+    // own length it is std's path conversion that refuses, before any syscall. No file named by
+    // either path has to exist, and none is created.
+    var threaded: std.Io.Threaded = std.Io.Threaded.init(std.testing.allocator, .{});
+    defer threaded.deinit();
+    const io: std.Io = threaded.io();
+
+    // Literal lengths, never `path_bytes_max + 1` and `path_bytes_max`: a pair sized from the
+    // constant moves with it and pins nothing, so these two are what pin the limit itself.
+    var over_limit: [4097]u8 = @splat('a'); // one past the limit: this file refuses it
+    try std.testing.expectError(error.PathTooLong, open(io, std.testing.allocator, &over_limit));
+
+    var at_limit: [4096]u8 = @splat('a'); // the limit itself: this file takes it, std does not
+    try std.testing.expectError(error.NameTooLong, open(io, std.testing.allocator, &at_limit));
+}
+
 test "the count field of a shard name only has to be digits" {
     // A count field holding a `9`: the only name in this file whose count field would trip a
     // digit test shifted by one, because `digit > '9'` accepts a 9 and `digit >= '9'` refuses it.

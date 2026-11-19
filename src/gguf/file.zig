@@ -489,10 +489,10 @@ test "tensor_data re-checks a File assembled by hand whose data section is empty
         .tensor_type = .q8_0,
         .offset = 0,
     };
-    try std.testing.expectEqual(@as(u64, 288), @as(u64, empty.bytes.len)); // the fixture's map
+    try std.testing.expectEqual(@as(u64, 288), empty.bytes.len); // the fixture's map
     try std.testing.expectEqual(@as(u64, 0), try gguf_tensor_info.byte_count(&zero));
     const slice: []const u8 = try tensor_data(&empty, &zero); // on the boundary: accepted
-    try std.testing.expectEqual(@as(u64, 0), @as(u64, slice.len)); // and it holds no bytes
+    try std.testing.expectEqual(@as(u64, 0), slice.len); // and it holds no bytes
 
     // One header byte gone: `data_start` (288) now points past the end (287), so `capacity`
     // would be `length - data_start`, a negative `u64`, if the guard that refuses this were not
