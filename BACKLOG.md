@@ -287,7 +287,7 @@ Any other arguments print a one-line usage message and exit with status 2.
   both run it.
 
 ## T-022: Kill or explain every surviving mutant in M0
-status: todo
+status: in-progress
 
 Milestone M0 is done; before M1 builds on it, make its tests pin what the code does. Until now
 mutants were planted by hand, a few per task. `fitness/mutate.sh` now plants them mechanically
