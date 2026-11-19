@@ -31,7 +31,10 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   never write a restatement to reach it, and delete the vacuous ones you find: T-007 shipped six
   that all three roles called vacuous, back when the gate stood at 2.5. Two shapes still slip past
   every role: a constant compared with its own value (`assert(maxInt(u32) == 4_294_967_295)`,
-  `assert(infos_end % 32 == 18)` — T-009 deleted four) and a runtime twin of a `comptime` assert.
+  `assert(infos_end % 32 == 18)` — T-009 deleted four), a constant compared with the sum of the
+  constants that *define* it (`assert(first_data_bytes == first_shared_offset + first_shared_bytes)`
+  — T-008 deleted two, and the moved offset left a stale `// 98` beside them), and a runtime twin of
+  a `comptime` assert.
   Byte arithmetic belongs on the bytes the writer built (`position`, the returned slice's `len`),
   never on the constants that define it — that is also how the number comes out right. And a
   fixture's keys are literal strings, not the `key_*` constants the code reads: shared constants
@@ -54,12 +57,19 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   merely the limit — T-005's `{element_count_max/2+1, 2}` passes both a divide-first and a
   multiply-first cap; `{element_count_max, element_count_max}` kills the multiply-first mutant
   (round 1 went to exactly that surviving mutant).
+  In a chain of guards, one both-guards input per *condition*, not per pair: T-008's §4 claimed
+  `TooManyShards → InvalidShardIndex → PathTooLong → name` all pinned, covered `index < 1` against
+  the capacity guard but not the sibling `index > count`, and moving that one line survived all 83
+  tests. Nor is any order "impossible to pin": a well-formed 25-byte name and a 4-byte buffer trip
+  the index guard and the capacity guard at once.
   Otherwise the claim is decoration, the mutant survives, and the plan's kill claim is wrong.
 - Each comparison in §4 needs a test that separates it from the wrong *operand*, not only from a
   missing guard: a derived limit against its source (`length - data_start` against `length`, T-007:
   only a tensor that fits `bytes` but not what is left after its offset separates them), one count
-  against the other (fixtures must break each symmetry in **both** orders). Name that case in
-  §Tests. Do not run mutation passes yourself: the evaluator does that on the real code.
+  against the other (fixtures must break each symmetry in **both** orders). The same for a
+  *weakened* comparison: a bound read from a caller needs its degenerate value too — T-008's
+  `index > count` survived as `index > count and count != 0` until `count 0` got a case. Name that
+  case in §Tests. Do not run mutation passes yourself: the evaluator does that on the real code.
 - An assert on a value a caller can hand over is a documented error turned into a panic.
   `tensor_data` (T-007) asserts `info.offset % file.alignment == 0` in a file whose own doc says it
   re-checks because "a `File` can also be assembled by hand", and a hand-built `alignment == 0`

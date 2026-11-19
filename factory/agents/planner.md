@@ -59,7 +59,12 @@ works instead, plan and state the assumption.
   *measured* numbers in `fitness-prediction`, over the whole tree (the analyzer counts all of
   `src/`, not just the new file). Compile the *test cases* there too, not just the design: every
   expected number matters (T-005 shipped three wrong ones).
-- Prototype to verify Zig APIs and to compute expected numbers, nothing more. Do not run mutation
+- Prototype to verify Zig APIs and to compute expected numbers, nothing more. A green prototype
+  only catches an arithmetic error that makes a test *fail*: make the fixture check itself, so put
+  every layout claim of §Tests' byte map into its `comptime` block — each tensor's range ends before
+  the next begins (`assert(embd_bytes < second_shared_offset)`). T-008 wrote `embd_bytes = 72` in one
+  line and placed the next tensor at offset 64 in the next; nothing asserted the ranges were
+  disjoint, so the prototype passed and a round went on it. Do not run mutation
   passes: whether the tests catch bugs is the evaluator's check, on the real code, and a
   prototype's mutants are thrown away with it. Where the task exempts code from unit tests, a
   signature and prose are enough. T-008's planner spent ~20 of its 40 minutes compiling and
@@ -87,9 +92,13 @@ works instead, plan and state the assumption.
 - Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
   fixture-shape claims in tests. Never a constant against its own value: T-009's §4 carried four
   (`maxInt(u32) == 4_294_967_295`, `fixture_infos_end % 32 == 18`) and the evaluator spent round-1
-  feedback item 2 deleting them. A `comptime` byte map is fireable only against something derived
-  (`fixture_entry_count == fixture_specs.len`); a byte *size* is pinned on the bytes the writer
-  built — `builder.position`, the returned slice's `len` — which is also how you get the number right
+  feedback item 2 deleting them. A `comptime` byte map is fireable against a measured literal
+  (`assert(first_data_bytes == 486)`) or against something from another source
+  (`fixture_entry_count == fixture_specs.len`) — never against the sum of the constants it defines:
+  T-008's plan wrote `assert(first_data_bytes == first_shared_offset + first_shared_bytes)`, and
+  round 2 deleted it plus the `// 98` comment the moved offset left stale. A byte *size* is pinned on
+  the bytes the writer built — `builder.position`, the returned slice's `len` — which is also how you
+  get the number right
   instead of hand-summing a per-entry formula that forgets a string value's own 8-byte length prefix
   (T-009 said 1194 for a fixture that ends at 1202). `assertion-density` is TigerStyle's 2.0 and
   fixed; never author a restatement to reach it. T-007 shipped six vacuous ones.
