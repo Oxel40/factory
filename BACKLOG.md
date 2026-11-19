@@ -119,7 +119,7 @@ Add `src/gguf/tensor_type.zig`:
   row of Q4_K (1440 bytes) and of Q8_0 (2720 bytes); a non-multiple; unknown ids 2 and 43.
 
 ## T-005: GGUF tensor infos
-status: in-progress
+status: done
 
 Milestone M0. Parse one tensor info (`docs/GGUF.md`, "Layout").
 
@@ -364,6 +364,40 @@ The evaluator approved T-004 (GGUF tensor types) with these non-blocking nits. F
 >    follow the units-last rule.
 > 5. `tensor_type.zig:163-164` — the two `elements_per_block` asserts restate `block_elements`'s own
 >    pair. Defensible as pair-across-a-boundary, but they are the least independent asserts here.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-015: Follow up the evaluator nits from T-005
+status: todo
+origin: nits of T-005
+
+The evaluator approved T-005 (GGUF tensor infos) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `src/gguf/tensor_info.zig:166` — `byte_count`'s factor guard `bytes > maxInt(u64) / factor`
+>    survives a `>=` mutation: `maxInt/493_447` = 37,383,435,452,459 > `row`, so the `fits` case cannot
+>    tell the two apart. The false-positive band is a byte total within `factor` of `maxInt(u64)`, which
+>    no real tensor reaches, so this is not worth a case; note it so a later task does not read the
+>    `factor_max` pair as pinning the comparison form.
+> 2. `:137` and `:146` — deleting the spare-slot loop, or `element_count`'s
+>    `dimension_count <= dimension_count_max` precondition, changes no test outcome. Both are live
+>    guards (each fires when its own expectation is flipped), and asserting programmer contracts is
+>    what TigerStyle asks for, so keeping them is right; they are simply not exercised by data.
+> 3. `:143` — `element_count`'s doc says a hand-built info past the limit "is the caller's bug", but
+>    `product` at `:149` is the unchecked four-way multiply: calling it on the `huge` info this file
+>    itself hand-builds at `:565` (`{element_count_max, element_count_max, 1, 1}`) panics with an
+>    integer overflow rather than tripping an assert. Unchanged from round 1 and harmless today; if
+>    T-009 hand-builds infos, give it a real bound then.
+> 4. `parse` uses an inferred error set, so its five validation tags
+>    (`InvalidDimensionCount`, `ZeroDimension`, `MisalignedTensor`, plus the inherited
+>    `TooManyElements`/`UnsupportedTensorType`) are named nowhere in one place, unlike
+>    `header.zig:20`/`metadata.zig:25` (though `tensor_type.zig` matches `parse`'s form). The task text
+>    specifies `!TensorInfo`, so this is the plan's call, not the implementer's; worth a line in T-007
+>    where the caller has to name them.
+> 5. Carried from round 1 and outside these paths: `alignment == 0` is an `assert` here on a
+>    file-derived value, and T-007 owns refusing it. Put that in T-007's task text so the precondition
+>    is not inherited silently.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
