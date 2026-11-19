@@ -66,6 +66,14 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   then the *inverse rename*: undo every rename in a scratch copy and diff against the base revision,
   and only a byte-identical result counts. T-026's implementer and evaluator both ran it; run it
   yourself instead of reasoning about mutants that cannot exist.
+- `## Nits (non-blocking)` is machine-parsed: `factory/iterate.sh nits_followup` quotes everything under
+  that heading into a "Follow up the evaluator nits from …" backlog task, and only a blank section or a
+  literal `None` skips it (the whole section must be blank lines or `- None`, so a bullet starting "Nothing
+  to fix in this change" still queues one). So every bullet there must be a change an implementer can make
+  inside `src/ tests/ bench/ build.zig`, with `file:line` and what to do instead. An observation for the
+  retro — how a gate measures, why a flip is not over-permissiveness, that nothing is left — goes in its own
+  section *below* `## Nits` (the awk stops at the next `##`) or nowhere: T-026's single such bullet became T-029,
+  a full planner/implementer/evaluator cycle (1022 s) that changed no product line.
 - Quote `plan.md` from the file, never from memory: re-grep it for the section id and the literal
   before citing either. T-027's evaluation "verified" two plan errors with numbers that appear
   nowhere in the plan it judged — `file_bytes_max = 600_000`, "§4.3's literals are wrong for 10 of

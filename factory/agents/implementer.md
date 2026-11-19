@@ -39,6 +39,12 @@ appears, so write it only when the work is finished.
   passes and no `src/` line is wrong. Verdict lists, tables, survivor explanations — all of it goes
   in that one report.
 - Run `zig build test` after each step, not only at the end. Small steps fail in small ways.
+- In the report, a claim about what a command printed is judged exactly like a claim about the code: paste
+  the output. A negative claim needs the whole object — one `jq '.summary.history_refs_first_line'` returning
+  `null` made T-029's report say the field was null "in both the `summary` and the per-file record", and it
+  was wrong: `files[0].history_refs_first_line` carried `1`. Print `jq .` (or the unpiped output) before
+  writing "absent", especially in `## Deviations from the plan`, where the deviation is a claim that the
+  plan's instruction does not work.
 - Write every case the plan's §Tests names — including each comparison's wrong-operand case — before
   reporting. The evaluator runs mutants, on the real code; a plan step that tells you to run them is
   out of date (T-009's implementer ran 32 and had the slowest implement of the nine tasks; T-022's
