@@ -119,7 +119,7 @@ Add `src/gguf/tensor_type.zig`:
   row of Q4_K (1440 bytes) and of Q8_0 (2720 bytes); a non-multiple; unknown ids 2 and 43.
 
 ## T-005: GGUF tensor infos
-status: todo
+status: in-progress
 
 Milestone M0. Parse one tensor info (`docs/GGUF.md`, "Layout").
 
