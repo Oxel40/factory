@@ -53,7 +53,10 @@ blocks approval) or by the **evaluator** (judgment).
   significance: `latency_ms_max`, not `max_latency_ms`. Prefer names of equal length for
   related variables (`source`/`target` over `src`/`dest`).
 - **Get the nouns and verbs right.** A good name says what the thing is and how it is used.
-- **Comments are sentences** that explain *why*, not *what*.
+- **Comments are sentences** that explain *why*, not *what*. They describe the code as it is,
+  not how it came to be: no task ids, review rounds, mutants or retro history in `src/`
+  ("as of T-018", "the evaluator found", "counted, not derived"). That history lives in the run
+  journals and goes stale in code. Comment the non-obvious line, not every line.
 - **Off-by-one:** `index` is 0-based, `count` is 1-based, `size` is in bytes. Keep them
   distinct in names and in arithmetic. Use `@divExact`, `@divFloor` or `@divTrunc` to show
   intent.
@@ -74,7 +77,8 @@ The evaluator judges what the fitness functions cannot:
 4. Errors are handled, not swallowed. Invalid input is an error, not an assertion.
 5. Names follow the naming rules above. Units are explicit.
 6. Tests cover the negative space: invalid input, limits, boundaries.
-7. Comments explain why. No commented-out code.
+7. Comments explain why, about the code as it is now. No commented-out code, no task or review
+   history, no comment that restates the line it sits on.
 
 ## Example
 

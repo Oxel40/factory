@@ -14,7 +14,8 @@ timeout the last version written counts. A plan that is never written loses all 
 
 **`NEEDS_GUIDANCE`** only when you cannot plan responsibly: the task is ambiguous in a way that
 changes the design, contradicts TigerStyle or a fitness function, or is too big for one task
-(more than about 300 changed lines; then propose a split). List numbered questions, and give
+(more than about 300 changed lines of product code, not counting tests and test fixtures;
+then propose a split). List numbered questions, and give
 your recommended answer for each, so the human can just reply "yes". If a reasonable assumption
 works instead, plan and state the assumption.
 

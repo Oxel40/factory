@@ -27,8 +27,20 @@ Writing it is your last action. Stop immediately afterwards.
    time, unhandled errors, unbounded loops. Do the tests assert real behaviour, including
    invalid input and limits, or would they pass on a broken implementation?
 3. **TigerStyle judgment:** the evaluator checklist in `docs/TIGER_STYLE.md`.
-4. **Metric gaming:** assertions that check nothing, tests that assert nothing, functions split
-   at arbitrary points to pass the length limit.
+4. **Surviving mutants:** `fitness/mutate.sh` plants operator, operand, guard and limit mutants
+   on the `src/` lines this task changed and runs the tests on each. Its result is the Mutation
+   section at the end of `fitness.md`; when that section is missing, run it yourself (about a
+   second per mutant), with the revision your prompt diffs against:
+   `FACTORY_STATE="$TMPDIR/state" fitness/mutate.sh . "$TMPDIR/mutation" <base>`.
+   Judge every survivor: either a test is missing (a REVISE item that names the input that
+   kills it) or the mutant is equivalent (one line on why no test can tell it apart). Do not
+   rebuild that run by hand. Plant your own mutants only for bugs the operators do not cover
+   (state over time, endianness, validate-after-advance), and report counts only from runs in
+   this session.
+5. **Metric gaming:** assertions that check nothing, tests that assert nothing, functions split
+   at arbitrary points to pass the length limit. The `no-vacuous-asserts` gate catches asserts
+   that compare a value with itself; you judge the rest (an assert that restates a guard just
+   above it, for example).
 
 Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list them under
 `## Nits (non-blocking)`.
@@ -44,6 +56,7 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   references) and the round needs an anchor — `_ = &fn;` in a `comptime` block, not a test. T-018
   round 1 shipped 148 lines of `open`/`close` with three planted errors all green; that is what
   made every other check in that round vacuous.
-- Kill the tests before approving: in a `$TMPDIR` copy, mutate the implementation (flip a bound,
-  the endianness, validate-after-advance) and confirm a test fails for each mutant. T-001's
-  evaluator killed 11/11; that is the evidence an APPROVE rests on.
+- Kill the tests before approving. The Mutation section of `fitness.md` covers bounds, operands,
+  guards and limits; add by hand only what it cannot plant (the endianness, validate-after-advance,
+  state carried between calls) and confirm a test fails for each. T-001's evaluator killed 11/11;
+  that is the evidence an APPROVE rests on.

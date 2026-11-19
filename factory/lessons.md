@@ -108,7 +108,7 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 
 ## Evaluator
 
-- Run operand mutants in a scratch copy, not only guard deletions: replace each comparison's
-  derived limit with the quantity it came from (`length - data_start` → `length`) and each count
-  with the other count. In T-007, round 1 killed 14 of 15 guard mutants and still shipped two
-  operands no test pinned. Report planted and killed counts only from runs in this session.
+- Operand, boundary and guard mutants are planted for you: the Mutation section of `fitness.md`
+  lists the survivors on the changed lines (`length - data_start` → `length` is the operand
+  operator). In T-007, round 1 killed 14 of 15 guard mutants and still shipped two operands no
+  test pinned; every survivor needs a verdict. Report counts only from runs in this session.
