@@ -1,6 +1,7 @@
 # Applies fitness/manifest.json thresholds to raw measurements. Invoked by fitness/run.sh.
 # Inputs: $analysis[0], $manifest[0], $previous (metrics of the last history entry or null),
-# step results, log files, $root (project path prefix to strip), $tail (log lines to keep).
+# step results, log files, $root (project path prefix to strip), $tail (log lines to keep),
+# $mutation[0] (fitness/mutate.sh's result, or {} when it did not run), and the two hashes.
 
 def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
 def rel: ltrimstr($root);
@@ -34,13 +35,17 @@ def offenders($metric; $threshold):
   elif $metric == "swallowed_errors" then
     [$analysis[0].files[] | select(.swallowed_errors > 0)
       | "\(.path | rel) swallows \(.swallowed_errors) errors with catch {}"]
+  elif $metric == "vacuous_asserts" then
+    [$analysis[0].vacuous[] | "\(.file | rel):\(.line) assert can never fire (\(.shape))"]
   elif $metric == "parse_errors" then
     [$analysis[0].files[] | select(.parse_errors > 0) | "\(.path | rel)"]
   else [] end;
 
 ($analysis[0].summary + {
   build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies
-}) as $metrics
+} + ($mutation[0]
+  | {mutants_planted, mutants_killed, mutants_survived, mutation_score}
+  | with_entries(select(.value != null)))) as $metrics
 | [$manifest[0].functions[] | . as $f
     | ($metrics[$f.metric]) as $value
     | ($previous // {} | .[$f.metric]) as $before
@@ -53,7 +58,10 @@ def offenders($metric; $threshold):
   ] as $results
 | {
     pass: ([$results[] | select(.gate and (.pass | not))] | length == 0),
+    manifest: $manifest_hash,
+    analyzer: $analyzer_hash,
     metrics: $metrics,
+    mutation: (if $mutation[0] == {} then null else $mutation[0] end),
     results: $results,
     logs: {
       build: tail_lines($build_log),

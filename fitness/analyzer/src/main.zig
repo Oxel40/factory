@@ -1,6 +1,7 @@
 //! TigerStyle static analyzer: the measuring instrument behind the static fitness functions.
 //!
 //! Usage: analyzer <file.zig>...
+//!        analyzer --mutants <file.zig> [<line>...]   (see mutants.zig)
 //!
 //! Parses every file with std.zig.Ast and prints one JSON report on stdout. The report holds
 //! raw measurements only. Thresholds live in fitness/manifest.json and are applied by
@@ -12,11 +13,16 @@
 //! `self.name(`, `Self.name(` (both in the caller's file), and `alias.name(` where `alias` is
 //! `const alias = @import("file.zig")`. A method called on a value (`cursor.read(`) is not
 //! resolved; the evaluator covers what the graph cannot see.
+//!
+//! Vacuous assertions (asserts that compare a value with itself) are found by `vacuous.zig`.
 
 const std = @import("std");
 const assert = std.debug.assert;
 const Ast = std.zig.Ast;
 const Tag = std.zig.Token.Tag;
+
+const mutants = @import("mutants.zig");
+const vacuous = @import("vacuous.zig");
 
 /// Put a limit on everything: inputs beyond these bounds are rejected, not processed slowly.
 const files_max = 4096;
@@ -63,6 +69,7 @@ const FileStats = struct {
     unbounded_loops: u32,
     swallowed_errors: u32,
     allocation_sites: u32,
+    vacuous_asserts: u32,
 };
 
 const Summary = struct {
@@ -82,12 +89,21 @@ const Summary = struct {
     unbounded_loops: u32,
     swallowed_errors: u32,
     allocation_sites: u32,
+    vacuous_asserts: u32,
 };
 
 const Report = struct {
     summary: Summary,
     files: []const FileStats,
     functions: []const Function,
+    vacuous: []const Vacuous,
+};
+
+/// One assert that can never fire, for the evaluator to see by file and line.
+const Vacuous = struct {
+    file: []const u8,
+    line: u32,
+    shape: vacuous.Shape,
 };
 
 /// A call site, resolved to functions once every file is parsed.
@@ -119,6 +135,7 @@ const Collection = struct {
     units: std.ArrayList(Unit) = .empty,
     functions: std.ArrayList(Function) = .empty,
     calls: std.ArrayList(Call) = .empty,
+    vacuous: std.ArrayList(Vacuous) = .empty,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -129,6 +146,10 @@ pub fn main(init: std.process.Init) !void {
     if (args.len > files_max + 1) {
         std.debug.print("analyzer: at most {d} files\n", .{files_max});
         std.process.exit(2);
+    }
+
+    if (args.len >= 3 and std.mem.eql(u8, args[1], "--mutants")) {
+        return print_mutants(arena, io, args[2], args[3..]);
     }
 
     var collection: Collection = .{};
@@ -150,6 +171,7 @@ pub fn main(init: std.process.Init) !void {
         .summary = summarize(collection.files.items, collection.functions.items),
         .files = collection.files.items,
         .functions = collection.functions.items,
+        .vacuous = collection.vacuous.items,
     };
 
     var buffer: [4096]u8 = undefined;
@@ -158,6 +180,46 @@ pub fn main(init: std.process.Init) !void {
     try std.json.Stringify.value(report, .{ .whitespace = .indent_2 }, writer);
     try writer.writeByte('\n');
     try writer.flush();
+}
+
+/// Prints the mutants of `path` on `lines` (1-based; every line when none are given), one JSON
+/// object per line, for fitness/mutate.sh.
+fn print_mutants(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    path: []const u8,
+    lines: []const []const u8,
+) !void {
+    assert(path.len > 0);
+    const source = try std.Io.Dir.cwd().readFileAllocOptions(
+        io,
+        path,
+        arena,
+        .limited(file_size_max),
+        .of(u8),
+        0,
+    );
+    const tree = try Ast.parse(arena, source, .{});
+    if (tree.errors.len > 0) return error.ParseError;
+    const line_starts = try line_table(arena, source);
+    const wanted = try arena.alloc(bool, line_starts.len);
+    @memset(wanted, lines.len == 0);
+    for (lines) |argument| {
+        const line = try std.fmt.parseInt(u32, argument, 10);
+        if (line == 0 or line > wanted.len) return error.LineOutOfRange;
+        wanted[line - 1] = true;
+    }
+
+    var buffer: [4096]u8 = undefined;
+    var file_writer: std.Io.File.Writer = .init(.stdout(), io, &buffer);
+    const writer = &file_writer.interface;
+    const found = try mutants.generate(arena, &tree, line_starts, wanted);
+    for (found) |mutant| {
+        try std.json.Stringify.value(mutant, .{}, writer);
+        try writer.writeByte('\n');
+    }
+    try writer.flush();
+    assert(found.len <= tree.tokens.len + 2 * line_starts.len);
 }
 
 /// Measures one file and adds its stats, functions, calls and imports to `collection`.
@@ -178,6 +240,14 @@ fn analyze_source(
     stats.usizes = count_identifier(&tree, "usize");
     stats.tests = @intCast(test_spans.len);
     scan_tokens(&tree, line_starts, test_spans, &stats);
+    if (tree.errors.len == 0) {
+        for (try vacuous.find(arena, &tree)) |hit| {
+            const line = line_of(line_starts, tree.tokenStart(hit.token)) + 1;
+            const found: Vacuous = .{ .file = path, .line = line, .shape = hit.shape };
+            try collection.vacuous.append(arena, found);
+            stats.vacuous_asserts += 1;
+        }
+    }
 
     const function_first: u32 = @intCast(collection.functions.items.len);
     const spans = try collect_spans(arena, &tree, .fn_decl);
@@ -628,6 +698,7 @@ fn summarize(files: []const FileStats, functions: []const Function) Summary {
         summary.unbounded_loops += file.unbounded_loops;
         summary.swallowed_errors += file.swallowed_errors;
         summary.allocation_sites += file.allocation_sites;
+        summary.vacuous_asserts += file.vacuous_asserts;
     }
     var density_asserts: u32 = 0;
     for (functions) |function| {
@@ -805,6 +876,26 @@ test "scan_tokens counts unbounded loops, swallowed errors and allocations outsi
     try std.testing.expectEqual(@as(u32, 2), stats.swallowed_errors);
     try std.testing.expectEqual(@as(u32, 2), stats.allocation_sites);
     try std.testing.expectEqual(@as(u32, 1), stats.tests);
+}
+
+test "vacuous asserts are counted per file, by line" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn reset(count: *u32) void {
+        \\    count.* = 0;
+        \\    assert(count.* == 0);
+        \\}
+    ;
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"x.zig"}, &.{source});
+    try std.testing.expectEqual(@as(u32, 1), collection.files.items[0].vacuous_asserts);
+    try std.testing.expectEqual(@as(usize, 1), collection.vacuous.items.len);
+    try std.testing.expectEqual(@as(u32, 3), collection.vacuous.items[0].line);
+}
+
+test {
+    _ = mutants;
+    _ = vacuous;
 }
 
 test "contains_marker" {

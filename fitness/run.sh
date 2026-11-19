@@ -8,6 +8,13 @@
 #
 # The analyzer is built from the checkout this script lives in, never from <project-dir>, so the
 # code under evaluation cannot change its own measuring instrument.
+#
+# With FITNESS_MUTATION_BASE set to a revision (the orchestrator sets the task's base), the src/
+# lines changed since it are mutation-tested too (fitness/mutate.sh), once build and tests pass.
+#
+# The result records which instrument measured it: `manifest` is a hash of the manifest that set
+# the thresholds and `analyzer` a hash of the analyzer's source, so history stays comparable when
+# either changes during a task.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -77,6 +84,17 @@ main() {
 		cp "$work/build.log" "$work/test.log"
 	fi
 
+	printf '{}\n' >"$work/mutation.json"
+	: >"$work/mutation.md"
+	if [ -n "${FITNESS_MUTATION_BASE:-}" ] && [ "$test_ok" -eq 1 ]; then
+		"$here/mutate.sh" "$project" "$work/mutation" "$FITNESS_MUTATION_BASE" >/dev/null ||
+			printf '### Mutation: could not run\n' >"$work/mutation.md"
+	fi
+
+	local manifest_hash analyzer_hash
+	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
+	analyzer_hash=$(cat "$here"/analyzer/src/*.zig | sha256sum | cut -c 1-12)
+
 	local dependencies=0
 	if [ -f "$project/build.zig.zon" ]; then
 		dependencies=$(grep -cE '\.(url|path)[[:space:]]*=' "$project/build.zig.zon" || true)
@@ -88,6 +106,8 @@ main() {
 	jq -n \
 		--slurpfile analysis "$work/analysis.json" \
 		--slurpfile manifest "$manifest" \
+		--slurpfile mutation "$work/mutation.json" \
+		--arg manifest_hash "$manifest_hash" --arg analyzer_hash "$analyzer_hash" \
 		--argjson previous "$previous" \
 		--argjson build_ok "$build_ok" --argjson test_ok "$test_ok" \
 		--argjson fmt_ok "$fmt_ok" --argjson dependencies "$dependencies" \
@@ -96,7 +116,7 @@ main() {
 		--argjson tail "$log_tail_lines" \
 		-f "$here/evaluate.jq" >"$out.json"
 
-	jq -r -f "$here/markdown.jq" "$out.json" | tee "$out.md"
+	{ jq -r -f "$here/markdown.jq" "$out.json" && cat "$work/mutation.md"; } | tee "$out.md"
 	[ "$(jq -r '.pass' "$out.json")" = "true" ]
 }
 
