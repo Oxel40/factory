@@ -63,7 +63,9 @@ works instead, plan and state the assumption.
   passes: whether the tests catch bugs is the evaluator's check, on the real code, and a
   prototype's mutants are thrown away with it. Where the task exempts code from unit tests, a
   signature and prose are enough. T-008's planner spent ~20 of its 40 minutes compiling and
-  mutating an `open()` no test could touch, and produced no plan at all.
+  mutating an `open()` no test could touch, and produced no plan at all. Nor do §6 Steps assign a
+  mutant run to the implementer: T-009's step 7 did, and its implementer ran 32 mutants — the
+  slowest implement so far — to find two cases the plan should simply have named in §Tests.
 - Wall clock, not difficulty, is what kills a plan: you get 60 minutes (`TIMEOUT_PLANNER_S`). Read
   `date -u +%s` when you start and write a complete `plan.md` by minute 30, marking the checks
   you have not run yet `not run`; then improve it with further writes. The factory stops you once
@@ -83,6 +85,17 @@ works instead, plan and state the assumption.
   plan skipped Steps/Tests/Fitness risks, so no `fitness-prediction` block was parsed and the
   factory recorded `plan_prediction: null` — the plan-vs-actual signal was lost for that task.
 - Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
-  `comptime` byte maps, fixture-shape claims in tests. `assertion-density` is TigerStyle's 2.0 and
-  fixed; never author a restatement to reach it. T-007 shipped six that the plan, the implementer
-  and the evaluator all called vacuous.
+  fixture-shape claims in tests. Never a constant against its own value: T-009's §4 carried four
+  (`maxInt(u32) == 4_294_967_295`, `fixture_infos_end % 32 == 18`) and the evaluator spent round-1
+  feedback item 2 deleting them. A `comptime` byte map is fireable only against something derived
+  (`fixture_entry_count == fixture_specs.len`); a byte *size* is pinned on the bytes the writer
+  built — `builder.position`, the returned slice's `len` — which is also how you get the number right
+  instead of hand-summing a per-entry formula that forgets a string value's own 8-byte length prefix
+  (T-009 said 1194 for a fixture that ends at 1202). `assertion-density` is TigerStyle's 2.0 and
+  fixed; never author a restatement to reach it. T-007 shipped six vacuous ones.
+- Name the owner of every buffer a returned value borrows. `gguf.parse` copies nothing, so its
+  `File` views the bytes it was handed; a §4 helper that builds them in its own frame and returns a
+  `File` (T-009's `parse_fixture(allocator, fixture)`) is a use-after-free — 20 call sites read a
+  dead stack frame and a `MissingKey` test passed for the wrong reason. §4 takes the buffer as a
+  parameter and states the contract in the doc comment; §Tests names the bounds check that fails
+  when a later task moves the buffer back inside the callee.

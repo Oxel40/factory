@@ -34,8 +34,7 @@ appears, so write it only when the work is finished.
 - Zig 0.17 APIs differ from older Zig (see `AGENTS.md`). When unsure of a std signature, grep the
   standard library source instead of guessing.
 - Run `zig build test` after each step, not only at the end. Small steps fail in small ways.
-- Kill your own **operand** mutants before reporting: in a `$TMPDIR` copy replace each comparison's
-  derived limit with the quantity it was derived from (`length - data_start` → `length`) and each
-  count with the other count. T-007 round 1 killed 14/15 guard-deletion mutants and shipped two
-  unpinned operands; the evaluator found them and the revise round cost 23 minutes. Adding the
-  missing case yourself is a test-only diff.
+- Write every case the plan's §Tests names — including each comparison's wrong-operand case — before
+  reporting. The evaluator runs mutants, on the real code; a plan step that tells you to run them is
+  out of date (T-009's implementer ran 32 and had the slowest implement of the nine tasks). If a
+  named case cannot kill what it claims, add the missing input as a test-only diff and say so.

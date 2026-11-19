@@ -11,7 +11,7 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   lowercase (`.int`); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice: `raw[0..N]`);
   at container scope write `comptime { assert(x); }`, not `comptime assert(x);`. `zig fmt` never
   wraps long calls or trailing comments: keep every line ≤ 98 columns by hand and give a long
-  call's arguments named locals (all four tasks so far sat at exactly 98).
+  call's arguments named locals (every task so far sits at exactly 98).
 - An assert must pin something independent. Before writing one, name the edit to the lines above it
   that would make it fire; if you cannot name one, delete it. Two shapes slip through: restating a
   local (`const n = 4 + 4 + 8 + 8;` then `assert(n == 4 + 4 + 8 + 8)` — write `assert(n == 24)`;
@@ -29,7 +29,13 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   `assert(fits_size > capacity)`, `assert(fits_size <= data_bytes)` — T-007 round 2, and the reason
   its boundary case was checkable at all). `assertion-density` is TigerStyle's 2.0 and fixed, so
   never write a restatement to reach it, and delete the vacuous ones you find: T-007 shipped six
-  that all three roles called vacuous, back when the gate stood at 2.5.
+  that all three roles called vacuous, back when the gate stood at 2.5. Two shapes still slip past
+  every role: a constant compared with its own value (`assert(maxInt(u32) == 4_294_967_295)`,
+  `assert(infos_end % 32 == 18)` — T-009 deleted four) and a runtime twin of a `comptime` assert.
+  Byte arithmetic belongs on the bytes the writer built (`position`, the returned slice's `len`),
+  never on the constants that define it — that is also how the number comes out right. And a
+  fixture's keys are literal strings, not the `key_*` constants the code reads: shared constants
+  make a typo agree on both sides (T-009 killed two typo'd keys only because its table was literal).
 
 ## Planner
 
