@@ -624,8 +624,11 @@ test "every power-of-two alignment up to alignment_max parses at its own data st
     var data: [aligned_tensor_bytes]u8 = undefined;
     for (0..aligned_tensor_bytes) |index| data[index] = @truncate(index + 7);
     comptime {
-        // The ceiling is a power of two, so every alignment the loop below walks -- up to that
-        // ceiling itself -- is one `read_alignment` accepts rather than refuses.
+        // Diagnostic: the loop below would also fail on a bad ceiling, because `read_alignment`
+        // refuses what is not a power of two or is over the ceiling. What pins the ceiling's own
+        // value is the refused literals in the negative-space test; an assert here of the ceiling
+        // against its own literal would restate that definition and could never fire. Being a
+        // power of two is what makes every alignment the loop walks an accepted one.
         assert(std.math.isPowerOfTwo(alignment_max));
     }
     var buffer: [aligned_infos_end + alignment_max + aligned_tensor_bytes]u8 = @splat(0xa5);
@@ -722,9 +725,10 @@ test "a general.alignment entry of the wrong type is InvalidAlignment, whatever 
 
 test "duplicate keys: the first entry wins, for lookups and for the alignment" {
     // Two `general.alignment` entries (64 then 32), two "d" entries (1 then 2), and two tensors
-    // both named "t". Both 64 and 32 round the infos' end up to the same 192, which is why the
-    // alignment itself, and not `data_start`, is what shows which entry won.
-    const second_offset: u64 = 192; // the second tensor's data offset, a multiple of 64
+    // both named "t". Both 64 and 32 round the infos' end to the same data start, which is why
+    // the alignment itself, and not `data_start`, is what shows which entry won.
+    const dup_data_start: u64 = 192; // the infos' end (190) rounded up: the same for 64 and 32
+    const second_offset: u64 = dup_data_start; // its bytes run exactly to the end of the file
     const dup_infos_end: u64 = 24 + 33 + 33 + 17 + 17 + 33 + 33; // header, 4 entries, 2 infos
     comptime {
         assert(dup_infos_end == 190); // the infos end here, so the data starts past 190
@@ -733,7 +737,7 @@ test "duplicate keys: the first entry wins, for lookups and for the alignment" {
     }
     var data: [second_offset + aligned_tensor_bytes]u8 = undefined;
     for (0..data.len) |index| data[index] = @truncate(index + 7);
-    var buffer: [192 + data.len]u8 = @splat(0xa5);
+    var buffer: [dup_data_start + data.len]u8 = @splat(0xa5);
     var builder: gguf_builder.Builder = try gguf_builder.Builder.init(&buffer, 2, 4);
     try builder.add_u32(key_general_alignment, 64);
     try builder.add_u32(key_general_alignment, 32);
@@ -748,7 +752,7 @@ test "duplicate keys: the first entry wins, for lookups and for the alignment" {
     try std.testing.expectEqual(@as(u64, 4), @as(u64, file.entries.len)); // both copies kept
     try std.testing.expectEqual(@as(u64, 2), @as(u64, file.tensors.len));
     try std.testing.expectEqual(@as(u32, 64), file.alignment); // the first entry's value
-    try std.testing.expectEqual(@as(u64, 192), file.data_start);
+    try std.testing.expectEqual(dup_data_start, file.data_start);
 
     const first: Value = find_metadata(&file, "d") orelse
         return error.TestUnexpectedResult; // the key is in the file twice

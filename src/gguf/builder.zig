@@ -304,7 +304,7 @@ test "the acceptance file round-trips through the header, metadata and tensor in
     var data: [example_data_bytes]u8 = undefined;
     example_data(&data);
 
-    // An exact fit must succeed: this is the file the acceptance names.
+    // An exact fit must succeed: the buffer is sized to the built file, not a byte larger.
     const file: []const u8 = try build_example(&buffer, example_alignment, &data);
     try std.testing.expectEqual(example_file_bytes, @as(u64, file.len));
 
@@ -369,7 +369,7 @@ test "the acceptance file round-trips through the header, metadata and tensor in
     const expected_start: u64 = infos_end + padding;
     try std.testing.expectEqual(@as(u64, 288), expected_start);
     try std.testing.expectEqual(@as(u64, 0), expected_start % example_alignment);
-    // The acceptance's requirement, on the returned length: data starts at a multiple of it.
+    // On the returned length: the data section starts at that multiple and fills the rest.
     try std.testing.expectEqual(example_data_bytes, @as(u64, file.len) - expected_start);
     try std.testing.expectEqual(@as(u8, 0), buffer[273]); // the padding was written, not skipped
     try std.testing.expectEqual(@as(u8, 0), buffer[287]); // and it reaches right up to 288

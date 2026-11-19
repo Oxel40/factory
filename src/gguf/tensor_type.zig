@@ -53,7 +53,7 @@ pub const row_elements_max: u64 = 1 << 45; // 35_184_372_088_832
 
 comptime {
     // The table has exactly the 13 types of `docs/GGUF.md`, and its id limit is the table's own
-    // widest tag rather than a number copied out of the document: Q2_0 is the last type.
+    // highest tag rather than a number copied out of the document: Q2_0 is the last type.
     assert(@typeInfo(TensorType).@"enum".field_names.len == 13);
     assert(@backingInt(TensorType.q2_0) == tensor_type_id_max);
     // Each limit is a value from the table itself, not a number picked to be comfortably large.

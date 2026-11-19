@@ -687,7 +687,7 @@ test "element_count multiplies the declared dimensions and nothing else" {
 }
 
 test "data_start rounds up to the nearest multiple of the alignment" {
-    // The three cases the acceptance names, for the default alignment of 32.
+    // The first three cases: the boundary cases of a round-up at the default alignment.
     try std.testing.expectEqual(@as(u64, 512), data_start(512, 32)); // exactly on one
     try std.testing.expectEqual(@as(u64, 512), data_start(511, 32)); // one below
     try std.testing.expectEqual(@as(u64, 544), data_start(513, 32)); // one above, the *next* one

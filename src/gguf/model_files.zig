@@ -111,7 +111,7 @@ pub const Tensor = struct {
 comptime {
     // The offsets above are the shape `docs/GGUF.md` writes down, and they are what the guards
     // slice by: a part moved in one of the literals moves the length with it, and the 20 below is
-    // the whole length of the shard name that document spells out.
+    // the whole length of the `-00001-of-00002.gguf` suffix that document spells out.
     assert(shard_suffix_bytes == 20);
     assert(shard_index_first.len == shard_digits); // the field really is five digits wide
     assert(shard_of.len == 4); // the "-of-" between the two fields
@@ -603,7 +603,7 @@ test "a buffer shorter than the path is PathTooLong, before the name is read" {
     const second: []const u8 = try shard_path(&fits, first, 2, 2);
     try std.testing.expectEqualStrings("model-00002-of-00002.gguf", second); // an exact fit works
 
-    // One byte short, the acceptance case: refused, and the refused call copied nothing.
+    // One byte short of an exact fit: refused, and the refused call copied nothing.
     var short: [first.len - 1]u8 = @splat(0xa5);
     try std.testing.expectError(error.PathTooLong, shard_path(&short, first, 2, 2));
     try std.testing.expectEqual(@as(u8, 0xa5), short[0]);
