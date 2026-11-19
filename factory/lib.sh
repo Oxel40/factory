@@ -320,12 +320,14 @@ build_analyzer() {
 		ZIG_LOCAL_CACHE_DIR=$prefix/cache zig build --prefix "$prefix" >&2)
 }
 
-# run_fitness WORKTREE OUT_PREFIX: sandboxed, because it runs agent-written code (tests).
+# run_fitness WORKTREE OUT_PREFIX [MUTATION_BASE]: sandboxed, because it runs agent-written code
+# (tests). With MUTATION_BASE, the src/ lines changed since that revision are mutation-tested.
 run_fitness() {
-	local worktree=$1 out=$2
+	local worktree=$1 out=$2 mutation_base=${3:-}
 	mkdir -p "$(dirname "$out")"
 	(cd "$worktree" && env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 TMPDIR="$FACTORY_STATE/tmp" \
 		FACTORY_STATE="$FACTORY_STATE" ZIG_GLOBAL_CACHE_DIR="$FACTORY_STATE/zig/global" \
+		FITNESS_MUTATION_BASE="$mutation_base" \
 		guard --allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer" \
 		--allow "$FACTORY_STATE/tmp" "$FACTORY_HOME/fitness/run.sh" . "$out") >/dev/null
 }
