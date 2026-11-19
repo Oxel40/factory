@@ -37,3 +37,7 @@ test {
 test {
     _ = @import("gguf/tensor_info.zig");
 }
+
+test {
+    _ = @import("gguf/builder.zig");
+}
