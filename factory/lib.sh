@@ -205,12 +205,18 @@ run_agent() {
 agent_watch() {
 	local role=$1 worktree=$2 result=$3 timeout_s=$4 pid=$5
 	local started=$SECONDS written_at=0 stable_since=$SECONDS hash='' hash_now status=1
+	local result_hash='' result_hash_now
 	while kill -0 "$pid" 2>/dev/null; do
 		sleep "$WATCH_INTERVAL_S"
+		# The grace period restarts whenever the result changes, so a role may write a complete
+		# draft early and keep improving it: a timeout then keeps the last version, not nothing.
 		if [ -s "$result" ]; then
-			[ "$written_at" -eq 0 ] && written_at=$SECONDS
-			if [ $((SECONDS - written_at)) -ge "$DONE_GRACE_S" ]; then
-				log "$role: result written; stopping it"
+			result_hash_now=$(sha256sum <"$result" | cut -c1-16)
+			if [ "$result_hash_now" != "$result_hash" ]; then
+				result_hash=$result_hash_now
+				written_at=$SECONDS
+			elif [ $((SECONDS - written_at)) -ge "$DONE_GRACE_S" ]; then
+				log "$role: result unchanged for ${DONE_GRACE_S}s; stopping it"
 				break
 			fi
 		fi

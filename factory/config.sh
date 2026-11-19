@@ -16,7 +16,8 @@ MODEL_RETRO=${MODEL_RETRO:-strata/strata}
 STRATA_URL=${STRATA_URL:-http://127.0.0.1:8080/v1}
 
 # Limits on everything. The model never stops on its own, so every role has a hard timeout and
-# is stopped DONE_GRACE_S after its result file appears. The first request after idle includes
+# is stopped once its result file has been unchanged for DONE_GRACE_S. A result file that exists
+# at the timeout still counts. The first request after idle includes
 # a ~2 minute model load.
 ROUNDS_MAX=${ROUNDS_MAX:-5}
 TIMEOUT_PLANNER_S=${TIMEOUT_PLANNER_S:-3600}

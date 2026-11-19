@@ -67,7 +67,7 @@ question_answer() {
 
 ID='' TITLE='' STAMP='' RUN_REL='' WT='' BRANCH='' BASE=''
 OUTCOME='' REASON='' ROUNDS=0 QUESTION_FILE='' VERDICT=''
-SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0
+SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0 PLANNER_ATTEMPTS=0
 FITNESS_FAIL_ROUNDS=0 REVISE_ROUNDS=0 VIOLATIONS=0 STALLS=0 TIMEOUTS=0 FIRST_ROUND_PASS=false
 
 # note MESSAGE: log it and keep it in the run journal, which the retro reads.
@@ -103,8 +103,9 @@ earlier_attempts() {
 	done
 }
 
+# prompt_planner [RETRY]: RETRY, when set, says why the previous planner attempt failed.
 prompt_planner() {
-	local file=$FACTORY_STATE/prompts/$ID-planner.md earlier
+	local retry=${1:-} file=$FACTORY_STATE/prompts/$ID-planner.md earlier
 	earlier=$(earlier_attempts)
 	{
 		printf '# Task %s: write the implementation plan\n\nRead, in this order:\n\n' "$ID"
@@ -116,23 +117,30 @@ prompt_planner() {
 		printf -- '3. `AGENTS.md`, `docs/TIGER_STYLE.md`, `fitness/manifest.json`.\n'
 		printf -- '4. The existing code under `src/` that the task touches.\n\n'
 		[ -n "$earlier" ] && printf 'Earlier attempts at this task:\n%s\n\n' "$earlier"
+		[ -n "$retry" ] && printf '**This is a retry.** %s\n\n' "$retry"
 		printf 'Write the plan to `%s/plan.md`. It is the only file you may create.\n' "$RUN_REL"
-		printf 'Writing it is your last action: stop right after.\n'
+		printf 'Write a complete plan by the middle of your %s s, then improve it if you like: ' \
+			"$TIMEOUT_PLANNER_S"
+		printf 'you are stopped once the file has not changed for %s s, and at the timeout ' \
+			"$DONE_GRACE_S"
+		printf 'the last version written counts.\n'
 	} >"$file"
 	printf '%s\n' "$file"
 }
 
 plan_phase() {
-	local plan=$WT/$RUN_REL/plan.md attempt status started
+	local plan=$WT/$RUN_REL/plan.md attempt status started retry=''
 	for attempt in 1 2; do
 		started=$SECONDS
 		status=0
-		run_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner)" ||
+		PLANNER_ATTEMPTS=$attempt
+		run_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" ||
 			status=$?
 		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started))
 		[ "$status" -eq 0 ] && break
 		[ "$status" -eq 2 ] && TIMEOUTS=$((TIMEOUTS + 1))
 		note "planner attempt $attempt produced no plan (status $status)"
+		retry=$(planner_retry_reason "$attempt" "$status")
 	done
 	if [ ! -s "$plan" ]; then
 		OUTCOME=failed REASON="the planner produced no plan"
@@ -146,6 +154,19 @@ plan_phase() {
 	fi
 	worktree_commit "$WT" "$ID: plan"
 	branch_push
+}
+
+# planner_retry_reason ATTEMPT STATUS: why that attempt failed, for the next attempt's prompt.
+planner_retry_reason() {
+	local attempt=$1 status=$2
+	if [ "$status" -eq 2 ]; then
+		printf 'Attempt %s ran into the %s s timeout before `plan.md` existed, ' \
+			"$attempt" "$TIMEOUT_PLANNER_S"
+		printf 'so all its work was lost. Write the file first, then refine it.'
+	else
+		printf 'Attempt %s ended without writing `plan.md` (status %s). ' "$attempt" "$status"
+		printf 'A plan in your reply does not count: only the file does. Call the write tool.'
+	fi
 }
 
 # Task branches are pushed after every step, so work in progress is visible on GitHub.
@@ -413,14 +434,15 @@ record_metrics() {
 		--argjson evaluator "$SECONDS_EVALUATOR" --argjson first "$FIRST_ROUND_PASS" \
 		--argjson fitness_fail "$FITNESS_FAIL_ROUNDS" --argjson revise "$REVISE_ROUNDS" \
 		--argjson violations "$VIOLATIONS" --argjson stalls "$STALLS" \
-		--argjson timeouts "$TIMEOUTS" --arg mp "$MODEL_PLANNER" --arg mi "$MODEL_IMPLEMENTER" \
+		--argjson timeouts "$TIMEOUTS" --argjson planner_attempts "$PLANNER_ATTEMPTS" \
+		--arg mp "$MODEL_PLANNER" --arg mi "$MODEL_IMPLEMENTER" \
 		--arg me "$MODEL_EVALUATOR" --arg mr "$MODEL_RETRO" '{
 			task: $task, attempt: $attempt, title: $title, date: $date, outcome: $outcome,
 			reason: $reason, rounds: $rounds,
 			seconds: {planner: $planner, implementer: $implementer, evaluator: $evaluator},
 			first_round_fitness_pass: $first, fitness_fail_rounds: $fitness_fail,
 			revise_rounds: $revise, path_violations: $violations, stalls: $stalls,
-			timeouts: $timeouts,
+			timeouts: $timeouts, planner_attempts: $planner_attempts,
 			plan_prediction: $predicted, plan_actual: $actual,
 			models: {planner: $mp, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"
