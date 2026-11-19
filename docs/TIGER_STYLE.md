@@ -8,9 +8,11 @@ blocks approval) or by the **evaluator** (judgment).
 ## Safety
 
 - **Simple, explicit control flow. No recursion.** All executions must be bounded.
-  *Fitness: `no-recursion`.*
+  *Fitness: `no-recursion` (any call cycle, direct or mutual, that the analyzer can resolve).*
 - **Put a limit on everything.** Every loop and every queue has a fixed upper bound, named as a
-  constant. Where a loop cannot terminate (an event loop), assert that. *Evaluator.*
+  constant. Where a loop cannot terminate (an event loop), assert that, and mark the line with
+  an `// unbounded: <why>` comment. *Fitness: `bounded-loops` (no unmarked `while (true)`);
+  evaluator for every other loop.*
 - **Explicitly-sized integers** (`u32`, `i64`) instead of `usize`, except where std forces
   `usize` at an API boundary. *Fitness (advisory trend): `explicit-int-sizes`.*
 - **Assertions: at least two per function on average.** Assert arguments, return values,
@@ -25,13 +27,13 @@ blocks approval) or by the **evaluator** (judgment).
   - Assertions catch programmer errors. Operating errors (bad input, I/O failure) are handled
     as errors, never asserted away.
 - **Static allocation:** allocate at startup; no dynamic allocation after initialization.
-  *Evaluator.*
+  *Evaluator; fitness (advisory trend): `allocation-sites`.*
 - **Smallest possible scope** for every variable. Declare and compute values close to their use.
   *Evaluator.*
 - **Functions of at most 70 lines.** Push `if`s up and `for`s down: the parent function keeps
   control flow, helpers stay pure and leaf-like. *Fitness: `function-length`.*
 - **All compiler warnings matter; handle every error.** No ignored error unions. *Fitness:
-  `build`; evaluator.*
+  `build`, `handled-errors` (no `catch {}`); evaluator.*
 - **State invariants positively:** `if (index < length)` over `if (!(index >= length))`.
 - **No external dependencies.** The standard library and the Zig toolchain only. *Fitness:
   `zero-dependencies`.*

@@ -5,19 +5,42 @@
 //! Parses every file with std.zig.Ast and prints one JSON report on stdout. The report holds
 //! raw measurements only. Thresholds live in fitness/manifest.json and are applied by
 //! fitness/run.sh, so tightening a threshold never requires touching this program.
+//!
+//! Recursion is measured over a call graph of all files at once: a function is recursive when
+//! it lies on a call cycle, direct or through other functions. Calls are resolved without type
+//! information, so only calls whose callee can be found by name are edges: bare calls,
+//! `self.name(`, `Self.name(` (both in the caller's file), and `alias.name(` where `alias` is
+//! `const alias = @import("file.zig")`. A method called on a value (`cursor.read(`) is not
+//! resolved; the evaluator covers what the graph cannot see.
 
 const std = @import("std");
 const assert = std.debug.assert;
 const Ast = std.zig.Ast;
+const Tag = std.zig.Token.Tag;
 
 /// Put a limit on everything: inputs beyond these bounds are rejected, not processed slowly.
 const files_max = 4096;
 const file_size_max = 4 * 1024 * 1024;
 const lines_per_file_max = 1 << 20;
+const functions_max = 1 << 16;
+const calls_max = 1 << 20;
 
 /// Functions shorter than this are excluded from assertion density, because one-line getters
 /// would otherwise force meaningless assertions.
 const density_lines_min = 5;
+
+/// A `while (true)` whose line carries this comment is a deliberate unbounded loop (an event
+/// loop), which TigerStyle allows when it says so. Every other one is counted.
+const unbounded_marker = "unbounded:";
+
+/// Methods that allocate. Counted outside tests as an advisory trend: TigerStyle allocates at
+/// startup only, and whether a site is startup is the evaluator's judgment.
+const allocating_methods = [_][]const u8{
+    "alloc",        "alignedAlloc",        "allocWithOptions",     "create",
+    "dupe",         "dupeZ",               "realloc",              "append",
+    "appendSlice",  "ensureTotalCapacity", "ensureUnusedCapacity", "initCapacity",
+    "toOwnedSlice", "allocPrint",          "readFileAlloc",        "readFileAllocOptions",
+};
 
 const Function = struct {
     file: []const u8,
@@ -37,6 +60,9 @@ const FileStats = struct {
     usizes: u32,
     tests: u32,
     parse_errors: u32,
+    unbounded_loops: u32,
+    swallowed_errors: u32,
+    allocation_sites: u32,
 };
 
 const Summary = struct {
@@ -53,12 +79,46 @@ const Summary = struct {
     usize_count: u32,
     todo_count: u32,
     parse_errors: u32,
+    unbounded_loops: u32,
+    swallowed_errors: u32,
+    allocation_sites: u32,
 };
 
 const Report = struct {
     summary: Summary,
     files: []const FileStats,
     functions: []const Function,
+};
+
+/// A call site, resolved to functions once every file is parsed.
+const Call = struct {
+    caller: u32,
+    unit: u32,
+    /// Null for a bare, `self.` or `Self.` call: the callee is in the caller's file.
+    qualifier: ?[]const u8,
+    name: []const u8,
+};
+
+/// `const alias = @import("path.zig");`, with the path resolved against the importing file.
+const Import = struct {
+    alias: []const u8,
+    target: []const u8,
+};
+
+/// What call resolution needs to know about one file. Not part of the report.
+const Unit = struct {
+    resolved: []const u8,
+    function_first: u32,
+    function_count: u32,
+    imports: []const Import,
+};
+
+/// Everything measured so far, over all files.
+const Collection = struct {
+    files: std.ArrayList(FileStats) = .empty,
+    units: std.ArrayList(Unit) = .empty,
+    functions: std.ArrayList(Function) = .empty,
+    calls: std.ArrayList(Call) = .empty,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -71,17 +131,25 @@ pub fn main(init: std.process.Init) !void {
         std.process.exit(2);
     }
 
-    var files: std.ArrayList(FileStats) = .empty;
-    var functions: std.ArrayList(Function) = .empty;
+    var collection: Collection = .{};
     for (args[1..]) |path| {
-        try analyze_file(arena, io, path, &files, &functions);
+        const source = try std.Io.Dir.cwd().readFileAllocOptions(
+            io,
+            path,
+            arena,
+            .limited(file_size_max),
+            .of(u8),
+            0,
+        );
+        try analyze_source(arena, path, source, &collection);
     }
-    assert(files.items.len == args.len - 1);
+    assert(collection.files.items.len == args.len - 1);
+    try mark_recursion(arena, &collection);
 
     const report: Report = .{
-        .summary = summarize(files.items, functions.items),
-        .files = files.items,
-        .functions = functions.items,
+        .summary = summarize(collection.files.items, collection.functions.items),
+        .files = collection.files.items,
+        .functions = collection.functions.items,
     };
 
     var buffer: [4096]u8 = undefined;
@@ -92,40 +160,46 @@ pub fn main(init: std.process.Init) !void {
     try writer.flush();
 }
 
-fn analyze_file(
+/// Measures one file and adds its stats, functions, calls and imports to `collection`.
+fn analyze_source(
     arena: std.mem.Allocator,
-    io: std.Io,
     path: []const u8,
-    files: *std.ArrayList(FileStats),
-    functions: *std.ArrayList(Function),
+    source: [:0]const u8,
+    collection: *Collection,
 ) !void {
     assert(path.len > 0);
-    const source = try std.Io.Dir.cwd().readFileAllocOptions(
-        io,
-        path,
-        arena,
-        .limited(file_size_max),
-        .of(u8),
-        0,
-    );
+    assert(collection.files.items.len == collection.units.items.len);
     const tree = try Ast.parse(arena, source, .{});
     const line_starts = try line_table(arena, source);
+    const test_spans = try collect_spans(arena, &tree, .test_decl);
 
     var stats = scan_lines(path, source);
     stats.parse_errors = @intCast(tree.errors.len);
     stats.usizes = count_identifier(&tree, "usize");
+    stats.tests = @intCast(test_spans.len);
+    scan_tokens(&tree, line_starts, test_spans, &stats);
 
-    stats.tests = count_tag(&tree, .test_decl);
-    const spans = try collect_spans(arena, &tree);
+    const function_first: u32 = @intCast(collection.functions.items.len);
+    const spans = try collect_spans(arena, &tree, .fn_decl);
+    if (function_first + spans.len > functions_max) return error.TooManyFunctions;
     for (spans) |span| {
-        try functions.append(arena, analyze_function(&tree, span, spans, path, line_starts));
+        const function =
+            try analyze_function(arena, &tree, span, spans, path, line_starts, collection);
+        try collection.functions.append(arena, function);
     }
+    try collection.units.append(arena, .{
+        .resolved = try std.fs.path.resolveAlloc(arena, &.{path}),
+        .function_first = function_first,
+        .function_count = @intCast(spans.len),
+        .imports = try collect_imports(arena, &tree, path),
+    });
     assert(stats.lines == line_starts.len);
-    try files.append(arena, stats);
+    try collection.files.append(arena, stats);
+    assert(collection.files.items.len == collection.units.items.len);
 }
 
-/// The token range of one fn_decl. Sorted by `first` so nested functions can be found by
-/// binary search.
+/// The token range of one node. Sorted by `first` so nested functions can be found by binary
+/// search.
 const Span = struct {
     node: Ast.Node.Index,
     first: Ast.TokenIndex,
@@ -136,12 +210,12 @@ const Span = struct {
     }
 };
 
-/// Every fn_decl in the tree, sorted by first token.
-fn collect_spans(arena: std.mem.Allocator, tree: *const Ast) ![]const Span {
+/// Every node with `tag` in the tree, sorted by first token.
+fn collect_spans(arena: std.mem.Allocator, tree: *const Ast, tag: Ast.Node.Tag) ![]const Span {
     var spans: std.ArrayList(Span) = .empty;
     for (0..tree.nodes.len) |index| {
         const node: Ast.Node.Index = @fromBackingInt(@intCast(@as(u32, @intCast(index))));
-        if (tree.nodeTag(node) != .fn_decl) continue;
+        if (tree.nodeTag(node) != tag) continue;
         try spans.append(arena, .{
             .node = node,
             .first = tree.firstToken(node),
@@ -153,35 +227,27 @@ fn collect_spans(arena: std.mem.Allocator, tree: *const Ast) ![]const Span {
     return spans.items;
 }
 
-fn count_tag(tree: *const Ast, tag: Ast.Node.Tag) u32 {
-    var count: u32 = 0;
-    for (0..tree.nodes.len) |index| {
-        const node: Ast.Node.Index = @fromBackingInt(@intCast(@as(u32, @intCast(index))));
-        if (tree.nodeTag(node) == tag) count += 1;
-    }
-    assert(count <= tree.nodes.len);
-    return count;
-}
-
 /// Measures one function, excluding functions nested inside it (methods of a struct returned by
 /// a generic function), which are measured on their own. Otherwise `fn RingBuffer(...) type`
-/// would count every method's lines and assertions as its own.
+/// would count every method's lines and assertions as its own. Its calls go to `collection`.
 fn analyze_function(
+    arena: std.mem.Allocator,
     tree: *const Ast,
     span: Span,
     spans: []const Span,
     path: []const u8,
     line_starts: []const u32,
-) Function {
+    collection: *Collection,
+) !Function {
     assert(tree.nodeTag(span.node) == .fn_decl);
     var buffer: [1]Ast.Node.Index = undefined;
     const name_token = tree.fullFnProto(&buffer, span.node).?.name_token.?;
-    const name = tree.tokenSlice(name_token);
     assert(span.first <= name_token);
     assert(name_token < span.last);
+    const caller: u32 = @intCast(collection.functions.items.len);
+    const unit: u32 = @intCast(collection.units.items.len);
 
     var asserts: u32 = 0;
-    var recursive = false;
     var lines_nested: u32 = 0;
     var token = name_token + 1;
     while (token < span.last) : (token += 1) {
@@ -193,21 +259,265 @@ fn analyze_function(
         }
         if (tree.tokenTag(token) != .identifier) continue;
         if (tree.tokenTag(token + 1) != .l_paren) continue;
-        const callee = tree.tokenSlice(token);
-        if (std.mem.eql(u8, callee, "assert")) asserts += 1;
-        if (std.mem.eql(u8, callee, name)) recursive = true;
+        if (std.mem.eql(u8, tree.tokenSlice(token), "assert")) {
+            asserts += 1;
+            continue;
+        }
+        const call = call_at(tree, name_token, token, caller, unit) orelse continue;
+        if (collection.calls.items.len == calls_max) return error.TooManyCalls;
+        try collection.calls.append(arena, call);
     }
 
     const lines_total = lines_spanned(tree, line_starts, span.first, span.last);
     assert(lines_nested < lines_total);
     return .{
         .file = path,
-        .name = name,
+        .name = tree.tokenSlice(name_token),
         .line = line_of(line_starts, tree.tokenStart(span.first)) + 1,
         .lines = lines_total - lines_nested,
         .asserts = asserts,
-        .recursive = recursive,
+        .recursive = false, // Set by mark_recursion once every file is parsed.
     };
+}
+
+/// The call whose callee name is `token`, when it can be resolved without types: a bare call,
+/// or a call through a single identifier (`self.name(`, `Self.name(`, `alias.name(`). A longer
+/// chain (`a.b.name(`) or a decl literal (`.name(`) is null.
+fn call_at(
+    tree: *const Ast,
+    name_token: Ast.TokenIndex,
+    token: Ast.TokenIndex,
+    caller: u32,
+    unit: u32,
+) ?Call {
+    assert(name_token < token);
+    assert(tree.tokenTag(token) == .identifier);
+    const name = tree.tokenSlice(token);
+    if (tree.tokenTag(token - 1) != .period) {
+        return .{ .caller = caller, .unit = unit, .qualifier = null, .name = name };
+    }
+    // The token before `token` is a period, so it is not the function's own name: `token - 3`
+    // is at least the `fn` keyword.
+    assert(token >= name_token + 2);
+    if (tree.tokenTag(token - 2) != .identifier) return null;
+    if (tree.tokenTag(token - 3) == .period) return null;
+    const qualifier = tree.tokenSlice(token - 2);
+    const local = std.mem.eql(u8, qualifier, "self") or std.mem.eql(u8, qualifier, "Self");
+    return .{
+        .caller = caller,
+        .unit = unit,
+        .qualifier = if (local) null else qualifier,
+        .name = name,
+    };
+}
+
+/// File-level aliases of other Zig files: `const alias = @import("path.zig");`.
+fn collect_imports(arena: std.mem.Allocator, tree: *const Ast, path: []const u8) ![]const Import {
+    assert(path.len > 0);
+    const pattern = [_]Tag{
+        .keyword_const, .identifier, .equal, .builtin, .l_paren, .string_literal,
+    };
+    const directory = std.fs.path.dirname(path) orelse ".";
+    var imports: std.ArrayList(Import) = .empty;
+    var token: Ast.TokenIndex = 0;
+    while (token < tree.tokens.len) : (token += 1) {
+        if (!tags_match(tree, token, &pattern)) continue;
+        if (!std.mem.eql(u8, tree.tokenSlice(token + 3), "@import")) continue;
+        const literal = tree.tokenSlice(token + 5);
+        assert(literal.len >= 2); // The quotes.
+        const target = literal[1 .. literal.len - 1];
+        if (!std.mem.endsWith(u8, target, ".zig")) continue;
+        try imports.append(arena, .{
+            .alias = tree.tokenSlice(token + 1),
+            .target = try std.fs.path.resolveAlloc(arena, &.{ directory, target }),
+        });
+    }
+    assert(imports.items.len <= tree.tokens.len);
+    return imports.items;
+}
+
+/// Whether the tokens from `start` on have exactly the tags of `pattern`.
+fn tags_match(tree: *const Ast, start: Ast.TokenIndex, pattern: []const Tag) bool {
+    assert(pattern.len > 0);
+    assert(start < tree.tokens.len);
+    if (start + pattern.len > tree.tokens.len) return false;
+    for (pattern, 0..) |tag, offset| {
+        if (tree.tokenTag(start + @as(u32, @intCast(offset))) != tag) return false;
+    }
+    return true;
+}
+
+/// Counts, outside test blocks: `while (true)` loops without the unbounded marker, swallowed
+/// errors (`catch {}`, `catch |_| {}`), and calls to allocating methods.
+fn scan_tokens(
+    tree: *const Ast,
+    line_starts: []const u32,
+    test_spans: []const Span,
+    stats: *FileStats,
+) void {
+    assert(stats.unbounded_loops == 0);
+    assert(stats.swallowed_errors == 0);
+    assert(stats.allocation_sites == 0);
+    const loop = [_]Tag{ .keyword_while, .l_paren, .identifier, .r_paren };
+    const swallow = [_]Tag{ .keyword_catch, .l_brace, .r_brace };
+    const swallow_capture = [_]Tag{ .keyword_catch, .pipe, .identifier, .pipe, .l_brace, .r_brace };
+    var token: Ast.TokenIndex = 0;
+    while (token < tree.tokens.len) : (token += 1) {
+        if (in_spans(test_spans, token)) continue;
+        if (tags_match(tree, token, &loop) and
+            std.mem.eql(u8, tree.tokenSlice(token + 2), "true") and
+            std.mem.find(u8, line_text(tree, line_starts, token), unbounded_marker) == null)
+        {
+            stats.unbounded_loops += 1;
+        }
+        if (tags_match(tree, token, &swallow)) stats.swallowed_errors += 1;
+        if (tags_match(tree, token, &swallow_capture) and
+            std.mem.eql(u8, tree.tokenSlice(token + 2), "_"))
+        {
+            stats.swallowed_errors += 1;
+        }
+        if (is_allocation(tree, token)) stats.allocation_sites += 1;
+    }
+    assert(stats.unbounded_loops <= tree.tokens.len);
+    assert(stats.allocation_sites <= tree.tokens.len);
+}
+
+/// A call `x.method(` where `method` is in `allocating_methods`.
+fn is_allocation(tree: *const Ast, token: Ast.TokenIndex) bool {
+    assert(token < tree.tokens.len);
+    if (token == 0 or token + 1 == tree.tokens.len) return false;
+    if (tree.tokenTag(token) != .identifier) return false;
+    if (tree.tokenTag(token - 1) != .period) return false;
+    if (tree.tokenTag(token + 1) != .l_paren) return false;
+    const name = tree.tokenSlice(token);
+    for (allocating_methods) |method| {
+        assert(method.len > 0);
+        if (std.mem.eql(u8, name, method)) return true;
+    }
+    return false;
+}
+
+/// The source line that holds `token`, without its newline.
+fn line_text(tree: *const Ast, line_starts: []const u32, token: Ast.TokenIndex) []const u8 {
+    const line = line_of(line_starts, tree.tokenStart(token));
+    const start = line_starts[line];
+    const end = if (line + 1 < line_starts.len) line_starts[line + 1] else tree.source.len;
+    assert(start <= end);
+    assert(end <= tree.source.len);
+    return tree.source[start..end];
+}
+
+/// Whether `token` lies inside one of `spans` (sorted by `first`, not overlapping).
+fn in_spans(spans: []const Span, token: Ast.TokenIndex) bool {
+    var low: usize = 0;
+    var high: usize = spans.len;
+    // Invariant: spans[0..low] start at or before `token`, spans[high..] after it.
+    while (low < high) {
+        const middle = low + (high - low) / 2;
+        if (spans[middle].first <= token) low = middle + 1 else high = middle;
+    }
+    assert(low <= spans.len);
+    if (low == 0) return false;
+    assert(spans[low - 1].first <= token);
+    return token <= spans[low - 1].last;
+}
+
+/// Edges of function `i` are `targets[starts[i]..starts[i + 1]]`.
+const Graph = struct {
+    starts: []const u32,
+    targets: []const u32,
+};
+
+const Edge = struct {
+    from: u32,
+    to: u32,
+
+    fn less_than(_: void, a: Edge, b: Edge) bool {
+        return a.from < b.from;
+    }
+};
+
+/// Marks every function that lies on a call cycle: it calls itself, directly or through other
+/// functions. TigerStyle bans recursion because the depth of a cycle is unbounded.
+fn mark_recursion(arena: std.mem.Allocator, collection: *Collection) !void {
+    const functions = collection.functions.items;
+    assert(functions.len <= functions_max);
+    const graph = try build_graph(arena, collection);
+    assert(graph.starts.len == functions.len + 1);
+    const seen = try arena.alloc(bool, functions.len);
+    const queue = try arena.alloc(u32, functions.len);
+    for (functions, 0..) |*function, index| {
+        function.recursive = reaches(graph, @intCast(index), seen, queue);
+    }
+}
+
+/// The call graph in compressed form: every resolved call becomes an edge to each function of
+/// that name in the callee's file.
+fn build_graph(arena: std.mem.Allocator, collection: *const Collection) !Graph {
+    const functions = collection.functions.items;
+    var edges: std.ArrayList(Edge) = .empty;
+    for (collection.calls.items) |call| {
+        const unit = resolve_unit(collection, call) orelse continue;
+        const first: usize = unit.function_first;
+        for (functions[first..][0..unit.function_count], first..) |callee, index| {
+            if (!std.mem.eql(u8, callee.name, call.name)) continue;
+            if (edges.items.len == calls_max) return error.TooManyCalls;
+            try edges.append(arena, .{ .from = call.caller, .to = @intCast(index) });
+        }
+    }
+    std.mem.sort(Edge, edges.items, {}, Edge.less_than);
+
+    const starts = try arena.alloc(u32, functions.len + 1);
+    @memset(starts, 0);
+    for (edges.items) |edge| starts[edge.from + 1] += 1;
+    for (1..starts.len) |index| starts[index] += starts[index - 1];
+    const targets = try arena.alloc(u32, edges.items.len);
+    for (edges.items, targets) |edge, *target| target.* = edge.to;
+    assert(starts[0] == 0);
+    assert(starts[functions.len] == targets.len);
+    return .{ .starts = starts, .targets = targets };
+}
+
+/// The file a call's callee lives in: the caller's own for an unqualified call, the imported
+/// file for `alias.name(`, and null when the qualifier is not an import of an analyzed file (a
+/// value, a type, or std).
+fn resolve_unit(collection: *const Collection, call: Call) ?Unit {
+    const units = collection.units.items;
+    assert(call.unit < units.len);
+    const qualifier = call.qualifier orelse return units[call.unit];
+    assert(qualifier.len > 0);
+    for (units[call.unit].imports) |import| {
+        if (!std.mem.eql(u8, import.alias, qualifier)) continue;
+        for (units) |unit| {
+            if (std.mem.eql(u8, unit.resolved, import.target)) return unit;
+        }
+        return null;
+    }
+    return null;
+}
+
+/// Breadth-first search from `start`'s callees: true when a path leads back to `start`. Each
+/// function enters the queue at most once, so the search is bounded by the function count.
+fn reaches(graph: Graph, start: u32, seen: []bool, queue: []u32) bool {
+    assert(seen.len + 1 == graph.starts.len);
+    assert(queue.len == seen.len);
+    @memset(seen, false);
+    seen[start] = true;
+    queue[0] = start;
+    var head: u32 = 0;
+    var tail: u32 = 1;
+    while (head < tail) : (head += 1) {
+        const node = queue[head];
+        for (graph.targets[graph.starts[node]..graph.starts[node + 1]]) |target| {
+            if (target == start) return true;
+            if (seen[target]) continue;
+            seen[target] = true;
+            queue[tail] = target;
+            tail += 1;
+        }
+    }
+    assert(tail <= queue.len);
+    return false;
 }
 
 fn lines_spanned(
@@ -237,16 +547,8 @@ fn span_starting_at(spans: []const Span, token: Ast.TokenIndex) ?Span {
 }
 
 fn scan_lines(path: []const u8, source: []const u8) FileStats {
-    var stats: FileStats = .{
-        .path = path,
-        .lines = 0,
-        .line_length_max = 0,
-        .line_length_max_line = 0,
-        .todos = 0,
-        .usizes = 0,
-        .tests = 0,
-        .parse_errors = 0,
-    };
+    var stats = std.mem.zeroes(FileStats);
+    stats.path = path;
     var iterator = std.mem.splitScalar(u8, source, '\n');
     while (iterator.next()) |line| {
         stats.lines += 1;
@@ -323,6 +625,9 @@ fn summarize(files: []const FileStats, functions: []const Function) Summary {
         summary.usize_count += file.usizes;
         summary.todo_count += file.todos;
         summary.parse_errors += file.parse_errors;
+        summary.unbounded_loops += file.unbounded_loops;
+        summary.swallowed_errors += file.swallowed_errors;
+        summary.allocation_sites += file.allocation_sites;
     }
     var density_asserts: u32 = 0;
     for (functions) |function| {
@@ -344,6 +649,20 @@ fn summarize(files: []const FileStats, functions: []const Function) Summary {
     return summary;
 }
 
+/// Test helper: analyzes `sources` as the files `paths`, then marks recursion.
+fn analyze_for_test(
+    arena: std.mem.Allocator,
+    paths: []const []const u8,
+    sources: []const [:0]const u8,
+) !Collection {
+    assert(paths.len == sources.len);
+    var collection: Collection = .{};
+    for (paths, sources) |path, source| try analyze_source(arena, path, source, &collection);
+    try mark_recursion(arena, &collection);
+    assert(collection.files.items.len == paths.len);
+    return collection;
+}
+
 test "line_of finds the line containing an offset" {
     const starts = [_]u32{ 0, 4, 10 };
     try std.testing.expectEqual(@as(u32, 0), line_of(&starts, 0));
@@ -353,6 +672,8 @@ test "line_of finds the line containing an offset" {
 }
 
 test "analyze_function counts asserts and detects direct recursion" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
     const source =
         \\fn walk(n: u32) u32 {
         \\    assert(n < 10);
@@ -360,16 +681,16 @@ test "analyze_function counts asserts and detects direct recursion" {
         \\    return walk(n - 1);
         \\}
     ;
-    var tree = try Ast.parse(std.testing.allocator, source, .{});
-    defer tree.deinit(std.testing.allocator);
-    const functions = try analyze_source(std.testing.allocator, &tree);
-    defer std.testing.allocator.free(functions);
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"x.zig"}, &.{source});
+    const functions = collection.functions.items;
     try std.testing.expectEqual(@as(usize, 1), functions.len);
     try std.testing.expectEqual(@as(u32, 1), functions[0].asserts);
     try std.testing.expect(functions[0].recursive);
 }
 
 test "analyze_function excludes nested methods from the outer function" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
     const source =
         \\fn Queue(comptime capacity: u32) type {
         \\    assert(capacity > 0);
@@ -383,10 +704,8 @@ test "analyze_function excludes nested methods from the outer function" {
         \\    };
         \\}
     ;
-    var tree = try Ast.parse(std.testing.allocator, source, .{});
-    defer tree.deinit(std.testing.allocator);
-    const functions = try analyze_source(std.testing.allocator, &tree);
-    defer std.testing.allocator.free(functions);
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"x.zig"}, &.{source});
+    const functions = collection.functions.items;
     try std.testing.expectEqual(@as(usize, 2), functions.len);
     try std.testing.expectEqualStrings("Queue", functions[0].name);
     try std.testing.expectEqual(@as(u32, 6), functions[0].lines);
@@ -394,21 +713,98 @@ test "analyze_function excludes nested methods from the outer function" {
     try std.testing.expectEqualStrings("push", functions[1].name);
     try std.testing.expectEqual(@as(u32, 5), functions[1].lines);
     try std.testing.expectEqual(@as(u32, 2), functions[1].asserts);
+    try std.testing.expect(!functions[0].recursive);
+    try std.testing.expect(!functions[1].recursive);
 }
 
-/// Test helper: measures every function in an already parsed tree.
-fn analyze_source(gpa: std.mem.Allocator, tree: *const Ast) ![]Function {
-    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+test "mutual recursion and self. calls are cycles; a leaf is not" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const line_starts = try line_table(arena, tree.source);
-    const spans = try collect_spans(arena, tree);
-    const functions = try gpa.alloc(Function, spans.len);
-    for (spans, functions) |span, *function| {
-        function.* = analyze_function(tree, span, spans, "x.zig", line_starts);
-    }
-    assert(functions.len == spans.len);
-    return functions;
+    const source =
+        \\fn even(n: u32) bool {
+        \\    return if (n == 0) true else odd(n - 1);
+        \\}
+        \\fn odd(n: u32) bool {
+        \\    return if (n == 0) false else even(n - 1);
+        \\}
+        \\fn leaf() void {}
+        \\const Tree = struct {
+        \\    fn visit(self: *Tree) void {
+        \\        leaf();
+        \\        self.visit();
+        \\    }
+        \\};
+    ;
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"x.zig"}, &.{source});
+    const functions = collection.functions.items;
+    try std.testing.expectEqual(@as(usize, 4), functions.len);
+    try std.testing.expect(functions[0].recursive);
+    try std.testing.expect(functions[1].recursive);
+    try std.testing.expect(!functions[2].recursive);
+    try std.testing.expect(functions[3].recursive);
+    const summary = summarize(collection.files.items, functions);
+    try std.testing.expectEqual(@as(u32, 3), summary.recursive_fns);
+}
+
+test "calls through @import resolve to the imported file" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    // `parse` calling `b.parse` is a call to another function, not recursion; `ping` and `pong`
+    // call each other across the two files; `cursor.parse(` is a method on a value: no edge.
+    const a =
+        \\const b = @import("b.zig");
+        \\fn parse(cursor: *Cursor) void {
+        \\    b.parse();
+        \\    cursor.parse();
+        \\}
+        \\fn ping() void {
+        \\    b.pong();
+        \\}
+    ;
+    const b =
+        \\const a = @import("./a.zig");
+        \\fn parse() void {}
+        \\fn pong() void {
+        \\    a.ping();
+        \\}
+    ;
+    const paths = [_][]const u8{ "dir/a.zig", "dir/b.zig" };
+    const collection = try analyze_for_test(arena_state.allocator(), &paths, &.{ a, b });
+    const functions = collection.functions.items;
+    try std.testing.expectEqual(@as(usize, 4), functions.len);
+    try std.testing.expect(!functions[0].recursive); // a.parse
+    try std.testing.expect(functions[1].recursive); // a.ping
+    try std.testing.expect(!functions[2].recursive); // b.parse
+    try std.testing.expect(functions[3].recursive); // b.pong
+}
+
+test "scan_tokens counts unbounded loops, swallowed errors and allocations outside tests" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn run(gpa: Allocator) !void {
+        \\    while (true) {}
+        \\    while (true) {} // unbounded: the event loop
+        \\    while (running) {}
+        \\    step() catch {};
+        \\    step() catch |_| {};
+        \\    step() catch |err| return err;
+        \\    const items = try gpa.alloc(u8, 16);
+        \\    try list.append(gpa, 1);
+        \\    _ = items.len;
+        \\}
+        \\test "tests may do anything" {
+        \\    while (true) {}
+        \\    step() catch {};
+        \\    _ = try gpa.alloc(u8, 1);
+        \\}
+    ;
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"x.zig"}, &.{source});
+    const stats = collection.files.items[0];
+    try std.testing.expectEqual(@as(u32, 1), stats.unbounded_loops);
+    try std.testing.expectEqual(@as(u32, 2), stats.swallowed_errors);
+    try std.testing.expectEqual(@as(u32, 2), stats.allocation_sites);
+    try std.testing.expectEqual(@as(u32, 1), stats.tests);
 }
 
 test "contains_marker" {

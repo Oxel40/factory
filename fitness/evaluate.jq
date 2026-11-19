@@ -28,6 +28,12 @@ def offenders($metric; $threshold):
       | "\(.file | rel):\(.line) \(.name)() has \(.asserts) assertions"] | .[:15]
   elif $metric == "recursive_fns" then
     [$analysis[0].functions[] | select(.recursive) | "\(.file | rel):\(.line) \(.name)()"]
+  elif $metric == "unbounded_loops" then
+    [$analysis[0].files[] | select(.unbounded_loops > 0)
+      | "\(.path | rel) has \(.unbounded_loops) while (true) without an `unbounded:` comment"]
+  elif $metric == "swallowed_errors" then
+    [$analysis[0].files[] | select(.swallowed_errors > 0)
+      | "\(.path | rel) swallows \(.swallowed_errors) errors with catch {}"]
   elif $metric == "parse_errors" then
     [$analysis[0].files[] | select(.parse_errors > 0) | "\(.path | rel)"]
   else [] end;

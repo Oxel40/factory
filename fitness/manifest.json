@@ -61,9 +61,29 @@
     },
     {
       "id": "no-recursion",
-      "description": "TigerStyle: no directly recursive functions (bounded control flow).",
+      "description": "TigerStyle: no recursion, direct or mutual. A function is recursive when it lies on a call cycle over all files; calls resolve by name through bare, self., Self. and @import aliases (methods on values are left to the evaluator).",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "recursive_fns",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "fixed": true
+    },
+    {
+      "id": "bounded-loops",
+      "description": "TigerStyle: every loop is bounded. No while (true) outside tests, unless its line says why with an `unbounded:` comment (an event loop). Other unbounded loops are the evaluator's to judge.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "unbounded_loops",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "fixed": true
+    },
+    {
+      "id": "handled-errors",
+      "description": "TigerStyle: handle every error. No `catch {}` or `catch |_| {}` outside tests.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "swallowed_errors",
       "op": "<=",
       "threshold": 0,
       "gate": true,
@@ -104,6 +124,14 @@
       "op": "no_increase",
       "gate": false,
       "fixed": true
+    },
+    {
+      "id": "allocation-sites",
+      "description": "TigerStyle: static allocation, at startup only. Calls to allocating methods outside tests, tracked as a trend: whether a site runs at startup is the evaluator's judgment.",
+      "kind": ["atomic", "continual", "static", "automated"],
+      "metric": "allocation_sites",
+      "op": "track",
+      "gate": false
     },
     {
       "id": "todo-markers",
