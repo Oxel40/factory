@@ -186,7 +186,7 @@ Add `src/gguf/file.zig`: `pub const File` and
   exactly the bytes the builder wrote.
 
 ## T-008: Model shard names and tensor lookup
-status: blocked
+status: todo
 
 Milestone M0. The pure half of opening the real model (`docs/GGUF.md`, "Split files"). Split
 from the original T-008, whose planner ran out of time: memory mapping is now T-018. Everything
