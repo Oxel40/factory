@@ -414,7 +414,7 @@ The evaluator approved T-023 (Remove M0's vacuous asserts, stale workarounds and
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-026: Comments say what the code does, not where it came from
-status: blocked
+status: todo
 
 The `no-history-comments` fitness function (`history_refs`) counts `src/` comments that narrate
 how the code came to be: backlog task ids, mutants, the factory's roles (the planner, the
