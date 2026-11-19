@@ -539,6 +539,11 @@ test {
 }
 
 test {
+    _ = @import("quant/dequantize.zig");
+    _ = @import("quant/float.zig");
+}
+
+test {
     _ = @import("gguf/tensor_info.zig");
 }
 

@@ -40,4 +40,21 @@ pub fn build(b: *std.Build) void {
     });
     golden_tests.root_module.addImport("tensor_type", tensor_type_module);
     test_step.dependOn(&b.addRunArtifact(golden_tests).step);
+
+    // The same samples, read by a test module rooted in `tests/golden/` and handed `src/` as the
+    // module root `src/quant.zig`, which is where the dequantizers and the size table meet them.
+    const quant_module = b.createModule(.{
+        .root_source_file = b.path("src/quant.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    const dequantize_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/dequantize_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    dequantize_tests.root_module.addImport("quant", quant_module);
+    test_step.dependOn(&b.addRunArtifact(dequantize_tests).step);
 }

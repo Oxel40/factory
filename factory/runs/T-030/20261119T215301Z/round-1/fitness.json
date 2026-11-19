@@ -1,0 +1,281 @@
+{
+  "pass": true,
+  "manifest": "64d5eb78d16e",
+  "analyzer": "e86459468c35",
+  "metrics": {
+    "files": 15,
+    "functions": 113,
+    "tests": 148,
+    "loc": 7073,
+    "fn_lines_max": 40,
+    "line_length_max": 98,
+    "asserts": 214,
+    "assert_density": 2.2526315789473683,
+    "density_functions": 95,
+    "recursive_fns": 0,
+    "usize_count": 0,
+    "todo_count": 0,
+    "history_refs": 0,
+    "parse_errors": 0,
+    "unbounded_loops": 0,
+    "swallowed_errors": 0,
+    "allocation_sites": 2,
+    "vacuous_asserts": 0,
+    "build_ok": 1,
+    "test_ok": 1,
+    "fmt_ok": 1,
+    "dependencies": 0,
+    "inspect_real_ok": 1,
+    "mutants_planted": 5,
+    "mutants_killed": 4,
+    "mutants_survived": 1,
+    "mutation_score": 0.8
+  },
+  "mutation": {
+    "base": "dbce53c1be196596d8e3712f410624147d7a4e58",
+    "mutants_generated": 11,
+    "mutants_truncated": false,
+    "mutants_planted": 5,
+    "mutants_killed": 4,
+    "mutants_survived": 1,
+    "mutants_invalid": 6,
+    "seconds": 8,
+    "survivors": [
+      {
+        "file": "src/quant/float.zig",
+        "line": 79,
+        "operator": "boundary",
+        "original": "    const subnormal: bool = twice < denormalized_cutoff;",
+        "mutated": "    const subnormal: bool = twice <= denormalized_cutoff;"
+      }
+    ],
+    "mutation_score": 0.8
+  },
+  "results": [
+    {
+      "id": "build",
+      "metric": "build_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "tests",
+      "metric": "test_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "format",
+      "metric": "fmt_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "function-length",
+      "metric": "fn_lines_max",
+      "op": "<=",
+      "threshold": 70,
+      "gate": true,
+      "value": 40,
+      "previous": 40,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "line-length",
+      "metric": "line_length_max",
+      "op": "<=",
+      "threshold": 100,
+      "gate": true,
+      "value": 98,
+      "previous": 98,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "assertion-density",
+      "metric": "assert_density",
+      "op": ">=",
+      "threshold": 2,
+      "gate": true,
+      "value": 2.2526315789473683,
+      "previous": 2.4022988505747125,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "no-recursion",
+      "metric": "recursive_fns",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "bounded-loops",
+      "metric": "unbounded_loops",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "handled-errors",
+      "metric": "swallowed_errors",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "no-vacuous-asserts",
+      "metric": "vacuous_asserts",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "zero-dependencies",
+      "metric": "dependencies",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "parse-errors",
+      "metric": "parse_errors",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "tests-never-shrink",
+      "metric": "tests",
+      "op": "no_decrease",
+      "threshold": null,
+      "gate": true,
+      "value": 148,
+      "previous": 133,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "explicit-int-sizes",
+      "metric": "usize_count",
+      "op": "no_increase",
+      "threshold": null,
+      "gate": false,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "allocation-sites",
+      "metric": "allocation_sites",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 2,
+      "previous": 2,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "no-history-comments",
+      "metric": "history_refs",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "real-model-inspect",
+      "metric": "inspect_real_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "todo-markers",
+      "metric": "todo_count",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "mutation-score",
+      "metric": "mutation_score",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 0.8,
+      "previous": null,
+      "pass": true,
+      "offenders": []
+    },
+    {
+      "id": "size",
+      "metric": "loc",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 7073,
+      "previous": 6472,
+      "pass": true,
+      "offenders": []
+    }
+  ],
+  "logs": {
+    "build": "",
+    "test": "test\n+- run test w\nsample 1 element 4095: expected bd150000, dequantized bc150000\nsample 2 element 6: expected 467fe000, dequantized 477fe000\nsample 2 element 6: expected 7e7f0000, dequantized 7f7f0000\nsample 0 element 0: expected 40038000, dequantized 400380ff\nsample 0 element 0: expected 39d90000, dequantized 39c6e000\nsample 0 element 0: expected 3b420000, dequantized 3bbd0000\nfailed command: ./.zig-cache/o/d7de7e62e526003dceed57e441a79465/test --cache-dir=./.zig-cache --seed=0x19823f44 --listen=-\n\n",
+    "fmt": ""
+  }
+}

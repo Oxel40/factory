@@ -1,0 +1,3 @@
+- 21:53:05Z started T-030: Dequantize F32, F16 and BF16, and the golden harness (branch factory/T-030-20261119T215301Z, base dbce53c1be19)
+- 23:11:07Z round 1: fitness gates pass
+- 23:31:38Z round 1: evaluator verdict APPROVE
