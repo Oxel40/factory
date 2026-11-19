@@ -213,7 +213,7 @@ Add `src/gguf/model_files.zig`:
   is `null`.
 
 ## T-018: Memory-map the model shards
-status: in-progress
+status: done
 
 Milestone M0. The I/O half of the original T-008, on top of T-008's `shard_path` and
 `ModelFiles`.
@@ -521,6 +521,33 @@ The evaluator approved T-008 (Model shard names and tensor lookup) with these no
 > - For the record, strengthening round 1's acceptance of `catch unreachable`: its precondition is
 >   enforced upstream at `src/gguf/tensor_info.zig:99` as well as `check_data`, so T-018 can keep the
 >   `?Tensor` signature with confidence, or revisit it when it owns construction.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-021: Follow up the evaluator nits from T-018
+status: todo
+origin: nits of T-018
+
+The evaluator approved T-018 (Memory-map the model shards) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `src/gguf/model_files.zig:333` — `slot.* = null; // so a second 'close' releases nothing
+>    twice` overstates: `files.shard_count = 0` at the end is what makes a second `close` a no-op
+>    (dropping `slot.* = null` changed nothing across two `close` calls in a run). Keep the line —
+>    it maintains the doc's own invariant that `maps[shard_count..]` are null — and say that instead.
+> 2. `:300` — `number_from_range` → `number` → `slot` is two `@intCast`s where plan §4 needed one.
+>    `for (1..count) |slot_index|` with `const number: u16 = @intCast(slot_index + 1);` keeps the
+>    index/count distinction the feedback asked for in one conversion. Cosmetic.
+> 3. `:86` — the anchor is redundant the moment T-010's CLI calls `open`; delete it then rather
+>    than leaving a reference that looks like dead code.
+> 4. `:83` `assert(key_split_count.len > 0)` fires only if the key literal becomes `""`. Consistent
+>    with `file.zig:71`, so fine as it stands.
+> 5. Coverage boundary, for T-010 to inherit (task-sanctioned, not a REVISE item): no gate covers
+>    `.populate = false`, the read-only protection, or the unmap-before-close order — I checked
+>    those by hand this session. T-010's CLI must print `shard_count`, each shard's mapped length,
+>    and a tensor resolving in the last shard, and be run against the real model, or a future
+>    regression in exactly those three facts goes unnoticed.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
