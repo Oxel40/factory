@@ -300,6 +300,8 @@ on 2026-11-19 (before T-018), 17 of the 183 that compiled survived. Among them:
 - `gguf/file.zig:209`: deleting `tensor_data`'s `data_start > length` guard survives (a
   hand-assembled `File` with `data_start` past the end, expecting `error.TensorOutOfBounds`).
 - `gguf/tensor_info.zig:171`: `>` survives as `>=` in `byte_count`'s overflow guard.
+- `main.zig:230` (added by T-010): negating `if (argv.len == 0) &no_arguments else argv[1..]`
+  survives every test. A test that reaches `main`'s argument handling, or one line on why none can.
 
 Also still open from earlier reviews, which the operators cannot plant:
 
@@ -339,28 +341,14 @@ Clean-up before M1, so the next tasks copy good patterns:
   it keeps `maps[shard_count..]` null (the `shard_count = 0` below is what makes a second `close`
   a no-op); the slot loop needs one `@intCast`, not two; delete the `open` anchor now that the
   `inspect` command (T-010) calls `open`.
+- **From T-010's review:** `main.zig`: put `main` first in the code section, above its helpers
+  (TigerStyle: important things near the top). `assert(path.len > 0)` in `inspect` restates
+  `parse_args`'s empty-path guard a few lines up; keep it only as the pair across the `Action`
+  boundary, with a comment saying so, or delete it.
 
 ### Acceptance
-- `vacuous_asserts` is 0 and `recursive_fns` stays 0.
+- `vacuous_asserts` is 0 and `recursive_fns` stays 0. Once it merges, the retro moves
+  `no-vacuous-asserts` in `fitness/manifest.json` from `no_increase` to `<=` 0, so the count
+  cannot drift back.
 - `grep -nE 'T-[0-9]{3}' src -r` finds nothing.
 - No test is removed, and no product behaviour changes.
-
-## T-024: Follow up the evaluator nits from T-010
-status: todo
-origin: nits of T-010
-
-The evaluator approved T-010 (`inspect` command) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
-
-> 
-> 1. `src/main.zig:229` — `main` sits at the bottom of the code section; the DE section says
->    "important things near the top, `main` first". The plan's design placed it last; move it up (or
->    above its helpers) if the file grows another command.
-> 2. `src/main.zig:245` — `assert(path.len > 0)` restates `parse_args`'s empty-path guard a few
->    lines up. It is defensible as the pair across the `Action` union boundary, but it is the one
->    assert in the file closest to the shape the lessons forbid.
-> 3. `print_config` has no unit test (content and separator are pinned only by the real-model run);
->    the plan states this trade openly and `config.zig`'s comptime `field_names.len == 25` pairs
->    with `printed == 25`, so a field added without a line breaks loudly — acceptable as declared.
-
-### Acceptance
-- Every nit above is fixed, or dropped with a reason in the report.
