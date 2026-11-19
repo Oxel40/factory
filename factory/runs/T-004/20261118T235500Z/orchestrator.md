@@ -1,0 +1,3 @@
+- 23:55:06Z started T-004: GGUF tensor types (branch factory/T-004-20261118T235500Z, base 402f96aa8ca5)
+- 00:20:41Z round 1: fitness gates pass
+- 00:27:41Z round 1: evaluator verdict APPROVE

@@ -29,3 +29,7 @@ test {
 test {
     _ = @import("gguf/metadata.zig");
 }
+
+test {
+    _ = @import("gguf/tensor_type.zig");
+}
