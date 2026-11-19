@@ -142,7 +142,7 @@ Add `src/gguf/tensor_info.zig`:
   just below and just above a multiple of 32.
 
 ## T-006: GGUF test builder
-status: todo
+status: in-progress
 
 Milestone M0. Later tests need small but complete GGUF files in memory. Add a writer that
 builds them, used only by tests.
