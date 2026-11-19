@@ -39,6 +39,11 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
 - Arithmetic and state over time are where this implementer most often goes wrong. Trace one
   concrete example through the code by hand.
 - "Compiles and tests pass" is not "works". Ask what would break if the tests were wrong.
+- Before any mutant: is the new code compiled at all? Plant a call-arity error in the body of each
+  new function; if `zig build test` stays green, nothing analyzed it (Zig analyzes only what it
+  references) and the round needs an anchor — `_ = &fn;` in a `comptime` block, not a test. T-018
+  round 1 shipped 148 lines of `open`/`close` with three planted errors all green; that is what
+  made every other check in that round vacuous.
 - Kill the tests before approving: in a `$TMPDIR` copy, mutate the implementation (flip a bound,
   the endianness, validate-after-advance) and confirm a test fails for each mutant. T-001's
   evaluator killed 11/11; that is the evidence an APPROVE rests on.

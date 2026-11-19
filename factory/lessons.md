@@ -9,9 +9,19 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   standard library source (`zig env` prints `lib_dir`). Guessed signatures cost whole rounds.
   Confirmed 0.17 gotchas: array repeat `**` is gone (use `@splat`); `@typeInfo` tags are
   lowercase (`.int`); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice: `raw[0..N]`);
-  at container scope write `comptime { assert(x); }`, not `comptime assert(x);`. `zig fmt` never
+  at container scope write `comptime { assert(x); }`, not `comptime assert(x);`; a `for (a..b) |x|`
+  variable is `usize`, so `for (2..(count + 1)) |n|` cannot reach a `u16` parameter without
+  `@intCast` (T-018's §4 shipped that as a hard compile error). `zig fmt` never
   wraps long calls or trailing comments: keep every line ≤ 98 columns by hand and give a long
   call's arguments named locals (every task so far sits at exactly 98).
+- Zig analyzes only what it references, so a `pub fn` nothing in the tree calls is never compiled.
+  T-018 added `open`/`close` (148 lines, first caller is T-010's CLI): planting `mapped.destroy()`,
+  `handle.stat()` and `value.nope` in those bodies left `zig build`, `zig build test` and all 17
+  fitness metrics green. Code whose caller comes later is anchored in the same change —
+  `_ = &open; _ = &close;` in the file's existing `comptime` block, the reason commented, the
+  anchor deleted when the caller lands. An anchor is not a test, so it breaks no "no new tests"
+  plan. The same reaches a scratch copy: "the sketch compiles" and "metrics measured" are vacuous
+  over unreferenced code until the sketch calls it or takes its reference.
 - An assert must pin something independent. Before writing one, name the edit to the lines above it
   that would make it fire; if you cannot name one, delete it. Two shapes slip through: restating a
   local (`const n = 4 + 4 + 8 + 8;` then `assert(n == 4 + 4 + 8 + 8)` — write `assert(n == 24)`;

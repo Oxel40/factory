@@ -58,7 +58,11 @@ works instead, plan and state the assumption.
   `$TMPDIR` and run `fitness/run.sh` there; T-001's one-round approval came from this. Put
   *measured* numbers in `fitness-prediction`, over the whole tree (the analyzer counts all of
   `src/`, not just the new file). Compile the *test cases* there too, not just the design: every
-  expected number matters (T-005 shipped three wrong ones).
+  expected number matters (T-005 shipped three wrong ones). Call the new functions there, or take
+  `_ = &fn;`: Zig analyzes only what it references, so T-018 §8's "sketch applied and compiled"
+  (and the metrics measured on it) were vacuous — the sketch did not compile — and the plan named
+  no anchor for code no test calls. When the product's caller arrives in a later task, §4/§Steps
+  name that `_ = &fn;` anchor in the file's `comptime` block.
 - Prototype to verify Zig APIs and to compute expected numbers, nothing more. A green prototype
   only catches an arithmetic error that makes a test *fail*: make the fixture check itself, so put
   every layout claim of §Tests' byte map into its `comptime` block — each tensor's range ends before
