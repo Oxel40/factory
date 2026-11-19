@@ -266,7 +266,7 @@ pub const Builder = struct {
     }
 };
 
-const example_tensor_count: u64 = 2; // the acceptance file's header counts
+const example_tensor_count: u64 = 2; // the example file's header counts
 const example_metadata_count: u64 = 3;
 const example_alignment: u32 = 32; // the default of docs/GGUF.md
 const example_tokens = [_][]const u8{ "a", "bb", "ccc" };
@@ -287,7 +287,7 @@ fn example_data(buffer: []u8) void {
     assert(buffer[example_data_bytes - 1] == @as(u8, @truncate(example_data_bytes)));
 }
 
-/// The acceptance file into `buffer`. Every call that does not fit returns error.BufferFull, so
+/// The example file into `buffer`. Every call that does not fit returns error.BufferFull, so
 /// this one helper builds both the complete file and every truncated one.
 fn build_example(buffer: []u8, alignment: u32, data: []const u8) Error![]const u8 {
     var builder: Builder = try Builder.init(buffer, example_tensor_count, example_metadata_count);
@@ -299,7 +299,7 @@ fn build_example(buffer: []u8, alignment: u32, data: []const u8) Error![]const u
     return builder.finish(alignment, data);
 }
 
-test "the acceptance file round-trips through the header, metadata and tensor info parsers" {
+test "the example file round-trips through the header, metadata and tensor info parsers" {
     var buffer: [example_file_bytes]u8 = @splat(0xa5); // padding over it must show up as zero
     var data: [example_data_bytes]u8 = undefined;
     example_data(&data);

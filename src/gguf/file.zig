@@ -228,40 +228,40 @@ pub fn deinit(file: *File, allocator: std.mem.Allocator) void {
     file.tensors.len = 0;
 }
 
-// The layout of the file every test below builds, mirroring the acceptance file of
+// The layout of the file every test below builds, mirroring the example file of
 // `builder.zig`'s own tests: the same three entries and the same two tensors, so these offsets
 // are the ones that file already pins. Units: bytes.
-const acceptance_data_bytes: u64 = 288 + 68; // blk.weight's 288 plus blk.bias' 68
-const acceptance_infos_end: u64 = 24 + 159 + 90; // header, entries, tensor infos: 273
-const acceptance_data_start: u64 = 288; // 273 rounded up to 32, the default alignment
-const acceptance_file_bytes: u64 = acceptance_data_start + acceptance_data_bytes; // 644
-const acceptance_weight_name: u64 = 191; // "blk.weight", just past its length prefix
-const acceptance_weight_offset_field: u64 = 225; // blk.weight's offset field, the first tensor's
-const acceptance_offset_field: u64 = 265; // blk.bias' offset field, eight bytes wide
+const example_data_bytes: u64 = 288 + 68; // blk.weight's 288 plus blk.bias' 68
+const example_infos_end: u64 = 24 + 159 + 90; // header, entries, tensor infos: 273
+const example_data_start: u64 = 288; // 273 rounded up to 32, the default alignment
+const example_file_bytes: u64 = example_data_start + example_data_bytes; // 644
+const example_weight_name: u64 = 191; // "blk.weight", just past its length prefix
+const example_weight_offset_field: u64 = 225; // blk.weight's offset field, the first tensor's
+const example_offset_field: u64 = 265; // blk.bias' offset field, eight bytes wide
 
-/// Test helper: the acceptance file's data section, byte `i` holding `i + 1` truncated to `u8`,
+/// Test helper: the example file's data section, byte `i` holding `i + 1` truncated to `u8`,
 /// exactly as `builder.zig`'s `example_data` writes it.
 fn write_pattern(target: []u8) void {
-    assert(@as(u64, target.len) == acceptance_data_bytes); // Precondition: exactly the section.
-    for (0..acceptance_data_bytes) |index| target[index] = @truncate(index + 1);
+    assert(@as(u64, target.len) == example_data_bytes); // Precondition: exactly the section.
+    for (0..example_data_bytes) |index| target[index] = @truncate(index + 1);
     assert(target[0] == 1); // Paired: the pattern starts at 1 ...
     // ... and wraps below 356: truncated to `u8`, the last byte is 100, which is what the bias's
     // final byte is expected to be.
-    assert(target[acceptance_data_bytes - 1] == @as(u8, @truncate(acceptance_data_bytes)));
+    assert(target[example_data_bytes - 1] == @as(u8, @truncate(example_data_bytes)));
 }
 
-/// Test helper: the acceptance file into `buffer` — three entries, two tensor infos, padding to
+/// Test helper: the example file into `buffer` — three entries, two tensor infos, padding to
 /// `alignment_default`, then `data`.
-fn build_acceptance(buffer: []u8, data: []const u8) gguf_builder.Error![]const u8 {
+fn build_example_file(buffer: []u8, data: []const u8) gguf_builder.Error![]const u8 {
     var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 2, 3);
     try builder.add_string("general.architecture", "qwen4exp");
     try builder.add_u32("qwen4exp.block_count", 48);
     try builder.add_string_array("tokenizer.ggml.tokens", &example_tokens);
     try builder.add_tensor("blk.weight", &example_weight_dims, .q4_k, 0);
     try builder.add_tensor("blk.bias", &example_bias_dims, .q8_0, 288);
-    assert(builder.position == acceptance_infos_end); // Paired: the byte map the tests patch.
+    assert(builder.position == example_infos_end); // Paired: the byte map the tests patch.
     const bytes: []const u8 = try builder.finish(alignment_default, data);
-    assert(@as(u64, bytes.len) == acceptance_file_bytes); // Postcondition: the whole file fits.
+    assert(@as(u64, bytes.len) == example_file_bytes); // Postcondition: the whole file fits.
     return bytes;
 }
 
@@ -269,18 +269,18 @@ const example_tokens = [_][]const u8{ "a", "bb", "ccc" };
 const example_weight_dims = [_]u64{ 256, 2 }; // one Q4_K block a row, 2 rows: 288 bytes
 const example_bias_dims = [_]u64{64}; // two Q8_0 blocks: 68 bytes
 
-test "the acceptance file parses into arrays of exactly the header's counts" {
-    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
-    var data: [acceptance_data_bytes]u8 = undefined;
+test "the example file parses into arrays of exactly the header's counts" {
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
     write_pattern(&data);
-    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
     var file: File = try parse(std.testing.allocator, bytes);
     defer deinit(&file, std.testing.allocator);
 
     try std.testing.expectEqual(@as(u64, 3), @as(u64, file.entries.len)); // the header's count
     try std.testing.expectEqual(@as(u64, 2), @as(u64, file.tensors.len)); // and the other one
     try std.testing.expectEqual(alignment_default, file.alignment); // declared nowhere: default
-    try std.testing.expectEqual(acceptance_data_start, file.data_start);
+    try std.testing.expectEqual(example_data_start, file.data_start);
 
     // Every entry, in file order, with its value in the variant its type id names.
     try std.testing.expectEqualStrings("general.architecture", file.entries[0].key);
@@ -368,15 +368,15 @@ test "the two arrays are sized by their own header counts, whichever count is la
 }
 
 test "find_metadata finds every key by exact name and null for every near miss" {
-    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
-    var data: [acceptance_data_bytes]u8 = undefined;
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
     write_pattern(&data);
-    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
     var file: File = try parse(std.testing.allocator, bytes);
     defer deinit(&file, std.testing.allocator);
 
     const architecture: Value = find_metadata(&file, "general.architecture") orelse
-        return error.TestUnexpectedResult; // the acceptance file has this key
+        return error.TestUnexpectedResult; // the example file has this key
     try std.testing.expectEqualStrings("qwen4exp", architecture.string);
     const count: Value = find_metadata(&file, "qwen4exp.block_count") orelse
         return error.TestUnexpectedResult;
@@ -402,15 +402,15 @@ test "find_metadata finds every key by exact name and null for every near miss" 
 }
 
 test "find_tensor finds every tensor by exact name and null for every near miss" {
-    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
-    var data: [acceptance_data_bytes]u8 = undefined;
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
     write_pattern(&data);
-    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
     var file: File = try parse(std.testing.allocator, bytes);
     defer deinit(&file, std.testing.allocator);
 
     const weight: TensorInfo = find_tensor(&file, "blk.weight") orelse
-        return error.TestUnexpectedResult; // the acceptance file has this tensor
+        return error.TestUnexpectedResult; // the example file has this tensor
     try std.testing.expectEqualStrings("blk.weight", weight.name);
     try std.testing.expectEqual(TensorType.q4_k, weight.tensor_type);
     try std.testing.expectEqual(@as(u64, 0), weight.offset);
@@ -423,7 +423,7 @@ test "find_tensor finds every tensor by exact name and null for every near miss"
 
     // The returned copy's name is still a view into `bytes`, at the offset the file puts it at.
     const base: u64 = @intFromPtr(bytes.ptr);
-    try std.testing.expectEqual(base + acceptance_weight_name, @intFromPtr(weight.name.ptr));
+    try std.testing.expectEqual(base + example_weight_name, @intFromPtr(weight.name.ptr));
 
     for ([_][]const u8{
         "",
@@ -438,10 +438,10 @@ test "find_tensor finds every tensor by exact name and null for every near miss"
 }
 
 test "tensor_data returns exactly the bytes the builder wrote" {
-    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
-    var data: [acceptance_data_bytes]u8 = undefined;
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
     write_pattern(&data);
-    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
     var file: File = try parse(std.testing.allocator, bytes);
     defer deinit(&file, std.testing.allocator);
 
@@ -460,17 +460,17 @@ test "tensor_data returns exactly the bytes the builder wrote" {
 
     // No copy, and at the offset the data section says: weight at `data_start` + 0, bias 288 on.
     const base: u64 = @intFromPtr(bytes.ptr);
-    try std.testing.expectEqual(base + acceptance_data_start, @intFromPtr(weight_bytes.ptr));
+    try std.testing.expectEqual(base + example_data_start, @intFromPtr(weight_bytes.ptr));
     try std.testing.expectEqual(@intFromPtr(weight_bytes.ptr) + 288, @intFromPtr(bias_bytes.ptr));
     try std.testing.expectEqual(@as(u8, 33), bias_bytes[0]); // data[288] = 289 truncated
     try std.testing.expectEqual(@as(u8, 100), bias_bytes[67]); // data[355] = 356 truncated
 }
 
 test "tensor_data re-checks a File assembled by hand whose data section is empty or missing" {
-    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
-    var data: [acceptance_data_bytes]u8 = undefined;
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
     write_pattern(&data);
-    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
     var file: File = try parse(std.testing.allocator, bytes);
     defer deinit(&file, std.testing.allocator);
 
@@ -481,7 +481,7 @@ test "tensor_data re-checks a File assembled by hand whose data section is empty
     // elements at offset 0 is inside that section, with `offset == capacity == 0`, which is the
     // one place `>` and `>=` on those two guards answer differently: `>=` refuses it.
     var empty: File = file; // assembled by hand, exactly as the file's doc comment allows
-    empty.bytes = bytes[0..acceptance_data_start]; // every header and no data section at all
+    empty.bytes = bytes[0..example_data_start]; // every header and no data section at all
     const zero: TensorInfo = .{
         .name = "zero",
         .dimensions = .{ 0, 1, 1, 1 },
@@ -498,7 +498,7 @@ test "tensor_data re-checks a File assembled by hand whose data section is empty
     // would be `length - data_start`, a negative `u64`, if the guard that refuses this were not
     // there. The answer is the out-of-bounds error, and it comes before any subtraction.
     var broken: File = file;
-    broken.bytes = bytes[0 .. acceptance_data_start - 1]; // one byte short of the padding
+    broken.bytes = bytes[0 .. example_data_start - 1]; // one byte short of the padding
     try std.testing.expectError(error.TensorOutOfBounds, tensor_data(&broken, &bias));
 }
 
@@ -531,17 +531,17 @@ fn aligned_file(
 }
 
 test "a file cut at any length is Truncated before the infos, TensorOutOfBounds after" {
-    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
-    var data: [acceptance_data_bytes]u8 = undefined;
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
     write_pattern(&data);
-    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
 
     // Every length below the file's own. Up to the end of the last tensor info some field is
     // simply not there, so the cursor's own error is what a reader sees; from that point on every
     // header is intact and what is missing is tensor bytes.
-    for (0..acceptance_file_bytes) |length| {
+    for (0..example_file_bytes) |length| {
         const attempt = parse(std.testing.allocator, bytes[0..length]);
-        if (length < acceptance_infos_end) {
+        if (length < example_infos_end) {
             try std.testing.expectError(error.Truncated, attempt); // a field is missing
         } else {
             // 273..287 cuts the padding, so the data section never starts at all; 288..643 cuts
@@ -554,16 +554,16 @@ test "a file cut at any length is Truncated before the infos, TensorOutOfBounds 
     // is the whole 356 bytes.
     var whole: File = try parse(std.testing.allocator, bytes);
     defer deinit(&whole, std.testing.allocator);
-    try std.testing.expectEqual(acceptance_data_start, whole.data_start);
-    const data_len: u64 = @as(u64, bytes.len) - acceptance_data_start;
-    try std.testing.expectEqual(acceptance_data_bytes, data_len);
+    try std.testing.expectEqual(example_data_start, whole.data_start);
+    const data_len: u64 = @as(u64, bytes.len) - example_data_start;
+    try std.testing.expectEqual(example_data_bytes, data_len);
 }
 
 test "a tensor offset past the data section is TensorOutOfBounds, before any subtraction" {
-    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
-    var data: [acceptance_data_bytes]u8 = undefined;
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
     write_pattern(&data);
-    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
 
     // blk.bias' offset field, rewritten. 1_048_576 is a multiple of 32, so the parse's own
     // misalignment guard still accepts the info and only the data bound can refuse it; and it is
@@ -571,8 +571,8 @@ test "a tensor offset past the data section is TensorOutOfBounds, before any sub
     // before the offset is subtracted, or the comparison underflows and this crashes.
     const far_offset: u64 = 1_048_576;
     assert(far_offset % @as(u64, alignment_default) == 0); // aligned: not MisalignedTensor
-    assert(far_offset > acceptance_data_bytes); // alone over the whole data section
-    const field: *[8]u8 = buffer[acceptance_offset_field .. acceptance_offset_field + 8];
+    assert(far_offset > example_data_bytes); // alone over the whole data section
+    const field: *[8]u8 = buffer[example_offset_field .. example_offset_field + 8];
     std.mem.writeInt(u64, field, far_offset, .little);
     assert(field[0] == 0); // Paired: the patch landed at the start ...
     assert(field[7] == 0); // ... and at the end of the eight-byte field.
@@ -582,9 +582,9 @@ test "a tensor offset past the data section is TensorOutOfBounds, before any sub
 
     // The same file with the **first** tensor's offset patched instead, at 225..233: every tensor
     // is checked, not just the ones whose info happens to be last in the array.
-    var other: [acceptance_file_bytes]u8 = @splat(0xa5);
-    const first_bytes: []const u8 = try build_acceptance(&other, &data);
-    const head: u64 = acceptance_weight_offset_field; // 225, the first info's last field
+    var other: [example_file_bytes]u8 = @splat(0xa5);
+    const first_bytes: []const u8 = try build_example_file(&other, &data);
+    const head: u64 = example_weight_offset_field; // 225, the first info's last field
     const first_field: *[8]u8 = other[head .. head + 8];
     std.mem.writeInt(u64, first_field, far_offset, .little);
     assert(first_field[2] == 16); // Paired: this patch landed too.
@@ -773,15 +773,15 @@ test "duplicate keys: the first entry wins, for lookups and for the alignment" {
 }
 
 test "tensor_data re-checks the bounds of a hand-built info" {
-    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
-    var data: [acceptance_data_bytes]u8 = undefined;
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
     write_pattern(&data);
-    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
     var file: File = try parse(std.testing.allocator, bytes);
     defer deinit(&file, std.testing.allocator);
     const bias: TensorInfo = find_tensor(&file, "blk.bias") orelse
         return error.TestUnexpectedResult;
-    const capacity: u64 = acceptance_data_bytes - 288; // what is left after the bias' offset
+    const capacity: u64 = example_data_bytes - 288; // what is left after the bias' offset
 
     // `File` is a plain struct and `find_tensor` copies, so a caller can hold an info this parse
     // never checked. An offset 1 MiB into a 356-byte data section is still 32-aligned, so the
@@ -811,7 +811,7 @@ test "tensor_data re-checks the bounds of a hand-built info" {
     const fits_size: u64 = try gguf_tensor_info.byte_count(&fits_buffer);
     assert(fits_size == 102); // three whole Q8_0 blocks of 34 bytes
     assert(fits_size > capacity); // does not fit what is left after this offset ...
-    assert(fits_size <= acceptance_data_bytes); // ... but does fit the section as a whole
+    assert(fits_size <= example_data_bytes); // ... but does fit the section as a whole
     try std.testing.expectError(error.TensorOutOfBounds, tensor_data(&file, &fits_buffer));
 
     // The info this parse did produce is unaffected by the two clones beside it.
@@ -821,10 +821,10 @@ test "tensor_data re-checks the bounds of a hand-built info" {
 }
 
 test "deinit frees both arrays and makes every lookup find nothing" {
-    var buffer: [acceptance_file_bytes]u8 = @splat(0xa5);
-    var data: [acceptance_data_bytes]u8 = undefined;
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
     write_pattern(&data);
-    const bytes: []const u8 = try build_acceptance(&buffer, &data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
     // `std.testing.allocator` is the memory check here: it fails the test if either array is
     // still allocated, and aborts on a double free.
     var file: File = try parse(std.testing.allocator, bytes);
