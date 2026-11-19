@@ -1,0 +1,5 @@
+- 14:28:39Z started T-023: Remove M0's vacuous asserts, stale workarounds and history comments (branch factory/T-023-20261119T142828Z, base 64c322edd94f)
+- 15:10:30Z round 1: fitness gates pass
+- 15:24:15Z round 1: evaluator verdict REVISE
+- 15:29:35Z round 2: fitness gates pass
+- 15:44:50Z round 2: evaluator verdict APPROVE

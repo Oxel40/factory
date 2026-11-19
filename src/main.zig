@@ -63,8 +63,27 @@ comptime {
     assert(command_inspect.len > 0); // an empty command would match an empty argument
 }
 
-/// What an argument list asks for. `usage` is an answer rather than an error: the task prescribes
-/// an exit status for it, not a failure to report.
+pub fn main(init: std.process.Init) !void {
+    const argv: []const [:0]const u8 = try init.minimal.args.toSlice(init.arena.allocator());
+    // `toSlice` puts the program name first, and an empty command line has no entry at all.
+    const no_arguments: [0][]const u8 = .{};
+    const arguments: []const []const u8 = if (argv.len == 0) &no_arguments else argv[1..];
+
+    switch (parse_args(arguments)) {
+        .usage => {
+            var buffer: [128]u8 = undefined;
+            assert(usage_message.len <= buffer.len); // One write, never a partial flush.
+            var stderr: std.Io.File.Writer = .init(.stderr(), init.io, &buffer);
+            try stderr.interface.writeAll(usage_message);
+            try stderr.interface.flush(); // flushed before the exit, or the line is lost
+            std.process.exit(exit_status_usage);
+        },
+        .inspect => |path| try inspect(init.io, init.gpa, path),
+    }
+}
+
+/// What an argument list asks for. `usage` is an answer rather than an error: it answers with
+/// `exit_status_usage`, not a failure to report.
 const Action = union(enum) {
     inspect: []const u8, // the first shard's path, a view into `arguments`
     usage, // anything else at all
@@ -221,28 +240,6 @@ fn inspect(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !void {
     sort_type_bytes(&totals);
     try print_type_bytes(out, &totals);
     try out.flush(); // the whole report is buffered until here
-}
-
-pub fn main(init: std.process.Init) !void {
-    const argv: []const [:0]const u8 = try init.minimal.args.toSlice(init.arena.allocator());
-    // `toSlice` puts the program name first, and an empty command line has no entry at all.
-    const no_arguments: [0][]const u8 = .{};
-    const arguments: []const []const u8 = if (argv.len == 0) &no_arguments else argv[1..];
-
-    switch (parse_args(arguments)) {
-        .usage => {
-            var buffer: [128]u8 = undefined;
-            assert(usage_message.len <= buffer.len); // One write, never a partial flush.
-            var stderr: std.Io.File.Writer = .init(.stderr(), init.io, &buffer);
-            try stderr.interface.writeAll(usage_message);
-            try stderr.interface.flush(); // flushed before the exit, or the line is lost
-            std.process.exit(exit_status_usage);
-        },
-        .inspect => |path| {
-            assert(path.len > 0); // `parse_args` refuses an empty path
-            try inspect(init.io, init.gpa, path);
-        },
-    }
 }
 
 // ---------------------------------------------------------------------------

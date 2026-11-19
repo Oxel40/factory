@@ -1,6 +1,7 @@
 //! One GGUF tensor info (`docs/GGUF.md`, "Layout"): a name, 1 to 4 dimensions, a tensor type and
-//! an offset into the data section. T-007 loops `parse` over the header's `tensor_count`, which
-//! `header.zig` has already bounded, and `data_start` then says where that tensor data begins.
+//! an offset into the data section. `gguf_file.parse` calls this once per entry of the header's
+//! `tensor_count`, a count `header.zig` has already bounded. `data_start` then says where that
+//! tensor data begins.
 //!
 //! The fields are validated in the order the file holds them, so the reported error names the
 //! first broken field rather than an arbitrary one: a dimension count outside 1-4 is refused
@@ -12,7 +13,8 @@
 //! `byte_count` prices the row (`dimensions[0]`) through `tensor_type.row_bytes` before it
 //! multiplies anything, so a corrupt row is reported as `NotBlockAligned` or `TooManyElements`
 //! rather than as `Overflow`. It measures the tensor's own bytes with no inter-tensor padding;
-//! `docs/GGUF.md` pads every tensor to the alignment, and adding that padding is T-009's job.
+//! `docs/GGUF.md` pads every tensor to the alignment, and `data_start` is where that padding is
+//! computed.
 //!
 //! `parse` is all-or-nothing, like the cursor it reads through and like `header.parse`: on every
 //! error, its own validation errors included, `cursor.position` is where `parse` found it.
@@ -74,11 +76,11 @@ pub const TensorInfo = struct {
 };
 
 /// The tensor info at `cursor.position`. Its guards run in file order, so the error is the first
-/// broken field. `alignment` is a **precondition**, not input validated here: T-007 reads
+/// broken field. `alignment` is a **precondition**, not input validated here: `gguf_file` reads
 /// `general.alignment` from the metadata and refuses anything that is not a power of two in
 /// 1..4096 before calling this, and a zero alignment would divide by zero below.
 pub fn parse(cursor: *Cursor, alignment: u32) !TensorInfo {
-    assert(alignment > 0); // Precondition, checked by T-007's caller, never by the cursor.
+    assert(alignment > 0); // Precondition: `read_alignment` guarantees it, the cursor never does.
     const before: u64 = cursor.position;
     // One mechanism makes the info all-or-nothing, for the cursor's errors *and* these ones: a
     // failed info consumes nothing, so the caller may report it and stop at this same offset.
@@ -380,7 +382,7 @@ test "a zero dimension is refused before the type id and the offset are read" {
 test "an offset that is not a multiple of the alignment is refused" {
     const dimensions = [_]u64{ 2560, 512 };
     // One past a multiple, one before, and values in other residue classes: 32 is the default
-    // alignment of docs/GGUF.md, and 4096 is the largest alignment T-007 will accept.
+    // alignment of docs/GGUF.md, and 4096 is the largest alignment `gguf_file` allows.
     for ([_]u64{ 1, 31, 33, 2_560_001 }) |offset| {
         assert(offset % 32 != 0); // Negative space: none of these is aligned for 32.
         var buffer: [64]u8 = undefined;
@@ -616,10 +618,10 @@ test "byte_count accepts the factor that fills a u64 exactly" {
     // `maxInt(u64) % factor < factor`. For a 32-element Q8_0 row (34 bytes) the factor
     // maxInt(u64) / 34 = 542_551_296_285_575_047 does it: 34 == maxInt(u64) / factor, so the
     // product 34 * factor is accepted. That product is maxInt(u64) - 17, pinned below.
-    comptime {
-        assert(34 * 542_551_296_285_575_047 == std.math.maxInt(u64) - 17);
-    }
     const exact_factor: u64 = 542_551_296_285_575_047; // maxInt(u64) / 34, the row's own price
+    comptime {
+        assert(34 * exact_factor == std.math.maxInt(u64) - 17); // the row's price, exactly
+    }
 
     const fits: TensorInfo = .{
         .name = "hand-built",
@@ -635,7 +637,7 @@ test "byte_count accepts the factor that fills a u64 exactly" {
     );
 
     // One more: the true product is past maxInt(u64), so the same guard refuses it. Without this
-    // case a mutant that deleted the guard outright would return a wrapped total instead.
+    // case a guard that wrapped the total instead of refusing it would pass.
     const over: TensorInfo = .{
         .name = "hand-built",
         .dimensions = .{ 32, exact_factor + 1, 1, 1 },
@@ -708,8 +710,8 @@ test "data_start rounds up to the nearest multiple of the alignment" {
         try std.testing.expectEqual(position, data_start(position, 1)); // every offset is aligned
     }
 
-    // The largest alignment T-007 accepts, close to the top of the address space: this is where
-    // an unchecked `position + alignment` would wrap, and where the precondition stops it.
+    // The largest alignment `gguf_file` accepts, close to the top of the address space: where an
+    // unchecked `position + alignment` would wrap, and where the precondition stops it.
     const top: u64 = std.math.maxInt(u64) - 4096; // residue 4095 for an alignment of 4096
     try std.testing.expectEqual(top + 1, data_start(top, 4096)); // one byte of padding
     try std.testing.expectEqual(@as(u64, 0), data_start(top, 4096) % 4096);

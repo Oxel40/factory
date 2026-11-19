@@ -32,11 +32,6 @@ const ValueType = gguf_metadata.ValueType;
 const TensorInfo = gguf_tensor_info.TensorInfo;
 const TensorType = gguf_tensor_type.TensorType;
 
-// Aliases, not wrappers: the no-recursion check flags any identifier matching the enclosing
-// function's name followed by `(`. `parse` calling `gguf_header.parse(` reads as recursion.
-const parse_header = gguf_header.parse;
-const parse_tensor_info = gguf_tensor_info.parse;
-
 /// Every way `parse` can fail: the cursor's and the sub-parsers' failures, the two allocations',
 /// and this file's own (`InvalidAlignment`, `TensorOutOfBounds`). Corrupt input is an error,
 /// never an assertion. The tail is exactly `tensor_info.parse`'s and `byte_count`'s error sets,
@@ -93,19 +88,19 @@ pub const File = struct {
 pub fn parse(allocator: std.mem.Allocator, bytes: []const u8) Error!File {
     const length: u64 = @intCast(bytes.len);
     var cursor: Cursor = .{ .bytes = bytes, .position = 0 };
-    const header = try parse_header(&cursor);
+    const header = try gguf_header.parse(&cursor);
 
     const entries: []Entry = try allocator.alloc(Entry, header.metadata_count);
     errdefer allocator.free(entries);
     for (entries) |*entry| entry.* = try gguf_metadata.parse_entry(&cursor);
 
-    // Before any tensor info: `parse_tensor_info` divides each offset by this value, so a bad
-    // alignment has to be refused rather than defaulted, whatever the infos say.
+    // Before any tensor info: `gguf_tensor_info.parse` divides each offset by this value, so
+    // a bad alignment has to be refused rather than defaulted, whatever the infos say.
     const alignment: u32 = try read_alignment(entries);
 
     const tensors: []TensorInfo = try allocator.alloc(TensorInfo, header.tensor_count);
     errdefer allocator.free(tensors);
-    for (tensors) |*tensor| tensor.* = try parse_tensor_info(&cursor, alignment);
+    for (tensors) |*tensor| tensor.* = try gguf_tensor_info.parse(&cursor, alignment);
 
     var file: File = .{
         .bytes = bytes,
@@ -222,12 +217,15 @@ pub fn tensor_data(file: *const File, info: *const TensorInfo) Error![]const u8 
 /// lengths are zeroed so a lookup after `deinit` finds nothing instead of walking freed memory;
 /// freeing twice, or leaking one array, is what `std.testing.allocator` catches in the test.
 pub fn deinit(file: *File, allocator: std.mem.Allocator) void {
+    // Precondition, read before anything is released: `parse` sized both arrays from the header's
+    // own counts, and `header.parse` bounds those. Longer arrays never came from `parse`, and
+    // freeing them would free memory this file does not own.
+    assert(file.entries.len <= gguf_header.metadata_count_max);
+    assert(file.tensors.len <= gguf_header.tensor_count_max);
     allocator.free(file.tensors);
     allocator.free(file.entries);
-    file.entries.len = 0;
+    file.entries.len = 0; // A length, not the pointer: a lookup after this loops zero times.
     file.tensors.len = 0;
-    assert(file.entries.len == 0); // Postcondition: the lookup loops below run zero times.
-    assert(file.tensors.len == 0); // Paired: for tensors too.
 }
 
 // The layout of the file every test below builds, mirroring the acceptance file of
@@ -626,8 +624,9 @@ test "every power-of-two alignment up to alignment_max parses at its own data st
     var data: [aligned_tensor_bytes]u8 = undefined;
     for (0..aligned_tensor_bytes) |index| data[index] = @truncate(index + 7);
     comptime {
-        assert(alignment_max == 4_096); // the loop below runs to the ceiling itself, not short
-        assert(alignment_max % 2 == 0); // so the biggest buffer below is the widest padding
+        // The ceiling is a power of two, so every alignment the loop below walks -- up to that
+        // ceiling itself -- is one `read_alignment` accepts rather than refuses.
+        assert(std.math.isPowerOfTwo(alignment_max));
     }
     var buffer: [aligned_infos_end + alignment_max + aligned_tensor_bytes]u8 = @splat(0xa5);
     for ([_]u32{ 1, 2, 4, 32, 64, 128, 256, 512, 1_024, 2_048, alignment_max }) |declared| {
@@ -723,15 +722,15 @@ test "a general.alignment entry of the wrong type is InvalidAlignment, whatever 
 
 test "duplicate keys: the first entry wins, for lookups and for the alignment" {
     // Two `general.alignment` entries (64 then 32), two "d" entries (1 then 2), and two tensors
-    // both named "t". Entries are 33 + 33 + 17 + 17 bytes and infos 33 + 33, so the infos end at
-    // 190; both 64 and 32 round 190 up to 192, which is why the alignment itself, and not
-    // `data_start`, is what shows which entry won.
+    // both named "t". Both 64 and 32 round the infos' end up to the same 192, which is why the
+    // alignment itself, and not `data_start`, is what shows which entry won.
+    const second_offset: u64 = 192; // the second tensor's data offset, a multiple of 64
+    const dup_infos_end: u64 = 24 + 33 + 33 + 17 + 17 + 33 + 33; // header, 4 entries, 2 infos
     comptime {
-        assert(24 + 33 + 33 + 17 + 17 + 33 + 33 == 190);
-        assert(190 % 64 == 62); // 2 bytes of padding for the winner's alignment
-        assert(190 % 32 == 30); // and 2 for the loser's too
+        assert(dup_infos_end == 190); // the infos end here, so the data starts past 190
+        assert(dup_infos_end % 64 == 62); // 2 bytes of padding for the winner's alignment
+        assert(dup_infos_end % 32 == 30); // and 2 for the loser's, so `data_start` proves nothing
     }
-    const second_offset: u64 = 192; // the second tensor's data-section offset, a multiple of 64
     var data: [second_offset + aligned_tensor_bytes]u8 = undefined;
     for (0..data.len) |index| data[index] = @truncate(index + 7);
     var buffer: [192 + data.len]u8 = @splat(0xa5);

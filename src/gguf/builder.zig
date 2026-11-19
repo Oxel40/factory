@@ -1,7 +1,8 @@
 //! A GGUF **writer**: it builds a complete small GGUF file inside a caller-provided buffer, with
 //! no allocation, so the parsers of this directory can be round-tripped against bytes this
 //! repository produced itself rather than against bytes hand-copied from a spec. Tests are its
-//! only caller; nothing in the runtime imports it, and reading a real file stays T-007's job.
+//! only caller; nothing in the runtime imports it, and the runtime reads files through
+//! `file.zig`.
 //!
 //! `Builder` is the mirror of `cursor.zig`'s `Cursor`, written backwards: the same field widths,
 //! the same little-endian byte order, and the same all-or-nothing rule. A write lands whole and
@@ -205,7 +206,7 @@ pub const Builder = struct {
 
     /// One tensor info: its name, its dimensions in order, its tensor type id and its offset.
     /// Offsets are written **as given**: the caller lays the file out, and padding each tensor to
-    /// the alignment is T-009's job, not the writer's.
+    /// the alignment is the caller's job, not the writer's.
     pub fn add_tensor(
         self: *Builder,
         name: []const u8,
@@ -233,13 +234,13 @@ pub const Builder = struct {
     }
 
     /// Pads to `alignment`, appends `data`, and returns the whole file: the prefix of the buffer
-    /// it occupies, never the whole buffer. The two count asserts are the task's promise
-    /// that `init` was told the truth; they abort, because a lying caller is a test bug.
+    /// it occupies, never the whole buffer. The two count asserts are the caller's promise that
+    /// `init` was told the truth; they abort, because a lying caller is a test bug.
     pub fn finish(self: *Builder, alignment: u32, data: []const u8) Error![]const u8 {
         assert(self.metadata_written == self.metadata_count); // Precondition: the promise held.
         assert(self.tensors_written == self.tensor_count); // Paired: for the tensors too.
         const infos_end: u64 = self.position;
-        // T-005's own rounding rule, so writer and reader cannot disagree on where data starts.
+        // The reader's own rounding rule, so writer and reader cannot disagree on the boundary.
         // `data_start` asserts `alignment > 0`, which is `finish`'s own precondition.
         const data_start: u64 = gguf_tensor_info.data_start(infos_end, alignment);
         try self.put_zeros(data_start - infos_end); // always fewer than `alignment` bytes
@@ -298,7 +299,7 @@ fn build_example(buffer: []u8, alignment: u32, data: []const u8) Error![]const u
     return builder.finish(alignment, data);
 }
 
-test "the acceptance file round-trips through the parsers of T-002, T-003 and T-005" {
+test "the acceptance file round-trips through the header, metadata and tensor info parsers" {
     var buffer: [example_file_bytes]u8 = @splat(0xa5); // padding over it must show up as zero
     var data: [example_data_bytes]u8 = undefined;
     example_data(&data);

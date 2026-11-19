@@ -2,7 +2,7 @@
 //! "Layout").
 //!
 //! The header holds nothing but a version and two counts, and those two counts are the only
-//! thing that bounds the loops in T-003 (metadata entries) and T-005 (tensor infos). That is why
+//! thing that bounds the loops over a file's metadata entries and tensor infos. That is why
 //! both are checked here against named maxima instead of being trusted: a corrupt count must
 //! stop the parse before it becomes an unbounded loop.
 //!
@@ -42,8 +42,9 @@ pub const metadata_count_max: u64 = 1024;
 comptime {
     // The constant really is the bytes "GGUF" read little-endian, not a mistyped number.
     assert(magic_gguf == std.mem.readInt(u32, "GGUF"[0..4], .little));
-    // The size is the sum of the fields `parse` reads: magic, version, two u64 counts.
-    assert(header_size_bytes == 4 + 4 + 8 + 8);
+    // 24 bytes, the width of the header in `docs/GGUF.md`: the fields `parse` reads are magic,
+    // version and two u64 counts, and the constant adds up their widths.
+    assert(header_size_bytes == 24);
     // The limits have to cover the model this runtime is built for (docs/GGUF.md).
     assert(tensor_count_max > 1223);
     assert(metadata_count_max > 67);
@@ -206,13 +207,12 @@ test "metadata_count one over its maximum is rejected" {
 }
 
 test "the two count limits are the literals 4096 and 1024" {
-    // The two maxima as literal numbers, not as the constants. A `limit` mutant moves a constant
-    // (`pub const tensor_count_max: u64 = 4096` becoming 4097) and every test that reads the
-    // constant follows it; only a literal number pins where the limit sits. The pair of numbers
-    // also pins *which* limit belongs to which field: 4096 tensors with 1024 KV pairs is the
-    // widest legal header, and those two numbers with the fields exchanged are not. Both limits
-    // are arithmetic on `maxInt(u32)`: tensors at 4_294_967_296 / 1_048_576 = 4096, metadata at
-    // 4_294_967_296 / 4_194_304 = 1024.
+    // The two maxima as literal numbers, not as the constants. Moving one of the constants moves
+    // every test that reads it; only a literal number pins where the limit sits. The pair of
+    // numbers also pins *which* limit belongs to which field: 4096 tensors with 1024 KV pairs is
+    // the widest legal header, and those two numbers with the fields exchanged are not. Both
+    // limits are arithmetic on `maxInt(u32)`: tensors at 4_294_967_296 / 1_048_576 = 4096,
+    // metadata at 4_294_967_296 / 4_194_304 = 1024.
     const tensors_at_max: u64 = 4096; // 4_294_967_296 / 1_048_576
     const metadata_at_max: u64 = 1024; // 4_294_967_296 / 4_194_304
 

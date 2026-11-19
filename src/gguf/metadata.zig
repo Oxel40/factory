@@ -1,5 +1,6 @@
 //! One GGUF metadata entry: a string key and a typed value (`docs/GGUF.md`, "Metadata value
-//! types"). T-007 loops this over the header's `metadata_count`, which is already bounded.
+//! types"). `gguf_file.parse` loops this over the header's `metadata_count`, which is already
+//! bounded.
 //!
 //! The value types are the 13 ids of that table, and their names are exactly the variant names of
 //! `Value`, so the tag of a parsed value is the type id that was read. That correspondence is
@@ -83,8 +84,8 @@ comptime {
 }
 
 /// An array value whose elements were **not** decoded: `bytes` is the raw slice of the elements,
-/// `count` of them, each of `element_type`. A caller that wants the elements decodes them itself
-/// (T-007 onward), one at a time, from a cursor over `bytes`.
+/// `count` of them, each of `element_type`. A caller that wants the elements decodes them
+/// itself, one at a time, from a cursor over `bytes`.
 pub const Array = struct {
     element_type: ValueType,
     count: u64,

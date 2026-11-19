@@ -1,7 +1,7 @@
 //! The tensor types this model uses, and the exact size of one block of each (`docs/GGUF.md`,
 //! "Tensor types in our model"). A tensor info's `type` field is the only thing that says how
-//! wide its elements are, so the byte arithmetic in T-005 and the decoders in T-006 both start
-//! from this table.
+//! wide its elements are, so `tensor_info.byte_count` and every decoder that reads a tensor's
+//! bytes start from this table.
 //!
 //! The sizes are pinned at comptime to the ggml struct each one comes from, because a size copied
 //! wrong by a factor of two is not a wrong number in a table: it is a tensor whose bytes are read
@@ -52,11 +52,10 @@ pub const element_bytes_max: u32 = 4;
 pub const row_elements_max: u64 = 1 << 45; // 35_184_372_088_832
 
 comptime {
-    // The table has exactly the 13 types of `docs/GGUF.md`, and its ids are not an accident of
-    // declaration order: Q2_0 sits at 42, which is what `tensor_type_id_max` claims.
+    // The table has exactly the 13 types of `docs/GGUF.md`, and its id limit is the table's own
+    // widest tag rather than a number copied out of the document: Q2_0 is the last type.
     assert(@typeInfo(TensorType).@"enum".field_names.len == 13);
     assert(@backingInt(TensorType.q2_0) == tensor_type_id_max);
-    assert(tensor_type_id_max == 42);
     // Each limit is a value from the table itself, not a number picked to be comfortably large.
     assert(block_elements_max == block_elements(.q4_k));
     assert(block_bytes_max == block_bytes(.q6_k));

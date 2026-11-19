@@ -74,8 +74,8 @@ const key_indexer_key_length: []const u8 = "qwen4exp.attention.indexer.key_lengt
 const key_indexer_top_k: []const u8 = "qwen4exp.attention.indexer.top_k";
 
 /// The hyperparameters of `architecture_name`, one field per key, in key order. No defaults: a
-/// `Config` only ever comes out of `from_metadata`, which requires all 25 keys. The three `u32`
-/// relations the task names are checked there; nothing is derived, so every later layer reads
+/// `Config` only ever comes out of `from_metadata`, which requires all 25 keys and runs
+/// `validate` over the three `u32` relations; nothing is derived, so every later layer reads
 /// exactly what the file declared.
 pub const Config = struct {
     block_count: u32,
@@ -220,8 +220,9 @@ fn get_f32(file: *const gguf.File, key: []const u8) Error!f32 {
     return number;
 }
 
-/// The three relations the task names. All operating errors, never assertions: a `Config` from a
-/// corrupt file is bad input, and the caller has to be told which relation broke.
+/// Checks the three relations every `Config` must satisfy. All operating errors, never
+/// assertions: a `Config` from a corrupt file is bad input, and the caller has to be told which
+/// relation broke.
 fn validate(config: *const Config) Error!void {
     if (!divides(config.head_count, config.head_count_kv)) return error.HeadCountNotMultiple;
     if (config.expert_used_count > config.expert_count) return error.TooManyExperts;
@@ -343,8 +344,8 @@ fn matches(name: []const u8, wanted: ?[]const u8) bool {
 }
 
 /// One fixture entry, whichever of the 13 `Value` tags it carries — which is what lets a test put
-/// any GGUF type under any key. Arrays are the one tag the fixture never uses: no config key of
-/// this task holds one, and the builder writes arrays of strings only.
+/// any GGUF type under any key. Arrays are the one tag the fixture never uses: `Config` holds no
+/// array key, and the builder writes arrays of strings only.
 fn write_entry(
     builder: *gguf_builder.Builder,
     key: []const u8,
@@ -369,7 +370,7 @@ fn write_entry(
         .float64 => |v| try builder.add_f64(key, v),
         .bool => |v| try builder.add_bool(key, v),
         .string => |v| try builder.add_string(key, v),
-        .array => unreachable, // no config key of this task holds an array
+        .array => unreachable, // no `Config` key holds an array
     }
     assert(builder.position > before); // Something landed.
     // A key always costs its eight-byte length prefix and its bytes, and no value is zero bytes.
@@ -623,7 +624,7 @@ test "an integer key accepts zero in every signed GGUF type" {
     // is not negative, in each of the four signed GGUF types. `context_length` carries it because
     // it enters no relation in `validate`, so an accepted zero here is accepted by the whole of
     // `from_metadata`, not by one guard on its own. A guard weakened to `value <= 0` refuses
-    // every one of the four zeros below, which is the mutant this test exists to kill.
+    // every one of the four zeros below, which is what these four pin.
     const zeros = [_]Value{
         .{ .int8 = 0 },
         .{ .int16 = 0 },
