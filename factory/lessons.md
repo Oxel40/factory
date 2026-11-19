@@ -7,17 +7,16 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 
 - Zig 0.17 is not the Zig most training data shows. When unsure of a std API, grep the
   standard library source (`zig env` prints `lib_dir`). Guessed signatures cost whole rounds.
-  Confirmed 0.17 gotchas: array repeat `**` is gone (use `@splat`); `@typeInfo` tags are
-  lowercase (`.int`) and both `@"struct"` and `@"enum"` give `field_names`/`field_values`, never
-  `.fields` (T-010's plan knew the struct form and got the enum form wrong); a range whose start
-  exceeds its end panics with "integer overflow", so `for (1..n)` dies at `n <= 1` — bound such a
-  loop with a `while` over an explicitly-sized index (T-010's sort, pinned by its zero/one-type
-  test); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice: `raw[0..N]`);
-  at container scope write `comptime { assert(x); }`, not `comptime assert(x);`; a `for (a..b) |x|`
-  variable is `usize`, so `for (2..(count + 1)) |n|` cannot reach a `u16` parameter without
-  `@intCast` (T-018's §4 shipped that as a hard compile error). `zig fmt` never
-  wraps long calls or trailing comments: keep every line ≤ 98 columns by hand and give a long
-  call's arguments named locals (every task so far sits at exactly 98).
+  Confirmed 0.17 gotchas: array repeat `**` is gone (use `@splat`); `@typeInfo` tags are lowercase
+  (`.int`) and both `@"struct"` and `@"enum"` give `field_names`/`field_values`, never `.fields`; a
+  range whose start exceeds its end panics with "integer overflow", so `for (1..n)` dies at
+  `n <= 1` — bound such a loop with a `while` over an explicitly-sized index (T-010's sort, pinned by
+  its zero/one-type test); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice:
+  `raw[0..N]`); at container scope write `comptime { assert(x); }`, not `comptime assert(x);`; a
+  `for (a..b) |x|` variable is `usize`, so `for (2..(count + 1)) |n|` cannot reach a `u16` parameter
+  without `@intCast` (T-018's §4 shipped that as a hard compile error). `zig fmt` never wraps long
+  calls or trailing comments: keep every line ≤ 98 columns by hand, and give a long call's arguments
+  named locals.
 - Zig analyzes only what it references, so a `pub fn` nothing in the tree calls is never compiled.
   T-018 added `open`/`close` (148 lines, first caller is T-010's CLI): planting `mapped.destroy()`,
   `handle.stat()` and `value.nope` in those bodies left `zig build`, `zig build test` and all 17
@@ -29,31 +28,30 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 - An assert must pin something independent. Before writing one, name the edit to the lines above it
   that would make it fire; if you cannot name one, delete it. Two shapes slip through: restating a
   local (`const n = 4 + 4 + 8 + 8;` then `assert(n == 4 + 4 + 8 + 8)` — write `assert(n == 24)`;
-  `const bytes = buf[a..b];` then `assert(bytes.len == b - a)` and `assert(bytes.ptr ==
-  buf.ptr + a)`),
-  and restating a guard a few lines above (`if (count > max) return error.TooLong;` …
-  `assert(count <= max);`). A postcondition loop over the slots the loop just guarded is the same
-  restatement whatever justification the plan appends: T-005's
-  `for (dimensions[0..count]) assert(dim >= 1)` claimed to "cover slots the loop never touched"
-  — that slice *is* the range the reads touched; the independent range is the one the writes
-  cannot reach (`for (dimensions[count..]) assert(dim == 1)`). Round-trips that re-decode with the primitives they just encoded check
-  the std pair, not your layout; assert the literal bytes (`target[0] == 'G'`). Plans author these
-  into §Design and the implementer copies them verbatim, so fix them in the plan. In a test the
-  independent thing is the *fixture*: assert its shape (`assert(fits_size == 102)`,
-  `assert(fits_size > capacity)`, `assert(fits_size <= data_bytes)` — T-007 round 2, and the reason
-  its boundary case was checkable at all). `assertion-density` is TigerStyle's 2.0 and fixed, so
-  never write a restatement to reach it, and delete the vacuous ones you find: T-007 shipped six
-  that all three roles called vacuous, back when the gate stood at 2.5. The `no-vacuous-asserts`
-  gate now measures four shapes mechanically (`fitness/analyzer/src/vacuous.zig`) and fails a round
+  `const bytes = buf[a..b];` then `assert(bytes.len == b - a)`), and restating a guard a few lines
+  above (`if (count > max) return error.TooLong;` … `assert(count <= max);`). A postcondition loop
+  over the slots the loop just guarded is the same restatement whatever justification the plan
+  appends: T-005's `for (dimensions[0..count]) assert(dim >= 1)` — that slice *is* the range the reads
+  touched; the independent range is the one the writes cannot reach
+  (`for (dimensions[count..]) assert(dim == 1)`). Round-trips that re-decode with the primitives they
+  just encoded check the std pair, not your layout; assert the literal bytes (`target[0] == 'G'`).
+  Plans author these into §Design and the implementer copies them verbatim, so fix them in the plan.
+  In a test the independent thing is the *fixture*: assert its shape (`assert(fits_size == 102)`,
+  `assert(fits_size > capacity)`, `assert(fits_size <= data_bytes)` — T-007 round 2, the reason its
+  boundary case was checkable at all). `assertion-density` is TigerStyle's 2.0 and fixed, so never
+  write a restatement to reach it, and delete the vacuous ones you find (T-007 shipped six). The
+  `no-vacuous-asserts` gate now measures four shapes mechanically
+  (`fitness/analyzer/src/vacuous.zig`) and fails a round
   on any new one: a constant compared with its own value (`assert(maxInt(u32) == 4_294_967_295)`,
   `assert(infos_end % 32 == 18)` — T-009 deleted four; T-010's plan dictated
   `assert(gib_bytes == 1_073_741_824)` against a constant declared `1 << 30`), a constant compared
   with the sum of the constants that *define* it
-  (`assert(first_data_bytes == first_shared_offset + first_shared_bytes)` — T-008 deleted two, and
-  the moved offset left a stale `// 98` beside them), a restated assignment, and a runtime twin of
-  a `comptime` assert. What it cannot see stays a judgment: a guard restated a few lines above
-  across a boundary (`assert(path.len > 0)` under `parse_args`'s own empty-path guard, the one nit
-  T-010 shipped).
+  (`assert(first_data_bytes == first_shared_offset + first_shared_bytes)` — T-008 deleted two), a
+  restated assignment, and a runtime twin of a `comptime` assert. What it cannot see stays a
+  judgment: a guard restated a few lines above across a boundary (`assert(path.len > 0)` under
+  `parse_args`'s own empty-path guard, T-010's nit), and a fact the enclosing loop already
+  guarantees (`assert(count * header_bytes <= all.len)` after a walk that only ever counted whole
+  headers — T-027's nit, and deleting it changed no test).
   Byte arithmetic belongs on the bytes the writer built (`position`, the returned slice's `len`),
   never on the constants that define it — that is also how the number comes out right. And a
   fixture's keys are literal strings, not the `key_*` constants the code reads: shared constants
@@ -67,10 +65,10 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   (`NestedArray`, not `Truncated`). "Elements are not validated" needs data a validating
   implementation would reject (`@splat(0)` passes either way). Two guards on one input need an input
   that trips **both** and expects the first guard's error: T-004's `row_bytes` tests fed only
-  block-aligned over-limit counts ("so alignment cannot be the reason", said the plan), so the
-  mutant moving `TooManyElements` below the alignment check passed all 42 tests; one added case,
-  `row_bytes(.q4_k, row_elements_max + 1)` → `TooManyElements`, kills it (verified in a scratch
-  copy). An input crafted so only one guard can fire proves the guard exists, never its position.
+  block-aligned over-limit counts ("so alignment cannot be the reason", said the plan), so moving
+  `TooManyElements` below the alignment check survived all 42 tests; `row_bytes(.q4_k,
+  row_elements_max + 1)` → `TooManyElements` kills it (scratch copy). An input crafted so only one
+  guard can fire proves the guard exists, never its position.
   Ordering claims about *arithmetic* need it too: "cap with a division before the multiply, so
   nothing can overflow" is pinned only by a case whose true product passes the integer type, not
   merely the limit — T-005's `{element_count_max/2+1, 2}` passes both a divide-first and a
@@ -97,31 +95,34 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   test — never an assert.
 - Nothing the plan declares may be inert: a constant no code reads (`array_header_size_bytes`) is
   dead code the implementer dutifully copies, exactly like an assert that cannot fire. Check the
-  constants table against the §4 code below it: T-004 listed `tensor_type_id_max` as read by "a
-  `from_u32` postcondition" its `from_u32` does not contain, leaving `assert(tensor_type_id_max ==
-  42)` — a constant compared to its own value, unfireable — as the only reader. The implementer
-  paired the limit with something independent instead
-  (`@backingInt(TensorType.q2_0) == tensor_type_id_max`); the plan should have written that.
+  constants table against the §4 code below it: T-004 listed `tensor_type_id_max` as read by a
+  "`from_u32` postcondition" its `from_u32` does not contain, leaving `assert(tensor_type_id_max ==
+  42)` — a constant compared to its own value — as the only reader; the plan should have written the
+  independent pairing the implementer found (`@backingInt(TensorType.q2_0) == tensor_type_id_max`).
 - Never write a number or a grep result from mental arithmetic — compute it in the scratch copy and
-  state the division next to boundary constants. §7's greps are predictions too: run each over the
-  current tree, copy the real output, and never dictate text holding a forbidden string.
-  T-025's §4.3 listed "widest" at four sites that do not exist, §7 expected 3 lines with `Units:`,
-  and §4.6 dictated a comment holding `alignment_max == 4_096` while §7 required that exact grep to
-  return nothing (two deviations, no round lost). T-005 shipped three wrong literals: a factor
-  `493_297` expected to overflow when `maxInt(u64) / row = 493_447` (so the boundary pair
-  `493_447`/`493_448` is what pins the guard); `element_count` infos holding non-`1` in their
-  undeclared slots, tripping the very contract the function asserts; a round-up loop expecting
-  `4097..4111 → 4096` when rounding *up* gives `4112`. The implementer debugged plan arithmetic
-  three times and the real blocker hid behind the noise.
+  state the division next to boundary constants. Every literal the plan dictates is *output*: run
+  one command that prints the whole table (offsets, sizes, converted bit patterns) and paste it, and
+  let a total be the sum that command printed. T-027's §7 did its 13 file sizes in its head: 2 wrong
+  (f32 65 600 for 65 568, iq4_xs 37 184 for 37 152) and a pinned total matching neither the real
+  538 260 nor the sum of its own list — a total over per-file literals the same test pins is a
+  restatement anyway. Its bf16 f32 hex contradicted its own prose: 2⁻¹³³ is `0x0001_0000`, not the
+  `0x0040_0000` it wrote. §7's greps are predictions too: run each over the current tree, copy the
+  real output, and never dictate text holding a forbidden string. T-025's §4.3 listed "widest" at
+  four sites that do not exist, §7 expected 3 lines with `Units:`, and §4.6 dictated a comment
+  holding `alignment_max == 4_096` while §7 required that
+  exact grep to return nothing (two deviations, no round lost). T-005 shipped a factor `493_297`
+  expected to overflow when `maxInt(u64) / row = 493_447` (the pair `493_447`/`493_448` pins the
+  guard) and a round-up loop expecting `4097..4111 → 4096` when rounding up gives `4112`, and the
+  implementer debugged plan arithmetic three times while the real blocker hid behind the noise.
 - A sweep task ("remove every X from `src/`") is defined by its *class*, not by the examples the task
   text gives, and the class grep — not the example grep — decides §3 Files. T-023's bullet said "task
-  ids and review history"; its §4.5 listed 12 exact rewrites and its only check was `grep -rnE
-  'T-[0-9]{3}' src`, which cannot see "a **mutant** that deleted the guard" or a quoted
-  `pub const tensor_count_max` source line; 11 such lines merged and cost the round. The
-  `history_refs` gate counts that class now, so run its own grep over the whole tree *before* §3:
-  that grep being clean is what put `src/model/config.zig` on §9's off-limits list, so the
-  implementer found two veiled references it was forbidden to fix and asked — only the evaluator
-  could answer, one round later. Rule on the borderline instances in §Assumptions, with the rewrite.
+  ids and review history", listed 12 exact rewrites, and its only check was `grep -rnE 'T-[0-9]{3}'
+  src`, which cannot see "a **mutant** that deleted the guard" or a quoted `pub const
+  tensor_count_max` source line; 11 such lines merged and cost the round. The `history_refs` gate
+  counts that class now, so run its own grep over the whole tree *before* §3: that grep being clean
+  is what put `src/model/config.zig` on §9's off-limits list, so the implementer found two veiled
+  references it was forbidden to fix and asked — one round later. Rule on the borderline instances in
+  §Assumptions, with the rewrite.
 - A comment the plan dictates is a claim, judged true or false exactly like an assert; compiling the
   scratch copy proves nothing about it. For each one name the line that makes it true, and give a
   stated position its coordinate system. T-025 — whose only deliverable was true comments — shipped
@@ -129,8 +130,8 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   false, because a tensor's `offset` is relative to `data_start`, so equal numbers put that tensor's
   bytes at file byte 384, and `expectEqual(@as(u64, 0), t.offset); // not second_offset`, 34 lines
   below, says so — that cost the round. Its other comment claimed the alignment loop "would also fail
-  on a bad ceiling, because `read_alignment` refuses what is ... over the ceiling"; that loop walks
-  only values ≤ the ceiling, so the clause can never fire (a nit). No gate catches a wrong fact.
+  on a bad ceiling"; that loop walks only values ≤ the ceiling, so the clause can never fire (a nit).
+  No gate catches a wrong fact.
 
 ## Implementer
 
@@ -139,12 +140,11 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 
 ## Evaluator
 
-- Run the mutation tool before judging mutants, even though `fitness.md` has never carried its
-  output: `run_fitness` in `factory/lib.sh` never sets `FITNESS_MUTATION_BASE` (it runs `env -i`),
-  so the Mutation section the contract refers to is absent — run
-  `FACTORY_STATE="$TMPDIR/state" fitness/mutate.sh . "$TMPDIR/mutation" <base>` yourself (14 s for
-  T-010's 13 mutants). Hand-planting only covers the lines you thought of: T-010's evaluator
-  reported "12 mutants — 12 killed" while the tool's 13th, negating `argv.len == 0` at
+- Run the mutation tool before judging mutants: hand-planting only covers the lines you thought of.
+  `run_fitness` in `factory/lib.sh` never sets `FITNESS_MUTATION_BASE` (it runs `env -i`), so the
+  Mutation section the contract refers to is absent — run
+  `FACTORY_STATE="$TMPDIR/state" fitness/mutate.sh . "$TMPDIR/mutation" <base>` yourself. T-010's
+  evaluator reported "12 mutants — 12 killed" while the tool's 13th, negating `argv.len == 0` at
   `main.zig:230`, survives. Every survivor needs a verdict: a missing test (name the input that
-  kills it) or an equivalent mutant (say why no test can tell). Report counts only from runs in
-  this session.
+  kills it) or an equivalent mutant (say why no test can tell). Report counts only from runs in this
+  session.

@@ -60,3 +60,10 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   guards and limits; add by hand only what it cannot plant (the endianness, validate-after-advance,
   state carried between calls) and confirm a test fails for each. T-001's evaluator killed 11/11;
   that is the evidence an APPROVE rests on.
+- Quote `plan.md` from the file, never from memory: re-grep it for the section id and the literal
+  before citing either. T-027's evaluation "verified" two plan errors with numbers that appear
+  nowhere in the plan it judged — `file_bytes_max = 600_000`, "§4.3's literals are wrong for 10 of
+  13 formats", "q4_k is 18 704, not 18 688" (11 of the plan's 13 sizes were right, and §7, not §4.3,
+  holds them) — plus bf16 patterns attributed to §4.4 that §4.4 never wrote. The two real defects
+  still came out, but an unquotable "verified by me" is unfalsifiable and the retro reads numbers as
+  fact.
