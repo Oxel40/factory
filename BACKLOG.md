@@ -484,7 +484,7 @@ our own code:
 - No file under `src/` changes, except whatever the framing test needs.
 
 ## T-028: Follow up the evaluator nits from T-027
-status: todo
+status: in-progress
 origin: nits of T-027
 
 The evaluator approved T-027 (Golden dequantization data for the 13 weight formats) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
