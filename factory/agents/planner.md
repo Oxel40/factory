@@ -96,6 +96,11 @@ works instead, plan and state the assumption.
   block. Its numbers come from the scratch-copy run and may not contradict §8: T-022's block said
   `tests: 227` for a plan adding 9 tests to 114, and four of its keys measured as null, so that
   task's plan-vs-actual signal was worthless.
+- A count the plan dictates is the output of one named command, and it must be the command the
+  implementer and the evaluator will run. T-026's §3 promised "126 changed lines (63 removed, 63
+  added)" from GNU `diff`'s changed-line *pairs* while `git diff --numstat` reports 64/64 for the
+  same edit; the implementer spent a Deviations paragraph and the evaluator a conformance paragraph
+  on the artifact, and a §6 step calling any other count "a mistake" read as a real deviation.
 - Wall clock, not difficulty, is what kills a plan: you get 60 minutes (`TIMEOUT_PLANNER_S`). Read
   `date -u +%s` when you start and write a complete `plan.md` by minute 30, marking the checks
   you have not run yet `not run`; then improve it with further writes. The factory stops you once

@@ -60,6 +60,12 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   guards and limits; add by hand only what it cannot plant (the endianness, validate-after-advance,
   state carried between calls) and confirm a test fails for each. T-001's evaluator killed 11/11;
   that is the evidence an APPROVE rests on.
+- A rename-only diff (comments, fixture names, test names) leaves the mutation tool with nothing to
+  plant: it plants only in product code, outside `test` blocks and outside test helpers, so "0
+  planted, 0 survived" is the tool working, not a miss. The evidence for "no behaviour changed" is
+  then the *inverse rename*: undo every rename in a scratch copy and diff against the base revision,
+  and only a byte-identical result counts. T-026's implementer and evaluator both ran it; run it
+  yourself instead of reasoning about mutants that cannot exist.
 - Quote `plan.md` from the file, never from memory: re-grep it for the section id and the literal
   before citing either. T-027's evaluation "verified" two plan errors with numbers that appear
   nowhere in the plan it judged — `file_bytes_max = 600_000`, "§4.3's literals are wrong for 10 of

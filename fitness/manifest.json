@@ -144,10 +144,11 @@
     },
     {
       "id": "no-history-comments",
-      "description": "Comments say what the code does, not how it came to be: no backlog task ids, mutants, factory roles (the planner, the evaluator, the reviewer), task documents (this task, the acceptance), or quoted declarations in src/ comments. That history belongs in commits and run journals. Gate on no increase while the merged ones are cleaned up; then tighten to <= 0.",
+      "description": "Comments say what the code does, not how it came to be: no backlog task ids, mutants, factory roles (the planner, the evaluator, the reviewer), task documents (this task, the acceptance), or quoted declarations in src/ comments. That history belongs in commits and run journals. T-023 and T-026 removed every one, so the gate is a hard zero (the backlog entry's flip, made by the retro once T-026 merged).",
       "kind": ["atomic", "temporal", "static", "automated"],
       "metric": "history_refs",
-      "op": "no_increase",
+      "op": "<=",
+      "threshold": 0,
       "gate": true
     },
     {
