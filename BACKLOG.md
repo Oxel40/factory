@@ -321,7 +321,7 @@ the same input) or sit in test-only code; those are explained, not tested.
 - Only tests and test fixtures change; no product behaviour does.
 
 ## T-023: Remove M0's vacuous asserts, stale workarounds and history comments
-status: todo
+status: in-progress
 
 Clean-up before M1, so the next tasks copy good patterns:
 
