@@ -233,7 +233,7 @@ In `src/gguf/model_files.zig`, add
   unit test can reach.
 
 ## T-009: Model configuration
-status: in-progress
+status: done
 
 Milestone M0. Read the `qwen4exp` hyperparameters from metadata into a validated struct. Every
 later layer reads its shapes from here.
@@ -470,6 +470,36 @@ The evaluator approved T-007 (GGUF file) with these non-blocking nits. Fix the o
 > 4. The module doc claims "allocates exactly twice" (file.zig:2); no test pins that (a counting
 >    allocator wrapper would). The code visibly has two `alloc`s and two `free`s and both
 >    `errdefer` paths are leak-tested, so this is a missing claim, not a defect.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-019: Follow up the evaluator nits from T-009
+status: todo
+origin: nits of T-009
+
+The evaluator approved T-009 (Model configuration) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> - `src/model/config.zig:383` — `assert(fixture_specs.len == fixture_entry_count)` is the verbatim
+>   mirror of the comptime assert at `:333`, so it can never fire: the comptime copy fails the build
+>   first. Measured free: deleting it leaves `assert_density` at **2.5385** (still ≥ 2.5) and all 95
+>   tests pass. Round-1 feedback said to keep "`fixture_entry_count == fixture_specs.len`", which is
+>   the `:333` one; a future task may drop the runtime twin if it needs density room.
+> - `src/model/config.zig:150` — `assert(file.entries.len >= 26)` restates the 26 successful lookups
+>   a few lines above; a `find_metadata` that ignored the key would still reach it with 26 entries,
+>   so it detects nothing the tests do not. Inside a function body, so the 2.5 floor makes deletion
+>   awkward; leave it, but do not copy the shape.
+> - `src/model/config.zig:165` and `:189` — `assert(name.len == architecture_name.len)` and
+>   `assert(widened <= 4_294_967_295)` restate a guard two lines above (`:164`, `:187`). The bound
+>   mutant dies to `:188`, not to `:189`. Already noted in round 1; kept for the thin density margin.
+> - `src/gguf/builder.zig:155-156` — both `add_int` asserts are comptime-true by construction (the
+>   switch maps every `T` to a same-width unsigned type). Carried over from round 1 by instruction;
+>   T-010 should not imitate it.
+> - The density floor is now the binding constraint (2.5538 vs 2.5): the implementer's note that one
+>   more assertion-free 5-line function would breach it is correct, and belongs to the next plan.
+> - Plan §7 says 12 tests; the file has 13. The plan file is outside the implementer's paths, so the
+>   discrepancy is documentary only.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
