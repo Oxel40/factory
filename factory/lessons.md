@@ -24,7 +24,12 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   — that slice *is* the range the reads touched; the independent range is the one the writes
   cannot reach (`for (dimensions[count..]) assert(dim == 1)`). Round-trips that re-decode with the primitives they just encoded check
   the std pair, not your layout; assert the literal bytes (`target[0] == 'G'`). Plans author these
-  into §Design and the implementer copies them verbatim, so fix them in the plan.
+  into §Design and the implementer copies them verbatim, so fix them in the plan. In a test the
+  independent thing is the *fixture*: assert its shape (`assert(fits_size == 102)`,
+  `assert(fits_size > capacity)`, `assert(fits_size <= data_bytes)` — T-007 round 2, and the reason
+  its boundary case was checkable at all). Note that `assertion-density` counts only asserts inside
+  function bodies, so a §4 restatement is what clears the floor, and the implementer cannot delete
+  one without failing a gate: T-007 shipped six that all three roles called vacuous.
 
 ## Planner
 
@@ -44,6 +49,21 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   multiply-first cap; `{element_count_max, element_count_max}` kills the multiply-first mutant
   (round 1 went to exactly that surviving mutant).
   Otherwise the claim is decoration, the mutant survives, and the plan's kill claim is wrong.
+- Mutate **operands**, not only guards. Deleting or reordering a guard dies as soon as that guard is
+  tested; what survives is a present guard reading the wrong quantity. For every comparison in §4
+  name one operand mutant and the test that kills it: a derived limit replaced by its source
+  (`capacity = length - data_start` → `length` survived all 80 tests in T-007 — only a tensor that
+  fits `bytes` but not what is left after its offset separates them), and a count replaced by the
+  other count or by `@min` of both (every T-007 fixture had `tensor_count <= metadata_count`, so
+  `alloc(TensorInfo, @min(...))` survived; fixtures must break each symmetry in **both** orders).
+  T-005's multiply-first cap is the same class. A plan whose mutant list is only guard deletions has
+  an unmeasured half: T-007 killed 9/9 of its own and still lost a 23-minute round.
+- An assert on a value a caller can hand over is a documented error turned into a panic.
+  `tensor_data` (T-007) asserts `info.offset % file.alignment == 0` in a file whose own doc says it
+  re-checks because "a `File` can also be assembled by hand", and a hand-built `alignment == 0`
+  divides by zero one line later; T-005 and T-006 flagged the same shape on `alignment`. When a
+  `pub fn` deliberately re-checks what `parse` guaranteed, re-check it with an error code and a
+  test — never an assert.
 - Nothing the plan declares may be inert: a constant no code reads (`array_header_size_bytes`) is
   dead code the implementer dutifully copies, exactly like an assert that cannot fire. Check the
   constants table against the §4 code below it: T-004 listed `tensor_type_id_max` as read by "a
@@ -60,5 +80,11 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   three times and the real blocker hid behind the noise.
 
 ## Implementer
+
+- Before reporting, run operand mutants in a scratch copy, not just guard deletions: replace each
+  comparison's derived limit with the quantity it came from (`length - data_start` → `length`) and
+  each count with the other count. T-007 round 1 killed 14/15 guard mutants and shipped two
+  unpinned operands; the evaluator found both, and the revise round cost 23 minutes. A missing case
+  you add now is a test-only diff; one the evaluator finds is a whole round.
 
 ## Evaluator

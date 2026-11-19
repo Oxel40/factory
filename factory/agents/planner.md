@@ -67,3 +67,12 @@ works instead, plan and state the assumption.
 - Keep all the contract's numbered sections even when §Design carries the tests inline. T-005's
   plan skipped Steps/Tests/Fitness risks, so no `fitness-prediction` block was parsed and the
   factory recorded `plan_prediction: null` — the plan-vs-actual signal was lost for that task.
+- The scratch mutation pass must change comparison **operands**, not only delete or reorder guards:
+  a derived limit replaced by its source (`length - data_start` → `length`), a count replaced by the
+  other count or by `@min` of both, a subtrahend dropped. T-007's plan ran 9 guard mutants, killed
+  all 9, and still lost a round (23 min) to two operand mutants its fixtures could not distinguish.
+- Clear `assertion-density` with asserts that can fire — postconditions on ranges the writes cannot
+  reach, `comptime` byte maps, fixture-shape claims in tests. The gate counts asserts in function
+  bodies only, so a §4 restatement is what clears it, and once written nobody downstream may delete
+  it without failing a gate: T-007 shipped six the plan, implementer and evaluator all called
+  vacuous.
