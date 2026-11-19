@@ -561,7 +561,7 @@ f32, **bit-exact** against the golden samples in `tests/golden/quant/` (layout i
   a scratch copy.
 
 ## T-031: Dequantize Q8_0 and Q2_0
-status: todo
+status: in-progress
 
 Milestone M1. Two block formats of the form "one f16 scale times a small integer", on the
 pattern of T-030.
