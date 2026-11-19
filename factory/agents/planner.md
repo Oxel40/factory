@@ -56,4 +56,8 @@ works instead, plan and state the assumption.
 - Build the plan before writing it: compile the design sketch in a scratch copy of the repo under
   `$TMPDIR` and run `fitness/run.sh` there; T-001's one-round approval came from this. Put
   *measured* numbers in `fitness-prediction`, over the whole tree (the analyzer counts all of
-  `src/`, not just the new file).
+  `src/`, not just the new file). Compile the *test cases* there too, not just the design: every
+  expected number, and every "Verified:" claim from actually running that mutant.
+- Keep all the contract's numbered sections even when §Design carries the tests inline. T-005's
+  plan skipped Steps/Tests/Fitness risks, so no `fitness-prediction` block was parsed and the
+  factory recorded `plan_prediction: null` — the plan-vs-actual signal was lost for that task.

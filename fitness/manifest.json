@@ -31,11 +31,11 @@
     },
     {
       "id": "function-length",
-      "description": "TigerStyle cap is 70 lines; ratcheted to 50 (T-001 measured 15).",
+      "description": "TigerStyle cap is 70 lines; ratcheted to 45 (tree max has been 40 since T-003; the T-005 plan adopted 45 for `parse` itself).",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "fn_lines_max",
       "op": "<=",
-      "threshold": 50,
+      "threshold": 45,
       "gate": true
     },
     {
