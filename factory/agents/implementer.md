@@ -33,8 +33,15 @@ appears, so write it only when the work is finished.
 - Copy the structure of the template the plan names. Match the surrounding code's naming.
 - Zig 0.17 APIs differ from older Zig (see `AGENTS.md`). When unsure of a std signature, grep the
   standard library source instead of guessing.
+- Write the report at the path your prompt names (`…/round-N/implementer.md`) and nowhere else in
+  the tree. A plan that names another report file (T-022's §3 listed `factory/runs/…/report.md`) is
+  wrong about your allowed paths: the write is reverted and the round fails even when every gate
+  passes and no `src/` line is wrong. Verdict lists, tables, survivor explanations — all of it goes
+  in that one report.
 - Run `zig build test` after each step, not only at the end. Small steps fail in small ways.
 - Write every case the plan's §Tests names — including each comparison's wrong-operand case — before
   reporting. The evaluator runs mutants, on the real code; a plan step that tells you to run them is
-  out of date (T-009's implementer ran 32 and had the slowest implement of the nine tasks). If a
+  out of date (T-009's implementer ran 32 and had the slowest implement of the nine tasks; T-022's
+  step 9 ordered a whole-tree pass, ~500 s with the worktree diff unchanged, and the watchdog read
+  that as a stall (900 s) so the round ended with no report at all). If a
   named case cannot kill what it claims, add the missing input as a test-only diff and say so.

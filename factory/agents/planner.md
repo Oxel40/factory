@@ -76,6 +76,19 @@ works instead, plan and state the assumption.
   mutating an `open()` no test could touch, and produced no plan at all. Nor do §6 Steps assign a
   mutant run to the implementer: T-009's step 7 did, and its implementer ran 32 mutants — the
   slowest implement so far — to find two cases the plan should simply have named in §Tests.
+- Never put a whole-tree mutation run in §6 Steps, and never name a report file for the
+  implementer to write. A mutation pass over all of `src/` runs ~500 s with the worktree diff
+  unchanged — that is the watchdog's stall (900 s, status 3) — and the implementer may write only
+  `src/ tests/ bench/ build.zig build.zig.zon` plus its own `round-N/implementer.md`. T-022's step
+  9 ordered that run and its §3 Files table listed `factory/runs/<task>/<stamp>/report.md`: the
+  agent was stopped with no report, left its verdicts in the run's `orchestrator.md` instead, and
+  that one reverted line failed a round whose every gate passed — no evaluator ran, and a second
+  implementer round (~35 min) changed no source line.
+- `fitness-prediction` keys are the analyzer's metric names, copied from `fitness/manifest.json`
+  (`loc`, never `loc_src`); mutant counts are not analyzer metrics, so they go in §Tests, not the
+  block. Its numbers come from the scratch-copy run and may not contradict §8: T-022's block said
+  `tests: 227` for a plan adding 9 tests to 114, and four of its keys measured as null, so that
+  task's plan-vs-actual signal was worthless.
 - Wall clock, not difficulty, is what kills a plan: you get 60 minutes (`TIMEOUT_PLANNER_S`). Read
   `date -u +%s` when you start and write a complete `plan.md` by minute 30, marking the checks
   you have not run yet `not run`; then improve it with further writes. The factory stops you once
