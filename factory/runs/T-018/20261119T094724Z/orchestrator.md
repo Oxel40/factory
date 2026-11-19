@@ -1,0 +1,5 @@
+- 09:47:29Z started T-018: Memory-map the model shards (branch factory/T-018-20261119T094724Z, base 3f699ec8a6be)
+- 10:25:52Z round 1: fitness gates pass
+- 10:40:22Z round 1: evaluator verdict REVISE
+- 10:45:41Z round 2: fitness gates pass
+- 11:02:42Z round 2: evaluator verdict APPROVE

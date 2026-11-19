@@ -1,9 +1,9 @@
 //! Shard names and tensor lookup across a model split into shards (`docs/GGUF.md`, "Split
 //! files"): `<prefix>-00001-of-00002.gguf`, `<prefix>-00002-of-00002.gguf`, five digits, 1-based.
 //! `shard_path` derives one shard's file name from the first shard's name, inside the caller's
-//! buffer, and `find_tensor` answers a tensor name against a `ModelFiles` of already-parsed
-//! shards. Nothing here opens a file: reading and memory-mapping the shards is T-018's job, and
-//! the only bytes this file looks at are ones a caller already holds.
+//! buffer, `open` memory-maps and parses the shards a model is split across, and `find_tensor`
+//! answers a tensor name against the `ModelFiles` those shards fill. `close` is `open`'s mirror:
+//! unmap each shard, close its handle, then free the two arrays each parse allocated.
 //!
 //! Two rules the task leaves to this file. First, only the **first** shard's name is a valid
 //! input: the digits being rewritten are the ones that `-00001-` writes down, so a name already
@@ -14,18 +14,22 @@
 //! A `ModelFiles` is a fixed array of at most `shard_count_max` parsed `File`s plus the number of
 //! slots that hold one. Every file in it comes from `gguf_file.parse`, whose `check_data` bounds
 //! each tensor's bytes against the buffer it was handed; that is the invariant that lets
-//! `find_tensor` return `?Tensor` with no error set. Each `File` borrows its `bytes` (a memory
-//! map, as of T-018), so the caller keeps those alive while any returned `Tensor` is held.
+//! `find_tensor` return `?Tensor` with no error set. Each `File` **borrows** its `bytes`: for one
+//! that `open` builds, those bytes are the mapping stored beside it in `maps`, and nothing is
+//! copied out of them while any returned `Tensor` is held.
 
 const std = @import("std");
 const assert = std.debug.assert;
 
 const gguf_builder = @import("builder.zig"); // test-only: the writer these tests build with
 const gguf_file = @import("file.zig");
+const gguf_metadata = @import("metadata.zig");
 const gguf_tensor_info = @import("tensor_info.zig");
 
 const File = gguf_file.File;
+const MemoryMap = std.Io.File.MemoryMap; // one shard's bytes, mapped read-only
 const TensorInfo = gguf_tensor_info.TensorInfo;
+const Value = gguf_metadata.Value;
 
 // Aliases, not wrappers: the no-recursion check resolves a call by the name it is written under,
 // so a `find_tensor` that wrote `gguf_file.find_tensor(` reads as a call cycle. `file.zig`
@@ -56,14 +60,47 @@ pub const Error = error{
     TooManyShards,
 };
 
+/// Longest path `open` accepts, and the size of the buffer a sibling's name is derived into.
+/// Units: bytes. Longer than any path this model is ever given, short enough to sit on a stack.
+pub const path_bytes_max: u64 = 4096;
+
+/// The metadata key a split model declares the number of its shards under (`docs/GGUF.md`, "Split
+/// files"). Its value must be a `uint16`: a wider count decoded into `u16` would silently lose
+/// the shards that decide which files get opened.
+pub const key_split_count: []const u8 = "split.count";
+
+/// Everything `open` can fail with: this file's request refusals (`Error`, which is
+/// `shard_path`'s), `InvalidSplitCount`, whatever `gguf_file.parse` reports for a corrupt shard,
+/// and the operating errors of opening, stat-ing and mapping a file, passed through unchanged.
+pub const OpenError = error{InvalidSplitCount} || Error || gguf_file.Error ||
+    std.Io.File.OpenError || std.Io.File.StatError || MemoryMap.CreateError;
+
+comptime {
+    // New constants only, and each fires on a wrong literal rather than on its own definition:
+    // the path limit has to hold the shortest name `shard_path` writes, and stay a stack buffer.
+    assert(path_bytes_max > shard_suffix_bytes); // 4096 bytes vs the 20-byte suffix
+    assert(path_bytes_max <= 65_536); // longer than any real path, small enough for a stack
+    assert(key_split_count.len > 0); // an empty key would match the wrong entry
+
+    // Nothing calls these until T-010's CLI, and Zig analyzes only what it references: take a
+    // reference so the compiler reads the bodies of `open`, `close`, and everything they call.
+    _ = &open;
+    _ = &close;
+}
+
 /// The shards of one model, in order: `files[0]` is shard 1. Every one of them comes from
 /// `gguf_file.parse`, which is what bounds the bytes `find_tensor` hands out. Each `File`
-/// **borrows** its `bytes`, so the caller keeps those buffers (T-018's memory maps) alive while
-/// any `Tensor` returned from here is held. Unused slots hold `empty_file`, whose views are zero
-/// long, so `ModelFiles{}` is a valid model of no shards at all.
+/// **borrows** its `bytes`, so those bytes have to stay alive while any `Tensor` returned from
+/// here is held: for a `ModelFiles` that `open` built, the bytes are the mappings in `maps`, and
+/// one shard owns nothing unless its map is in the matching slot. The invariant is that
+/// `maps[0..shard_count]` hold the live maps of `files[0..shard_count]`, slot for slot, and
+/// `maps[shard_count..]` are null. Unused slots hold `empty_file`, whose views are zero long, so
+/// `ModelFiles{}` is a valid model of no shards at all, and one assembled by hand has no maps.
 pub const ModelFiles = struct {
     files: [shard_count_max]File = @splat(empty_file),
+    maps: [shard_count_max]?MemoryMap = @splat(@as(?MemoryMap, null)),
     shard_count: u16 = 0, // how many slots hold a real parsed file
+    allocator: ?std.mem.Allocator = null, // what `open` parsed with; `close` then needs none
 };
 
 const empty_file: File = .{ // an unused slot: zero-length views, never read
@@ -189,6 +226,117 @@ pub fn find_tensor(files: *const ModelFiles, name: []const u8) ?Tensor {
         return .{ .info = info, .data = data };
     }
     return null; // Negative space: no shard of this model holds this name.
+}
+
+/// One shard, opened and parsed: `slot` receives the `File`, `map_slot` the mapping its bytes
+/// view. The order of the body is the design — open, stat, map, parse — and the two `errdefer`s
+/// undo it in the opposite order, registered the way round so `mapped.destroy` runs
+/// before `handle.close`: the mapping is what holds the file's pages. Neither out-param is
+/// written unless the shard parsed whole, so a caller that fails here has nothing to release.
+fn open_shard(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    path: []const u8,
+    slot: *File,
+    map_slot: *?MemoryMap,
+) OpenError!void {
+    // `cwd()` plus `openFile` takes an absolute *or* a relative path, which is what a CLI
+    // argument is. A directory is refused here, by std's own `error.IsDir`, before anything is
+    // mapped.
+    const mode: std.Io.Dir.OpenFileOptions = .{ .allow_directory = false };
+    var handle: std.Io.File = try std.Io.Dir.cwd().openFile(io, path, mode);
+    errdefer handle.close(io); // this frame owns the handle until the map does
+    const stat: std.Io.File.Stat = try handle.stat(io);
+    // `.populate = false` is the option that must be spelled out: std's default is true, which on
+    // Linux becomes MAP_POPULATE and faults in all 83.6 GB of a model before one byte is parsed.
+    var mapped: MemoryMap = try handle.createMemoryMap(io, .{
+        .len = @intCast(stat.size),
+        .protection = .{ .read = true, .write = false },
+        .populate = false,
+    });
+    errdefer mapped.destroy(io); // registered second, so it runs first
+
+    slot.* = try gguf_file.parse(allocator, mapped.memory); // the `File` borrows the map
+    assert(slot.bytes.ptr == mapped.memory.ptr); // this shard views *this* map, not a copy of it
+    assert(slot.bytes.len == mapped.memory.len); // ... and all of it, not a truncated view
+    map_slot.* = mapped; // last: the two out-params land together, or neither does
+}
+
+/// How many shards this model is split across, read from the first shard's `split.count`, or 1
+/// when it declares none. Guards in order: the key's absence is answered before its type is
+/// looked at, the type before the value, and an impossible count is refused **before any sibling
+/// is opened** — mapping shards for a count this file cannot honour is work the answer already
+/// knows is wasted.
+fn split_count(file: *const File) OpenError!u16 {
+    const value: Value = gguf_file.find_metadata(file, key_split_count) orelse return 1;
+    if (std.meta.activeTag(value) != .uint16) return error.InvalidSplitCount;
+    const count: u16 = value.uint16;
+    if (count < 1) return error.InvalidSplitCount; // a model of no shards cannot be opened
+    if (count > shard_count_max) return error.TooManyShards; // the ceiling `shard_path` enforces
+    return count;
+}
+
+/// The model whose first shard is `path`: every shard it is split across memory-mapped read-only
+/// and parsed, in shard order. `path` has to name the **first** shard; `shard_path` derives each
+/// sibling's name from it, and refuses a path that names another shard, or an unsplit name for a
+/// model that declares more than one shard. If any shard fails to open, every shard mapped so far
+/// is unmapped and closed and its arrays freed before the error reaches the caller.
+///
+/// `count` shards occupy slots `0..count-1`: shard *number* `n`, the 1-based number a name
+/// carries, lives in slot `n - 1`. The loop below runs the `count - 1` numbers from 2 to `count`.
+pub fn open(io: std.Io, allocator: std.mem.Allocator, path: []const u8) OpenError!ModelFiles {
+    if (@as(u64, path.len) > path_bytes_max) return error.PathTooLong; // nothing opened yet
+    var files: ModelFiles = .{ .allocator = allocator };
+    errdefer close(&files, io); // every shard registered so far, and no other
+
+    try open_shard(io, allocator, path, &files.files[0], &files.maps[0]);
+    files.shard_count = 1; // from here on, `close` owns shard 1
+    assert(files.maps[0] != null); // a registered shard has its map in the matching slot
+
+    const count: u16 = try split_count(&files.files[0]);
+    // One iteration per sibling. `count + 1` cannot overflow: `split_count` refused anything over
+    // `shard_count_max`, so this range is at most 2..9.
+    for (2..(count + 1)) |number_from_range| {
+        const number: u16 = @intCast(number_from_range); // the shard number in the name
+        const slot: u16 = number - 1; // names are 1-based, array slots are 0-based
+        // Inside the loop because `sibling` is a view into this buffer, and `open_shard` parses
+        // those bytes before the next iteration overwrites them.
+        var buffer: [path_bytes_max]u8 = undefined;
+        const sibling: []const u8 = try shard_path(&buffer, path, number, count);
+        try open_shard(io, allocator, sibling, &files.files[slot], &files.maps[slot]);
+        files.shard_count = number; // registered only once that shard parsed whole
+    }
+
+    // Every declared shard is open, and `open` never hands back a model of no shards: the loop
+    // above registered one slot per number from 2 to `count`, and `split_count` refused 0.
+    assert(files.shard_count == count);
+    return files;
+}
+
+/// Releases what `open` took: each shard unmapped, then its handle closed, then the two arrays
+/// that parse allocated. `destroy` comes before `close` because the mapping is what holds the
+/// file's pages, and `mapped.file` is read before `destroy` blanks the map. `shard_count` is
+/// zeroed last, so a `find_tensor` after this walks nothing rather than pages that are gone.
+/// A `ModelFiles` assembled by hand — which is what the `find_tensor` tests below build — has no
+/// maps and no allocator recorded, and those slots are skipped rather than panicked on. Close the
+/// model **once**: `ModelFiles` is a value, so a copy of it holds the same mappings and the same
+/// two arrays, and closing a copy after the original releases them twice.
+pub fn close(files: *ModelFiles, io: std.Io) void {
+    assert(files.shard_count <= shard_count_max); // the count bounds both fixed arrays
+    for (files.maps[0..files.shard_count], 0..) |*slot, index| {
+        if (slot.*) |*mapped| {
+            assert(files.files[index].bytes.ptr == mapped.memory.ptr); // one slot, both arrays
+            assert(files.files[index].bytes.len == mapped.memory.len); // and all of it, not less
+            const handle: std.Io.File = mapped.file; // read it before `destroy` blanks the map
+            mapped.destroy(io); // the mapping first: it holds the file's pages
+            handle.close(io);
+        }
+        slot.* = null; // so a second `close` releases nothing twice
+    }
+    if (files.allocator) |allocator| {
+        for (files.files[0..files.shard_count]) |*shard| gguf_file.deinit(shard, allocator);
+    }
+    files.shard_count = 0; // last: the loops above had to see every shard
 }
 
 // The two shards every test below builds in memory with `gguf_builder`, both a complete GGUF with
