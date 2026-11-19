@@ -109,6 +109,16 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   undeclared slots, tripping the very contract the function asserts; a round-up loop expecting
   `4097..4111 → 4096` when rounding *up* gives `4112`. The implementer debugged plan arithmetic
   three times and the real blocker hid behind the noise.
+- A sweep task ("remove every X from `src/`") is defined by its *class*, not by the examples the task
+  text gives, and the class grep — not the example grep — decides §3 Files. T-023's bullet said "task
+  ids and review history"; its §4.5 listed 12 exact rewrites and its only check was `grep -rnE
+  'T-[0-9]{3}' src`, which cannot see "a **mutant** that deleted the guard", "the three relations
+  **the task** names", or a quoted `pub const tensor_count_max` source line. 11 such lines merged in
+  round 1 and cost the round. Run `grep -rnE 'T-[0-9]{3}|\bmutants?\b|\btask\b|\bthe acceptance\b'
+  src` over the whole tree *before* §3: that grep being clean is what put `src/model/config.zig` on
+  §9's off-limits list, so the implementer found two veiled references it was forbidden to fix and
+  asked; only the evaluator could answer, one round later. Rule on the borderline instances in
+  §Assumptions, with the rewrite.
 
 ## Implementer
 

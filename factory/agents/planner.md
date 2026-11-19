@@ -109,8 +109,9 @@ works instead, plan and state the assumption.
   factory recorded `plan_prediction: null` — the plan-vs-actual signal was lost for that task.
 - Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
   fixture-shape claims in tests. The scratch-copy `fitness/run.sh` you already run now measures them
-  (`no-vacuous-asserts`, gate, `no_increase` off the 8 merged ones T-023 removes) and lists every
-  one as `file:line — assert can never fire (shape)`, so your own §4 asserts show up there once the
+  (`no-vacuous-asserts`, gate, `no_increase` off 0 since T-023 cleared the tree: any new one fails
+  the round) and lists every one as `file:line — assert can never fire (shape)`, so your own §4
+  asserts show up there once the
   count rises above the baseline; fix them in the plan instead of leaving them in the implementer's
   deviations (T-010 dictated two:
   a `1 << 30` constant compared with `1_073_741_824`, and `slots[used - 1].bytes == bytes` two lines
