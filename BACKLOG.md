@@ -437,7 +437,7 @@ whatever remains.
   `no_increase` to `<=` 0, so the count cannot drift back.
 
 ## T-027: Golden dequantization data for the 13 weight formats
-status: todo
+status: in-progress
 
 Milestone M1 (quant formats; see `docs/ROADMAP.md`) tests every dequantizer bit-exact against
 golden data: real blocks of each weight format, and the f32 values ggml dequantizes them to.
