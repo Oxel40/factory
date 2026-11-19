@@ -515,7 +515,7 @@ The evaluator approved T-027 (Golden dequantization data for the 13 weight forma
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-029: Follow up the evaluator nits from T-026
-status: in-progress
+status: done
 origin: nits of T-026
 
 The evaluator approved T-026 (Comments say what the code does, not where it came from) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
