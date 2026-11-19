@@ -58,6 +58,12 @@ works instead, plan and state the assumption.
   *measured* numbers in `fitness-prediction`, over the whole tree (the analyzer counts all of
   `src/`, not just the new file). Compile the *test cases* there too, not just the design: every
   expected number, and every "Verified:" claim from actually running that mutant.
+- The plan is the *file*, not your reply. Call the write tool, then stop. T-006's planner attempt 1
+  read the tree, emitted the whole plan as chat text, claimed "plan written", and exited with no
+  `plan.md` (status 1) — 7 minutes lost and a full re-plan (planner 2281 s vs ~1000 typical).
+- Baseline numbers come from measuring the current tree in this session (`fitness/run.sh` or the
+  analyzer), never from a row of `factory/metrics.jsonl` or `fitness/history.jsonl`: that same failed
+  attempt quoted an older task's `tests 42, loc 1589` as "the current tree".
 - Keep all the contract's numbered sections even when §Design carries the tests inline. T-005's
   plan skipped Steps/Tests/Fitness risks, so no `fitness-prediction` block was parsed and the
   factory recorded `plan_prediction: null` — the plan-vs-actual signal was lost for that task.

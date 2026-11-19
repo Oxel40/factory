@@ -49,11 +49,11 @@
     },
     {
       "id": "assertion-density",
-      "description": "TigerStyle: average of at least 2 assertions per function (functions of 5+ lines; vacuous when there are none). Ratcheted to 2.2 (T-001 2.375, T-002 2.6).",
+      "description": "TigerStyle: average of at least 2 assertions per function (functions of 5+ lines; vacuous when there are none). Ratcheted to 2.5: measured tree values T-002..T-006 are 2.6, 2.72, 2.64, 2.90, 2.74, so the old floor 2.2 sat below every number ever measured and enforced nothing. Plans meet it with real asserts, never density-only tautologies.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "assert_density",
       "op": ">=",
-      "threshold": 2.2,
+      "threshold": 2.5,
       "gate": true
     },
     {
@@ -93,11 +93,11 @@
     },
     {
       "id": "explicit-int-sizes",
-      "description": "TigerStyle: prefer explicitly-sized integers over usize. Advisory: std APIs force some usize at boundaries.",
+      "description": "TigerStyle: prefer explicitly-sized integers over usize. Ratcheted to a gate: usize_count has been 0 for all six merged tasks (2725 lines), so the assumed std pressure never materialised; lengths cross to usize with @intCast/@as.",
       "kind": ["atomic", "temporal", "static", "automated"],
       "metric": "usize_count",
       "op": "no_increase",
-      "gate": false
+      "gate": true
     },
     {
       "id": "todo-markers",
