@@ -6,6 +6,7 @@
 # Prints one line per loosening and exits 1 if there is any. Loosening means: removing a fitness
 # function, changing its metric or op, turning a gate into advisory, or moving a threshold in the
 # permissive direction. Adding new fitness functions is allowed. Humans loosen by hand.
+# One op change tightens: `no_increase` to `<=` 0, since the metrics it ratchets are counts.
 #
 # A function marked "fixed": true encodes a rule of docs/TIGER_STYLE.md (a 70-line cap, at least
 # two asserts per function). Its numbers are the style contract, not a target to improve on, so
@@ -23,6 +24,8 @@ main() {
 		  elif ($o.fixed // false) and ($n != $o) then
 		    "\($o.id): fixed by TigerStyle, only humans change it"
 		  elif $n.metric != $o.metric then "\($o.id): metric changed \($o.metric) -> \($n.metric)"
+		  elif ($o.op == "no_increase" and $n.op == "<=" and $n.threshold == 0) then
+		    (if ($o.gate and ($n.gate | not)) then "\($o.id): gate turned advisory" else empty end)
 		  elif $n.op != $o.op then "\($o.id): op changed \($o.op) -> \($n.op)"
 		  elif ($o.gate and ($n.gate | not)) then "\($o.id): gate turned advisory"
 		  elif ($o.op == "<=" and $n.threshold > $o.threshold) then
