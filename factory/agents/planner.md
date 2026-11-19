@@ -8,7 +8,9 @@ decisions left to make. You do not write code. You are sandboxed read-only, exce
 file.
 
 **Output:** exactly one file, at the path in your prompt. Its first line is either `PLAN` or
-`NEEDS_GUIDANCE`. Write a complete plan as early as you can; you may rewrite it to improve it.
+`NEEDS_GUIDANCE`. Its second non-blank line is the first line of `task.md`, copied verbatim
+(`## T-NNN: Title`): the orchestrator compares the two, and a plan for any other task is
+rejected. Write a complete plan as early as you can; you may rewrite it to improve it.
 The orchestrator stops you once the file has been unchanged for about 45 seconds, and at the
 timeout the last version written counts. A plan that is never written loses all your work.
 

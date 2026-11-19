@@ -698,3 +698,39 @@ first 8 values of that row (`{e}` formatting).
 - On the real model, the implementer and the evaluator both run
   `zig build run -- dequantize <path> blk.0.attn_gate.weight 0`. The values must equal the first
   8 values of the first sample in `tests/golden/quant/q4_k.bin`, which comes from that same row.
+
+## T-039: Test opening a two-shard model from a temporary directory
+status: todo
+
+`model_files.open` and `close` (`src/gguf/model_files.zig`) are covered only by the `inspect`
+run on the real model, so 9 to 11 mutation survivors sit in `open` and `open_shard`: the mmap
+options, the path ceiling, the loop that opens the sibling shards, and the unmapping on errors.
+Unit tests may now use `std.Io` with a temporary directory (`std.testing.tmpDir`). They still
+never read the real model.
+
+- Build a two-shard model with the T-006 builder (`split.count = 2`, shard names from
+  `shard_path`), write both shards into a temporary directory, then `open` the first one.
+- Tests: a tensor found in each shard with its exact bytes; `close` twice is safe; a path over
+  the length limit fails before any file is touched; a missing second shard is an error, the
+  first shard is unmapped again, and the testing allocator reports no leak.
+
+### Acceptance
+- `fitness/mutate.sh` over `src/gguf/model_files.zig` leaves no survivor in `open`,
+  `open_shard` or `close`. The implementer's report lists any that remain with one line on why
+  no test can tell them apart.
+- Only tests change; no product behaviour does.
+
+## T-040: Give `main` a testable front
+status: todo
+
+`src/main.zig:70`, `if (argv.len == 0) &no_arguments else argv[1..]`, survives every
+mutation: no test can reach `main`'s argument handling. Move everything after the argument
+vector into `pub fn run(io: std.Io, gpa: std.mem.Allocator, argv: []const []const u8) !u8`
+returning the exit status, so that `main` only gathers its inputs and calls `run`.
+
+### Acceptance
+- Tests call `run` with no arguments at all (an empty `argv`), with only the program name, and
+  with an unknown command. Each returns exit status 2 and does not crash.
+- `zig build run -- inspect <path>` on the real model still prints exactly
+  `fitness/holistic/inspect.expected` (the `real-model-inspect` gate checks this).
+- The `main.zig:70` mutant is killed.

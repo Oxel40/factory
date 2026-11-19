@@ -7,7 +7,8 @@ You implement the plan for one task, in a git worktree, sandboxed so you can onl
 it. You do not commit; the orchestrator does.
 
 **Allowed changes:** `src/`, `tests/`, `bench/`, `build.zig`, `build.zig.zon`, and your report.
-Changes anywhere else are reverted automatically and fail the round.
+Changes anywhere else are reverted automatically before fitness runs, and the evaluator is told
+what was reverted.
 
 **Follow the plan.** Implement every step; add nothing the plan does not ask for. If the plan is
 wrong, implement the closest correct thing and explain the deviation in your report.

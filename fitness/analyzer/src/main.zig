@@ -685,10 +685,11 @@ fn narrates_history(comment: []const u8) bool {
     const scanned = comment[0..@min(comment.len, comment_scan_bytes_max)];
     if (contains_task_id(scanned)) return true;
     const phrases = [_][]const u8{
-        "mutant",      "this task",    "the acceptance", "the evaluator",
-        "the planner", "the reviewer", "pub const ",     "pub fn ",
+        "mutant",       "this task",    "the acceptance", "the evaluator",
+        "the planner",  "the reviewer", "pub const ",     "pub fn ",
+        "renamed from", "formerly",     "the old name",   "used to be",
     };
-    comptime assert(phrases.len == 8);
+    comptime assert(phrases.len == 12);
     var lower_buffer: [comment_scan_bytes_max]u8 = undefined;
     const length = @min(comment.len, lower_buffer.len);
     const lower = std.ascii.lowerString(lower_buffer[0..length], comment[0..length]);
@@ -981,6 +982,8 @@ test "narrates_history" {
     try std.testing.expect(narrates_history(" added for T-" ++ "023"));
     try std.testing.expect(narrates_history(" the three relations This Task names"));
     try std.testing.expect(narrates_history(" was `pub const tensor_count_max: u64 = 4096`"));
+    try std.testing.expect(narrates_history(" Renamed from `acceptance_file`"));
+    try std.testing.expect(narrates_history(" this used to be the acceptance file"));
     try std.testing.expect(!narrates_history(" the shard count is at most 8"));
     try std.testing.expect(!narrates_history(" a T-shaped split; LT-1234 is not an id"));
     try std.testing.expect(!narrates_history(""));

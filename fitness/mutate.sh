@@ -162,6 +162,11 @@ main() {
 		"$work/results.jsonl" >"$out.json"
 
 	jq -r 'def flat: gsub("^\\s+"; "") | gsub("\n\\s*"; " ⏎ ");
+		if .mutants_generated == 0 then
+			"### Mutation: not applicable" +
+				(if .base then " (no mutable src/ line changed since `\(.base[0:12])`)"
+				else " (no mutable line in src/)" end)
+		else
 		"### Mutation: \(.mutants_killed) of \(.mutants_planted) mutants killed" +
 			(if .base then " (lines changed since `\(.base[0:12])`)" else " (all of src/)" end),
 		"",
@@ -176,7 +181,8 @@ main() {
 			(.survivors[] |
 				"- `\(.file):\(.line)` \(.operator): `\(.original | flat)` → " +
 				"`\(.mutated | flat | if . == "" then "(line deleted)" else . end)`")
-		end)' "$out.json" | tee "$out.md"
+		end)
+		end' "$out.json" | tee "$out.md"
 }
 
 main "$@"

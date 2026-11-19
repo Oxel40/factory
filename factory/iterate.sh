@@ -137,13 +137,23 @@ plan_phase() {
 		run_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" ||
 			status=$?
 		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started))
+		[ "$status" -eq 0 ] && ! plan_names_task "$plan" && status=$status_wrong_task
 		[ "$status" -eq 0 ] && break
 		[ "$status" -eq 2 ] && TIMEOUTS=$((TIMEOUTS + 1))
-		note "planner attempt $attempt produced no plan (status $status)"
+		if [ "$status" -eq "$status_wrong_task" ]; then
+			note "planner attempt $attempt planned another task: $(plan_named_line "$plan")"
+		else
+			note "planner attempt $attempt produced no plan (status $status)"
+		fi
 		retry=$(planner_retry_reason "$attempt" "$status")
 	done
 	if [ ! -s "$plan" ]; then
 		OUTCOME=failed REASON="the planner produced no plan"
+		return 1
+	fi
+	if ! plan_names_task "$plan"; then
+		OUTCOME=blocked REASON="the plan is not for the task in task.md"
+		QUESTION_FILE=$plan
 		return 1
 	fi
 	local first_line
@@ -156,10 +166,32 @@ plan_phase() {
 	branch_push
 }
 
+# A planner status of our own: the agent wrote a plan, but for a task other than task.md (T-026's
+# first attempt planned a task that exists nowhere in this repository).
+status_wrong_task=4
+
+# plan_named_line PLAN: the plan's second non-blank line, where it copies task.md's first line.
+plan_named_line() {
+	local named
+	named=$(grep -v '^[[:space:]]*$' "$1" 2>/dev/null | sed -n 2p || true)
+	printf '%s\n' "${named%"${named##*[![:space:]]}"}"
+}
+
+# plan_names_task PLAN: whether the plan names the task it was handed, verbatim.
+plan_names_task() {
+	[ "$(plan_named_line "$1")" = "$(head -n 1 "$WT/$RUN_REL/task.md")" ]
+}
+
 # planner_retry_reason ATTEMPT STATUS: why that attempt failed, for the next attempt's prompt.
 planner_retry_reason() {
 	local attempt=$1 status=$2
-	if [ "$status" -eq 2 ]; then
+	if [ "$status" -eq "$status_wrong_task" ]; then
+		printf 'Attempt %s planned a different task. The second non-blank line of `plan.md` ' \
+			"$attempt"
+		printf 'must be the first line of `%s/task.md`, verbatim: `%s`. ' \
+			"$RUN_REL" "$(head -n 1 "$WT/$RUN_REL/task.md")"
+		printf 'Re-read `task.md`: it is the task, whatever else you remember.'
+	elif [ "$status" -eq 2 ]; then
 		printf 'Attempt %s ran into the %s s timeout before `plan.md` existed, ' \
 			"$attempt" "$TIMEOUT_PLANNER_S"
 		printf 'so all its work was lost. Write the file first, then refine it.'
@@ -189,7 +221,7 @@ prompt_implementer() {
 		fi
 		printf -- '- `AGENTS.md` and `docs/TIGER_STYLE.md`\n\n'
 		printf 'You may change only `src/`, `tests/`, `bench/`, `build.zig`, `build.zig.zon`. '
-		printf 'Anything else is reverted automatically and fails the round.\n\n'
+		printf 'Anything else is reverted automatically before fitness runs.\n\n'
 		printf 'Check your work before you report:\n\n```sh\nzig build && zig build test\n'
 		printf 'zig fmt src build.zig\n%s/fitness/run.sh . "$TMPDIR/fitness"\n```\n\n' "$FACTORY_HOME"
 		printf 'Every fitness gate must pass; the table names what fails and where.\n\n'
@@ -208,6 +240,10 @@ prompt_evaluator() {
 		if [ "$round" -gt 1 ]; then
 			printf -- '- `%s/round-%s/feedback.md`: ' "$RUN_REL" "$((round - 1))"
 			printf 'check that every item was addressed.\n'
+		fi
+		if [ -f "$WT/$dir/violations.txt" ]; then
+			printf -- '- `%s/violations.txt`: changes outside the allowed paths, already ' "$dir"
+			printf 'reverted. Judge whether the change still works without them.\n'
 		fi
 		printf -- '- `docs/TIGER_STYLE.md`\n\nThe change under review:\n\n'
 		printf '```sh\ngit diff %s -- src tests bench build.zig build.zig.zon\n```\n\n' "$BASE"
@@ -238,13 +274,14 @@ implement_step() {
 	fi
 }
 
-# fitness_step ROUND: returns 0 when every gate passes and no path was violated.
+# fitness_step ROUND: returns 0 when every gate passes. Path violations are already reverted, so
+# they do not fail the round by themselves (T-022 lost a round to one stray journal file): the
+# gates measure the reverted tree, and the evaluator is told what was reverted.
 fitness_step() {
 	local round=$1 dir=$WT/$RUN_REL/round-$1
 	local pass=0
 	run_fitness "$WT" "$dir/fitness" "$BASE" || pass=1
 	[ -f "$dir/fitness.json" ] || die "fitness produced no result for round $round"
-	[ -f "$dir/violations.txt" ] && pass=1
 	if [ "$pass" -ne 0 ]; then
 		FITNESS_FAIL_ROUNDS=$((FITNESS_FAIL_ROUNDS + 1))
 		{
@@ -359,6 +396,10 @@ finish_approved() {
 		"$GITHUB_URL/commit/$commit"
 }
 
+# A product path as nits cite it: `src/x.zig:12`, `tests/...`, `bench/...` or `build.zig`, but
+# not `fitness/analyzer/src/...`, which only looks like one.
+nits_product_path='(^|[^[:alnum:]_/.-])(src|tests|bench)/|(^|[^[:alnum:]_/.-])build\.zig'
+
 # Nits from an approved evaluation become a follow-up task at the bottom of the backlog, so they
 # have an owner instead of vanishing with the merge. A follow-up never spawns another follow-up:
 # that would let nits chain forever. The nits are quoted so no line can parse as a task header
@@ -371,6 +412,12 @@ nits_followup() {
 	if grep -q '^origin: nits of ' <<<"$task"; then return 0; fi
 	nits=$(awk '/^##+[[:space:]]*Nits/ { on = 1; next } /^##/ { on = 0 } on' "$evaluation")
 	grep -qviE '^[[:space:]]*(-[[:space:]]*)?(none\.?)?[[:space:]]*$' <<<"$nits" || return 0
+	# A nit with nothing to change in the product is a note, not a task: it stays in the
+	# evaluation (T-029 spent a whole cycle concluding that its only nit asked for nothing).
+	if ! grep -qE "$nits_product_path" <<<"$nits"; then
+		note "nits name no product file; kept in the evaluation, no follow-up queued"
+		return 0
+	fi
 	next=$(backlog_next_id)
 	{
 		printf '\n## %s: Follow up the evaluator nits from %s\nstatus: todo\n' "$next" "$ID"
@@ -440,13 +487,21 @@ last_mutation() {
 		"$fitness" 2>/dev/null || echo null
 }
 
+# product_diff_lines: lines added plus removed in the product since the base, so a task that
+# changed nothing is visible in the metrics. Binary files count 0.
+product_diff_lines() {
+	g -C "$WT" diff --numstat "$BASE" HEAD -- src tests bench build.zig build.zig.zon |
+		awk '{ lines += ($1 == "-" ? 0 : $1) + ($2 == "-" ? 0 : $2) } END { print lines + 0 }'
+}
+
 record_metrics() {
-	local file=$1 predicted actual mutation
+	local file=$1 predicted actual mutation diff_lines
 	predicted=$(plan_prediction)
 	actual=$(plan_actual "$predicted")
 	mutation=$(last_mutation)
+	diff_lines=$(product_diff_lines)
 	jq -nc --argjson predicted "$predicted" --argjson actual "$actual" --arg task "$ID" --arg attempt "$STAMP" --arg title "$TITLE" --arg outcome "$OUTCOME" \
-		--argjson mutation "$mutation" \
+		--argjson mutation "$mutation" --argjson diff_lines "$diff_lines" \
 		--arg reason "$REASON" --argjson rounds "$ROUNDS" --arg date "$(date -u +%FT%TZ)" \
 		--argjson planner "$SECONDS_PLANNER" --argjson implementer "$SECONDS_IMPLEMENTER" \
 		--argjson evaluator "$SECONDS_EVALUATOR" --argjson first "$FIRST_ROUND_PASS" \
@@ -461,6 +516,7 @@ record_metrics() {
 			first_round_fitness_pass: $first, fitness_fail_rounds: $fitness_fail,
 			revise_rounds: $revise, path_violations: $violations, stalls: $stalls,
 			timeouts: $timeouts, planner_attempts: $planner_attempts,
+			product_diff_lines: $diff_lines,
 			plan_prediction: $predicted, plan_actual: $actual, mutation: $mutation,
 			models: {planner: $mp, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"
