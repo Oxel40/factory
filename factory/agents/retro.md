@@ -46,3 +46,8 @@ One sharp lesson beats five vague ones.
   tasks deserves a lesson or a fitness function; a one-off may deserve nothing.
 - Prefer fixing the role that caused a problem over the role that suffered it: an unclear plan
   is a planner lesson, even if the implementer failed.
+- A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
+  `factory/lessons.md` told the evaluator that `run_fitness` never sets `FITNESS_MUTATION_BASE` long
+  after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran
+  a mutation pass the orchestrator had already run. Check such a lesson against the current
+  `factory/*.sh` before keeping it, and fix the lesson rather than adding a correction next to it.

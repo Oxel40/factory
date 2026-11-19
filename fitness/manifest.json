@@ -153,12 +153,12 @@
     },
     {
       "id": "real-model-inspect",
-      "description": "M0's done-criterion, every round: on the factory host, `app inspect` on the real model prints exactly fitness/holistic/inspect.expected (2 shards, 1224 tensors, the config, bytes per format), as measured when T-010 merged. Not measured where the model is absent. Advisory until it has held for a few tasks; then a gate.",
+      "description": "M0's done-criterion, every round: on the factory host, `app inspect` on the real model prints exactly fitness/holistic/inspect.expected (2 shards, 1224 tensors, the config, bytes per format), as measured when T-010 merged. Not measured where the model is absent (a null metric passes). It held at 1 in every round since M0 closed (T-026, T-027, T-028), so it is now a gate: what M0 promised may not regress. Changing what `inspect` prints is a human decision about `fitness/holistic/inspect.expected`.",
       "kind": ["holistic", "triggered", "dynamic", "automated"],
       "metric": "inspect_real_ok",
       "op": "==",
       "threshold": 1,
-      "gate": false
+      "gate": true
     },
     {
       "id": "todo-markers",

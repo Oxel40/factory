@@ -19,12 +19,12 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   named locals.
 - Zig analyzes only what it references, so a `pub fn` nothing in the tree calls is never compiled.
   T-018 added `open`/`close` (148 lines, first caller is T-010's CLI): planting `mapped.destroy()`,
-  `handle.stat()` and `value.nope` in those bodies left `zig build`, `zig build test` and all 17
-  fitness metrics green. Code whose caller comes later is anchored in the same change —
-  `_ = &open; _ = &close;` in the file's existing `comptime` block, the reason commented, the
-  anchor deleted when the caller lands. An anchor is not a test, so it breaks no "no new tests"
-  plan. The same reaches a scratch copy: "the sketch compiles" and "metrics measured" are vacuous
-  over unreferenced code until the sketch calls it or takes its reference.
+  `handle.stat()` and `value.nope` in those bodies left `zig build`, `zig build test` and every
+  fitness metric green. Code whose caller comes later is anchored in the same change —
+  `_ = &open; _ = &close;` in the file's existing `comptime` block, the reason commented, the anchor
+  deleted when the caller lands; an anchor is not a test, so it breaks no "no new tests" plan. The
+  same reaches a scratch copy: "the sketch compiles" and "metrics measured" are vacuous over
+  unreferenced code until the sketch calls it or takes its reference.
 - An assert must pin something independent. Before writing one, name the edit to the lines above it
   that would make it fire; if you cannot name one, delete it. Two shapes slip through: restating a
   local (`const n = 4 + 4 + 8 + 8;` then `assert(n == 4 + 4 + 8 + 8)` — write `assert(n == 24)`;
@@ -37,21 +37,18 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   just encoded check the std pair, not your layout; assert the literal bytes (`target[0] == 'G'`).
   Plans author these into §Design and the implementer copies them verbatim, so fix them in the plan.
   In a test the independent thing is the *fixture*: assert its shape (`assert(fits_size == 102)`,
-  `assert(fits_size > capacity)`, `assert(fits_size <= data_bytes)` — T-007 round 2, the reason its
-  boundary case was checkable at all). `assertion-density` is TigerStyle's 2.0 and fixed, so never
-  write a restatement to reach it, and delete the vacuous ones you find (T-007 shipped six). The
-  `no-vacuous-asserts` gate now measures four shapes mechanically
-  (`fitness/analyzer/src/vacuous.zig`) and fails a round
-  on any new one: a constant compared with its own value (`assert(maxInt(u32) == 4_294_967_295)`,
-  `assert(infos_end % 32 == 18)` — T-009 deleted four; T-010's plan dictated
-  `assert(gib_bytes == 1_073_741_824)` against a constant declared `1 << 30`), a constant compared
-  with the sum of the constants that *define* it
-  (`assert(first_data_bytes == first_shared_offset + first_shared_bytes)` — T-008 deleted two), a
-  restated assignment, and a runtime twin of a `comptime` assert. What it cannot see stays a
-  judgment: a guard restated a few lines above across a boundary (`assert(path.len > 0)` under
-  `parse_args`'s own empty-path guard, T-010's nit), and a fact the enclosing loop already
-  guarantees (`assert(count * header_bytes <= all.len)` after a walk that only ever counted whole
-  headers — T-027's nit, and deleting it changed no test).
+  `assert(fits_size > capacity)` — T-007 round 2, the reason its boundary case was checkable at
+  all). `assertion-density` is TigerStyle's 2.0 and fixed, so never write a restatement to reach it,
+  and delete the vacuous ones you find. The `no-vacuous-asserts` gate measures four shapes
+  mechanically (`fitness/analyzer/src/vacuous.zig`) and fails a round on any new one: a constant
+  compared with its own value or with the sum of the constants that *define* it, a restated
+  assignment, and a runtime twin of a `comptime` assert. What it cannot see stays a judgment: a guard
+  restated a few lines above across a boundary (`assert(path.len > 0)` under `parse_args`'s own
+  empty-path guard, T-010's nit); a fact the enclosing loop already guarantees
+  (`assert(count * header_bytes <= all.len)` after a walk that only ever counted whole headers —
+  T-027's nit, deleting it changed no test); and an argument precondition no fixture can reach
+  (`assert(bytes.len > 0)` over `@embedFile` inputs that are all non-empty — T-028's nit, whose
+  stated justification named a hypothetical file, not an input the suite has).
   Byte arithmetic belongs on the bytes the writer built (`position`, the returned slice's `len`),
   never on the constants that define it — that is also how the number comes out right. And a
   fixture's keys are literal strings, not the `key_*` constants the code reads: shared constants
@@ -65,15 +62,13 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   (`NestedArray`, not `Truncated`). "Elements are not validated" needs data a validating
   implementation would reject (`@splat(0)` passes either way). Two guards on one input need an input
   that trips **both** and expects the first guard's error: T-004's `row_bytes` tests fed only
-  block-aligned over-limit counts ("so alignment cannot be the reason", said the plan), so moving
-  `TooManyElements` below the alignment check survived all 42 tests; `row_bytes(.q4_k,
-  row_elements_max + 1)` → `TooManyElements` kills it (scratch copy). An input crafted so only one
-  guard can fire proves the guard exists, never its position.
+  block-aligned over-limit counts, so moving `TooManyElements` below the alignment check survived all
+  42 tests; `row_bytes(.q4_k, row_elements_max + 1)` → `TooManyElements` kills it (scratch copy). An
+  input crafted so only one guard can fire proves the guard exists, never its position.
   Ordering claims about *arithmetic* need it too: "cap with a division before the multiply, so
   nothing can overflow" is pinned only by a case whose true product passes the integer type, not
-  merely the limit — T-005's `{element_count_max/2+1, 2}` passes both a divide-first and a
-  multiply-first cap; `{element_count_max, element_count_max}` kills the multiply-first mutant
-  (round 1 went to exactly that surviving mutant).
+  merely the limit — `{element_count_max/2+1, 2}` passes a divide-first and a multiply-first cap
+  alike; `{element_count_max, element_count_max}` kills the multiply-first one (T-005 round 1).
   In a chain of guards, one both-guards input per *condition*, not per pair: T-008's §4 claimed
   `TooManyShards → InvalidShardIndex → PathTooLong → name` all pinned, covered `index < 1` against
   the capacity guard but not the sibling `index > count`, and moving that one line survived all 83
@@ -90,15 +85,14 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 - An assert on a value a caller can hand over is a documented error turned into a panic.
   `tensor_data` (T-007) asserts `info.offset % file.alignment == 0` in a file whose own doc says it
   re-checks because "a `File` can also be assembled by hand", and a hand-built `alignment == 0`
-  divides by zero one line later; T-005 and T-006 flagged the same shape on `alignment`. When a
-  `pub fn` deliberately re-checks what `parse` guaranteed, re-check it with an error code and a
-  test — never an assert.
+  divides by zero one line later (T-005 and T-006 flagged the same on `alignment`). When a `pub fn`
+  deliberately re-checks what `parse` guaranteed, re-check it with an error code and a test.
 - Nothing the plan declares may be inert: a constant no code reads (`array_header_size_bytes`) is
   dead code the implementer dutifully copies, exactly like an assert that cannot fire. Check the
   constants table against the §4 code below it: T-004 listed `tensor_type_id_max` as read by a
   "`from_u32` postcondition" its `from_u32` does not contain, leaving `assert(tensor_type_id_max ==
-  42)` — a constant compared to its own value — as the only reader; the plan should have written the
-  independent pairing the implementer found (`@backingInt(TensorType.q2_0) == tensor_type_id_max`).
+  42)` — a constant compared to its own value — as its only reader; the pairing the implementer
+  found, `@backingInt(TensorType.q2_0) == tensor_type_id_max`, is the independent kind.
 - Never write a number or a grep result from mental arithmetic — compute it in the scratch copy and
   state the division next to boundary constants. Every literal the plan dictates is *output*: run
   one command that prints the whole table (offsets, sizes, converted bit patterns) and paste it, and
@@ -107,13 +101,11 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   538 260 nor the sum of its own list — a total over per-file literals the same test pins is a
   restatement anyway. Its bf16 f32 hex contradicted its own prose: 2⁻¹³³ is `0x0001_0000`, not the
   `0x0040_0000` it wrote. §7's greps are predictions too: run each over the current tree, copy the
-  real output, and never dictate text holding a forbidden string. T-025's §4.3 listed "widest" at
-  four sites that do not exist, §7 expected 3 lines with `Units:`, and §4.6 dictated a comment
-  holding `alignment_max == 4_096` while §7 required that
-  exact grep to return nothing (two deviations, no round lost). T-005 shipped a factor `493_297`
-  expected to overflow when `maxInt(u64) / row = 493_447` (the pair `493_447`/`493_448` pins the
-  guard) and a round-up loop expecting `4097..4111 → 4096` when rounding up gives `4112`, and the
-  implementer debugged plan arithmetic three times while the real blocker hid behind the noise.
+  real output, and never dictate text holding a forbidden string: T-025's §4.6 dictated a comment
+  holding `alignment_max == 4_096` while §7 required that exact grep to return nothing. T-005's
+  `493_297` was expected to overflow where `maxInt(u64) / row = 493_447` (so `493_447`/`493_448`
+  pins the guard) and its round-up loop expected `4097..4111 → 4096` where rounding up gives `4112`;
+  the implementer debugged plan arithmetic three times while the real blocker hid behind the noise.
 - A sweep task ("remove every X from `src/`") is defined by its *class*, not by the examples the task
   text gives, and the class grep — not the example grep — decides §3 Files. T-023's bullet said "task
   ids and review history", listed 12 exact rewrites, and its only check was `grep -rnE 'T-[0-9]{3}'
@@ -125,13 +117,18 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   §Assumptions, with the rewrite.
 - A comment the plan dictates is a claim, judged true or false exactly like an assert; compiling the
   scratch copy proves nothing about it. For each one name the line that makes it true, and give a
-  stated position its coordinate system. T-025 — whose only deliverable was true comments — shipped
-  `const second_offset: u64 = dup_data_start; // the second tensor sits exactly at that start`:
-  false, because a tensor's `offset` is relative to `data_start`, so equal numbers put that tensor's
-  bytes at file byte 384, and `expectEqual(@as(u64, 0), t.offset); // not second_offset`, 34 lines
-  below, says so — that cost the round. Its other comment claimed the alignment loop "would also fail
-  on a bad ceiling"; that loop walks only values ≤ the ceiling, so the clause can never fire (a nit).
-  No gate catches a wrong fact.
+  stated position its coordinate system. T-025 — whose only deliverable was true comments — wrote
+  `// the second tensor sits exactly at that start` for `const second_offset = dup_data_start;`:
+  false, a tensor's `offset` is relative to `data_start`; that cost the round. Its other comment
+  claimed the alignment loop "would also fail on a bad ceiling", but that loop walks only values ≤
+  the ceiling, so the clause cannot fire. Two tasks, T-025 and T-028, exist only to fix comments,
+  over three recurring shapes. A claim about what *another repo* contains: grep it there, do not
+  recall it (T-028 wrote "the type-traits table has no entry for GGML_TYPE_F32"; `ggml.c:663` has
+  one, it sets no `to_float`). A test comment naming *where* an input fails: feed that input and
+  quote the error (T-028's missing value section fails at `try read_sample` with `TruncatedSample`,
+  not at the pair count below). A guarantee stronger than the mechanism gives: name what it detects
+  (a 64-bit checksum moves when a byte changes or two samples trade places; it does not "pin the
+  goldens bit for bit" — T-027's phrase, nitted again in T-028). No gate catches a wrong fact.
 
 ## Implementer
 
@@ -140,11 +137,13 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 
 ## Evaluator
 
-- Run the mutation tool before judging mutants: hand-planting only covers the lines you thought of.
-  `run_fitness` in `factory/lib.sh` never sets `FITNESS_MUTATION_BASE` (it runs `env -i`), so the
-  Mutation section the contract refers to is absent — run
-  `FACTORY_STATE="$TMPDIR/state" fitness/mutate.sh . "$TMPDIR/mutation" <base>` yourself. T-010's
-  evaluator reported "12 mutants — 12 killed" while the tool's 13th, negating `argv.len == 0` at
-  `main.zig:230`, survives. Every survivor needs a verdict: a missing test (name the input that
-  kills it) or an equivalent mutant (say why no test can tell). Report counts only from runs in this
-  session.
+- Read the tool's Mutation section in `round-N/fitness.json` before judging: `run_fitness` gets the
+  task base now and runs a pass every implementation round, and hand-planting only covers the lines
+  you thought of (T-010's evaluator reported "12 mutants — 12 killed" while the tool's 13th,
+  negating `argv.len == 0` at `main.zig:230`, survived). It plants only in the `src/` lines the task
+  changed, so a diff in `tests/` or the C generator yields 0 planted and the judgment is yours alone:
+  plant the data mutants too — flipping one byte of each golden `.bin` and swapping a file's two
+  samples is the only check those bytes get (T-028). Every survivor needs a verdict: a missing test
+  (name the input that kills it) or an equivalent mutant (say why no test can tell — a mutant of a
+  test's own comparison, e.g. `expectEqual(file.checksum, file.checksum)`). Report counts only from
+  runs in this session.
