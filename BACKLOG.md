@@ -213,7 +213,7 @@ Add `src/gguf/model_files.zig`:
   is `null`.
 
 ## T-018: Memory-map the model shards
-status: todo
+status: in-progress
 
 Milestone M0. The I/O half of the original T-008, on top of T-008's `shard_path` and
 `ModelFiles`.
