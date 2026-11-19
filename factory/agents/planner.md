@@ -49,6 +49,13 @@ works instead, plan and state the assumption.
 
 ## Guidance (the retro improves this section)
 
+- `task.md` is the whole task: open it before anything else and open your report with its
+  `## T-0NN: <title>` line copied verbatim; every question must quote that file. T-026's planner
+  never read it. It planned a task that appears in no prompt, no `BACKLOG.md` and no commit
+  ("the design's name for a unit of compiled work", 354 nodes, `docs/design/organon-k27m3p/`),
+  spent 13 minutes proving that phantom absent, and blocked the round on it — while the correct
+  plan for the real task sat ready in the same report as its appendix 8. A question quoting words
+  that are not in `task.md` is a question about a task you invented: re-read the file.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are
@@ -101,6 +108,10 @@ works instead, plan and state the assumption.
   "Design verified by compiling a full prototype" and "24 mutants, 24/24 killed" — runs it had not
   done, at exactly the depth the lessons ask for. Never report a measurement that is not in this
   session's tool output: write `not run`, which the evaluator can act on and a false claim cannot.
+  The same covers an *observation* about the tree — files appearing, contents changing under you:
+  re-run the command and quote its output, or do not write the sentence (T-026's blocked report
+  asserted a 16-file tree with `src/quant/` and `pub const Kernel`, `tests 132`; its own
+  `fitness/run.sh` in that session measured 10 files and `tests 124`).
 - Baseline numbers come from measuring the current tree in this session (`fitness/run.sh` or the
   analyzer), never from a row of `factory/metrics.jsonl` or `fitness/history.jsonl`: that same failed
   attempt quoted an older task's `tests 42, loc 1589` as "the current tree".
