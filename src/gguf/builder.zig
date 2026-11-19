@@ -138,6 +138,46 @@ pub const Builder = struct {
         try self.put_string(value);
     }
 
+    /// A metadata entry whose value is one of the eight GGUF integer types. `T` picks the type
+    /// id; the bytes go out as the **unsigned type of the same width**, because `put_int` asserts
+    /// on `@truncate` and Zig 0.17 rejects a signed operand there. Bits identical either way.
+    pub fn add_int(self: *Builder, key: []const u8, comptime T: type, value: T) Error!void {
+        const field: struct { value_type: ValueType, bits: type } = switch (T) {
+            u8 => .{ .value_type = .uint8, .bits = u8 },
+            i8 => .{ .value_type = .int8, .bits = u8 },
+            u16 => .{ .value_type = .uint16, .bits = u16 },
+            i16 => .{ .value_type = .int16, .bits = u16 },
+            u32 => .{ .value_type = .uint32, .bits = u32 },
+            i32 => .{ .value_type = .int32, .bits = u32 },
+            u64 => .{ .value_type = .uint64, .bits = u64 },
+            i64 => .{ .value_type = .int64, .bits = u64 },
+            else => @compileError("add_int writes GGUF integers, not " ++ @typeName(T)),
+        };
+        assert(@sizeOf(field.bits) == @sizeOf(T)); // Same width: the bitcast cannot change size.
+        assert(@typeInfo(field.bits).int.signedness == .unsigned); // What `put_int` truncates.
+        try self.put_entry_head(key, field.value_type);
+        try self.put_int(field.bits, @bitCast(value)); // Signedness only; the bits are the value.
+    }
+
+    /// A metadata entry whose value is a bool: one byte, 0 or 1. Any other byte is what
+    /// `metadata.parse_value` calls `InvalidBool`, so only these two are written.
+    pub fn add_bool(self: *Builder, key: []const u8, value: bool) Error!void {
+        try self.put_entry_head(key, .bool);
+        try self.put_int(u8, @intFromBool(value)); // exactly 0 or 1, never a wider byte
+    }
+
+    /// A metadata entry whose value is a float32: the four bits of `value`, little-endian.
+    pub fn add_f32(self: *Builder, key: []const u8, value: f32) Error!void {
+        try self.put_entry_head(key, .float32);
+        try self.put_int(u32, @bitCast(value)); // bit pattern, so 0.0 and -0.0 stay distinct
+    }
+
+    /// A metadata entry whose value is a float64: the eight bits of `value`, little-endian.
+    pub fn add_f64(self: *Builder, key: []const u8, value: f64) Error!void {
+        try self.put_entry_head(key, .float64);
+        try self.put_int(u64, @bitCast(value)); // the same rule, one width up
+    }
+
     /// A metadata entry whose value is an array of strings: the entry head, then the array's own
     /// twelve-byte head (element type id, then count), then every element. There is deliberately
     /// no `array_count_max` check: a caller runs out of buffer long before 1 << 24 elements fit.

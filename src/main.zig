@@ -45,3 +45,7 @@ test {
 test {
     _ = @import("gguf/file.zig");
 }
+
+test {
+    _ = @import("model/config.zig");
+}
