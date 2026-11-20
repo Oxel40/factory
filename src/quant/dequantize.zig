@@ -12,6 +12,7 @@ const assert = std.debug.assert;
 
 const tensor_type_module = @import("../gguf/tensor_type.zig");
 const float = @import("float.zig");
+const k_quants = @import("k_quants.zig");
 const q2_0 = @import("q2_0.zig");
 const q8_0 = @import("q8_0.zig");
 
@@ -38,6 +39,8 @@ pub fn dequantize(tensor_type: TensorType, blocks: []const u8, out: []f32) !void
         .bf16 => float.dequantize_bf16(blocks, out),
         .q8_0 => q8_0.dequantize_q8_0(blocks, out),
         .q2_0 => q2_0.dequantize_q2_0(blocks, out),
+        .q4_k => k_quants.dequantize_q4_k(blocks, out),
+        .q5_k => k_quants.dequantize_q5_k(blocks, out),
         else => return error.UnsupportedTensorType,
     }
 }
@@ -65,7 +68,7 @@ comptime {
 
 test "blocks one byte short, or one byte long, are refused for every supported format" {
     var blocks: [fixture_block_bytes]u8 = undefined;
-    var values: [64]f32 = undefined; // Q2_0's block: 64 elements, the most of any arm's block
+    var values: [256]f32 = undefined; // K-quant blocks: 256 elements, the most of any arm
 
     // Four F16 elements cost eight bytes: that row is taken, and both of its neighbours are not.
     try dequantize(.f16, blocks[0..8], values[0..4]);
@@ -100,17 +103,28 @@ test "blocks one byte short, or one byte long, are refused for every supported f
     const q2_0_long = dequantize(.q2_0, blocks[0..19], values[0..64]);
     try std.testing.expectError(error.SizeMismatch, q2_0_short);
     try std.testing.expectError(error.SizeMismatch, q2_0_long);
+
+    // Q4_K: 256 elements price 144 bytes, so 143 of them and 145 of them are both the wrong count
+    // for that row, and the row function of a format with an arm asserts instead of answering.
+    const q4_k_short = dequantize(.q4_k, blocks[0..143], values[0..256]);
+    const q4_k_long = dequantize(.q4_k, blocks[0..145], values[0..256]);
+    try std.testing.expectError(error.SizeMismatch, q4_k_short);
+    try std.testing.expectError(error.SizeMismatch, q4_k_long);
+
+    // Q5_K: the same 256 elements price 176 bytes, 32 more than Q4_K's, and its own arm.
+    const q5_k_short = dequantize(.q5_k, blocks[0..175], values[0..256]);
+    const q5_k_long = dequantize(.q5_k, blocks[0..177], values[0..256]);
+    try std.testing.expectError(error.SizeMismatch, q5_k_short);
+    try std.testing.expectError(error.SizeMismatch, q5_k_long);
 }
 
 test "a format with no dequantizer yet is refused at its exact row size" {
-    // One whole block of each of the eight formats with no dequantizer: elements and bytes come
+    // One whole block of each of the six formats with no dequantizer: elements and bytes come
     // from the table of `gguf/tensor_type.zig`, so every row here is exactly `row_bytes` of its
     // format and only the dispatch can refuse it.
     const Case = struct { kind: TensorType, elements: u32, bytes: u32 };
     const cases = [_]Case{
         .{ .kind = .iq4_nl, .elements = 32, .bytes = 18 },
-        .{ .kind = .q4_k, .elements = 256, .bytes = 144 },
-        .{ .kind = .q5_k, .elements = 256, .bytes = 176 },
         .{ .kind = .q6_k, .elements = 256, .bytes = 210 },
         .{ .kind = .iq3_xxs, .elements = 256, .bytes = 98 },
         .{ .kind = .iq3_s, .elements = 256, .bytes = 110 },
@@ -118,7 +132,7 @@ test "a format with no dequantizer yet is refused at its exact row size" {
         .{ .kind = .iq4_xs, .elements = 256, .bytes = 136 },
     };
     comptime {
-        assert(cases.len == 8); // every format of the table with no arm in the switch above
+        assert(cases.len == 6); // every format of the table with no arm in the switch above
     }
 
     var blocks: [fixture_block_bytes]u8 = undefined;
@@ -152,12 +166,12 @@ test "the size answer comes first, and the row answer before it" {
 test "an empty row dequantizes to nothing, supported or not" {
     const no_blocks: [0]u8 = .{};
     var no_values: [0]f32 = .{};
-    inline for ([_]TensorType{ .f32, .f16, .bf16, .q8_0, .q2_0 }) |tensor_type| {
+    inline for ([_]TensorType{ .f32, .f16, .bf16, .q8_0, .q2_0, .q4_k, .q5_k }) |tensor_type| {
         try dequantize(tensor_type, &no_blocks, &no_values);
     }
     // Zero elements is a legal row of zero bytes of every format, so an unimplemented format is
     // refused as a format rather than as a size.
-    const refused = dequantize(.q4_k, &no_blocks, &no_values);
+    const refused = dequantize(.q6_k, &no_blocks, &no_values);
     try std.testing.expectError(error.UnsupportedTensorType, refused);
 }
 
