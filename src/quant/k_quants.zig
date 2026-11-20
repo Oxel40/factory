@@ -1,21 +1,24 @@
-//! The two 256-element K-quant formats of `src/gguf/tensor_type.zig` dequantized to f32: ports of
-//! `dequantize_row_q4_K` (`ggml/src/ggml-quants.c:1529`) and `dequantize_row_q5_K`
+//! The three 256-element K-quant formats of `src/gguf/tensor_type.zig` dequantized to f32: ports
+//! of `dequantize_row_q4_K` (`ggml/src/ggml-quants.c:1529`) and `dequantize_row_q5_K`
 //! (`ggml-quants.c:1731`), sharing their scale unpacking `get_scale_min_k4`
-//! (`ggml-quants.c:880`). A block of either is a super-block of `QK_K` = 256 elements cut into 8
-//! sub-blocks of 32 elements, and each sub-block has its own 6-bit scale and its own 6-bit min,
-//! while `d` and `dmin` are two stored f16 values shared by the whole super-block. `block_q4_K`
-//! (`ggml/src/ggml-common.h:327`) is `d`, `dmin`, `scales[K_SCALE_SIZE]` and `qs[QK_K/2]`, so 144
-//! bytes; `block_q5_K` (`ggml-common.h:344`) is the same plus `qh[QK_K/8]`, one 5th bit per
-//! element, so 176 bytes.
+//! (`ggml-quants.c:880`), and of `dequantize_row_q6_K` (`ggml-quants.c:1939`). A Q4_K or Q5_K
+//! block is a super-block of `QK_K` = 256 elements cut into 8 sub-blocks of 32 elements, and each
+//! sub-block has its own 6-bit scale and its own 6-bit min, while `d` and `dmin` are two stored
+//! f16 values shared by the whole super-block. `block_q4_K` (`ggml/src/ggml-common.h:327`) is
+//! `d`, `dmin`, `scales[K_SCALE_SIZE]` and `qs[QK_K/2]`, so 144 bytes; `block_q5_K`
+//! (`ggml-common.h:344`) is the same plus `qh[QK_K/8]`, one 5th bit per element, so 176 bytes.
+//! `block_q6_K` (`ggml-common.h:362`) is a different layout: 16 groups of 16 elements, one signed
+//! 8-bit scale each, and no min anywhere.
 //!
-//! The 12 scale bytes hold 8 six-bit scales and 8 six-bit mins, and the two halves of the range
-//! are scales differently: `scale_min` below unpacks one sub-block's pair, which is where a port
-//! of these formats goes wrong.
+//! The 12 scale bytes of those first two formats hold 8 six-bit scales and 8 six-bit mins, and
+//! the two halves of the range are scales differently: `scale_min` below unpacks one sub-block's
+//! pair, which is where a port of them goes wrong.
 //!
 //! Every float operation is ggml's, in ggml's order: `d1 = d * sc`, `m1 = dmin * m`, then
 //! `d1 * q - m1`, with the quant converted to f32 before it multiplies. No `@mulAdd`, nothing
 //! reassociated, so each value is bit-identical to the one ggml writes. A Q4_K quant is 4 bits,
-//! a Q5_K quant 5 bits, both unsigned, so no bias enters either format.
+//! a Q5_K quant 5 bits, both unsigned, so no bias enters either format. Q6_K's value is
+//! `d * sc * q`: its scale is a signed 8-bit byte and its 6-bit code is read as `code - 32`.
 //!
 //! `quant/dequantize.zig` prices the row before handing it here, so both arguments arrive with
 //! their sizes already agreed on. The two asserts of each row function check that agreement
@@ -49,6 +52,42 @@ const groups_per_block: u32 = 4;
 /// first eight. Units: sub-blocks. The `j < 4` and the `q[j + 4]` of `get_scale_min_k4`.
 const subblocks_in_a_byte: u32 = 4;
 
+/// Bytes in one Q6_K block. Units: bytes. `sizeof(block_q6_K)` of `ggml-common.h:362`.
+const q6_k_block_bytes: u32 = 210;
+/// Bytes of a Q6_K block's `ql`: the low 4 bits of every element, two elements to a byte. It is
+/// the struct's first field, so it starts at byte 0 of the block. Units: bytes. `QK_K/2`.
+const q6_ql_bytes: u32 = 128;
+/// Bytes of a Q6_K block's `qh`: the high 2 bits of every element, four elements to a byte, so it
+/// starts at byte 128. Units: bytes. `QK_K/4`.
+const q6_qh_bytes: u32 = 64;
+/// Signed scales of one Q6_K block, one per 16 elements, stored right after `qh` at byte 192.
+/// Units: scales. `QK_K/16`.
+const q6_scale_count: u32 = 16;
+/// Elements that share one Q6_K scale. Units: elements. `QK_K/16`.
+const q6_group_elements: u32 = 16;
+/// Element positions of one Q6_K half: the `l` of `dequantize_row_q6_K` runs 0..31, and `qh[l]`
+/// holds the high bits of the four quants read at that position. Units: positions.
+const q6_positions: u32 = 32;
+/// Halves of one Q6_K block, the two rounds of that loop's `n`. Units: halves per block.
+const q6_halves: u32 = 2;
+/// Elements of one Q6_K half. Units: elements.
+const q6_half_elements: u32 = 128;
+/// Bytes of `ql` that one half covers: the `ql += 64` between the two rounds. Units: bytes.
+const q6_ql_half_bytes: u32 = 64;
+/// Bytes of `qh` that one half covers: the `qh += 32` between the two rounds. Units: bytes.
+const q6_qh_half_bytes: u32 = 32;
+/// Scales that one half covers: the `sc += 8` between the two rounds. Units: scales.
+const q6_scale_half_count: u32 = 8;
+/// Quants that one Q6_K position's `qh` byte holds, two bits each, their elements landing 32
+/// places apart in the row. Units: quants per position.
+const q6_quants_per_position: u32 = 4;
+/// Bits of a Q6_K element's 6-bit quant that come from `ql`. Units: bits. The other 2 come from
+/// `qh` and are shifted up by this much, which is the `& 0xF` and the `<< 4` of that loop.
+const q6_low_bits: u3 = 4;
+/// Bias of a Q6_K quant code. Units: quant steps. The `- 32` of that loop: code 0 is -32 and code
+/// 63 is 31, so a Q6_K quant is signed, unlike Q4_K's and Q5_K's.
+const q6_bias: i8 = 32;
+
 comptime {
     assert(block_elements == tensor_type_module.block_elements(.q4_k));
     assert(block_elements == tensor_type_module.block_elements(.q5_k));
@@ -66,6 +105,25 @@ comptime {
     assert(scale_min_bytes * 8 == 2 * subblocks_in_a_byte * 6 * 2);
     assert(2 * subblocks_in_a_byte * subblock_elements == block_elements);
     assert(groups_per_block * 2 * subblock_elements == block_elements);
+
+    // `ggml-common.h`'s own `static_assert(sizeof(block_q6_K) == sizeof(ggml_half) + QK_K/16 +
+    // 3*QK_K/4)`: the four widths above are the whole block, so the byte the quant loop stops at
+    // is the byte the next block starts at.
+    assert(q6_k_block_bytes == q6_ql_bytes + q6_qh_bytes + q6_scale_count + half_bytes);
+    assert(q6_k_block_bytes == tensor_type_module.block_bytes(.q6_k));
+    // The two rounds of the `n` loop split every section of the block evenly, and their strides
+    // are what the row function adds per half.
+    assert(q6_ql_bytes == q6_halves * q6_ql_half_bytes);
+    assert(q6_qh_bytes == q6_halves * q6_qh_half_bytes);
+    assert(q6_scale_count == q6_halves * q6_scale_half_count);
+    // One `qh` byte's four quants, at 32 positions, fill one half of the block, and the two
+    // halves fill it: 4 x 32 x 2 = 256.
+    assert(q6_quants_per_position * q6_positions * q6_halves == block_elements);
+    assert(q6_group_elements * q6_scale_count == block_elements); // one scale per 16 elements
+    // The largest scale index the loops can reach, `8 + 6 + 1`, is the section's last byte: the
+    // index expression cannot run off the end of the 16 scales.
+    assert(q6_scale_half_count * (q6_halves - 1) + 2 * (q6_quants_per_position - 1) + 1 ==
+        q6_scale_count - 1);
 }
 
 /// A NaN that no product of these formats can produce, so a test can tell an element the row
@@ -201,6 +259,70 @@ pub fn dequantize_q5_k(blocks: []const u8, out: []f32) void {
                 const quant: u8 = (blocks[quant_group + element] >> 4) + (extra << 4);
                 out[row_base + subblock_elements + element] =
                     d2 * @as(f32, @floatFromInt(quant)) - m2;
+            }
+        }
+    }
+}
+
+/// Every element of one contiguous row of Q6_K blocks: 16 scale groups of 16 elements, each with
+/// its own signed 8-bit scale, and no min anywhere -- Q6_K stores `x = a * q`. The block is
+/// `ggml-common.h:362`'s `block_q6_K` in its own field order: `ql` at bytes 0..127, the 4 low
+/// bits of each element with two elements to a byte; `qh` at 128..191, the 2 high bits of each
+/// element with four to a byte; the signed `scales` at 192..207; and the f16 `d` at 208..209. It
+/// is read as the two 128-element halves of `dequantize_row_q6_K`'s `n` loop: the element at
+/// `128 * half + 32 * quarter + position` takes its 4 low bits from
+/// `ql[64 * half + 32 * (quarter % 2) + position]` and its 2 high bits from bits
+/// `2 * quarter .. 2 * quarter + 1` of `qh[128 + 32 * half + position]`, so one `qh` byte splits
+/// its four elements 32 places apart; its scale is `scales[8 * half + 2 * quarter +
+/// position / 16]`, and the 16 elements that share a `quarter` and a `position / 16` are one
+/// scale group: 16 consecutive elements of one half, and 4 quarters times 2 such groups times 2
+/// halves is the block's 16 scales. A code is
+/// read as `code - 32`, so both factors of the product are signed. `out` has `out.len` elements
+/// and every one of them is written.
+pub fn dequantize_q6_k(blocks: []const u8, out: []f32) void {
+    assert(out.len % block_elements == 0); // a cut last block is a wrong row, not a short one
+    assert(blocks.len == @divExact(out.len, block_elements) * q6_k_block_bytes); // the price
+
+    const block_count = @divExact(out.len, block_elements);
+    for (0..block_count) |block_index| {
+        const base = block_index * q6_k_block_bytes;
+        const scales: *const [q6_scale_count]u8 =
+            blocks[base + q6_ql_bytes + q6_qh_bytes ..][0..q6_scale_count];
+        const d_offset = base + q6_ql_bytes + q6_qh_bytes + q6_scale_count;
+        const stored_d: u16 = std.mem.readInt(u16, blocks[d_offset..][0..half_bytes], .little);
+        const d: f32 = float.f16_to_f32(stored_d);
+
+        for (0..q6_halves) |half| {
+            const ql_base = base + half * q6_ql_half_bytes;
+            const qh_base = base + q6_ql_bytes + half * q6_qh_half_bytes;
+            const row_base = block_index * block_elements + half * q6_half_elements;
+
+            for (0..q6_positions) |position| { // the `l` of the ggml loop, 0..31
+                const first_byte = blocks[ql_base + position]; // ql[l]
+                const second_byte = blocks[ql_base + q6_positions + position]; // ql[l + 32]
+                const extra_bits = blocks[qh_base + position]; // qh[l], two bits per quant
+                const group = position / q6_group_elements; // the `is` of the ggml loop
+                for (0..q6_quants_per_position) |quarter| {
+                    const scale_byte = scales[half * q6_scale_half_count + 2 * quarter + group];
+                    const scale: i8 = @bitCast(scale_byte); // signed, unlike Q4_K's and Q5_K's
+                    // ggml's own order: `d` times the scale first, then the quant. Every factor
+                    // is exact in f32 and the f16 `d` carries at most 11 significant bits, so the
+                    // product needs at most 11 + 7 + 6 = 24 of f32's 24 and never rounds.
+                    const d_scaled: f32 = d * @as(f32, @floatFromInt(scale));
+                    // `ql[l]` carries the quants of elements `l` and `l + 64`, `ql[l + 32]` those
+                    // of `l + 32` and `l + 96`: the byte follows `quarter % 2`, not the nibble.
+                    const quant_byte = if (quarter % 2 == 0) first_byte else second_byte;
+                    const low: u4 = if (quarter < 2)
+                        @truncate(quant_byte)
+                    else
+                        @truncate(quant_byte >> q6_low_bits);
+                    const shift: u3 = @intCast(2 * quarter);
+                    const pair: u6 = @truncate((extra_bits >> shift) & 0b11);
+                    const code: u6 = (pair << q6_low_bits) | low; // 0..63
+                    const quant: i8 = @as(i8, @intCast(code)) - q6_bias; // signed: -32..31
+                    out[row_base + quarter * q6_positions + position] =
+                        d_scaled * @as(f32, @floatFromInt(quant));
+                }
             }
         }
     }
@@ -508,5 +630,227 @@ test "every Q5_K block of a row uses its own d, dmin and scales, 176 bytes apart
     for (places) |place| {
         const got: u32 = @bitCast(values[place.at]);
         try std.testing.expectEqual(place.bits, got);
+    }
+}
+
+test "a Q6_K element's value names its own index: 256 different products of scale and quant" {
+    // One block with `d` at f16 1.0, 16 group scales that are distinct odd primes of at least 43,
+    // and 16 quants that are +/- a power of two times 1 or 3. A product factors back into exactly
+    // one scale (its odd prime part) and one quant (what is left of it), because 3 times the
+    // smallest scale here, 129, is past any int8 scale: no two of the 256 products are equal,
+    // which the comptime block below checks rather than argues. Element `16 * group + offset`
+    // decodes to `scales[group] * quants[(offset + group) % 16]`, a number no other element of
+    // this block has: a mixed-up index does not just change a value, it puts a value that belongs
+    // somewhere else here.
+    const scales = [16]i8{ 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109 };
+    const quants = [16]i8{ 1, -2, 4, -8, 16, -3, 6, -12, -1, 2, -4, 8, -16, 3, -6, 12 };
+    comptime {
+        assert(scales.len == q6_scale_count);
+        assert(quants.len == q6_group_elements);
+        for (quants) |quant| assert(quant + q6_bias <= 63); // every code fits 6 bits
+        for (scales, 0..) |scale, first| {
+            assert(scale >= 43); // and odd, so a product's odd part names its scale
+            assert(scale % 2 == 1);
+            for (scales[first + 1 ..]) |other| assert(other != scale);
+        }
+    }
+
+    // No two of the 256 products are equal, which is what makes a value name one element: each
+    // one factors back into exactly one scale (its odd prime part) and one quant (what is left of
+    // it), because 3 times the smallest scale here, 129, is past any int8 scale. Checked, not
+    // argued: `seen` is indexed by the product itself.
+    var seen: [4096]bool = @splat(false);
+    var distinct: u32 = 0;
+    for (0..block_elements) |element| {
+        const group = element / q6_group_elements;
+        const product: i32 = @as(i32, scales[group]) *
+            @as(i32, quants[(element % q6_group_elements + group) % q6_group_elements]);
+        assert(product > -2048 and product < 2048); // inside the window `seen` covers
+        if (!seen[@intCast(product + 2048)]) {
+            seen[@intCast(product + 2048)] = true;
+            distinct += 1;
+        }
+    }
+    try std.testing.expectEqual(@as(u32, block_elements), distinct);
+
+    var blocks: [q6_k_block_bytes]u8 = @splat(0);
+    blocks[q6_ql_bytes + q6_qh_bytes + q6_scale_count] = 0x00;
+    blocks[q6_ql_bytes + q6_qh_bytes + q6_scale_count + 1] = 0x3C; // d = f16 1.0
+    for (scales, 0..) |scale, group| {
+        blocks[q6_ql_bytes + q6_qh_bytes + group] = @bitCast(scale);
+    }
+    // The bytes are written from the element's own index, by the layout the row function reads:
+    // the 4 low bits of its code go into `ql[64 * half + 32 * (quarter % 2) + position]`, in the
+    // low nibble for quarters 0 and 1 and in the high nibble for quarters 2 and 3; the code's 2
+    // high bits go into bits `2 * quarter` of `qh[128 + 32 * half + position]`.
+    for (0..block_elements) |element| {
+        const half = element / q6_half_elements;
+        const group = element / q6_group_elements;
+        const quarter = (element % q6_half_elements) / q6_positions;
+        const position = element % q6_positions;
+        const shift: u3 = @intCast(2 * quarter);
+        const code: u8 = @intCast(quants[(element % q6_group_elements + group) % quants.len] +
+            q6_bias);
+        const quant_byte = q6_ql_half_bytes * half + (quarter % 2) * q6_positions + position;
+        if (quarter < 2) {
+            blocks[quant_byte] |= code & 0x0F; // the code's 4 low bits, low nibble
+        } else {
+            blocks[quant_byte] |= (code & 0x0F) << q6_low_bits; // the same 4 bits, high nibble
+        }
+        const extra_byte = q6_ql_bytes + q6_qh_half_bytes * half + position;
+        blocks[extra_byte] |= (code >> q6_low_bits) << shift;
+    }
+
+    var values: [block_elements]f32 = @splat(unwritten);
+    dequantize_q6_k(&blocks, &values);
+    for (0..block_elements) |element| {
+        const group = element / q6_group_elements;
+        const product: i32 = @as(i32, scales[group]) *
+            @as(i32, quants[(element % q6_group_elements + group) % quants.len]);
+        // `d` is 1.0, so the value is that integer exactly: `1.0 * scale` is the scale, and the
+        // product of two int8 values needs at most 15 of f32's 24 bits.
+        const want: u32 = @bitCast(@as(f32, @floatFromInt(product)));
+        try std.testing.expectEqual(want, @as(u32, @bitCast(values[element])));
+    }
+}
+
+test "a Q6_K block's two halves, four element groups and 16 scales stay in their own bytes" {
+    // Every scale is 1 and every quant code is 0, so every element starts at 1.0 * 1 * (0 - 32) =
+    // -32.0 and each marker below is one byte that moves exactly the elements that read it. The
+    // markers sit where the strides of `dequantize_row_q6_K`'s two rounds put them: 64 bytes of
+    // `ql` and 32 bytes of `qh` between the two halves, 8 scales between them, and 32 elements
+    // between the four element groups that one `qh` byte and one `ql` byte serve.
+    var blocks: [q6_k_block_bytes]u8 = @splat(0);
+    blocks[q6_ql_bytes + q6_qh_bytes + q6_scale_count] = 0x00;
+    blocks[q6_ql_bytes + q6_qh_bytes + q6_scale_count + 1] = 0x3C; // d = f16 1.0
+    for (0..q6_scale_count) |group| blocks[q6_ql_bytes + q6_qh_bytes + group] = 1;
+    // One `qh` byte's four pairs belong to one position and four element groups: bits 0-1 of
+    // `qh[l]` are element `l`, bits 2-3 element `l + 32`, bits 4-5 element `l + 64`, bits 6-7
+    // element `l + 96`. So 0x03 at `qh[0]` lifts element 0 to 16.0 and leaves 32, 64 and 96 at
+    // -32.0; 0x0C at `qh[1]` lifts 33 and not 1, 65 or 97; 0x30 at `qh[2]` lifts 66; 0xC0 at
+    // `qh[3]` lifts 99.
+    const marks = [_]struct { at: u16, value: u8 }{
+        .{ .at = 128, .value = 0x03 }, // qh[0] of the first half
+        .{ .at = 129, .value = 0x0C },
+        .{ .at = 130, .value = 0x30 },
+        .{ .at = 131, .value = 0xC0 },
+        .{ .at = 160, .value = 0x30 }, // qh[0] of the second half, 32 `qh` bytes later
+        .{ .at = 161, .value = 0xC0 },
+        .{ .at = 191, .value = 0x33 }, // qh[31] of the second half, the section's last byte
+        .{ .at = 7, .value = 0x5A }, // ql[7] of the first half
+        .{ .at = 71, .value = 0x55 }, // ql[7] of the second half, 64 `ql` bytes later
+        .{ .at = 205, .value = 3 }, // scales[13], the scale of elements 208..223
+    };
+    comptime {
+        assert(marks.len == 10);
+        for (marks, 0..) |mark, first| {
+            assert(mark.at < q6_ql_bytes + q6_qh_bytes + q6_scale_count); // never one of the `d`
+            for (marks[first + 1 ..]) |other| assert(other.at != mark.at); // one claim per byte
+        }
+    }
+    for (marks) |mark| blocks[mark.at] = mark.value;
+    // The same shapes 32 bytes into `qh`, in the second half: 0x30 at its `qh[0]` lifts element
+    // 192 while element 128, another quarter of that same byte, stays at -32.0 -- an
+    // implementation that read the first half's `qh[0]` here would find 0x03 and lift it to 16.0
+    // -- and 0x33 at its last byte, `qh[31]`, lifts element 159 (bits 0-1) and 223 (bits 4-5) but
+    // not 191 (bits 2-3) or 255 (bits 6-7).
+    // `ql[7]` carries element 7 in its low nibble (10, so -22.0) and element 71 in its high one
+    // (5, so -27.0). The same `l` in the second half sits 64 bytes later and carries 5 in both
+    // nibbles, so elements 135 and 199 are both -27.0: an implementation that left out the half's
+    // 64-byte stride would read 0x5A there and make element 135 -22.0.
+    // Scale group 13 covers elements 208..223, all of them in the second half, 13 bytes into the
+    // scale section: only that half's own 8-byte stride reaches it. Element 207 belongs to group
+    // 12 and element 224 to group 14, and both stay at -32.0.
+
+    var values: [block_elements]f32 = @splat(unwritten);
+    dequantize_q6_k(&blocks, &values);
+
+    const want = [_]struct { at: u32, bits: u32 }{
+        .{ .at = 0, .bits = 0x41800000 }, //   16.0, bits 0-1 of the first half's `qh[0]`
+        .{ .at = 1, .bits = 0xC2000000 }, //  -32.0, another position, another `qh` byte
+        .{ .at = 7, .bits = 0xC1B00000 }, //  -22.0, low nibble 10 of `ql[7]`
+        .{ .at = 32, .bits = 0xC2000000 }, // -32.0, bits 2-3 of `qh[0]` are 0b00
+        .{ .at = 33, .bits = 0x41800000 }, //   16.0, bits 2-3 of `qh[1]`
+        .{ .at = 64, .bits = 0xC2000000 }, // -32.0, bits 4-5 of `qh[0]` are 0b00
+        .{ .at = 66, .bits = 0x41800000 }, //   16.0, bits 4-5 of `qh[2]`
+        .{ .at = 71, .bits = 0xC1D80000 }, //  -27.0, high nibble 5 of `ql[7]`
+        .{ .at = 99, .bits = 0x41800000 }, //   16.0, bits 6-7 of `qh[3]`
+        .{ .at = 101, .bits = 0xC2000000 }, // -32.0, bits 6-7 of `qh[5]` are 0b00
+        .{ .at = 128, .bits = 0xC2000000 }, // -32.0, the second half reads `qh[32]`, not `qh[0]`
+        .{ .at = 135, .bits = 0xC1D80000 }, // -27.0, low nibble 5 of `ql[71]`
+        .{ .at = 159, .bits = 0x41800000 }, //   16.0, bits 0-1 of `qh[63]`
+        .{ .at = 160, .bits = 0xC2000000 }, // -32.0, bits 0-1 of `qh[32]` are 0b00
+        .{ .at = 192, .bits = 0x41800000 }, //   16.0, bits 4-5 of `qh[32]`
+        .{ .at = 199, .bits = 0xC1D80000 }, // -27.0, high nibble 5 of `ql[71]`
+        .{ .at = 207, .bits = 0xC2000000 }, // -32.0, scale group 12
+        .{ .at = 208, .bits = 0xC2C00000 }, // -96.0, scale 3 of group 13 on a quant of -32
+        .{ .at = 223, .bits = 0x42400000 }, //   48.0, that same scale 3 on a quant of 16
+        .{ .at = 224, .bits = 0xC2000000 }, // -32.0, scale group 14
+        .{ .at = 225, .bits = 0x41800000 }, //   16.0, bits 6-7 of `qh[33]`
+        .{ .at = 255, .bits = 0xC2000000 }, // -32.0, bits 6-7 of `qh[63]` are 0b00
+    };
+    comptime {
+        assert(want.len == 22);
+        for (want, 0..) |one, first| {
+            assert(one.at < block_elements);
+            for (want[first + 1 ..]) |other| assert(other.at != one.at); // one element per row
+        }
+    }
+    for (want) |one| {
+        try std.testing.expectEqual(one.bits, @as(u32, @bitCast(values[one.at])));
+    }
+}
+
+test "a Q6_K scale is signed and its quant code carries a bias of 32" {
+    // `d` is f16 2.0, every scale is 0xFD = -3, and every quant code is 0b111111 = 63, so every
+    // element is 2.0 * (-3) * 31 = -186.0. Reading the scale byte as unsigned would make that
+    // 2.0 * 253 * 31 = 15686.0, and reading the code without its bias 2.0 * (-3) * 63 = -378.0.
+    var blocks: [q6_k_block_bytes]u8 = undefined;
+    @memset(blocks[0..(q6_ql_bytes + q6_qh_bytes)], 0xFF); // every 6-bit code is 63
+    @memset(blocks[(q6_ql_bytes + q6_qh_bytes)..][0..q6_scale_count], 0xFD); // every scale is -3
+    blocks[q6_ql_bytes + q6_qh_bytes + q6_scale_count] = 0x00;
+    blocks[q6_ql_bytes + q6_qh_bytes + q6_scale_count + 1] = 0x40; // d = f16 2.0
+    // One `qh` byte whose four pairs are 0b00, 0b01, 0b11 and 0b11, over the two `ql` bytes whose
+    // nibbles are all 0b1111: the four codes of position 0 are then 15, 31, 63 and 63, and their
+    // elements 0, 32, 64 and 96 are 102.0, 6.0, -186.0 and -186.0. Element 1 reads `ql[1]` and
+    // `qh[1]`, neither of which that byte touches, and so stays at -186.0.
+    blocks[q6_ql_bytes] = 0xF4;
+    // A code of exactly 32 is a quant of 0: element 3 decodes to 2.0 * (-3) * 0, the negative
+    // zero 0x80000000, which no unwritten slot of the output buffer is. The two nibbles of that
+    // same byte `ql[3]` are element 3's -- the low one, now 0 -- and element 67's -- the high
+    // one, still 0xF -- and element 35 reads the low nibble of `ql[35]`, untouched at 0xFF, so
+    // elements 67 and 35 are both -186.
+    blocks[3] = 0xF0;
+    blocks[q6_ql_bytes + 3] = 0xFE;
+    // Scale group 9, elements 144..159, is 0x80 = -128: those elements are 2.0 * (-128) * 31 =
+    // -7936.0, while element 143 of group 8 and element 160 of group 10 stay at -186.0.
+    blocks[q6_ql_bytes + q6_qh_bytes + 9] = 0x80;
+
+    var values: [block_elements]f32 = @splat(unwritten);
+    dequantize_q6_k(&blocks, &values);
+
+    const want = [_]struct { at: u32, bits: u32 }{
+        .{ .at = 0, .bits = 0x42CC0000 }, //   102.0, code 15 against a scale of -3
+        .{ .at = 1, .bits = 0xC33A0000 }, //  -186.0
+        .{ .at = 3, .bits = 0x80000000 }, //   -0.0, the zero of a quant of 0 and a scale of -3
+        .{ .at = 32, .bits = 0x40C00000 }, //     6.0, code 31
+        .{ .at = 35, .bits = 0xC33A0000 }, //  -186.0
+        .{ .at = 64, .bits = 0xC33A0000 }, //  -186.0, code 63
+        .{ .at = 67, .bits = 0xC33A0000 }, //  -186.0
+        .{ .at = 96, .bits = 0xC33A0000 }, //  -186.0
+        .{ .at = 143, .bits = 0xC33A0000 }, // -186.0, scale group 8
+        .{ .at = 144, .bits = 0xC5F80000 }, // -7936.0, scale group 9 is -128
+        .{ .at = 159, .bits = 0xC5F80000 }, // -7936.0, the last element of that group
+        .{ .at = 160, .bits = 0xC33A0000 }, // -186.0, scale group 10
+    };
+    comptime {
+        assert(want.len == 12);
+        for (want, 0..) |one, first| {
+            assert(one.at < block_elements);
+            for (want[first + 1 ..]) |other| assert(other.at != one.at); // one element per row
+        }
+    }
+    for (want) |one| {
+        try std.testing.expectEqual(one.bits, @as(u32, @bitCast(values[one.at])));
     }
 }

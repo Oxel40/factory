@@ -41,6 +41,7 @@ pub fn dequantize(tensor_type: TensorType, blocks: []const u8, out: []f32) !void
         .q2_0 => q2_0.dequantize_q2_0(blocks, out),
         .q4_k => k_quants.dequantize_q4_k(blocks, out),
         .q5_k => k_quants.dequantize_q5_k(blocks, out),
+        .q6_k => k_quants.dequantize_q6_k(blocks, out),
         else => return error.UnsupportedTensorType,
     }
 }
@@ -57,12 +58,13 @@ comptime {
     assert(tensor_type_module.block_elements(.bf16) == 1);
 }
 
-/// Bytes of the widest row buffer a test here needs: one block of the widest block in the table,
-/// which holds a whole row of any format whose rows are one block long. Units: bytes.
-const fixture_block_bytes: u32 = tensor_type_module.block_bytes_max;
+/// Bytes of the widest row buffer a test here needs: one block of the widest block in the table
+/// plus one byte, so the refusals can hand that format's row one byte over its price as well as
+/// one byte under it. Units: bytes.
+const fixture_block_bytes: u32 = tensor_type_module.block_bytes_max + 1;
 
 comptime {
-    assert(fixture_block_bytes == 210); // Q6_K, the widest block of the 13
+    assert(fixture_block_bytes == 211); // Q6_K's 210 bytes, the widest block of the 13, plus one
     assert(tensor_type_module.block_bytes(.q6_k) == 210);
 }
 
@@ -116,23 +118,29 @@ test "blocks one byte short, or one byte long, are refused for every supported f
     const q5_k_long = dequantize(.q5_k, blocks[0..177], values[0..256]);
     try std.testing.expectError(error.SizeMismatch, q5_k_short);
     try std.testing.expectError(error.SizeMismatch, q5_k_long);
+
+    // Q6_K: those 256 elements price 210 bytes, the widest block of the 13 and 34 more than
+    // Q5_K's, so 209 of them and 211 of them are both refused for that row.
+    const q6_k_short = dequantize(.q6_k, blocks[0..209], values[0..256]);
+    const q6_k_long = dequantize(.q6_k, blocks[0..211], values[0..256]);
+    try std.testing.expectError(error.SizeMismatch, q6_k_short);
+    try std.testing.expectError(error.SizeMismatch, q6_k_long);
 }
 
 test "a format with no dequantizer yet is refused at its exact row size" {
-    // One whole block of each of the six formats with no dequantizer: elements and bytes come
+    // One whole block of each of the five formats with no dequantizer: elements and bytes come
     // from the table of `gguf/tensor_type.zig`, so every row here is exactly `row_bytes` of its
     // format and only the dispatch can refuse it.
     const Case = struct { kind: TensorType, elements: u32, bytes: u32 };
     const cases = [_]Case{
         .{ .kind = .iq4_nl, .elements = 32, .bytes = 18 },
-        .{ .kind = .q6_k, .elements = 256, .bytes = 210 },
         .{ .kind = .iq3_xxs, .elements = 256, .bytes = 98 },
         .{ .kind = .iq3_s, .elements = 256, .bytes = 110 },
         .{ .kind = .iq2_s, .elements = 256, .bytes = 82 },
         .{ .kind = .iq4_xs, .elements = 256, .bytes = 136 },
     };
     comptime {
-        assert(cases.len == 6); // every format of the table with no arm in the switch above
+        assert(cases.len == 5); // every format of the table with no arm in the switch above
     }
 
     var blocks: [fixture_block_bytes]u8 = undefined;
@@ -166,12 +174,12 @@ test "the size answer comes first, and the row answer before it" {
 test "an empty row dequantizes to nothing, supported or not" {
     const no_blocks: [0]u8 = .{};
     var no_values: [0]f32 = .{};
-    inline for ([_]TensorType{ .f32, .f16, .bf16, .q8_0, .q2_0, .q4_k, .q5_k }) |tensor_type| {
-        try dequantize(tensor_type, &no_blocks, &no_values);
+    inline for ([_]TensorType{ .f32, .f16, .bf16, .q8_0, .q2_0, .q4_k, .q5_k, .q6_k }) |kind| {
+        try dequantize(kind, &no_blocks, &no_values);
     }
     // Zero elements is a legal row of zero bytes of every format, so an unimplemented format is
     // refused as a format rather than as a size.
-    const refused = dequantize(.q6_k, &no_blocks, &no_values);
+    const refused = dequantize(.iq4_nl, &no_blocks, &no_values);
     try std.testing.expectError(error.UnsupportedTensorType, refused);
 }
 
