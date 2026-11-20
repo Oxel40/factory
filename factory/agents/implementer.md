@@ -26,7 +26,9 @@ an arbitrary line to dodge the length limit). The evaluator checks for this.
 `## Summary`, `## Files changed`, `## Deviations from the plan` (or "None"), `## Feedback
 addressed` (rounds 2+), `## Fitness` (gates pass or fail), `## Concerns`.
 Then stop immediately: no further review. The orchestrator stops you shortly after the report
-appears, so write it only when the work is finished.
+appears, so write it only when the work is finished. A run that ends with neither a report nor a
+change to the allowed paths is run once more; if that one changes nothing either, the round is
+spent without being measured or evaluated.
 <!-- contract:end -->
 
 ## Guidance (the retro improves this section)

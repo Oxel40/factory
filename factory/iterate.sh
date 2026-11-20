@@ -69,6 +69,7 @@ ID='' TITLE='' STAMP='' RUN_REL='' WT='' BRANCH='' BASE=''
 OUTCOME='' REASON='' ROUNDS=0 QUESTION_FILE='' VERDICT=''
 SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0 PLANNER_ATTEMPTS=0
 FITNESS_FAIL_ROUNDS=0 REVISE_ROUNDS=0 VIOLATIONS=0 STALLS=0 TIMEOUTS=0 FIRST_ROUND_PASS=false
+IMPLEMENTED=true IMPLEMENTER_RETRIES=0 EMPTY_ROUNDS=0
 
 # note MESSAGE: log it and keep it in the run journal, which the retro reads.
 note() {
@@ -129,7 +130,8 @@ prompt_planner() {
 }
 
 plan_phase() {
-	local plan=$WT/$RUN_REL/plan.md attempt status started retry=''
+	local plan=$WT/$RUN_REL/plan.md kept=$WT/$RUN_REL/plan-attempt-1.md
+	local attempt status started retry='' problems=''
 	for attempt in 1 2; do
 		started=$SECONDS
 		status=0
@@ -138,14 +140,28 @@ plan_phase() {
 			status=$?
 		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started))
 		[ "$status" -eq 0 ] && ! plan_names_task "$plan" && status=$status_wrong_task
-		[ "$status" -eq 0 ] && break
+		if [ "$status" -eq 0 ]; then
+			problems=$(plan_problems "$plan")
+			[ -z "$problems" ] && break
+			note "planner attempt $attempt wrote an incomplete plan: ${problems//$'\n'/; }"
+			# A second incomplete plan is still a plan: the implementer works around a gap.
+			[ "$attempt" -eq 2 ] && break
+			status=$status_plan_incomplete
+			# The retry revises this plan instead of starting over, and falls back to it.
+			cp "$plan" "$kept"
+		fi
 		[ "$status" -eq 2 ] && TIMEOUTS=$((TIMEOUTS + 1))
+		if [ "$attempt" -eq 2 ] && [ -s "$kept" ]; then
+			note "planner attempt 2 failed (status $status); kept the plan of attempt 1"
+			cp "$kept" "$plan"
+			break
+		fi
 		if [ "$status" -eq "$status_wrong_task" ]; then
 			note "planner attempt $attempt planned another task: $(plan_named_line "$plan")"
-		else
+		elif [ "$status" -ne "$status_plan_incomplete" ]; then
 			note "planner attempt $attempt produced no plan (status $status)"
 		fi
-		retry=$(planner_retry_reason "$attempt" "$status")
+		retry=$(planner_retry_reason "$attempt" "$status" "$problems")
 	done
 	if [ ! -s "$plan" ]; then
 		OUTCOME=failed REASON="the planner produced no plan"
@@ -166,9 +182,64 @@ plan_phase() {
 	branch_push
 }
 
-# A planner status of our own: the agent wrote a plan, but for a task other than task.md (T-026's
-# first attempt planned a task that exists nowhere in this repository).
+# Planner statuses of our own: the agent wrote a plan, but for a task other than task.md (T-026's
+# first attempt planned a task that exists nowhere in this repository), or one that plan_problems
+# finds incomplete.
 status_wrong_task=4
+status_plan_incomplete=5
+
+# plan_problems PLAN: what makes a plan incomplete as a document, one problem per line; empty when
+# it is whole. The tail of a plan is generated last and dies first at an output limit: T-032 lost
+# §5.2-§9, T-034 ended at an empty appendix heading, and T-036 filed its appendix under the next
+# heading and never wrote the §11.2-§11.4 that it cites. T-035 predicted metrics under names the
+# analyzer does not measure, which records null.
+plan_problems() {
+	local plan=$1 prediction known unknown
+	LC_ALL=C awk '
+		/^[ \t]*```/ { pending = ""; fence = !fence; next }
+		fence { next }
+		/^#+[ \t]/ {
+			level = match($0, /[^#]/) - 1
+			if (pending != "" && level <= pending_level) print "empty section: `" pending "`"
+			pending = $0
+			pending_level = level
+			# The task title the contract puts first is a heading followed by the first section.
+			if ($0 ~ /^#+[ \t]+T-[0-9]+:/) pending = ""
+			title = $0
+			sub(/^#+[ \t]+(§)?/, "", title)
+			if (match(title, /^[0-9]+(\.[0-9]+)*/)) have[substr(title, 1, RLENGTH)] = 1
+			next
+		}
+		/[^ \t]/ { pending = "" }
+		{
+			rest = $0
+			while (match(rest, /§[0-9]+(\.[0-9]+)*/)) {
+				cited[substr(rest, RSTART + 2, RLENGTH - 2)] = 1
+				rest = substr(rest, RSTART + RLENGTH)
+			}
+		}
+		END {
+			if (pending != "") print "empty section at the end: `" pending "`"
+			for (number in cited) {
+				if (!(number in have)) print "cites §" number ", but no heading has that number"
+			}
+		}' "$plan" | sort
+	if ! grep -q '^```fitness-prediction' "$plan"; then
+		printf 'no ```fitness-prediction block\n'
+		return 0
+	fi
+	prediction=$(plan_prediction "$plan")
+	if [ "$prediction" = null ] || [ "$prediction" = '{}' ]; then
+		printf 'the ```fitness-prediction block is not a JSON object of numbers\n'
+		return 0
+	fi
+	known=$(tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics | keys' 2>/dev/null || true)
+	[ -n "$known" ] || return 0
+	unknown=$(jq -r --argjson known "$known" 'keys - $known | join(", ")' <<<"$prediction")
+	[ -z "$unknown" ] && return 0
+	printf 'fitness-prediction keys that the analyzer does not measure: %s ' "$unknown"
+	printf '(it measures: %s)\n' "$(jq -r 'join(", ")' <<<"$known")"
+}
 
 # plan_named_line PLAN: the plan's second non-blank line, where it copies task.md's first line.
 plan_named_line() {
@@ -182,10 +253,19 @@ plan_names_task() {
 	[ "$(plan_named_line "$1")" = "$(head -n 1 "$WT/$RUN_REL/task.md")" ]
 }
 
-# planner_retry_reason ATTEMPT STATUS: why that attempt failed, for the next attempt's prompt.
+# planner_retry_reason ATTEMPT STATUS [PROBLEMS]: why that attempt failed, for the next prompt.
 planner_retry_reason() {
-	local attempt=$1 status=$2
-	if [ "$status" -eq "$status_wrong_task" ]; then
+	local attempt=$1 status=$2 problems=${3:-}
+	if [ "$status" -eq "$status_plan_incomplete" ]; then
+		printf 'Attempt %s wrote a plan that is incomplete as a document:\n\n' "$attempt"
+		sed 's/^/- /' <<<"$problems"
+		printf '\nIt is kept at `%s/plan-attempt-1.md`. Copy it to `plan.md` with `cp`, then ' \
+			"$RUN_REL"
+		printf 'fix exactly these problems in place with bash (`cat >>`, `sed -i`): write each '
+		printf 'missing section, or remove what cites it. Do not regenerate the whole file: that '
+		printf 'is what ran into the output limit. If this attempt writes no plan, attempt '
+		printf '1'"'"'s is used as it is.'
+	elif [ "$status" -eq "$status_wrong_task" ]; then
 		printf 'Attempt %s planned a different task. The second non-blank line of `plan.md` ' \
 			"$attempt"
 		printf 'must be the first line of `%s/task.md`, verbatim: `%s`. ' \
@@ -210,10 +290,13 @@ branch_push() {
 # ---------------------------------------------------------------------------------------------
 # Rounds: implement, enforce paths, measure fitness, then (only if the gates pass) evaluate.
 
+# prompt_implementer ROUND [RETRY]: RETRY, when set, says why the previous attempt failed.
 prompt_implementer() {
-	local round=$1 file=$FACTORY_STATE/prompts/$ID-implementer-$1.md
+	local round=$1 retry=${2:-} file=$FACTORY_STATE/prompts/$ID-implementer-$1.md
 	{
-		printf '# Task %s, round %s of %s: implement the plan\n\nRead:\n\n' "$ID" "$round" "$ROUNDS_MAX"
+		printf '# Task %s, round %s of %s: implement the plan\n\n' "$ID" "$round" "$ROUNDS_MAX"
+		[ -n "$retry" ] && printf '**This is a retry.** %s\n\n' "$retry"
+		printf 'Read:\n\n'
 		printf -- '- `%s/task.md` and `%s/plan.md`\n' "$RUN_REL" "$RUN_REL"
 		if [ "$round" -gt 1 ]; then
 			printf -- '- `%s/round-%s/feedback.md`: what must change. ' "$RUN_REL" "$((round - 1))"
@@ -252,26 +335,67 @@ prompt_evaluator() {
 	printf '%s\n' "$file"
 }
 
+# implement_step ROUND: sets IMPLEMENTED=false when the implementer neither wrote its report nor
+# changed a product file, twice. T-034's round 1 implementer ended 75 s in with a reply that made
+# no tool call, and the gates and a full evaluator pass then ran over an unchanged tree. Not called
+# in $(...), so its counters survive.
 implement_step() {
-	local round=$1 dir=$RUN_REL/round-$1 started status=0 violations
-	started=$SECONDS
-	run_agent implementer "$WT" "$WT/$dir/implementer.md" "$TIMEOUT_IMPLEMENTER_S" write \
-		"$(prompt_implementer "$round")" || status=$?
-	SECONDS_IMPLEMENTER=$((SECONDS_IMPLEMENTER + SECONDS - started))
-	# Enforce before any note: note() appends to the run journal in this worktree, and a journal
-	# line written first would be reverted as the implementer's violation and fail the round.
-	violations=$(enforce_paths implementer "$WT" "$dir/implementer.md")
-	case $status in
-	0) ;;
-	2) TIMEOUTS=$((TIMEOUTS + 1)) && note "round $round: implementer timed out" ;;
-	3) STALLS=$((STALLS + 1)) && note "round $round: implementer stalled; evaluating its diff" ;;
-	*) note "round $round: implementer exited without a report" ;;
-	esac
-	if [ -n "$violations" ]; then
-		VIOLATIONS=$((VIOLATIONS + 1))
-		printf '%s\n' "$violations" >"$WT/$dir/violations.txt"
-		note "round $round: reverted changes outside the allowed paths: ${violations//$'\n'/, }"
-	fi
+	local round=$1 dir=$RUN_REL/round-$1 attempt started status violations retry='' spent
+	IMPLEMENTED=true
+	for attempt in 1 2; do
+		started=$SECONDS
+		status=0
+		run_agent implementer "$WT" "$WT/$dir/implementer.md" "$TIMEOUT_IMPLEMENTER_S" write \
+			"$(prompt_implementer "$round" "$retry")" || status=$?
+		spent=$((SECONDS - started))
+		SECONDS_IMPLEMENTER=$((SECONDS_IMPLEMENTER + spent))
+		# Enforce before any note: note() appends to the run journal in this worktree, and a journal
+		# line written first would be reverted as the implementer's violation and fail the round.
+		violations=$(enforce_paths implementer "$WT" "$dir/implementer.md")
+		case $status in
+		0) ;;
+		2) TIMEOUTS=$((TIMEOUTS + 1)) && note "round $round: implementer timed out" ;;
+		3) STALLS=$((STALLS + 1)) && note "round $round: implementer stalled; evaluating its diff" ;;
+		*) note "round $round: implementer exited without a report" ;;
+		esac
+		if [ -n "$violations" ]; then
+			VIOLATIONS=$((VIOLATIONS + 1))
+			printf '%s\n' "$violations" >"$WT/$dir/violations.txt"
+			note "round $round: reverted changes outside the allowed paths: ${violations//$'\n'/, }"
+		fi
+		[ -s "$WT/$dir/implementer.md" ] && return 0
+		product_changed && return 0
+		note "round $round: implementer attempt $attempt changed nothing (status $status, ${spent} s)"
+		[ "$attempt" -eq 2 ] && break
+		IMPLEMENTER_RETRIES=$((IMPLEMENTER_RETRIES + 1))
+		# The journal lines above are not the next attempt's to answer for.
+		worktree_commit "$WT" "$ID: round $round, implementer attempt $attempt changed nothing"
+		retry=$(printf 'Attempt %s ended after %s s without a report and without changing ' \
+			"$attempt" "$spent")
+		retry+='a product file. Every turn must end in a tool call until the report is written: a '
+		retry+='reply with no tool call ends your session.'
+	done
+	IMPLEMENTED=false
+}
+
+# product_changed: whether the worktree changes a product path since the last commit.
+product_changed() {
+	[ -n "$(g -C "$WT" status --porcelain -- src tests bench build.zig build.zig.zon)" ]
+}
+
+# empty_round_feedback ROUND: the feedback of a round with nothing to measure or evaluate.
+empty_round_feedback() {
+	local round=$1 dir=$WT/$RUN_REL/round-$1
+	mkdir -p "$dir"
+	{
+		printf 'VERDICT: REVISE\n\nThe implementer ran twice in round %s, and neither run ' "$round"
+		printf 'changed a product file or wrote a report. Nothing was measured or evaluated.\n'
+		if [ "$round" -gt 1 ]; then
+			printf '\nStill to address, from round %s:\n\n' "$((round - 1))"
+			sed 's/^/> /' "$WT/$RUN_REL/round-$((round - 1))/feedback.md"
+		fi
+	} >"$dir/feedback.md"
+	note "round $round: nothing implemented; skipped fitness and evaluation"
 }
 
 # fitness_step ROUND: returns 0 when every gate passes. Path violations are already reverted, so
@@ -327,8 +451,8 @@ evaluate_step() {
 }
 
 round_notify() {
-	local round=$1 verdict=$2 fitness=$WT/$RUN_REL/round-$1/fitness.json summary
-	summary=$(jq -r '[.results[] | select(.gate and (.pass | not)) | .id] |
+	local round=$1 verdict=$2 fitness=$WT/$RUN_REL/round-$1/fitness.json summary='nothing implemented'
+	[ ! -f "$fitness" ] || summary=$(jq -r '[.results[] | select(.gate and (.pass | not)) | .id] |
 		if length == 0 then "all gates pass" else "failing: " + join(", ") end' "$fitness")
 	notify "$ID round $round/$ROUNDS_MAX: $verdict" "$TITLE ($summary)" low "$(branch_url)"
 }
@@ -342,7 +466,10 @@ rounds_phase() {
 		status_update "$ID round $round/$ROUNDS_MAX: implementing"
 		implement_step "$round"
 		verdict=REVISE
-		if fitness_step "$round"; then
+		if [ "$IMPLEMENTED" = false ]; then
+			EMPTY_ROUNDS=$((EMPTY_ROUNDS + 1))
+			empty_round_feedback "$round"
+		elif fitness_step "$round"; then
 			status_update "$ID round $round/$ROUNDS_MAX: evaluating"
 			evaluate_step "$round"
 			verdict=$VERDICT
@@ -400,12 +527,13 @@ finish_approved() {
 # not `fitness/analyzer/src/...`, which only looks like one.
 nits_product_path='(^|[^[:alnum:]_/.-])(src|tests|bench)/|(^|[^[:alnum:]_/.-])build\.zig'
 
-# Nits from an approved evaluation become a follow-up task at the bottom of the backlog, so they
-# have an owner instead of vanishing with the merge. A follow-up never spawns another follow-up:
-# that would let nits chain forever. The nits are quoted so no line can parse as a task header
-# or status line.
+# Nits from an approved evaluation go to the open nits task, or start one at the bottom of the
+# backlog, so they have an owner instead of vanishing with the merge. One task collects them
+# because a cycle per comment fix cost more than the fixes (T-041 to T-047 were seven such tasks
+# in a row). A nits task never adds nits of its own: that would let them chain forever. The nits
+# are quoted so no line can parse as a task header or status line.
 nits_followup() {
-	local evaluation=$WT/$RUN_REL/round-$ROUNDS/evaluation.md nits next
+	local evaluation=$WT/$RUN_REL/round-$ROUNDS/evaluation.md nits next open section
 	[ -f "$evaluation" ] || return 0
 	local task
 	task=$(backlog_task "$ID") # Not piped into grep -q: SIGPIPE would fail it under pipefail.
@@ -418,13 +546,24 @@ nits_followup() {
 		note "nits name no product file; kept in the evaluation, no follow-up queued"
 		return 0
 	fi
+	section=$FACTORY_STATE/tmp/$ID-nits.md
+	{
+		printf '### Nits from %s (%s)\n\n' "$ID" "$TITLE"
+		sed -e '/[^[:space:]]/,$!d' -e 's/^/> /' <<<"$nits" # from the first non-blank line
+	} >"$section"
+	open=$(backlog_open_nits)
+	if [ -n "$open" ] && backlog_add_nits "$open" "$ID" "$section"; then
+		note "nits added to $open"
+		return 0
+	fi
 	next=$(backlog_next_id)
 	{
-		printf '\n## %s: Follow up the evaluator nits from %s\nstatus: todo\n' "$next" "$ID"
+		printf '\n## %s: Fix the evaluator nits of recent tasks\nstatus: todo\n' "$next"
 		printf 'origin: nits of %s\n\n' "$ID"
-		printf 'The evaluator approved %s (%s) with these non-blocking nits. ' "$ID" "$TITLE"
-		printf 'Fix the ones that still hold; drop the others with a reason.\n\n'
-		sed 's/^/> /' <<<"$nits"
+		printf 'The evaluator approved each task below with non-blocking nits. Fix the ones that\n'
+		printf 'still hold; drop the others with a reason. Line numbers are from when each nit was\n'
+		printf 'written, and later tasks move them: find each place by its text.\n\n'
+		cat "$section"
 		printf '\n### Acceptance\n- Every nit above is fixed, or dropped with a reason in the report.\n'
 	} >>"$(backlog_file)"
 	note "nits queued as $next"
@@ -457,9 +596,9 @@ finish_unapproved() {
 # ---------------------------------------------------------------------------------------------
 # Retro: always. The only phase that changes the factory itself, under the ratchet rule.
 
-# plan_prediction: the planner's predicted fitness metrics (a JSON object), or null.
+# plan_prediction [PLAN]: the planner's predicted fitness metrics (a JSON object), or null.
 plan_prediction() {
-	local plan=$WT/$RUN_REL/plan.md prediction
+	local plan=${1:-$WT/$RUN_REL/plan.md} prediction
 	[ -s "$plan" ] || { echo null; return 0; }
 	prediction=$(awk '/^```fitness-prediction/ { on = 1; next } /^```/ { on = 0 } on' "$plan" |
 		jq -c 'with_entries(select(.value | type == "number"))' 2>/dev/null || true)
@@ -508,6 +647,7 @@ record_metrics() {
 		--argjson fitness_fail "$FITNESS_FAIL_ROUNDS" --argjson revise "$REVISE_ROUNDS" \
 		--argjson violations "$VIOLATIONS" --argjson stalls "$STALLS" \
 		--argjson timeouts "$TIMEOUTS" --argjson planner_attempts "$PLANNER_ATTEMPTS" \
+		--argjson implementer_retries "$IMPLEMENTER_RETRIES" --argjson empty "$EMPTY_ROUNDS" \
 		--arg mp "$MODEL_PLANNER" --arg mi "$MODEL_IMPLEMENTER" \
 		--arg me "$MODEL_EVALUATOR" --arg mr "$MODEL_RETRO" '{
 			task: $task, attempt: $attempt, title: $title, date: $date, outcome: $outcome,
@@ -516,6 +656,7 @@ record_metrics() {
 			first_round_fitness_pass: $first, fitness_fail_rounds: $fitness_fail,
 			revise_rounds: $revise, path_violations: $violations, stalls: $stalls,
 			timeouts: $timeouts, planner_attempts: $planner_attempts,
+			implementer_retries: $implementer_retries, empty_rounds: $empty,
 			product_diff_lines: $diff_lines,
 			plan_prediction: $predicted, plan_actual: $actual, mutation: $mutation,
 			models: {planner: $mp, implementer: $mi, evaluator: $me, retro: $mr}

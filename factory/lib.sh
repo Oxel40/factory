@@ -144,6 +144,37 @@ backlog_next_id() {
 		END { printf "T-%03d\n", max + 1 }' "$(backlog_file)"
 }
 
+# backlog_open_nits: the first todo task that collects evaluator nits (an `origin: nits of` line),
+# or nothing.
+backlog_open_nits() {
+	awk '/^## T-[0-9]+/ { id = $2; sub(":", "", id); todo = 0 }
+		/^status:[[:space:]]*todo[[:space:]]*$/ && id != "" { todo = 1 }
+		/^origin: nits of / && todo { print id; exit }' "$(backlog_file)"
+}
+
+# backlog_add_nits ID SOURCE SECTION_FILE: insert SECTION_FILE above task ID's "### Acceptance"
+# and add SOURCE to its origin line. Fails, changing nothing, when ID has no such heading.
+backlog_add_nits() {
+	local file tmp
+	file=$(backlog_file)
+	tmp=$(mktemp)
+	if ! awk -v want="$1" -v source="$2" -v section="$3" '
+		/^## / { on = 0 }
+		/^## T-[0-9]+/ { id = $2; sub(":", "", id); on = (id == want) }
+		on && /^origin: nits of / { print $0 ", " source; next }
+		on && /^### Acceptance/ && !added {
+			while ((getline line < section) > 0) print line
+			print ""
+			added = 1
+		}
+		{ print }
+		END { exit !added }' "$file" >"$tmp"; then
+		rm -f "$tmp"
+		return 1
+	fi
+	mv "$tmp" "$file"
+}
+
 # backlog_check: prints problems (duplicate ids, missing or unknown status); empty when valid.
 backlog_check() {
 	awk '/^## T-[0-9]+/ { if (id != "" && !seen_status) print id ": no status line"

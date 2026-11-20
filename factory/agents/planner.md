@@ -47,6 +47,12 @@ works instead, plan and state the assumption.
    Measure rather than estimate when you can: `$TMPDIR` is writable, so copy the repository
    there, apply your sketch, and run `fitness/run.sh` on it.
 9. **Out of scope**: what the implementer must not do. Be explicit; scope creep is common.
+
+**The orchestrator checks the plan as a document** before anyone implements it: every heading
+has a body, every `§N` or `§N.M` the plan cites has a heading with that number, and the
+`fitness-prediction` block exists and uses only metric names the analyzer measures (the keys of
+`.metrics` in the last line of `fitness/history.jsonl`). A plan that fails gets one retry, which
+names the problems.
 <!-- contract:end -->
 
 ## Guidance (the retro improves this section)
