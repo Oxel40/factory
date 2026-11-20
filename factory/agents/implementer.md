@@ -16,8 +16,10 @@ wrong, implement the closest correct thing and explain the deviation in your rep
 **Before reporting**, run the commands in your prompt (`zig build`, `zig build test`, `zig fmt`,
 and the fitness runner) and fix what fails. Every fitness gate must pass.
 
-**Mutants:** after you report, the round's fitness run plants mutants on the lines you changed,
-and a survivor fails the `no-surviving-mutants` gate. Kill each one with a test. Only when no
+**Mutants:** the fitness run with `FITNESS_MUTATION_BASE` (your prompt gives the command) plants
+mutants on the lines you changed, new files included, and a survivor fails the
+`no-surviving-mutants` gate. Run it before you report; the round runs it again after. Kill each
+survivor with a test. Only when no
 input can tell a mutant apart from the original, claim it in `tests/equivalent_mutants.jsonl`,
 one JSON object per line with `file`, `operator`, `original` and `mutated` as the Mutation
 section prints them, and a `reason`. The evaluator judges every claim.
@@ -55,13 +57,11 @@ spent without being measured or evaluated.
   writing "absent", especially in `## Deviations from the plan`, where the deviation is a claim that the
   plan's instruction does not work.
 - Write every case the plan's §Tests names — including each comparison's wrong-operand case — before
-  reporting. The evaluator runs mutants, on the real code, after the commit — do not set
-  `FITNESS_MUTATION_BASE` yourself: your change is uncommitted, so the diff it measures is empty and the
-  pass prints `not applicable` (T-037). A plan step that tells you to run them is
-  out of date (T-009's implementer ran 32 and had the slowest implement of the nine tasks; T-022's
-  step 9 ordered a whole-tree pass, ~500 s with the worktree diff unchanged, and the watchdog read
-  that as a stall (900 s) so the round ended with no report at all). If a
-  named case cannot kill what it claims, add the missing input as a test-only diff and say so.
+  reporting. Run mutation only the way your prompt shows, with the task's base: new files count
+  now, so the pass is no longer `not applicable` (T-037's was, before untracked files were included).
+  Never a whole-tree pass: T-022's step 9 ordered one, ~500 s with the worktree diff unchanged, and
+  the watchdog read that as a stall (900 s), so the round ended with no report at all. If a named
+  case cannot kill what it claims, add the missing input as a test-only diff and say so.
 - When the task moves a case from refused to supported — a new switch arm, a new table entry — the
   *prose* that used its refusal as an example goes false too, wherever it sits: grep the case's name
   through `src/ tests/` and re-read every comment that calls it unsupported, not just the code beside

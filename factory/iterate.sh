@@ -308,6 +308,12 @@ prompt_implementer() {
 		printf 'Check your work before you report:\n\n```sh\nzig build && zig build test\n'
 		printf 'zig fmt src build.zig\n%s/fitness/run.sh . "$TMPDIR/fitness"\n```\n\n' "$FACTORY_HOME"
 		printf 'Every fitness gate must pass; the table names what fails and where.\n\n'
+		printf 'Once they pass, run it once more with mutation, which plants mutants on every '
+		printf 'line you changed since the task began (a minute or two):\n\n```sh\n'
+		printf 'FITNESS_MUTATION_BASE=%s %s/fitness/run.sh . "$TMPDIR/fitness"\n```\n\n' \
+			"$BASE" "$FACTORY_HOME"
+		printf 'Kill every survivor it lists, or claim a true equivalent as the Mutation '
+		printf 'section says. The round runs the same check after your report.\n\n'
 		printf 'Last action: write your report to `%s/round-%s/implementer.md`, ' "$RUN_REL" "$round"
 		printf 'then stop. You are stopped shortly after it appears, so write it only when done.\n'
 	} >"$file"

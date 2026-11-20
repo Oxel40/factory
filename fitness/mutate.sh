@@ -61,16 +61,33 @@ changed_files() {
 	if [ -z "$base" ]; then
 		(cd "$project" && find src tests -name '*.zig' -type f 2>/dev/null | sort)
 	else
-		git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'src/*.zig' 'tests/*.zig' |
-			sort
+		{
+			git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'src/*.zig' 'tests/*.zig'
+			untracked 'src/*.zig' 'tests/*.zig'
+		} | sort -u
 	fi
+}
+
+# untracked PATHSPEC...: new files git does not know yet, which `git diff` leaves out. The
+# implementer runs mutation before the orchestrator stages its work; without these, a task that
+# adds a file mutates nothing in it (T-037's implementer saw "not applicable").
+untracked() {
+	git -C "$project" ls-files --others --exclude-standard -- "$@"
+}
+
+# tracked FILE: whether git knows FILE. An untracked file is new in every line.
+tracked() {
+	git -C "$project" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
 }
 
 # changed_goldens: the golden data files under tests/golden/ that changed since $base. None
 # without a base: a whole-tree run is about code, and every golden file has been flipped once.
 changed_goldens() {
 	[ -n "$base" ] || return 0
-	git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'tests/golden/*.bin' | sort
+	{
+		git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'tests/golden/*.bin'
+		untracked 'tests/golden/*.bin'
+	} | sort -u
 }
 
 # golden_mutants: three `golden-byte` mutants per changed golden file, as JSON lines with the
@@ -95,7 +112,7 @@ collect() {
 	while IFS= read -r file; do
 		[ -n "$file" ] || continue
 		lines=()
-		if [ -n "$base" ]; then
+		if [ -n "$base" ] && tracked "$file"; then
 			mapfile -t lines < <(changed_lines "$file")
 			[ ${#lines[@]} -gt 0 ] || continue
 		fi
