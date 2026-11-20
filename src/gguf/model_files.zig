@@ -868,3 +868,236 @@ test "find_tensor returns null for a name no shard holds" {
     try std.testing.expectEqualSlices(u8, written, bias.data);
     try std.testing.expectEqual(@as(u64, bias_bytes), @as(u64, bias.data.len));
 }
+
+// The two shards of a model that **declares** its shard count, written into a real directory by
+// the tests below: the same tensors as the fixtures above and one metadata entry more, the
+// `split.count` that tells `open` how many siblings to look for. Units: bytes.
+const split_entry_bytes: u64 = 8 + 11 + 4 + 2; // "split.count" = 2: prefix, key, type id, u16
+const split_first_infos_bytes: u64 = 24 + entry_bytes + split_entry_bytes + weight_info_bytes;
+const split_second_infos_bytes: u64 = 24 + entry_bytes + embd_info_bytes; // 24+48+67
+const split_first_data_bytes: u64 = weight_bytes; // 288: "blk.weight" alone
+const split_second_data_bytes: u64 = embd_bytes; // 72: the embedding alone
+// Both data sections start at 160, the nearest multiple of the default 32-byte alignment past
+// each file's own infos: 147 and 139 bytes of header, entries and infos, 13 and 21 bytes of
+// padding. The two files therefore differ only in how much padding they carry.
+const split_data_start_bytes: u64 = 160;
+
+const first_shard_name: []const u8 = "model-00001-of-00002.gguf"; // the name `open` is given
+const second_shard_name: []const u8 = "model-00002-of-00002.gguf"; // the one `shard_path` derives
+
+comptime {
+    // The entry's four parts, counted: a GGUF string key is 8 length bytes plus its bytes, then a
+    // 4-byte type id, then the value's own width.
+    assert(split_entry_bytes == 25);
+    assert(split_first_infos_bytes == 147); // the two residues are what put the data at 160 ...
+    assert(split_second_infos_bytes == 139);
+    assert(split_first_infos_bytes % 32 == 19); // ... 13 bytes of padding after the first ...
+    assert(split_second_infos_bytes % 32 == 11); // ... and 21 after the second
+    assert(split_data_start_bytes % 32 == 0); // a multiple of the default alignment ...
+    assert(split_data_start_bytes - split_first_infos_bytes < 32); // ... and the nearest one
+    assert(split_data_start_bytes - split_second_infos_bytes < 32); // for the second file too
+}
+
+/// Test helper: the first shard of a split model: two metadata entries (the architecture and
+/// `split.count`, which declares `shards` shards) and one tensor info, then `data`. The declared
+/// count is what makes `open` go looking for a second file.
+fn build_split_first(buffer: []u8, data: []const u8, shards: u16) gguf_builder.Error![]const u8 {
+    assert(@as(u64, data.len) == split_first_data_bytes); // Precondition: this shard's data.
+    assert(shards >= 1); // Paired: `split_count` refuses a model of no shards.
+    var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 1, 2);
+    try builder.add_string("general.architecture", "qwen4exp");
+    try builder.add_int("split.count", u16, shards);
+    try builder.add_tensor(weight_name, &weight_dims, .q4_k, first_weight_offset);
+    assert(builder.position == split_first_infos_bytes); // Paired: the byte map counted above.
+    return builder.finish(gguf_file.alignment_default, data);
+}
+
+/// Test helper: the second shard of the same model: one entry, one tensor info, then `data`. Its
+/// tensor is in no other shard, so finding it says this shard was really opened.
+fn build_split_second(buffer: []u8, data: []const u8) gguf_builder.Error![]const u8 {
+    assert(@as(u64, data.len) == split_second_data_bytes); // Precondition: this shard's data.
+    var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 1, 1);
+    try builder.add_string("general.architecture", "qwen4exp");
+    try builder.add_tensor(embd_name, &embd_dims, .iq4_nl, 0);
+    assert(builder.position == split_second_infos_bytes); // Paired: the byte map counted above.
+    return builder.finish(gguf_file.alignment_default, data);
+}
+
+/// The directory `std.testing.tmpDir` makes, as a path: it opens `.zig-cache/tmp` under the
+/// process's own working directory and then a random sub-directory of it (`std/testing.zig`,
+/// `tmpDir`), and `open` resolves a path that does not start with `/` against that same working
+/// directory (`std.Io.Dir.cwd`, `openFile`). So joining these names the file a test just wrote.
+const tmp_subdirectory: []const u8 = ".zig-cache/tmp";
+
+/// Test helper: `buffer` filled with the path of `name` inside `tmp`, answered as a view into it.
+/// The three parts are joined by two slashes, and nothing else is written.
+fn tmp_path(buffer: []u8, tmp: *const std.testing.TmpDir, name: []const u8) []const u8 {
+    assert(@as(u64, buffer.len) >= path_bytes_max); // Precondition: a path buffer of this file's.
+    assert(@as(u64, name.len) > 0); // Paired: an empty name would end in a slash.
+    var written: u64 = 0; // units: bytes of `buffer` used
+    for ([_][]const u8{ tmp_subdirectory, &tmp.sub_path, name }) |part| {
+        if (written > 0) { // a slash between the parts, never before the first
+            buffer[written] = '/';
+            written += 1;
+        }
+        @memcpy(buffer[written .. written + part.len], part);
+        written += @as(u64, part.len);
+    }
+    // Postconditions on the bytes just written: the join is the three parts and two slashes, and
+    // the last byte is the extension's, so a part dropped or reordered answers a different path.
+    assert(written == @as(u64, tmp_subdirectory.len) + @as(u64, tmp.sub_path.len) + name.len + 2);
+    assert(buffer[written - 1] == shard_extension[shard_extension.len - 1]);
+    return buffer[0..written];
+}
+
+test "open maps a two-shard model, and each tensor's bytes come from its own shard" {
+    var threaded: std.Io.Threaded = std.Io.Threaded.init(std.testing.allocator, .{});
+    defer threaded.deinit();
+    const io: std.Io = threaded.io();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{}); // a real directory, as `open` needs
+    defer tmp.cleanup();
+
+    var first_buffer: [split_first_infos_bytes + 32 + split_first_data_bytes]u8 = @splat(0xa5);
+    var second_buffer: [split_second_infos_bytes + 32 + split_second_data_bytes]u8 = @splat(0xa5);
+    var first_data: [split_first_data_bytes]u8 = undefined;
+    var second_data: [split_second_data_bytes]u8 = undefined;
+    write_data(&first_data, 1);
+    write_data(&second_data, 200); // a different pattern from the first shard's bytes
+    const first_bytes: []const u8 = try build_split_first(&first_buffer, &first_data, 2);
+    const second_bytes: []const u8 = try build_split_second(&second_buffer, &second_data);
+    // The fixture's size, pinned on the bytes the writer built: 160 bytes of header, entries,
+    // infos and padding, then the tensor's own bytes.
+    try std.testing.expectEqual(@as(u64, 448), @as(u64, first_bytes.len));
+    try std.testing.expectEqual(@as(u64, 232), @as(u64, second_bytes.len));
+
+    // The two names a two-shard model carries: `open` is given the first and derives the second.
+    try tmp.dir.writeFile(io, .{ .sub_path = first_shard_name, .data = first_bytes });
+    try tmp.dir.writeFile(io, .{ .sub_path = second_shard_name, .data = second_bytes });
+
+    var path_buffer: [path_bytes_max]u8 = undefined;
+    const path: []const u8 = tmp_path(&path_buffer, &tmp, first_shard_name);
+    var model: ModelFiles = try open(io, std.testing.allocator, path);
+    defer close(&model, io); // whatever the assertions below do, the shards get unmapped
+
+    try std.testing.expectEqual(@as(u16, 2), model.shard_count); // the declared count, opened
+    // Every registered shard owns a mapping, and its `bytes` are that whole mapping: not a copy,
+    // and not the other shard's. The two lengths are the two file sizes above.
+    const first_map: MemoryMap = model.maps[0].?;
+    const second_map: MemoryMap = model.maps[1].?;
+    try std.testing.expectEqual(@as(u64, 448), @as(u64, first_map.memory.len));
+    try std.testing.expectEqual(@as(u64, 232), @as(u64, second_map.memory.len));
+    try std.testing.expectEqual(
+        @intFromPtr(first_map.memory.ptr),
+        @intFromPtr(model.files[0].bytes.ptr),
+    );
+    try std.testing.expectEqual(
+        @intFromPtr(second_map.memory.ptr),
+        @intFromPtr(model.files[1].bytes.ptr),
+    );
+    // Each file's data section starts where *its own* infos end, padded out to the default
+    // alignment, and each tensor's bytes sit at that start of the mapping of its own file.
+    try std.testing.expectEqual(split_data_start_bytes, model.files[0].data_start);
+    try std.testing.expectEqual(split_data_start_bytes, model.files[1].data_start);
+
+    const weight: Tensor = find_tensor(&model, weight_name) orelse
+        return error.TestUnexpectedResult; // the first shard holds this one
+    try std.testing.expectEqualSlices(u8, &first_data, weight.data); // all 288 bytes
+    try std.testing.expectEqual(
+        @intFromPtr(first_map.memory.ptr) + split_data_start_bytes,
+        @intFromPtr(weight.data.ptr),
+    );
+
+    const embd: Tensor = find_tensor(&model, embd_name) orelse
+        return error.TestUnexpectedResult; // and only the second shard holds this one
+    try std.testing.expectEqualSlices(u8, &second_data, embd.data); // all 72 bytes, likewise
+    try std.testing.expectEqual(
+        @intFromPtr(second_map.memory.ptr) + split_data_start_bytes,
+        @intFromPtr(embd.data.ptr),
+    );
+}
+
+test "close unmaps every shard, and a second close unmaps nothing" {
+    var threaded: std.Io.Threaded = std.Io.Threaded.init(std.testing.allocator, .{});
+    defer threaded.deinit();
+    const io: std.Io = threaded.io();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var first_buffer: [split_first_infos_bytes + 32 + split_first_data_bytes]u8 = @splat(0xa5);
+    var second_buffer: [split_second_infos_bytes + 32 + split_second_data_bytes]u8 = @splat(0xa5);
+    var first_data: [split_first_data_bytes]u8 = undefined;
+    var second_data: [split_second_data_bytes]u8 = undefined;
+    write_data(&first_data, 1);
+    write_data(&second_data, 200);
+    const first_bytes: []const u8 = try build_split_first(&first_buffer, &first_data, 2);
+    const second_bytes: []const u8 = try build_split_second(&second_buffer, &second_data);
+    try tmp.dir.writeFile(io, .{ .sub_path = first_shard_name, .data = first_bytes });
+    try tmp.dir.writeFile(io, .{ .sub_path = second_shard_name, .data = second_bytes });
+    var path_buffer: [path_bytes_max]u8 = undefined;
+    const path: []const u8 = tmp_path(&path_buffer, &tmp, first_shard_name);
+
+    var model: ModelFiles = try open(io, std.testing.allocator, path);
+    defer close(&model, io); // the third close, on the way out of the test
+    close(&model, io);
+
+    // Nothing is registered and no map is left: `close` zeroes the count last, so the loops above
+    // ran over both shards, and the slots they cleared are the ones the assertions read.
+    try std.testing.expectEqual(@as(u16, 0), model.shard_count);
+    try std.testing.expectEqual(null, model.maps[0]);
+    try std.testing.expectEqual(null, model.maps[1]);
+    // A lookup after `close` walks the zero registered slots, so it answers null rather than
+    // reading pages that are gone or arrays that were freed.
+    try std.testing.expectEqual(null, find_tensor(&model, weight_name));
+    try std.testing.expectEqual(null, find_tensor(&model, embd_name));
+
+    close(&model, io); // the second close: no slot holds a map, so nothing is released twice
+    try std.testing.expectEqual(@as(u16, 0), model.shard_count);
+    try std.testing.expectEqual(null, model.maps[0]);
+    try std.testing.expectEqual(null, model.maps[1]);
+}
+
+test "a declared second shard that is not there is refused, and the first is released" {
+    var threaded: std.Io.Threaded = std.Io.Threaded.init(std.testing.allocator, .{});
+    defer threaded.deinit();
+    const io: std.Io = threaded.io();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var first_buffer: [split_first_infos_bytes + 32 + split_first_data_bytes]u8 = @splat(0xa5);
+    var second_buffer: [split_second_infos_bytes + 32 + split_second_data_bytes]u8 = @splat(0xa5);
+    var first_data: [split_first_data_bytes]u8 = undefined;
+    var second_data: [split_second_data_bytes]u8 = undefined;
+    write_data(&first_data, 1);
+    write_data(&second_data, 200);
+    const first_bytes: []const u8 = try build_split_first(&first_buffer, &first_data, 2);
+    const second_bytes: []const u8 = try build_split_second(&second_buffer, &second_data);
+    // Only the first shard is on disk, and it declares two. `std.testing.allocator` fails this
+    // test if an allocation is still live when it ends, which is what pins the release of the
+    // first shard's two parsed arrays on the error path.
+    try tmp.dir.writeFile(io, .{ .sub_path = first_shard_name, .data = first_bytes });
+    var path_buffer: [path_bytes_max]u8 = undefined;
+    const path: []const u8 = tmp_path(&path_buffer, &tmp, first_shard_name);
+    try std.testing.expectError(error.FileNotFound, open(io, std.testing.allocator, path));
+
+    // The same path again, now that the second shard exists but stops 32 bytes short of the data
+    // its info prices: a different error, from a different shard. It is the *sibling's* name that
+    // was missing above, and `open` got far enough to map and parse that sibling here.
+    try tmp.dir.writeFile(io, .{
+        .sub_path = second_shard_name,
+        .data = second_bytes[0 .. second_bytes.len - 32],
+    });
+    try std.testing.expectError(
+        error.TensorOutOfBounds,
+        open(io, std.testing.allocator, path),
+    );
+}
+
+test "open on a directory is refused before anything is mapped" {
+    var threaded: std.Io.Threaded = std.Io.Threaded.init(std.testing.allocator, .{});
+    defer threaded.deinit();
+    const io: std.Io = threaded.io();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    // `tmpDir` made this directory, and nothing was written into it. Its own path needs no join:
+    // it is the one constant above, relative to the working directory this process has.
+    try std.testing.expectError(error.IsDir, open(io, std.testing.allocator, tmp_subdirectory));
+}

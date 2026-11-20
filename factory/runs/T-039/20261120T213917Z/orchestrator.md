@@ -1,0 +1,4 @@
+- 21:39:23Z started T-039: Test opening a two-shard model from a temporary directory (branch factory/T-039-20261120T213917Z, base ae0d423f589c)
+- 21:48:54Z planner attempt 1 produced no plan (status 1)
+- 22:48:32Z round 1: fitness gates pass
+- 23:26:49Z round 1: evaluator verdict APPROVE
