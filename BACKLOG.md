@@ -652,7 +652,7 @@ tables a golden of their own.
 - `tests/golden/gen/run.sh` reproduces `tests/golden/quant/` byte for byte, tables included.
 
 ## T-036: Dequantize IQ3_S
-status: in-progress
+status: done
 
 Milestone M1. On the pattern of T-035: port `dequantize_row_iq3_s` (`ggml-quants.c`) into
 `src/quant/iq3_s.zig`, with `iq3s_grid` (512 × u32) added to `src/quant/iq_tables.zig` and to
@@ -875,6 +875,23 @@ The evaluator approved T-035 (Dequantize IQ3_XXS, with checked lookup tables) wi
 >   `_ = &…;` lines into the existing `comptime` block at `:417` also leaves it exit 0. Do the move
 >   (the lesson's rule is that an anchor is not a test), or delete them; leave
 >   `src/main.zig:546` alone, that import is AGENTS.md's house rule for a new file.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-047: Follow up the evaluator nits from T-036
+status: todo
+origin: nits of T-036
+
+The evaluator approved T-036 (Dequantize IQ3_S) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> - `tests/golden/dequantize_test.zig:67` and `:70`: the per-file comments say "as the other four
+>   quantized files" and "as the other five quantized files". Both are false — the `golden` table walks
+>   9 quantized files, so from either comment's own file there are eight others — and they now sit two
+>   lines from the correct "other eight" wording this change wrote at `:74` and `:77`. Make both read
+>   "eight" (or state the count once above the `comptime` block instead of repeating it per file), so
+>   the next format added has one place to update rather than four drifting numbers.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
