@@ -599,7 +599,7 @@ Milestone M1. The 256-element K-quants with 6-bit scales and mins, on the patter
 - A unit test of the scale unpacking for all 8 sub-blocks, with scales and mins at 0 and 63.
 
 ## T-033: Dequantize Q6_K
-status: in-progress
+status: done
 
 Milestone M1. On the pattern of T-032: port `dequantize_row_q6_K` (`ggml-quants.c`) into
 `src/quant/k_quants.zig`. Each element has 4 low bits in `ql` and 2 high bits in `qh`, and the
@@ -819,6 +819,25 @@ The evaluator approved T-032 (Dequantize Q4_K and Q5_K) with these non-blocking 
 >    (`:83`) do mean section bytes. Give one of them the second coordinate once ("scale bytes, 4 on in
 >    the block"), or set the fixtures through `blocks[2 * half_bytes ..][0..scale_min_bytes]` so
 >    comment and code count from the same byte.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-044: Follow up the evaluator nits from T-033
+status: todo
+origin: nits of T-033
+
+The evaluator approved T-033 (Dequantize Q6_K) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> - `src/quant/k_quants.zig:658-661`: the comment above `seen` restates the test's opening comment
+>   almost word for word ("3 times the smallest scale here, 129, is past any int8 scale" appears at
+>   :640 and again at :660). Keep one: leave :636-644 as the argument and cut :658-661 down to the
+>   sentence that says how the check works ("`seen` is indexed by the product itself, so `distinct`
+>   counts the different products").
+> - `src/quant/k_quants.zig:279`: the doc comment wraps mid phrase — "…is the block's 16 scales. A
+>   code is" / "read as `code - 32`, so both factors…". Rewrap the sentence to a break at a clause
+>   boundary (the line has 47 columns of slack); `zig fmt` will not do it.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
