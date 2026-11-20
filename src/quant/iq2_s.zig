@@ -83,7 +83,6 @@ fn decode_group(
     values: []f32,
 ) void {
     assert(values.len == group_elements); // the caller builds this slice out of the row
-    assert(signs.len == group_indices); // one sign byte per index, inside the block
 
     for (0..group_indices) |index| {
         // ggml's `(qh[ib32] << (8 - 2*l) & 0x300)`: index `index` takes bits `2*index` and

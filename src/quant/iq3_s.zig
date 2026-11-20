@@ -71,7 +71,6 @@ fn decode_group(
     values: []f32,
 ) void {
     assert(values.len == group_elements); // the caller builds this slice out of the row
-    assert(indices.len == group_indices); // and its 8 index bytes stay inside the block
 
     for (0..pair_count) |pair| {
         // ggml's `(qh[0] << (8 - 2*l)) & 256` and `(qh[0] << (7 - 2*l)) & 256`: pair `pair`

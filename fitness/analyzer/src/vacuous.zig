@@ -1,8 +1,8 @@
 //! Vacuous assertions: asserts that can never fire, because they compare a value with itself.
 //!
-//! TigerStyle asks for assertions that catch a wrong program. These four shapes catch nothing, and
-//! they recur in review (T-004, T-005, T-007, T-008, T-009), so they are measured here instead of
-//! being found by hand:
+//! TigerStyle asks for assertions that catch a wrong program. These five shapes catch nothing, and
+//! they recur in review (T-004, T-005, T-007, T-008, T-009, T-037), so they are measured here
+//! instead of being found by hand:
 //!
 //! - `constant_only`: both sides are literals and `maxInt`/`minInt` of a primitive type,
 //!   `assert(maxInt(u32) == 4_294_967_295)`.
@@ -12,6 +12,8 @@
 //!   block, `len = 0; assert(len == 0);`.
 //! - `comptime_twin`: a runtime assert whose argument is, token for token, a `comptime` assert in
 //!   the same file. The compiler already proved it.
+//! - `fixed_length`: the `.len` of a parameter whose type is an array, `[N]T`, `*[N]T` or
+//!   `*const [N]T`, compared with that same `N` inside its function. The type already says so.
 //!
 //! Matching is by tokens, without types or scopes, so it only flags what is plainly the same text.
 //! An assert that compares with a *measured* literal (`assert(header_bytes == 24)`) is not flagged:
@@ -22,7 +24,13 @@ const assert = std.debug.assert;
 const Ast = std.zig.Ast;
 const Tag = std.zig.Token.Tag;
 
-pub const Shape = enum { constant_only, own_definition, restated_assignment, comptime_twin };
+pub const Shape = enum {
+    constant_only,
+    own_definition,
+    restated_assignment,
+    comptime_twin,
+    fixed_length,
+};
 
 /// One vacuous assert: the token of its `assert` identifier, and why it can never fire.
 pub const Hit = struct {
@@ -48,6 +56,14 @@ const Definition = struct {
     scope: Range,
 };
 
+/// A parameter declared with an array type, `name: [N]T`, `*[N]T` or `*const [N]T`, as the
+/// normalized text of `N`, and the body of its function, where `name.len` is `N` by type.
+const FixedParameter = struct {
+    name: []const u8,
+    length: []const u8,
+    body: Range,
+};
+
 /// One `assert(...)` call: its argument, and whether it is evaluated at compile time.
 const Call = struct {
     token: Ast.TokenIndex,
@@ -61,9 +77,10 @@ pub fn find(arena: std.mem.Allocator, tree: *const Ast) ![]const Hit {
     assert(tree.tokens.len > 0);
     const calls = try collect_calls(arena, tree);
     const definitions = try collect_definitions(arena, tree);
+    const fixed = try collect_fixed_parameters(arena, tree);
     var hits: std.ArrayList(Hit) = .empty;
     for (calls) |call| {
-        const shape = try classify(arena, tree, call, calls, definitions) orelse continue;
+        const shape = try classify(arena, tree, call, calls, definitions, fixed) orelse continue;
         try hits.append(arena, .{ .token = call.token, .shape = shape });
     }
     assert(hits.items.len <= calls.len);
@@ -77,6 +94,7 @@ fn classify(
     call: Call,
     calls: []const Call,
     definitions: []const Definition,
+    fixed: []const FixedParameter,
 ) !?Shape {
     assert(call.argument.first <= call.argument.end);
     assert(call.start <= call.token);
@@ -96,6 +114,8 @@ fn classify(
     if (constant_only(tree, left) and constant_only(tree, right)) return .constant_only;
     const left_text = try text(arena, tree, left);
     const right_text = try text(arena, tree, right);
+    if (fixed_length(fixed, call.token, left_text, right_text)) return .fixed_length;
+    if (fixed_length(fixed, call.token, right_text, left_text)) return .fixed_length;
     if (defines(definitions, call.token, left_text, right_text)) return .own_definition;
     if (defines(definitions, call.token, right_text, left_text)) return .own_definition;
     if (try restates(arena, tree, call.start, left_text, right_text)) return .restated_assignment;
@@ -117,6 +137,100 @@ fn defines(
         if (std.mem.eql(u8, definition.expression, expression)) return true;
     }
     return false;
+}
+
+/// Whether `left` is `name . len` and `right` the length of the array parameter `name` of the
+/// function whose body holds `token`.
+fn fixed_length(
+    fixed: []const FixedParameter,
+    token: Ast.TokenIndex,
+    left: []const u8,
+    right: []const u8,
+) bool {
+    assert(left.len > 0);
+    assert(right.len > 0);
+    const suffix = " . len";
+    if (!std.mem.endsWith(u8, left, suffix)) return false;
+    const name = left[0 .. left.len - suffix.len];
+    for (fixed) |parameter| {
+        if (token <= parameter.body.first or token >= parameter.body.end) continue;
+        if (!std.mem.eql(u8, parameter.name, name)) continue;
+        if (std.mem.eql(u8, parameter.length, right)) return true;
+    }
+    return false;
+}
+
+/// Every parameter of a function with a body whose type is an array or a pointer to one.
+fn collect_fixed_parameters(arena: std.mem.Allocator, tree: *const Ast) ![]const FixedParameter {
+    assert(tree.nodes.len <= std.math.maxInt(u32)); // Node indexes are u32.
+    var parameters: std.ArrayList(FixedParameter) = .empty;
+    for (0..tree.nodes.len) |index| {
+        const node: Ast.Node.Index = @fromBackingInt(@intCast(@as(u32, @intCast(index))));
+        if (tree.nodeTag(node) != .fn_decl) continue;
+        var buffer: [1]Ast.Node.Index = undefined;
+        const proto = tree.fullFnProto(&buffer, node).?;
+        const body_node = tree.nodeData(node).node_and_node[1];
+        const body: Range = .{
+            .first = tree.firstToken(body_node),
+            .end = tree.lastToken(body_node),
+        };
+        var iterator = proto.iterate(tree);
+        while (iterator.next()) |parameter| {
+            const name_token = parameter.name_token orelse continue;
+            const type_node = parameter.type_expr orelse continue;
+            const type_range: Range = .{
+                .first = tree.firstToken(type_node),
+                .end = tree.lastToken(type_node) + 1,
+            };
+            const length = array_length(tree, type_range) orelse continue;
+            try parameters.append(arena, .{
+                .name = tree.tokenSlice(name_token),
+                .length = try text(arena, tree, length),
+                .body = body,
+            });
+        }
+    }
+    assert(parameters.items.len <= tree.tokens.len);
+    return parameters.items;
+}
+
+/// The tokens of `N` in a type `[N]T`, `*[N]T` or `*const [N]T`, without a sentinel (`[N:0]T`).
+/// Null for every other type: a slice, a many-item pointer, an inferred length.
+fn array_length(tree: *const Ast, type_range: Range) ?Range {
+    assert(type_range.first < type_range.end);
+    assert(type_range.end <= tree.tokens.len);
+    var token = type_range.first;
+    if (tree.tokenTag(token) == .asterisk) token += 1;
+    if (token < type_range.end and tree.tokenTag(token) == .keyword_const) token += 1;
+    if (token + 1 >= type_range.end or tree.tokenTag(token) != .l_bracket) return null;
+    const first = token + 1;
+    const close = closing_bracket(tree, .{ .first = first, .end = type_range.end }) orelse
+        return null;
+    const end = top_level(tree, .{ .first = first, .end = close }, .colon) orelse close;
+    if (end == first) return null; // `[]T`, a slice.
+    if (tree.tokenTag(first) == .asterisk) return null; // `[*]T`, a many-item pointer.
+    if (end == first + 1 and std.mem.eql(u8, tree.tokenSlice(first), "_")) return null;
+    assert(first < end);
+    return .{ .first = first, .end = end };
+}
+
+/// The `]` that closes a `[` just before `range.first`, or null when `range` ends first.
+fn closing_bracket(tree: *const Ast, range: Range) ?Ast.TokenIndex {
+    assert(range.first <= range.end);
+    assert(range.end <= tree.tokens.len);
+    var depth: u32 = 0;
+    for (range.first..range.end) |index| {
+        const token: Ast.TokenIndex = @intCast(index);
+        switch (tree.tokenTag(token)) {
+            .l_bracket, .l_paren => depth += 1,
+            .r_bracket, .r_paren => {
+                if (depth == 0) return if (tree.tokenTag(token) == .r_bracket) token else null;
+                depth -= 1;
+            },
+            else => {},
+        }
+    }
+    return null;
 }
 
 /// Whether one of the few statements before `start`, in the same block, assigns `right` to
@@ -447,6 +561,31 @@ test "a constant of the same name in another block is not a definition" {
     ;
     const shapes = try shapes_of(arena_state.allocator(), source);
     try std.testing.expectEqual(@as(usize, 0), shapes.len);
+}
+
+test "the length of an array parameter compared with its own type is found" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn decode(signs: *const [group]u8, values: []f32, scales: [2]f32, raw: [*]u8) void {
+        \\    assert(signs.len == group);
+        \\    assert(2 == scales.len);
+        \\    assert(values.len == group);
+        \\    assert(signs.len == 2 * group);
+        \\    assert(raw[0] == 0);
+        \\}
+        \\fn sentinel(name: *const [count:0]u8, rows: *[@sizeOf(Row)]u8) void {
+        \\    assert(name.len == count);
+        \\    assert(rows.len == @sizeOf(Row));
+        \\}
+        \\fn other(signs: []const u8) void {
+        \\    assert(signs.len == group);
+        \\}
+    ;
+    const shapes = try shapes_of(arena_state.allocator(), source);
+    try std.testing.expectEqualSlices(Shape, &.{
+        .fixed_length, .fixed_length, .fixed_length, .fixed_length,
+    }, shapes);
 }
 
 test "a restated const and the std.debug.assert spelling are found" {

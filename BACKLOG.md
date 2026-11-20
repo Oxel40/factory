@@ -971,14 +971,5 @@ The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fi
 >    quantized files`, or state the count once above the `samples_q8_0.len` assert and drop it from
 >    the other three comments.
 
-### From the T-037 retro: asserts that cannot fire
-
-An `assert` that compares the `.len` of a `*const [N]T` parameter with `N` restates the type: the
-compiler already guarantees it. The retro found this shape in all four IQ dequantizers. Look for
-it near `src/quant/iq2_s.zig:86`, `src/quant/iq3_s.zig:74`, `src/quant/iq4.zig:109` and
-`src/quant/iq3_xxs.zig:83`, and check every other `src/` file for it too. Delete each one, or
-replace it with an assert about something the type does not already guarantee. Change the
-whole family in one go. The asserts on slices (`[]const T`) stay.
-
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
