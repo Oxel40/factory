@@ -800,7 +800,7 @@ them: find each place by its text, not its number.
 - Every other nit above is fixed, or dropped with a reason in the report.
 
 ## T-038: Dequantize rows of a model tensor
-status: todo
+status: in-progress
 
 Milestone M1, the last task: the API that M2's reference ops read weights through.
 
