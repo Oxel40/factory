@@ -843,7 +843,7 @@ tasks changed `main.zig`, and it changed together with `src/quant/dequantize.zig
   it only from `src/quant.zig`, and shows `zig build test` failing on it.
 
 ## T-039: Test opening a two-shard model from a temporary directory
-status: todo
+status: in-progress
 
 `model_files.open` and `close` (`src/gguf/model_files.zig`) are covered only by the `inspect`
 run on the real model, so 9 to 11 mutation survivors sit in `open` and `open_shard`: the mmap
