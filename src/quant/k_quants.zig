@@ -126,8 +126,8 @@ comptime {
         q6_scale_count - 1);
 }
 
-/// A NaN that no product of these formats can produce, so a test can tell an element the row
-/// function never wrote from one it wrote as zero. Units: none.
+/// Test helper: a NaN that no product of these formats can produce, so a test can tell an
+/// element the row function never wrote from one it wrote as zero. Units: none.
 const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));
 
 /// One sub-block's scale and min, unpacked from the 12 scale bytes of a block. Both are 6-bit
@@ -276,9 +276,9 @@ pub fn dequantize_q5_k(blocks: []const u8, out: []f32) void {
 /// its four elements 32 places apart; its scale is `scales[8 * half + 2 * quarter +
 /// position / 16]`, and the 16 elements that share a `quarter` and a `position / 16` are one
 /// scale group: 16 consecutive elements of one half, and 4 quarters times 2 such groups times 2
-/// halves is the block's 16 scales. A code is
-/// read as `code - 32`, so both factors of the product are signed. `out` has `out.len` elements
-/// and every one of them is written.
+/// halves is the block's 16 scales.
+/// A code is read as `code - 32`, so both factors of the product are signed. `out` has
+/// `out.len` elements and every one of them is written.
 pub fn dequantize_q6_k(blocks: []const u8, out: []f32) void {
     assert(out.len % block_elements == 0); // a cut last block is a wrong row, not a short one
     assert(blocks.len == @divExact(out.len, block_elements) * q6_k_block_bytes); // the price
@@ -332,7 +332,8 @@ test "the 8 sub-block scale-and-min pairs come out of the 12 scale bytes as ggml
     // Every one of the 12 bytes is different, and every one of the 16 answers is a different
     // combination of them: bytes 0..3 give sub-blocks 0..3 their scale and sub-blocks 4..7 the
     // top 2 bits of theirs, bytes 4..7 the same twice over for the mins, and bytes 8..11 the two
-    // nibbles of sub-blocks 4..7 -- low nibble scale, high nibble min.
+    // nibbles of sub-blocks 4..7 -- low nibble scale, high nibble min. These byte numbers count
+    // from the start of the 12-byte scale section, 4 bytes into a Q4_K or Q5_K block.
     const packed_scales = [12]u8{
         0xC1, 0x82, 0x43, 0x04, 0xC5, 0x86, 0x47, 0x08, 0x21, 0x52, 0x83, 0xE4,
     };
@@ -372,21 +373,24 @@ test "a scale and a min of 0, and of 63, unpack to themselves in all 8 sub-block
 
 test "each Q4_K sub-block's scale and min cover its own 32 elements" {
     // One block, d and dmin both f16 1.0. The eight sub-blocks are scaled 1 to 8 and min-free,
-    // the first four in the low 6 bits of bytes 0..3 and the other four in the low nibbles of
-    // bytes 8..11, and every quant nibble is 1 -- so each element is its sub-block's scale.
+    // the first four in the low 6 bits of scale bytes 0..3 and the other four in the low
+    // nibbles of scale bytes 8..11, and every quant nibble is 1 -- so each element is its
+    // sub-block's scale. The scale section is a slice of the block below, so a byte number in
+    // this comment and a byte number in the code are the same one.
     var blocks: [q4_k_block_bytes]u8 = @splat(0);
     blocks[0] = 0x00;
     blocks[1] = 0x3C; // d = 1.0
     blocks[2] = 0x00;
     blocks[3] = 0x3C; // dmin = 1.0
-    blocks[4] = 1;
-    blocks[5] = 2;
-    blocks[6] = 3;
-    blocks[7] = 4;
-    blocks[12] = 5;
-    blocks[13] = 6;
-    blocks[14] = 7;
-    blocks[15] = 8;
+    const scales = blocks[2 * half_bytes ..][0..scale_min_bytes];
+    scales[0] = 1;
+    scales[1] = 2;
+    scales[2] = 3;
+    scales[3] = 4;
+    scales[8] = 5;
+    scales[9] = 6;
+    scales[10] = 7;
+    scales[11] = 8;
     for (2 * half_bytes + scale_min_bytes..blocks.len) |i| blocks[i] = 0x11;
 
     var values: [block_elements]f32 = @splat(unwritten);
@@ -408,15 +412,16 @@ test "each Q4_K sub-block's scale and min cover its own 32 elements" {
 }
 
 test "a Q4_K byte's low nibble is the element 32 places before its high nibble" {
-    // Scale 1 and min 0 in all 8 sub-blocks -- 1 in the low 6 bits of bytes 0..3 and again in the
-    // low nibble of bytes 8..11, the two encodings of the same value -- and d and dmin 1.0, so
-    // each element is exactly the 4-bit quant it was made of.
+    // Scale 1 and min 0 in all 8 sub-blocks -- 1 in the low 6 bits of scale bytes 0..3 and again
+    // in the low nibble of scale bytes 8..11, the two encodings of the same value -- and d and
+    // dmin 1.0, so each element is exactly the 4-bit quant it was made of.
     var blocks: [q4_k_block_bytes]u8 = @splat(0);
     blocks[0] = 0x00;
     blocks[1] = 0x3C; // d = 1.0
     blocks[2] = 0x00;
     blocks[3] = 0x3C; // dmin = 1.0
-    for ([_]u32{ 4, 5, 6, 7, 12, 13, 14, 15 }) |i| blocks[i] = 1;
+    const scales = blocks[2 * half_bytes ..][0..scale_min_bytes];
+    for ([_]u32{ 0, 1, 2, 3, 8, 9, 10, 11 }) |i| scales[i] = 1;
     blocks[16] = 0x21; // group 0, quant byte 0: elements 0 and 32
     blocks[17] = 0x03; // group 0, quant byte 1: elements 1 and 33
     blocks[47] = 0xF0; // group 0's last quant byte: elements 31 and 63
@@ -447,19 +452,21 @@ test "a Q4_K byte's low nibble is the element 32 places before its high nibble" 
 }
 
 test "a Q4_K element is d1 * q - m1, with d1 = d * sc and m1 = dmin * m" {
-    // d is f16 0.5 and dmin f16 0.25; all 8 sub-blocks carry sc 5 (low 6 bits of bytes 0..3, and
-    // the low nibble of bytes 8..11 with the top 2 bits of bytes 0..3 zero) and m 3 (low 6 bits
-    // of bytes 4..7, and their high nibbles). Every quant nibble is 15, so every element is
-    // (0.5 * 5) * 15 - (0.25 * 3) = 37.5 - 0.75 = 36.75. Reassociating gives other numbers:
-    // d1 * (q - m1) is 35.625, a min that never met dmin is 34.5, and (d1 - m1) * q is 26.25.
+    // d is f16 0.5 and dmin f16 0.25; all 8 sub-blocks carry sc 5 (the low 6 bits of scale bytes
+    // 0..3, and the low nibble of scale bytes 8..11 with the top 2 bits of scale bytes 0..3
+    // zero) and m 3 (the low 6 bits of scale bytes 4..7, and their high nibbles). Every
+    // quant nibble is 15, so every element is (0.5 * 5) * 15 - (0.25 * 3) = 37.5 - 0.75 =
+    // 36.75. Reassociating gives other numbers: d1 * (q - m1) is 35.625, a min that never
+    // met dmin is 34.5, and (d1 - m1) * q is 26.25.
     var blocks: [q4_k_block_bytes]u8 = @splat(0);
     blocks[0] = 0x00;
     blocks[1] = 0x38; // d = 0.5
     blocks[2] = 0x00;
     blocks[3] = 0x34; // dmin = 0.25
-    for ([_]u32{ 4, 5, 6, 7 }) |i| blocks[i] = 5;
-    for ([_]u32{ 8, 9, 10, 11 }) |i| blocks[i] = 3;
-    for ([_]u32{ 12, 13, 14, 15 }) |i| blocks[i] = 0x35; // 5 in the low nibble, 3 in the high
+    const scales = blocks[2 * half_bytes ..][0..scale_min_bytes];
+    for ([_]u32{ 0, 1, 2, 3 }) |i| scales[i] = 5;
+    for ([_]u32{ 4, 5, 6, 7 }) |i| scales[i] = 3;
+    for ([_]u32{ 8, 9, 10, 11 }) |i| scales[i] = 0x35; // 5 in the low nibble, 3 in the high
     for (2 * half_bytes + scale_min_bytes..blocks.len) |i| blocks[i] = 0xFF;
 
     var values: [block_elements]f32 = @splat(unwritten);
@@ -472,7 +479,7 @@ test "a Q4_K element is d1 * q - m1, with d1 = d * sc and m1 = dmin * m" {
 test "every Q4_K block of a row uses its own d, dmin and scales, 144 bytes apart" {
     // Block 0: scale 1, no min, d and dmin 1.0, one quant at its first quant byte (byte 16) and
     // one at its last (byte 143, whose high nibble is the row's element 255). Block 1 starts at
-    // at byte 144 and has d 2.0, dmin 0.5, sc 2 and m 1 in all 8 sub-blocks, with its own first
+    // byte 144 with d 2.0, dmin 0.5, sc 2 and m 1 in all 8 sub-blocks, and with its own first
     // quant byte at 160: its element 256 is (2.0 * 2) * 15 - (0.5 * 1) = 59.5.
     var blocks: [2 * q4_k_block_bytes]u8 = @splat(0);
     blocks[0] = 0x00;
@@ -559,7 +566,8 @@ test "a Q5_K element is d1 * q - m1, and q's 5th bit is worth 16 of q" {
     // The same scales and d as the Q4_K case above, and a quant byte of 0xFF in every position of
     // qs, so the only difference between two neighbouring elements is its qh bit: with the bit,
     // the quant is 31 and the element is (0.5 * 5) * 31 - (0.25 * 3) = 76.75, without it 15 gives
-    // 36.75. Adding the 5th bit after the multiply would give 53.5 instead of 76.75.
+    // 36.75. A 5th bit added after the multiply by d1, rather than to the quant before it,
+    // would give 37.5 + 16 - 0.75 = 52.75 at element 0 instead of 76.75.
     var blocks: [q5_k_block_bytes]u8 = @splat(0);
     blocks[0] = 0x00;
     blocks[1] = 0x38; // d = 0.5
@@ -619,7 +627,7 @@ test "every Q5_K block of a row uses its own d, dmin and scales, 176 bytes apart
     const places = [_]struct { at: u32, bits: u32 }{
         .{ .at = 0, .bits = 0x4188_0000 }, // 17.0
         .{ .at = 32, .bits = 0x0000_0000 }, // qh[0] bit 1 is clear
-        .{ .at = 64, .bits = 0x0000_0000 }, // group 1 has no qs byte of its own
+        .{ .at = 64, .bits = 0x0000_0000 }, // 0.0: qs byte 80 is zero, qh[0] bit 2 is clear
         .{ .at = 223, .bits = 0x4170_0000 }, // 15.0, block 0's last qs byte, low nibble
         .{ .at = 255, .bits = 0x0000_0000 }, // its high nibble
         .{ .at = 256, .bits = 0x4287_0000 }, // 67.5, block 1
@@ -638,7 +646,7 @@ test "a Q6_K element's value names its own index: 256 different products of scal
     // and 16 quants that are +/- a power of two times 1 or 3. A product factors back into exactly
     // one scale (its odd prime part) and one quant (what is left of it), because 3 times the
     // smallest scale here, 129, is past any int8 scale: no two of the 256 products are equal,
-    // which the comptime block below checks rather than argues. Element `16 * group + offset`
+    // which the `distinct` count below checks rather than argues. Element `16 * group + offset`
     // decodes to `scales[group] * quants[(offset + group) % 16]`, a number no other element of
     // this block has: a mixed-up index does not just change a value, it puts a value that belongs
     // somewhere else here.
@@ -655,10 +663,7 @@ test "a Q6_K element's value names its own index: 256 different products of scal
         }
     }
 
-    // No two of the 256 products are equal, which is what makes a value name one element: each
-    // one factors back into exactly one scale (its odd prime part) and one quant (what is left of
-    // it), because 3 times the smallest scale here, 129, is past any int8 scale. Checked, not
-    // argued: `seen` is indexed by the product itself.
+    // `seen` is indexed by the product itself, so `distinct` counts the different products.
     var seen: [4096]bool = @splat(false);
     var distinct: u32 = 0;
     for (0..block_elements) |element| {

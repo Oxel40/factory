@@ -169,13 +169,15 @@ test "a BF16 row is its stored bits in the high half of each f32" {
         try std.testing.expectEqual(want, got);
     }
     // The shift leaves the low half empty at every index, and it is a whole one: bf16's sign,
-    // exponent and mantissa become the f32's, so 0x0100, the smallest normal bf16, is 2⁻¹²⁶.
+    // exponent and mantissa become the f32's. So 0x0080, bf16's smallest normal (exponent
+    // field 1), becomes 0x0080_0000, the smallest normal f32, 2⁻¹²⁶; the fixture's sixth
+    // value 0x0001 is the subnormal one, exponent field 0, and its 0x0001_0000 is 2⁻¹³³.
     for (values) |value| {
         const bits: u32 = @bitCast(value);
         try std.testing.expectEqual(@as(u32, 0), bits & 0xFFFF);
     }
-    const subnormal: u32 = @bitCast(bf16_to_f32(0x0100));
-    try std.testing.expectEqual(@as(u32, 0x0100_0000), subnormal);
+    const smallest_normal: u32 = @bitCast(bf16_to_f32(0x0080));
+    try std.testing.expectEqual(@as(u32, 0x0080_0000), smallest_normal);
 }
 
 test "an F32 row is copied, so every bit pattern means what it says" {

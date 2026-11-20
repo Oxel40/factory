@@ -32,8 +32,8 @@ comptime {
     assert(block_bytes == scale_bytes + block_elements);
 }
 
-/// A NaN that no quant of a block can produce, so a test can tell an element the row function
-/// never wrote from one it wrote as zero. Units: none.
+/// Test helper: a NaN that no quant of a block can produce, so a test can tell an element
+/// the row function never wrote from one it wrote as zero. Units: none.
 const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));
 
 /// Every element of one contiguous row of Q8_0 blocks, each block's own scale times each of its

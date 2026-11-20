@@ -290,8 +290,10 @@ test "an IQ4_XS scale is biased by 32, so code 0 is -32 and code 63 is +31 and t
     // One block, `d` the f16 1.0. `scales_h` 0xC000 sets bits 15..14, the pair sub-block 7 takes,
     // and `scales_l` byte 3 0xF0 sets the high nibble, also sub-block 7's: sub-block 0 holds code
     // 0 and sub-block 7 code 63. Quant bytes 0 and 112 are 0xF0, code 0 in the low nibble and
-    // code 15 in the high one. Without the offset of 32 every value below is zero, because code 0
-    // times anything is zero.
+    // code 15 in the high one. Drop the offset of 32 and the code-0 elements (0, 16, 32) become
+    // zero -- 0x8000_0000 where the table entry is negative, 0x0000_0000 where it is positive --
+    // while sub-block 7's two (224, 240) become 63 times their table entry instead of 31 times:
+    // 0xC5FA_0800 (-8001) and 0x45DE_7800 (7119).
     var blocks: [iq4_xs_block_bytes]u8 = @splat(0);
     blocks[1] = 0x3C; // 1.0
     blocks[3] = 0xC0; // scales_h 0xC000, little-endian

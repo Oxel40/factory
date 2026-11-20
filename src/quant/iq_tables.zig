@@ -435,7 +435,3 @@ comptime {
     assert(iq2s_grid[0] == 0x0808080808080808);
     assert(iq2s_grid[1023] == 0x2b2b2b2b2b2b2b2b);
 }
-
-test {
-    _ = &first_difference;
-}
