@@ -864,7 +864,7 @@ never read the real model.
 - Only tests change; no product behaviour does.
 
 ## T-040: Give `main` a testable front
-status: todo
+status: in-progress
 
 `src/main.zig:70`, `if (argv.len == 0) &no_arguments else argv[1..]`, survives every
 mutation: no test can reach `main`'s argument handling. Move everything after the argument
