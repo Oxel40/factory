@@ -134,7 +134,16 @@ works instead, plan and state the assumption.
   the whole validated file is what earns those one-round approvals: keep doing it, but write §6–§9,
   the `fitness-prediction` block included, in the *first* write, before any long code block — the
   version on disk when you are stopped is what counts. Before you stop, re-read your own plan: run
-  `grep -n '§' plan.md` and `grep -n '^## ' plan.md` and confirm every section your text cites exists.
+  `grep -n '§' plan.md` and `grep -n '^## ' plan.md` and confirm every section your text cites exists,
+  *and that each cited one has a body*. The appendix is the part that gets lost: T-034 generated its
+  whole plan in one `write` call (14,518 output tokens over 292 s) and the model's own output limit cut
+  that call off at the trailing `## 5.1 (appendix)` heading, so §5.1 read only "The full 404-line file
+  is appended below under this heading" while §6 step 1 said "Create `src/quant/iq4.zig` with §5.1's
+  content" and §7 said "all seven are in §5.1" — three citations pointing at nothing. So append each
+  long code block with its own write/edit call rather than generating the whole plan in one, and finish
+  with `tail -20 plan.md` to read the last lines you actually wrote. And keep §4's signatures plus §7's
+  literals enough to write the file on their own, so a lost paste costs the implementer some
+  reconstruction, not a round.
 - Two comment shapes keep shipping false, and the scratch copy settles both (the general rule is in
   `factory/lessons.md`). A label naming *which* iteration produced a listed element is read off that
   loop's own division: element 64 of 64-element groups is group **1**, and T-032 dictated "group 2"

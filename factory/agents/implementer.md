@@ -59,3 +59,12 @@ appears, so write it only when the work is finished.
   the case count, but left `dequantize.zig:151` saying a dispatch above the size check "would answer
   `UnsupportedTensorType` here" about `.q4_k` — which now has an arm and would assert — and that one
   line queued a whole nits-follow-up task.
+- Every turn ends in a tool call until your report is written. A reply with no tool call ends your
+  session: T-034's round-1 implementer emitted a message holding only a `thinking` block 75 s in
+  (`stopReason: stop`), exited with the tree byte-identical to the task base and no report, and the
+  round, the fitness run and a whole evaluator pass went to an empty diff. Unsure what to do next? The
+  next tool call is `read` on the plan or on the file you are about to write — never prose.
+- A plan section with no body under its heading is not a blocker and not a question: write the file
+  from §4's signatures, §6's step order and §7's literals, and record the gap under `## Deviations
+  from the plan`. T-034's §5.1 promised "the complete new file" and was empty; round 2 wrote 380 lines
+  from §4/§7 and was approved, so the missing paste cost nothing once it was treated as a gap.
