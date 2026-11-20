@@ -629,7 +629,7 @@ Milestone M1. The two non-linear 4-bit formats share the 16-entry table `kvalues
   6-bit range.
 
 ## T-035: Dequantize IQ3_XXS, with checked lookup tables
-status: todo
+status: in-progress
 
 Milestone M1. The IQ formats decode through large lookup tables from `ggml-common.h`. A typo
 in a table entry that no golden sample touches would pass every test, so this task also gives
