@@ -49,7 +49,9 @@ spent without being measured or evaluated.
   writing "absent", especially in `## Deviations from the plan`, where the deviation is a claim that the
   plan's instruction does not work.
 - Write every case the plan's §Tests names — including each comparison's wrong-operand case — before
-  reporting. The evaluator runs mutants, on the real code; a plan step that tells you to run them is
+  reporting. The evaluator runs mutants, on the real code, after the commit — do not set
+  `FITNESS_MUTATION_BASE` yourself: your change is uncommitted, so the diff it measures is empty and the
+  pass prints `not applicable` (T-037). A plan step that tells you to run them is
   out of date (T-009's implementer ran 32 and had the slowest implement of the nine tasks; T-022's
   step 9 ordered a whole-tree pass, ~500 s with the worktree diff unchanged, and the watchdog read
   that as a stall (900 s) so the round ended with no report at all). If a

@@ -197,6 +197,16 @@ names the problems.
   instead of hand-summing a per-entry formula that forgets a string value's own 8-byte length prefix
   (T-009 said 1194 for a fixture that ends at 1202). `assertion-density` is TigerStyle's 2.0 and
   fixed; never author a restatement to reach it. T-007 shipped six vacuous ones.
+- A fact about what a **tool answers** is measured by asking that tool in this session, on the finished
+  scratch copy — the error set the compiler *infers*, and every command line the plan tells someone to run.
+  T-037's §2 and §3 ordered "`dequantize`'s error set shrinks to `error{ SizeMismatch }`", which is
+  unwritable: inference pulls `TooManyElements` and `NotBlockAligned` out of `row_bytes`, so the annotation
+  fails with `note: 'error.TooManyElements' not a member of destination error set`, and the plan's own
+  Appendix B had already kept the inferred `!void` — §2 and the measured code disagreed inside one plan and
+  the implementer had to arbitrate. Either write the annotation in the scratch copy and paste the compiler's
+  answer, or state only what the code no longer returns (`UnsupportedTensorType` is gone from that file).
+  The same plan's §7 named `zig build test -Dtest=iq2_s` to select tests; `build.zig` declares no `test`
+  option (`error: invalid option: "test"`). Run a command before you dictate it, or drop it.
 - Name the owner of every buffer a returned value borrows. `gguf.parse` copies nothing, so its
   `File` views the bytes it was handed; a §4 helper that builds them in its own frame and returns a
   `File` (T-009's `parse_fixture(allocator, fixture)`) is a use-after-free — 20 call sites read a

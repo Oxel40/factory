@@ -51,3 +51,7 @@ One sharp lesson beats five vague ones.
   after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran
   a mutation pass the orchestrator had already run. Check such a lesson against the current
   `factory/*.sh` before keeping it, and fix the lesson rather than adding a correction next to it.
+- Do not propose a task for the evaluator's nits: closing a run copies them into a `Follow up the
+  evaluator nits from T-NNN` backlog entry (T-037's two nits became T-051) and a human batches those.
+  Proposals are for what no role can do: a product change outside the task's scope, an analyzer feature,
+  a threshold, a backlog decision.
