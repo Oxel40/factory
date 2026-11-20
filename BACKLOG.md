@@ -612,7 +612,7 @@ signed 8-bit scales come one per 16 elements. Follow ggml's index arithmetic ove
   any mixed-up index shows which one.
 
 ## T-034: Dequantize IQ4_NL and IQ4_XS
-status: todo
+status: in-progress
 
 Milestone M1. The two non-linear 4-bit formats share the 16-entry table `kvalues_iq4nl`
 (`ggml-common.h`).
