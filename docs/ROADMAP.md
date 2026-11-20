@@ -122,6 +122,10 @@ instrument or the orchestrator, or because they are open-ended. In order of need
 | 5 | Measure the hardware ceilings (DDR5, VRAM, PCIe bandwidth) and fix them as constants | M5 | The factory may write the tool; humans confirm the numbers |
 | 6 | Decide Strata's `--vram-reserve-mib` for tier-2 GPU benchmarks (suggested 1-2 GB, ~700 expert slots per GB) | M6 | |
 | 7 | Mutation fitness function: `fitness/run.sh` applies a fixed set of operator and operand mutations to the lines a task changed, runs `zig build test` per mutant, and reports `mutants_planted`/`mutants_killed` | Done 2026-11-19 (advisory `mutation-score`), later a gate | Measuring instrument. Replaces the agents' self-reported mutation counts, which the T-008 planner fabricated. Next (2026-11-20): extend the operators to shifts, masks, endianness, file-scope consts and `tests/`, and make `guard-delete` remove what feeds the guard (proposals of T-030 to T-034); gate it only after that |
+| 8 | Layering and cycle gate in the analyzer: imports flow `gguf → quant → ops → model → cli`, no cycles between areas, `src/` never imports `tests/` | before M2 adds `ops/` | Measuring instrument. Agreed 2026-11-20, for the analyzer session with item 7 |
+| 9 | `vacuous.zig` learns the fixed-length shape: `.len` of a `*const [N]T` compared with `N` (T-037 proposal 2) | now | Measuring instrument, same session |
+| 10 | Allocation-failure and fuzz gates: every allocating function has a `std.testing.checkAllAllocationFailures` test, and the GGUF parser survives a fixed `zig build test --fuzz` budget with no panic | M2 | Manifest entries are ours; the tests themselves can be backlog tasks |
+| 11 | `real-model-dequantize` holistic gate, on the pattern of `real-model-inspect`: `app dequantize` on the real model equals the golden values | when T-038 merges | Ours: `fitness/run.sh` and `fitness/holistic/` |
 
 **Considered but deferred (2026-11-18):** two task fields that would let the factory build most
 of the above itself. `scope:` would extend one task's allowed paths (never to `factory/*.sh`,
