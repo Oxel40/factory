@@ -823,7 +823,7 @@ first 8 values of that row (`{e}` formatting).
   8 values of the first sample in `tests/golden/quant/q4_k.bin`, which comes from that same row.
 
 ## T-052: Each area registers its own tests
-status: todo
+status: in-progress
 
 Today every new file adds a line to the test block of `src/main.zig`, so 10 of the last 20
 tasks changed `main.zig`, and it changed together with `src/quant/dequantize.zig` in 7 of them
