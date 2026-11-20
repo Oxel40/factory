@@ -843,7 +843,7 @@ tasks changed `main.zig`, and it changed together with `src/quant/dequantize.zig
   it only from `src/quant.zig`, and shows `zig build test` failing on it.
 
 ## T-039: Test opening a two-shard model from a temporary directory
-status: in-progress
+status: done
 
 `model_files.open` and `close` (`src/gguf/model_files.zig`) are covered only by the `inspect`
 run on the real model, so 9 to 11 mutation survivors sit in `open` and `open_shard`: the mmap
@@ -993,7 +993,7 @@ The goldens are M2's measuring instrument, so every output value must come from 
 
 ## T-051: Follow up the evaluator nits from T-037
 status: todo
-origin: nits of T-037, T-038, T-052
+origin: nits of T-037, T-038, T-052, T-039
 
 The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
 
@@ -1039,6 +1039,19 @@ The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fi
 >    the build through `main.zig`'s product imports and the area's own imports. Fix: scope the sentence
 >    to the case the preceding clause names ("a file no other file names"), as `src/quant.zig:6-7` and
 >    `src/model.zig:3-4` already do, so the three roots make the same claim.
+
+### Nits from T-039 (Test opening a two-shard model from a temporary directory)
+
+> - `src/gguf/model_files.zig:294` — the sibling loop's `shard_path(&buffer, path, number, count)`
+>   survives swapping its two `u16` arguments (hand plant: 215/215 tests pass), because every
+>   fixture in this file declares two shards, where `number == count == 2` for the only iteration.
+>   It is **not** an equivalent mutant: with a three-shard model the swapped call asks for index 3
+>   of count 2 and `shard_path` answers `error.InvalidShardIndex` (line 136), so `open` fails
+>   instead of mapping three shards. Do: add a third shard file to the two-shard fixture (the
+>   helper already takes `shards: u16` at line 904; give shard 3 a tensor no other shard holds),
+>   declare 3, and assert `model.shard_count == 3`, the third map's `memory.len`, and that tensor's
+>   bytes. That also runs the loop's second iteration — the one the comment at 291–292
+>   ("before the next iteration overwrites them") describes but no test exercises.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
