@@ -2,8 +2,8 @@
 Maintained by the retro agent and read by every agent. Each lesson is a rule and its reason.
 Hard limit of 150 lines: merge and prune rather than only appending.
 ## All roles
-- Zig 0.17 is not the Zig most training data shows. When unsure of a std API, grep the standard
-  library source (`zig env` prints `lib_dir`). Guessed signatures cost whole rounds. Confirmed 0.17
+- Zig 0.17 is not the Zig most training data shows: when unsure of a std API, grep the standard library
+  source (`zig env` prints `lib_dir`) — guessed signatures cost whole rounds. Confirmed 0.17
   gotchas: array repeat `**` is gone (use `@splat`); `@typeInfo` tags are lowercase (`.int`) and both
   `@"struct"` and `@"enum"` give `field_names`/`field_values`, never `.fields`; a range whose start
   exceeds its end panics with "integer overflow", so `for (1..n)` dies at `n <= 1` — bound such a loop
@@ -19,18 +19,15 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   0**: read the exit code, not that line (T-030).
 - Zig analyzes only what it references, so a `pub fn` nothing in the tree calls is never compiled
   (T-018's 148 lines of `open`/`close` left every metric green with `mapped.destroy()` planted in
-  them). Code whose caller comes later is anchored in the same change — `_ = &open; _ = &close;` in
-  the file's existing `comptime` block, the reason commented, the anchor deleted when the caller
-  lands; an anchor is not a test, so it breaks no "no new tests" plan — and never write one *as* a
-  test: `test { _ = &f; }` is a declaration the `tests` metric counts forever, asserts nothing, and
-  pins nothing once the caller lands in the same change (T-035's `iq_tables.zig` one, deleted to no
-  effect). The same reaches a scratch copy: "the sketch compiles" and "metrics measured" are vacuous
-  over unreferenced code until the sketch calls it or takes its reference.
+  them). Code whose caller comes later is anchored in the same change — `_ = &open; _ = &close;` in the
+  file's existing `comptime` block, the reason commented, the anchor deleted when the caller lands; an
+  anchor is not a test, so it breaks no "no new tests" plan — and never write one *as* a test:
+  `test { _ = &f; }` is a declaration the `tests` metric counts forever that asserts nothing and pins
+  nothing once the caller lands (T-035's `iq_tables.zig` one, deleted to no effect).
 - An assert must pin something independent. Before writing one, name the edit to the lines above it
   that would make it fire; if you cannot name one, delete it. Two shapes slip through: restating a
-  local (`const n = 4 + 4 + 8 + 8;` then `assert(n == 4 + 4 + 8 + 8)` — write `assert(n == 24)`;
-  `const bytes = buf[a..b];` then `assert(bytes.len == b - a)`), and restating a guard a few lines
-  above (`if (count > max) return error.TooLong;` … `assert(count <= max);`). A postcondition loop
+  local (`const n = 4 + 4 + 8 + 8;` then `assert(n == 4 + 4 + 8 + 8)` — write `assert(n == 24)`), and
+  restating a guard a few lines above (`if (count > max) return error.TooLong;` … `assert(count <= max);`). A postcondition loop
   over the slots the loop just guarded is the same restatement whatever justification the plan appends
   — the independent range is the one the writes cannot reach (`for (dimensions[count..]) assert(dim ==
   1)`, T-005). Round-trips that re-decode with the primitives they just encoded check the std pair,
@@ -64,72 +61,75 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   expects the first guard's error: T-004 fed `row_bytes` only block-aligned over-limit counts, so
   moving `TooManyElements` below the alignment check survived 42 tests; `row_bytes(.q4_k,
   row_elements_max + 1)` kills it. An input tripping one guard proves it exists, never its place.
-  Arithmetic ordering needs it too: "cap with a division before the multiply, so nothing can overflow"
-  is pinned only by a case whose true product passes the integer type — `{element_count_max/2+1, 2}`
-  passes a divide-first and a multiply-first cap alike; `{element_count_max, element_count_max}` kills
-  the multiply-first one (T-005 round 1). In a chain of guards, one both-guards input per *condition*,
-  not per pair: T-008's §4 covered `index < 1` against the capacity guard but not the sibling
-  `index > count`, and moving that one line survived all 83 tests. Nor is any order "impossible to
-  pin": a well-formed 25-byte name and a 4-byte buffer trip the index and capacity guards at once.
-  Otherwise the claim is decoration, the mutant survives, and the plan's kill claim is wrong.
+  Arithmetic ordering needs it too: a divide-first cap survives a multiply-first mutant unless some case's
+  true product passes the integer type — `{element_count_max/2+1, 2}` passes both caps and
+  `{element_count_max, element_count_max}` kills the multiply-first one (T-005 round 1). In a chain of
+  guards, one both-guards input per *condition*, not per pair: T-008's §4 covered `index < 1` against the
+  capacity guard but not the sibling `index > count`, and moving that one line survived all 83 tests. Nor
+  is any order "impossible to pin": a well-formed 25-byte name and a 4-byte buffer trip the index and
+  capacity guards at once, and otherwise the claim is decoration, the mutant survives, and the plan's
+  kill claim is wrong.
 - Each comparison in §4 needs a test that separates it from the wrong *operand*, not only from a
   missing guard: a derived limit against its source (`length - data_start` against `length`, T-007:
   only a tensor that fits `bytes` but not what is left after its offset separates them), one count
-  against the other (fixtures must break each symmetry in **both** orders). The same for a *weakened*
-  comparison: a bound read from a caller needs its degenerate value too — T-008's `index > count`
-  survived as `index > count and count != 0` until `count 0` got a case. Name that case in §Tests.
-- An assert on a value a caller can hand over turns a documented error into a panic: `tensor_data`
-  (T-007) asserts `info.offset % file.alignment == 0` in a file that re-checks because "a `File` can
-  also be assembled by hand", and a hand-built `alignment == 0` divides by zero one line later. Where
-  a `pub fn` deliberately re-checks what `parse` guaranteed, re-check it with an error code and a test.
-- Nothing the plan declares may be inert: a constant no code reads is dead code the implementer
-  copies, exactly like an assert that cannot fire — check the constants table against the §4 code
-  below it (T-004's `tensor_type_id_max` was read only by `assert(it == 42)`, itself vacuous).
+  against the other (fixtures must break each symmetry in **both** orders), and a *weakened* bound
+  against its degenerate value (T-008's `index > count` survived as `index > count and count != 0`
+  until `count 0` got a case). Name each case in §Tests.
+- An assert on a value a caller can hand over turns a documented error into a panic: T-007's
+  `tensor_data` asserts `info.offset % file.alignment == 0` in a file that re-checks because "a `File`
+  can also be assembled by hand", and a hand-built `alignment == 0` divides by zero one line later.
+  Where a `pub fn` re-checks what `parse` guaranteed, re-check it with an error code and a test.
+- Nothing the plan declares may be inert: a constant no code reads is dead code the implementer copies,
+  exactly like an assert that cannot fire — check the constants table against the §4 code below it
+  (T-004's `tensor_type_id_max` was read only by `assert(it == 42)`, itself vacuous).
 - Never write a number or a grep result from mental arithmetic — compute it in the scratch copy and
   state the division next to boundary constants. Every literal the plan dictates is *output*: run one
   command that prints the whole table (offsets, sizes, converted bit patterns) and paste its output
-  verbatim, because a retyped or reformatted paste is a new claim — T-035's §5.4 printed `0x4040404`
-  with `%#x` but pasted `0x04040404`, and `[254, 255]` where the script gave `[126, 255]`. Let a total
-  be the sum that command printed (T-027 got 2 of 13 hand-computed sizes wrong and pinned a total
-  matching neither the real number nor its own list). §6 Steps' and §7's greps are predictions too:
-  run each on the base tree and paste its real value (T-033's step 5 dictated `grep -c '^sample ' == 0`
-  where a green run prints 577 expected-mismatch lines, and a cached `zig build test` makes an empty
-  log a false 0); never dictate text holding a forbidden string (T-025 dictated a comment containing
-  `alignment_max == 4_096` while §7 required that grep to return nothing). A number the scratch *code*
-  already fixes still has to be pasted when §Tests talks about it in prose: two owners of one offset,
-  and only the code is measured — T-031's passing test wrote block 1's scale to bytes 18 and 19 while
-  its §4.7 prose said `0x4000 at 19..20`. Write a dictated index as arithmetic
-  (`block * block_bytes + scale_bytes`) so the clash shows.
-- A sweep task ("remove every X from `src/`") is defined by its *class*: run the *gate's own* grep
-  (the `history_refs` patterns, not `grep -rnE 'T-[0-9]{3}'`, which cannot see a paraphrase or a
-  quoted declaration) over the whole tree *before* writing §3, and list every file it hits — T-023
-  missed 11 veiled lines and listed a file containing them as off-limits, so the implementer found
-  them, was forbidden to fix them, and asked one round later. Rule on the borderline instances in
-  §Assumptions, with the rewrite.
-- Copying an existing harness copies its guards, and one no input reaches is dead code mutation finds.
-  When §5 says "copy its whole shape, do not import it", §7 must carry the template's *refusal tests*
-  too: T-030 copied `framing_test.zig`'s `read_sample`/`check_file` and left `EmptySample`,
-  `TooManyElements` and `SampleCountTooLarge` unreachable, and `byte_count != block_bytes` survived as
-  `>` because its one mismatch case was over the width, never one short — an `!=` needs a value on
-  **each** side of equality. Name the template's case for each copied guard, or delete it.
+  verbatim, because a retyped or reformatted paste is a new claim (T-035's §5.4 printed `0x4040404` with
+  `%#x` but pasted `0x04040404`, and `[254, 255]` where the script gave `[126, 255]`; T-027 got 2 of 13
+  hand-computed sizes wrong and pinned a total matching neither the real number nor its own list). §6
+  Steps' and §7's greps are predictions too: run each on the base tree and paste its real value (T-033's
+  step 5 dictated `grep -c '^sample ' == 0` where a green run prints 577 expected-mismatch lines, and a
+  cached `zig build test` makes an empty log a false 0); never dictate text holding a forbidden string
+  (T-025 dictated a comment containing `alignment_max == 4_096` while §7 required that grep to return
+  nothing). A number the scratch *code* already fixes still has to be pasted when §Tests talks about it
+  in prose: two owners of one offset, and only the code is measured (T-031's test wrote block 1's scale
+  to bytes 18 and 19 while its §4.7 prose said `0x4000 at 19..20`) — write a dictated index as
+  arithmetic (`block * block_bytes + scale_bytes`) so the clash shows.
+- A sweep task ("remove every X from `src/`") is defined by its *class*: run the *gate's own* grep (the
+  `history_refs` patterns, not `grep -rnE 'T-[0-9]{3}'`, which cannot see a paraphrase or a quoted
+  declaration) over the whole tree *before* writing §3, and list every file it hits — T-023 missed 11
+  veiled lines and listed a file containing them as off-limits, so the implementer found them, was
+  forbidden to fix them, and asked one round later; give each borderline instance a ruling and a rewrite.
+- Copying an existing harness copies its guards, and one no input reaches is dead code mutation finds:
+  when §5 says "copy its whole shape, do not import it", §7 must carry the template's *refusal tests*
+  too (T-030 copied `framing_test.zig`'s `read_sample`/`check_file` and left `EmptySample`,
+  `TooManyElements` and `SampleCountTooLarge` unreachable), and `byte_count != block_bytes` survived as
+  `>` because its one mismatch case was over the width, never one short: an `!=` needs a value on **each**
+  side of equality. Name that case per copied guard, or delete the guard.
 - A comment the plan dictates is a claim, judged true or false exactly like an assert; compiling the
   scratch copy proves nothing about it. For each one name the line that makes it true, and give a
   stated position its coordinate system. T-025 — whose only deliverable was true comments — wrote `//
   the second tensor sits exactly at that start` for `const second_offset = dup_data_start;`: false, a
-  tensor's `offset` is relative to `data_start`; that cost the round, and so did claiming that an
-  alignment loop "would also fail on a bad ceiling" in a loop that walks only values ≤ the ceiling. A
-  superlative names the set it ranks and the two numbers that decide it, read from the table holding
-  them: `// wide enough for one block of the widest block format` on a `[64]f32` was false because
-  `tensor_type.zig` prices Q6_K at 256 elements (T-031). A claim about what *another repo, or another
-  file of this one*, contains: grep it, do not recall it (T-028's "the type-traits table has no entry
-  for GGML_TYPE_F32"; `ggml.c:663` has one; T-032's §2 called Q4_K and Q5_K ids 10 and 11, where
-  `tensor_type.zig:23` has 12 and 13). A `file:NNN` citation you dictate is that claim too: copy the
-  number `grep -n` prints for the cited text (T-035's three `ggml-quants.c` ones were 4 lines off). A
-  test comment naming *where* an input fails: feed it and quote the error (T-028's fails at
-  `try read_sample` with `TruncatedSample`, not the pair count below). A guarantee stronger than the
-  mechanism gives: name what it detects (a 64-bit checksum moves when a byte changes or two samples
-  trade places; it does not "pin the goldens bit for bit" — T-027's phrase, nitted again in T-028).
-  No gate catches a wrong fact.
+  tensor's `offset` is relative to `data_start`; that cost the round. A superlative names the set it
+  ranks and the two numbers that decide it: `// wide enough for one block of the widest block format` on a
+  `[64]f32` was false because `tensor_type.zig` prices Q6_K at 256 elements (T-031).
+  A claim about what *another repo, or another file of this one*, contains: grep it in this session, do
+  not recall it — that covers a name the plan merely *uses*: every path in §Assumptions/§Files/
+  §Out-of-scope comes from `git ls-files`, and every "edit this existing file" from reading the file at the
+  task base. T-036 built §2, §3 and §9 on `bench/fixtures/*` and `src/inspect.zig`, neither in this tree
+  though `AGENTS.md` lists `bench/`, and §11 dictated edits to `src/quant/iq4_test.zig` (no `_test.zig`
+  exists under `src/`) and to two `iq_tables.zig` tables present since T-034: 4 of its 9 Deviations went to
+  disproving phantoms (T-028's "the type-traits table has no entry for GGML_TYPE_F32"; `ggml.c:663` has one). A `file:NNN` citation is that claim too: copy the number
+  `grep -n` prints for the cited text (T-035's three `ggml-quants.c` ones were 4 lines off). A test
+  comment naming *where* an input fails: feed it and quote the error (T-028's fails at `try read_sample`
+  with `TruncatedSample`). A count that states a list's size goes false the moment the change extends that
+  list: grep the list for it (`as the other four quantized files`) and fix every copy in the same edit, or
+  state it once where the list lives (T-036's golden table repeats it four times; two had drifted). A
+  guarantee stronger than the mechanism
+  gives: name what it detects (a 64-bit checksum moves when a byte changes or two samples trade places;
+  it does not "pin the goldens bit for bit" — T-027's phrase, nitted again in T-028). No gate catches a
+  wrong fact.
 ## Implementer
 - Write the tests the plan's §Tests names, including its operand cases, before reporting. Running
   mutants is the evaluator's job, not yours.
@@ -146,5 +146,5 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   0 planted and the judgment is yours alone: plant the data mutants too — flipping one byte of each
   golden `.bin` and swapping a file's two samples is the only check those bytes get (T-028). Every
   survivor needs a verdict: a missing test (name the input that kills it) or an equivalent mutant (say
-  why no test can tell — a mutant of a test's own comparison, e.g. `expectEqual(file.checksum,
-  file.checksum)`). Report counts only from runs in this session.
+  why no test can tell — a mutant of a test's own comparison, e.g. `expectEqual(x, x)`). Report counts
+  only from runs in this session.

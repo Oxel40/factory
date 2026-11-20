@@ -139,7 +139,12 @@ works instead, plan and state the assumption.
   the `fitness-prediction` block included, in the *first* write, before any long code block — the
   version on disk when you are stopped is what counts. Before you stop, re-read your own plan: run
   `grep -n '§' plan.md` and `grep -n '^## ' plan.md` and confirm every section your text cites exists,
-  *and that each cited one has a body*. The appendix is the part that gets lost: T-034 generated its
+  *and that each cited one has a body* — and that grep only helps if you read **what follows** each
+  heading: a heading whose next non-blank line is another heading is an empty one, and a body filed under
+  the *next* appendix's heading is the same failure. T-036 wrote `## 10. Appendix A — `src/quant/iq3_s.zig`
+  (complete, verbatim)`, then `## 11. Appendix B — exact edits to the three existing files`, with the
+  finished file sitting under §11 and §11.2–§11.4 — cited by §3 and §6 steps 3 and 6 — never written. The
+  appendix is the part that gets lost: T-034 generated its
   whole plan in one `write` call (14,518 output tokens over 292 s) and the model's own output limit cut
   that call off at the trailing `## 5.1 (appendix)` heading, so §5.1 read only "The full 404-line file
   is appended below under this heading" while §6 step 1 said "Create `src/quant/iq4.zig` with §5.1's
@@ -148,6 +153,16 @@ works instead, plan and state the assumption.
   with `tail -20 plan.md` to read the last lines you actually wrote. And keep §4's signatures plus §7's
   literals enough to write the file on their own, so a lost paste costs the implementer some
   reconstruction, not a round.
+- A pasted finished file is the plan's **only** copy of that code. §4 keeps the signature, the constants
+  and prose that cites the appendix's lines; §7 keeps each test's name and the fact it pins — never a
+  second body or a second fixture. Only the scratch copy is measured, so a sketch written before it is a
+  guess that stays in the plan: T-036's §4 mapped a `qs` byte to `group_indices * pair + scales_index`,
+  took the 9th index bit from `indices[byte_index] >> 1` and quoted ggml as
+  `((qh[qs_index/8] << (7 - 2*ib)) & 0x100) | (qs[qs_index] >> 1)` — ggml's line is
+  `qs[2*l+1] | ((qh[0] << (7-2*l)) & 256)` (`ggml-quants.c:2623`), the *next* byte — and read the pair's
+  two signs from `element + 1` where ggml masks `signs[l]` with `kmask_iq2xs[j]`. The appendix's file had
+  all of it right. Two versions of one mapping in one plan is one bad copy-paste from a wrong port, and
+  the golden test is what finds it out.
 - Two comment shapes keep shipping false, and the scratch copy settles both (the general rule is in
   `factory/lessons.md`). A label naming *which* iteration produced a listed element is read off that
   loop's own division: element 64 of 64-element groups is group **1**, and T-032 dictated "group 2"
