@@ -2,7 +2,9 @@
 //! module's relative `@import` inside the directory of that module's root file, so a test rooted
 //! in `tests/golden/` cannot name `src/quant/dequantize.zig` as a path; it imports this root
 //! instead. Only names are re-exported here: `main.zig` imports the same files directly, and
-//! nothing below re-declares a type, a function or a table of entries.
+//! nothing below re-declares a type, a function or a table of entries. It is also the area root
+//! of `src/quant/`: the block at the end names every file of the area, so a file no other file
+//! imports still reaches the build and its tests run.
 
 const tensor_type_module = @import("gguf/tensor_type.zig");
 const dequantize_module = @import("quant/dequantize.zig");
@@ -18,3 +20,16 @@ pub const iq3xxs_grid = iq_tables_module.iq3xxs_grid;
 pub const iq3s_grid = iq_tables_module.iq3s_grid;
 pub const iq2s_grid = iq_tables_module.iq2s_grid;
 pub const first_difference = iq_tables_module.first_difference;
+
+test {
+    _ = @import("quant/dequantize.zig");
+    _ = @import("quant/float.zig");
+    _ = @import("quant/iq2_s.zig");
+    _ = @import("quant/iq3_s.zig");
+    _ = @import("quant/iq3_xxs.zig");
+    _ = @import("quant/iq4.zig");
+    _ = @import("quant/iq_tables.zig");
+    _ = @import("quant/k_quants.zig");
+    _ = @import("quant/q2_0.zig");
+    _ = @import("quant/q8_0.zig");
+}

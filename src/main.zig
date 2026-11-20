@@ -674,50 +674,7 @@ test "the report prints GiB with two decimals and the sorted order" {
 }
 
 test {
-    _ = @import("gguf/cursor.zig");
-}
-
-test {
-    _ = @import("gguf/header.zig");
-}
-
-test {
-    _ = @import("gguf/metadata.zig");
-}
-
-test {
-    _ = @import("gguf/tensor_type.zig");
-}
-
-test {
-    _ = @import("quant/dequantize.zig");
-    _ = @import("quant/float.zig");
-    _ = @import("quant/iq4.zig");
-    _ = @import("quant/iq2_s.zig");
-    _ = @import("quant/iq3_xxs.zig");
-    _ = @import("quant/iq3_s.zig");
-    _ = @import("quant/iq_tables.zig");
-    _ = @import("quant/k_quants.zig");
-    _ = @import("quant/q2_0.zig");
-    _ = @import("quant/q8_0.zig");
-}
-
-test {
-    _ = @import("gguf/tensor_info.zig");
-}
-
-test {
-    _ = @import("gguf/builder.zig");
-}
-
-test {
-    _ = @import("gguf/file.zig");
-}
-
-test {
-    _ = @import("gguf/model_files.zig");
-}
-
-test {
-    _ = @import("model/config.zig");
+    _ = @import("gguf.zig");
+    _ = @import("model.zig");
+    _ = @import("quant.zig");
 }
