@@ -59,6 +59,13 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   guards and limits; add by hand only what it cannot plant (the endianness, validate-after-advance,
   state carried between calls) and confirm a test fails for each. T-001's evaluator killed 11/11;
   that is the evidence an APPROVE rests on.
+- `zig build test` in the read-only worktree is not evidence. The tree now has tests that touch the
+  filesystem (`model_files.zig`'s four `std.testing.tmpDir` tests, since T-039), so there it ends
+  `211/215 tests passed (4 crashed)` with `could not open file '.zig-cache/tmp/…': AccessDenied`, and with
+  that task's warm build cache (`ZIG_LOCAL_CACHE_DIR` is shared and writable) it instead prints
+  `run test cached` and exits 0 having run nothing — verified in a copy. Measure in a copy of
+  `src tests build.zig build.zig.zon` under `$TMPDIR`: T-039's APPROVE rests on the nine hand plants that
+  run made possible, including the `errdefer close` deletion that fails on "leaked 4 allocations".
 - A rename-only diff (comments, fixture names, test names) leaves the mutation tool with nothing to
   plant: it plants only in product code, outside `test` blocks and outside test helpers, so "0
   planted, 0 survived" is the tool working, not a miss. The evidence for "no behaviour changed" is

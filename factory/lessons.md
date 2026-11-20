@@ -5,18 +5,18 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 - Zig 0.17 is not the Zig most training data shows: when unsure of a std API, grep the standard library
   source (`zig env` prints `lib_dir`) — guessed signatures cost whole rounds. Confirmed 0.17 gotchas:
   array repeat `**` is gone (use `@splat`); `@typeInfo` tags are lowercase (`.int`) and both `@"struct"`
-  and `@"enum"` give `field_names`/`field_values`, never `.fields`; `*` and `+` trap on overflow
-  (`panic: integer overflow`) instead of wrapping — a comment saying the product "wraps to 92" is
-  false (T-038's nit) — and a range whose start exceeds its end panics the same way, so `for (1..n)`
-  dies at `n <= 1`: bound such a loop with a `while` over an explicitly-sized index (T-010's sort,
-  pinned by its zero/one-type test); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice:
-  `raw[0..N]`); at container scope write `comptime { assert(x); }`, not `comptime assert(x);`; a
-  `for (a..b) |x|` variable is `usize`, so `for (2..(count + 1)) |n|` cannot reach a `u16` parameter
-  without `@intCast` (T-018's §4 shipped that as a hard compile error). `zig fmt` wraps nothing — not a
-  long call, a trailing comment or `//!` prose — so every line is as long as you typed it: keep them
-  ≤ 98 columns by hand (T-035 shipped 99-column grids and 100-column prose, exactly on the gate), and
-  give a long call's arguments named locals. A test binary writing to stderr makes `zig build test`
-  print `failed command: … --listen=-` **while still exiting 0**: read the exit code, not that line (T-030).
+  and `@"enum"` give `field_names`/`field_values`, never `.fields`; `*` and `+` trap on overflow (`panic:
+  integer overflow`) instead of wrapping — a comment saying the product "wraps to 92" is false (T-038's
+  nit) — and a range whose start exceeds its end panics the same way, so `for (1..n)` dies at `n <= 1`:
+  bound such a loop with a `while` over an explicitly-sized index (T-010's sort, pinned by its
+  zero/one-type test); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice: `raw[0..N]`); at
+  container scope write `comptime { assert(x); }`, not `comptime assert(x);`; a `for (a..b) |x|` variable
+  is `usize`, so `for (2..(count + 1)) |n|` cannot reach a `u16` parameter without `@intCast` (T-018's §4
+  shipped that as a hard compile error). `zig fmt` wraps nothing — not a long call, a trailing comment or
+  `//!` prose — so every line is as long as you typed it: keep them ≤ 98 columns by hand (T-035 shipped
+  99-column grids and 100-column prose, exactly on the gate), and give a long call's arguments named
+  locals. A test binary writing to stderr makes `zig build test` print `failed command: … --listen=-`
+  **while still exiting 0**: read the exit code, not that line (T-030).
 - Zig analyzes only what it references, so a `pub fn` nothing in the tree calls is never compiled
   (T-018's 148 lines of `open`/`close` left every metric green with `mapped.destroy()` planted in them).
   Code whose caller comes later is anchored in the same change — `_ = &open; _ = &close;` in the file's
@@ -65,17 +65,20 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   covered `index < 1` against the capacity guard but not the sibling `index > count`, and moving that one
   line survived all 83 tests — no order is "impossible to pin" (a well-formed 25-byte name and a 4-byte
   buffer trip both).
-- Each comparison in §4 needs a test that separates it from the *weakened* guard, not only the missing
-  one: for every guard the change adds or makes reachable, §Tests names the input that kills each
-  weakening — direction flipped (`!=` to `>`, needing a value on **each** side), the bound moved by one,
-  an extra conjunct, the guard moved one slot along the chain. A derived limit against its source
-  (`length - data_start` against `length`, T-007: only a tensor that fits `bytes` but not what is left
-  after its offset separates them), one count against the other (fixtures break each symmetry in **both**
-  orders), and a weakened bound at its degenerate value (T-008's `index > count` survived as `index >
-  count and count != 0`; T-048's `elements == 0` because its only 0-element fixture also had `byte_count
-  = 0`). An input far past a limit pins nothing about where the limit sits: put cases on **both sides of
-  the bound** (6 samples against a limit of 3 left `== sample_count_max` alive as `>` and as `== max +
-  1`). A task text's example input only *reaches* its guard; bound it yourself.
+- Each comparison in §4 needs a test that separates it from the *weakened* guard, not only the missing one:
+  for every guard the change adds or makes reachable, §Tests names the input that kills each weakening —
+  direction flipped (`!=` to `>`, needing a value on **each** side), the bound moved by one, an extra
+  conjunct, the guard moved one slot along the chain. A derived limit against its source (`length -
+  data_start` against `length`, T-007: only a tensor that fits `bytes` but not what is left after its
+  offset separates them), one count against the other (fixtures break each symmetry in **both** orders,
+  and two same-typed arguments of one call need a fixture where they *differ*: at two shards
+  `shard_path(buffer, path, number, count)` has `number == count`, so the swap passed 215 tests and no
+  operator plants it — a third shard kills it), and a weakened bound at its degenerate value (T-008's
+  `index > count` survived as `index > count and count != 0`; T-048's `elements == 0` because its only
+  0-element fixture also had `byte_count = 0`). An input far past a limit pins nothing about where the
+  limit sits: put cases on **both sides of the bound** (6 samples against a limit of 3 left `==
+  sample_count_max` alive as `>` and as `== max + 1`). A task text's example input only *reaches* its
+  guard; bound it yourself.
 - An assert on a value a caller can hand over turns a documented error into a panic: T-007's
   `tensor_data` asserts `info.offset % file.alignment == 0` in a file that re-checks because a `File` can
   be assembled by hand, and a hand-built `alignment == 0` divides by zero one line later — where a `pub
@@ -91,16 +94,15 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   number nor its own list). A count *labelling* a block you paste is a second owner of a fact no gate
   reads: T-052's §10.1 "38 lines" described a paste of 39 — paste `wc -l` from the scratch tree beside the
   fence. §6 Steps' and §7's greps are predictions too, and each runs on the tree it describes: a step's
-  `Check:` line describes the
-  tree *after* that step, so run it in the scratch copy that already has the appendices applied and paste
-  what it prints (T-037 dictated three that came out 1 line not 2, 4 not 6, and `git diff --stat` 4/5 not
-  5/1, and its `loc` 10508 was a finished tree of 10507 — measure the metrics *last*); the base tree is
-  only for a check that untouched text stays put, and a cached `zig build test` makes an empty log a false
-  0, so re-run with a fresh `ZIG_LOCAL_CACHE_DIR`. Never dictate text holding a forbidden string (T-025
-  dictated a comment containing `alignment_max == 4_096` while §7 required that grep to return nothing).
-  Where the plan gives a number two owners, only one is measured: T-031's §4.7 prose said `0x4000 at
-  19..20` while its test wrote 18 and 19 — dictate such an index as arithmetic (`block * block_bytes +
-  scale_bytes`) so the clash shows.
+  `Check:` line describes the tree *after* that step, so run it in the scratch copy that already has the
+  appendices applied and paste what it prints (T-037 dictated three that came out 1 line not 2, 4 not 6,
+  and `git diff --stat` 4/5 not 5/1, and its `loc` 10508 was a finished tree of 10507 — measure the
+  metrics *last*); the base tree is only for a check that untouched text stays put, and a cached `zig
+  build test` makes an empty log a false 0, so re-run with a fresh `ZIG_LOCAL_CACHE_DIR`. Never dictate
+  text holding a forbidden string (T-025 dictated a comment containing `alignment_max == 4_096` while §7
+  required that grep to return nothing). Where the plan gives a number two owners, only one is measured:
+  T-031's §4.7 prose said `0x4000 at 19..20` while its test wrote 18 and 19 — dictate such an index as
+  arithmetic (`block * block_bytes + scale_bytes`) so the clash shows.
 - A sweep task is defined by its *class*: run the *gate's own* grep (the `history_refs` patterns see a
   paraphrase where `grep -rnE 'T-[0-9]{3}'` does not) over the tree before §3 and rule every hit — T-023
   listed a hit's own file as off-limits, so 11 veiled lines stayed and the ask came late.
@@ -116,11 +118,10 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   enough for one block of the widest block format` on a `[64]f32` was false because `tensor_type.zig`
   prices Q6_K at 256 elements (T-031). A claim about what *another repo or another file* contains, or a
   name the plan merely *uses*, is grepped here, never recalled: every path in
-  §Assumptions/§Files/§Out-of-scope comes from `git ls-files`, every "edit this existing file" from
-  reading the file at the task base. T-036 built §2, §3 and §9 on `bench/fixtures/*` and
-  `src/inspect.zig` (neither in this tree) and dictated edits to a `src/quant/iq4_test.zig` that never
-  existed — 4 of its 9 Deviations disproved phantoms (T-028's "no entry for GGML_TYPE_F32"; `ggml.c:663`
-  has one). A `file:NNN` citation is that claim too: copy the number `grep -n` prints (T-035's three
+  §Assumptions/§Files/§Out-of-scope comes from `git ls-files`, every "edit this existing file" from reading the file at the task
+  base. T-036 built §2, §3 and §9 on `bench/fixtures/*` and `src/inspect.zig` (neither in this tree) and
+  dictated edits to a `src/quant/iq4_test.zig` that never existed — 4 of its 9 Deviations disproved
+  phantoms). A `file:NNN` citation is that claim too: copy the number `grep -n` prints (T-035's three
   `ggml-quants.c` ones were 4 lines off), and a comment naming *where* an input fails: feed it and quote
   the error (T-028's fails at `try read_sample` with `TruncatedSample`). A count in a comment is a claim
   about a set the change grows, and its grep must match the *phrase* in any number (`grep -nE 'other
@@ -146,5 +147,4 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   planted and the judgment is yours alone: plant the data mutants too — flipping one byte of each golden
   `.bin` and swapping a file's two samples is the only check those bytes get (T-028). Every survivor
   needs a verdict: a missing test (name the input that kills it) or an equivalent mutant (say why no test
-  can tell — a mutant of a test's own comparison, e.g. `expectEqual(x, x)`). Report counts only from runs
-  in this session.
+  can tell — a mutant of a test's own comparison, e.g. `expectEqual(x, x)`).
