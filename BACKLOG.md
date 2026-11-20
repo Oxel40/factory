@@ -664,7 +664,7 @@ the signs come from `signs` directly. Port the two-halves loop exactly as ggml w
 - The table test covers `iq3s_grid`.
 
 ## T-037: Dequantize IQ2_S
-status: in-progress
+status: done
 
 Milestone M1. On the pattern of T-035: port `dequantize_row_iq2_s` (`ggml-quants.c`) into
 `src/quant/iq2_s.zig`, with `iq2s_grid` (1024 × u64) added to `src/quant/iq_tables.zig` and to
@@ -922,3 +922,28 @@ The goldens are M2's measuring instrument, so every output value must come from 
   evaluator checks this by reading it.
 - The README states, per matvec format, the largest relative difference between ggml's output
   and the exact one, measured by the generator. M2's matvec tolerance will be set from it.
+
+## T-051: Follow up the evaluator nits from T-037
+status: todo
+origin: nits of T-037
+
+The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `src/quant/iq_tables.zig:9` — `//! The grid entries hold four element values packed
+>    little-endian into one integer` is false for one of the three grids the paragraph above it now
+>    names (`each of the three grids below is read by the dequantizer of its own format`): an
+>    `iq2s_grid` entry is a `u64` holding **eight** values, read as eight bytes at
+>    `src/quant/iq2_s.zig:99-100`. Scope the count to the widths — e.g. `The u32 grids hold four
+>    element values packed little-endian into one integer, and `iq2s_grid`'s u64 entries hold eight;
+>    ggml reads them back as a `const uint8_t *` …` — and keep the following sentence's
+>    `iq3xxs_grid`/elements 0..3 example as the u32 case.
+> 2. `tests/golden/dequantize_test.zig:68` and `:71` — `as the other four quantized files` and
+>    `as the other five quantized files` describe the same set as `:75` and `:78`, which this change
+>    rewrote to `the other nine`; ten quantized sample files are walked, so all four copies mean
+>    nine and now print three different numbers. Either make all four read `the other nine
+>    quantized files`, or state the count once above the `samples_q8_0.len` assert and drop it from
+>    the other three comments.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
