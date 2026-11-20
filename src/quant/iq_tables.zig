@@ -1,8 +1,8 @@
 //! The lookup tables the IQ formats decode through, copied entry for entry from
 //! `ggml/src/ggml-common.h`. An IQ code is not a value: it is an index into one of these arrays,
 //! and an entry copied wrong is one weight read wrong - the samples of `tests/golden/quant/` walk
-//! only part of these arrays, and none of them reads `iq3s_grid` or `iq2s_grid` yet. The test at
-//! the bottom of `tests/golden/` therefore compares every entry of every table with the file that
+//! only part of these arrays, and none of them reads `iq2s_grid` yet. The test at the bottom of
+//! `tests/golden/` therefore compares every entry of every table with the file that
 //! `tests/golden/gen/run.sh` writes out of ggml's own arrays, so a typo in any of the 1792 grid
 //! entries below fails there whatever else the model does.
 //!

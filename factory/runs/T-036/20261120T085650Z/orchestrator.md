@@ -1,0 +1,3 @@
+- 08:56:59Z started T-036: Dequantize IQ3_S (branch factory/T-036-20261120T085650Z, base 33f0db090e44)
+- 09:54:54Z round 1: fitness gates pass
+- 10:12:54Z round 1: evaluator verdict APPROVE
