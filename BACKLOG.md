@@ -823,7 +823,7 @@ first 8 values of that row (`{e}` formatting).
   8 values of the first sample in `tests/golden/quant/q4_k.bin`, which comes from that same row.
 
 ## T-052: Each area registers its own tests
-status: in-progress
+status: done
 
 Today every new file adds a line to the test block of `src/main.zig`, so 10 of the last 20
 tasks changed `main.zig`, and it changed together with `src/quant/dequantize.zig` in 7 of them
@@ -993,7 +993,7 @@ The goldens are M2's measuring instrument, so every output value must come from 
 
 ## T-051: Follow up the evaluator nits from T-037
 status: todo
-origin: nits of T-037, T-038
+origin: nits of T-037, T-038, T-052
 
 The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
 
@@ -1025,6 +1025,20 @@ The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fi
 >   204-byte tensor, `2^40` is 75 terabytes, and `maxInt(u64)` is what a byte offset worked out
 >   before the comparison traps on ("integer overflow"); the guard divides first so that product is
 >   never formed.
+
+### Nits from T-052 (Each area registers its own tests)
+
+> 1. `src/quant.zig:4` — "`main.zig` imports the same files directly" is false from this change on:
+>    at the base `main.zig` named all ten `src/quant/` files (its anchor block, `9a1946e:src/main.zig` lines 693–702); now it names only `quant/dequantize.zig` plus `quant.zig`. The clause is
+>    dangerous in the safe-looking direction: an implementer who deletes this file's block sees a green
+>    build (measured: 194 → 127 declarations, exit 0). Fix: drop the clause, or restate it as what is
+>    true now — `main.zig` imports `quant/dequantize.zig` for its product code and this root for the
+>    tests of the area. Put no counts in the replacement.
+> 2. `src/gguf.zig:4-5` — "and the tests of `src/gguf/` run because of them" over-claims: with all
+>    eight blocks deleted only 8 of the 90 test declarations under `src/gguf/` disappear; the rest reach
+>    the build through `main.zig`'s product imports and the area's own imports. Fix: scope the sentence
+>    to the case the preceding clause names ("a file no other file names"), as `src/quant.zig:6-7` and
+>    `src/model.zig:3-4` already do, so the three roots make the same claim.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
