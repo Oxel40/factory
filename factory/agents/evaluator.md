@@ -73,7 +73,11 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   inside `src/ tests/ bench/ build.zig`, with `file:line` and what to do instead. An observation for the
   retro — how a gate measures, why a flip is not over-permissiveness, that nothing is left — goes in its own
   section *below* `## Nits` (the awk stops at the next `##`) or nowhere: T-026's single such bullet became T-029,
-  a full planner/implementer/evaluator cycle (1022 s) that changed no product line.
+  a full planner/implementer/evaluator cycle (1022 s) that changed no product line. Cost that cycle in before
+  writing the bullet: each one is a whole task, so it must be something a reader or the code gets *wrong*
+  — false, misleading about a boundary, dead, or untested. T-033's two bullets (a duplicated but true
+  comment, a doc comment wrapped mid phrase) queued T-044, a cycle of pure wording; wording, wrapping
+  and duplication of a sentence that is true belong under `## Notes`.
 - Quote `plan.md` from the file, never from memory: re-grep it for the section id and the literal
   before citing either. T-027's evaluation "verified" two plan errors with numbers that appear
   nowhere in the plan it judged — `file_bytes_max = 600_000`, "§4.3's literals are wrong for 10 of

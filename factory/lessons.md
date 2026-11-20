@@ -74,8 +74,7 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   only a tensor that fits `bytes` but not what is left after its offset separates them), one count
   against the other (fixtures must break each symmetry in **both** orders). The same for a *weakened*
   comparison: a bound read from a caller needs its degenerate value too — T-008's `index > count`
-  survived as `index > count and count != 0` until `count 0` got a case. Name that case in §Tests. Do
-  not run mutation passes yourself: the evaluator does that on the real code.
+  survived as `index > count and count != 0` until `count 0` got a case. Name that case in §Tests.
 - An assert on a value a caller can hand over turns a documented error into a panic. `tensor_data`
   (T-007) asserts `info.offset % file.alignment == 0` in a file whose own doc says it re-checks
   because "a `File` can also be assembled by hand", and a hand-built `alignment == 0` divides by zero
@@ -91,9 +90,11 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   total be the sum that command printed (a total over per-file literals the same test pins is a
   restatement anyway). T-027 got 2 of 13 hand-computed file sizes wrong, pinned a total matching
   neither the real number nor the sum of its own list, and wrote a bf16 hex contradicting its own
-  prose. §7's greps are predictions too: run each over the current tree and copy the real output;
-  never dictate text holding a forbidden string (T-025 dictated a comment with `alignment_max ==
-  4_096` while §7 required that grep to return nothing). A number the scratch *code* already fixes
+  prose. §6 Steps' and §7's greps are predictions too: run each on the base tree and paste its real
+  value (T-033's step 5 dictated `grep -c '^sample ' == 0` where a green base-tree run prints 577
+  expected-mismatch lines, and `zig build test`'s cached run step makes an empty log a false 0); never
+  dictate text holding a forbidden string (T-025 dictated a comment with `alignment_max == 4_096` while
+  §7 required that grep to return nothing). A number the scratch *code* already fixes
   still has to be pasted when §Tests talks about it in prose: two owners of one offset, and only the
   code is measured — T-031's passing test wrote block 1's scale to bytes 18 and 19 while its §4.7
   prose said `0x4000 at 19..20`, beside the `blocks[20] = 0x03` that disproves it. Write a dictated
