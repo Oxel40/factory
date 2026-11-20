@@ -629,7 +629,7 @@ Milestone M1. The two non-linear 4-bit formats share the 16-entry table `kvalues
   6-bit range.
 
 ## T-035: Dequantize IQ3_XXS, with checked lookup tables
-status: in-progress
+status: done
 
 Milestone M1. The IQ formats decode through large lookup tables from `ggml-common.h`. A typo
 in a table entry that no golden sample touches would pass every test, so this task also gives
@@ -856,6 +856,25 @@ The evaluator approved T-034 (Dequantize IQ4_NL and IQ4_XS) with these non-block
 >   Rewrite as: "Without the offset of 32 the three values that come from code 0 are zero; sub-block
 >   7's two become 63 times the table entry instead." (The bias mutant is killed either way —
 >   elements 0/16/32 mismatch first — so this is about what the comment teaches, not about coverage.)
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-046: Follow up the evaluator nits from T-035
+status: todo
+origin: nits of T-035
+
+The evaluator approved T-035 (Dequantize IQ3_XXS, with checked lookup tables) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> - `src/quant/iq_tables.zig:439-442` — `test { _ = &first_difference; _ = &iq2s_grid; }` is a dead
+>   declaration: the file is already reachable from product code (`iq3_xxs.zig:31` imports it, and
+>   the tables are read at `iq3_xxs.zig:71,84,85`), so the anchor pins nothing, and it counts as one
+>   of the 185 `tests` (`tests-never-shrink`'s new floor) while asserting nothing. Verified in
+>   scratch: deleting those four lines leaves `zig build test` exit 0, and moving the two
+>   `_ = &…;` lines into the existing `comptime` block at `:417` also leaves it exit 0. Do the move
+>   (the lesson's rule is that an anchor is not a test), or delete them; leave
+>   `src/main.zig:546` alone, that import is AGENTS.md's house rule for a new file.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
