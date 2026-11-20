@@ -633,14 +633,28 @@ product_diff_lines() {
 		awk '{ lines += ($1 == "-" ? 0 : $1) + ($2 == "-" ? 0 : $2) } END { print lines + 0 }'
 }
 
+# change_locality: how far a task's change reached, as {files, areas: [...]}. A task that stays one
+# concern touches one or two areas; one that keeps reaching across them shows coupling long
+# before it shows as a rewrite (factory/hotspots.sh names the files).
+change_locality() {
+	local files
+	files=$(g -C "$WT" diff --name-only "$BASE" HEAD -- src tests bench build.zig build.zig.zon)
+	[ -n "$files" ] || { echo '{"files": 0, "areas": []}' && return 0; }
+	"$FACTORY_HOME/factory/hotspots.sh" areas <<<"$files" |
+		jq -Rsc --argjson files "$(wc -l <<<"$files")" \
+			'{files: $files, areas: (split("\n") | map(select(length > 0)))}'
+}
+
 record_metrics() {
-	local file=$1 predicted actual mutation diff_lines
+	local file=$1 predicted actual mutation diff_lines locality
 	predicted=$(plan_prediction)
 	actual=$(plan_actual "$predicted")
 	mutation=$(last_mutation)
 	diff_lines=$(product_diff_lines)
+	locality=$(change_locality)
 	jq -nc --argjson predicted "$predicted" --argjson actual "$actual" --arg task "$ID" --arg attempt "$STAMP" --arg title "$TITLE" --arg outcome "$OUTCOME" \
 		--argjson mutation "$mutation" --argjson diff_lines "$diff_lines" \
+		--argjson locality "$locality" \
 		--arg reason "$REASON" --argjson rounds "$ROUNDS" --arg date "$(date -u +%FT%TZ)" \
 		--argjson planner "$SECONDS_PLANNER" --argjson implementer "$SECONDS_IMPLEMENTER" \
 		--argjson evaluator "$SECONDS_EVALUATOR" --argjson first "$FIRST_ROUND_PASS" \
@@ -657,7 +671,7 @@ record_metrics() {
 			revise_rounds: $revise, path_violations: $violations, stalls: $stalls,
 			timeouts: $timeouts, planner_attempts: $planner_attempts,
 			implementer_retries: $implementer_retries, empty_rounds: $empty,
-			product_diff_lines: $diff_lines,
+			product_diff_lines: $diff_lines, change_locality: $locality,
 			plan_prediction: $predicted, plan_actual: $actual, mutation: $mutation,
 			models: {planner: $mp, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"
@@ -675,7 +689,11 @@ prompt_retro() {
 		printf -- '- Everything in `%s/`: task, plan, orchestrator.md, and each ' "$RUN_REL"
 		printf 'round-N/ (implementer.md, fitness.md, evaluation.md, feedback.md).\n'
 		printf -- '- The last 10 lines of `factory/metrics.jsonl`: how the factory is doing.\n'
-		printf -- '- `factory/lessons.md`, `factory/agents/*.md`, `fitness/manifest.json`.\n\n'
+		printf -- '- `factory/lessons.md`, `factory/agents/*.md`, `fitness/manifest.json`.\n'
+		printf -- '- `factory/hotspots.sh report . 20`: the files recent tasks keep changing '
+		printf '(churn x size) and the file pairs that change together across areas. If this '
+		printf 'task'"'"'s trouble came from one of them, propose the refactoring that would have '
+		printf 'kept the change local, as a backlog task under `## Proposals`.\n\n'
 		printf 'Metrics the analyzer already measures (for new fitness functions): %s.\n\n' "$metrics"
 		printf 'Write `%s/retro.md`. You may also edit `factory/lessons.md` ' "$RUN_REL"
 		printf '(at most %s lines), the Guidance section of `factory/agents/*.md`, ' "$LESSONS_LINES_MAX"

@@ -59,8 +59,10 @@ library source: `zig env` prints `std_dir`; grep there for `pub fn <name>`.
 - **Build API:** `b.addExecutable(.{ .name = ..., .root_module = b.createModule(.{ ... }) })`.
   See `build.zig`.
 - **Tests of a new file only run if the file is referenced.** Zig compiles only what is
-  reachable, so add each new file to the test block in `src/main.zig`:
-  `test { _ = @import("gguf/cursor.zig"); }`.
+  reachable, so add each new file to the test block of its area's root file, next to the area's
+  directory: `src/quant.zig` for `src/quant/`, `src/gguf.zig` for `src/gguf/`. A new area gets a
+  root file, and `src/main.zig` references only the area roots. (Until T-052 lands, areas without
+  a root file are still referenced from `src/main.zig`.)
 - **Memory-mapped files:** `std.Io.File.MemoryMap.create(io, file, options)`; see
   `std/Io/File/MemoryMap.zig`.
 

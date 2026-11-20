@@ -822,6 +822,26 @@ first 8 values of that row (`{e}` formatting).
   `zig build run -- dequantize <path> blk.0.attn_gate.weight 0`. The values must equal the first
   8 values of the first sample in `tests/golden/quant/q4_k.bin`, which comes from that same row.
 
+## T-052: Each area registers its own tests
+status: todo
+
+Today every new file adds a line to the test block of `src/main.zig`, so 10 of the last 20
+tasks changed `main.zig`, and it changed together with `src/quant/dequantize.zig` in 7 of them
+(`factory/hotspots.sh report`). A new file should change only its own area.
+
+- Each area gets a root file next to its directory that references every file in the area from
+  one `test { ... }` block: `src/gguf.zig` for `src/gguf/`, `src/quant.zig` (which exists: add
+  the block, keep its re-exports) for `src/quant/`, and `src/model.zig` for `src/model/`.
+- The test block of `src/main.zig` references only those area roots.
+- Nothing else changes: no product behaviour, no file moves.
+
+### Acceptance
+- `zig build test` runs exactly the tests it ran before: the `tests` metric is unchanged, and
+  the report shows the test count of `zig build test --summary all` before and after.
+- `grep -c '_ = @import' src/main.zig` equals the number of areas.
+- The evaluator adds a file with one failing test to `src/quant/` in a scratch copy, references
+  it only from `src/quant.zig`, and shows `zig build test` failing on it.
+
 ## T-039: Test opening a two-shard model from a temporary directory
 status: todo
 
@@ -850,6 +870,12 @@ status: todo
 mutation: no test can reach `main`'s argument handling. Move everything after the argument
 vector into `pub fn run(io: std.Io, gpa: std.mem.Allocator, argv: []const []const u8) !u8`
 returning the exit status, so that `main` only gathers its inputs and calls `run`.
+
+Put `run` and the commands in `src/cli/`: `src/cli/run.zig` for `run` and the argument
+parsing, and one file per command (`src/cli/inspect.zig`, `src/cli/dequantize.zig`), each with
+its own tests. `src/main.zig` keeps only `main` and its test block. `main.zig` is the top hotspot
+of the product (`factory/hotspots.sh report`): 10 of the last 20 tasks changed it, because it
+holds the CLI and the test registry, and every new command would make that worse.
 
 ### Acceptance
 - Tests call `run` with no arguments at all (an empty `argv`), with only the program name, and
