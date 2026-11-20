@@ -75,6 +75,10 @@ const FileStats = struct {
     swallowed_errors: u32,
     allocation_sites: u32,
     vacuous_asserts: u32,
+    /// Calls of `checkAllAllocationFailures(`: tests that fail every allocation in turn.
+    alloc_failure_tests: u32,
+    /// Calls of `testing.fuzz(`: fuzz tests, which `zig build fuzz --fuzz=N` runs.
+    fuzz_tests: u32,
 };
 
 const Summary = struct {
@@ -99,6 +103,9 @@ const Summary = struct {
     layer_violations: u32,
     import_cycles: u32,
     unlisted_areas: u32,
+    /// Files that allocate outside tests and have no allocation-failure test.
+    alloc_untested_files: u32,
+    fuzz_tests: u32,
 };
 
 const Report = struct {
@@ -256,6 +263,8 @@ fn analyze_source(
     stats.parse_errors = @intCast(tree.errors.len);
     stats.usizes = count_identifier(&tree, "usize");
     stats.tests = @intCast(test_spans.len);
+    stats.alloc_failure_tests = count_calls(&tree, null, "checkAllAllocationFailures");
+    stats.fuzz_tests = count_calls(&tree, "testing", "fuzz");
     scan_tokens(&tree, line_starts, test_spans, &stats);
     if (tree.errors.len == 0) {
         for (try vacuous.find(arena, &tree)) |hit| {
@@ -729,6 +738,24 @@ fn contains_task_id(text: []const u8) bool {
     return false;
 }
 
+/// Calls of `name(`, or of `qualifier.name(` when a qualifier is given.
+fn count_calls(tree: *const Ast, qualifier: ?[]const u8, name: []const u8) u32 {
+    assert(name.len > 0);
+    var count: u32 = 0;
+    var token: Ast.TokenIndex = 2;
+    while (token + 1 < tree.tokens.len) : (token += 1) {
+        if (tree.tokenTag(token) != .identifier or tree.tokenTag(token + 1) != .l_paren) continue;
+        if (!std.mem.eql(u8, tree.tokenSlice(token), name)) continue;
+        if (qualifier) |wanted| {
+            if (tree.tokenTag(token - 1) != .period) continue;
+            if (!std.mem.eql(u8, tree.tokenSlice(token - 2), wanted)) continue;
+        }
+        count += 1;
+    }
+    assert(count <= tree.tokens.len);
+    return count;
+}
+
 fn count_identifier(tree: *const Ast, identifier: []const u8) u32 {
     assert(identifier.len > 0);
     var count: u32 = 0;
@@ -784,6 +811,10 @@ fn summarize(files: []const FileStats, functions: []const Function) Summary {
         summary.swallowed_errors += file.swallowed_errors;
         summary.allocation_sites += file.allocation_sites;
         summary.vacuous_asserts += file.vacuous_asserts;
+        summary.fuzz_tests += file.fuzz_tests;
+        if (file.allocation_sites > 0 and file.alloc_failure_tests == 0) {
+            summary.alloc_untested_files += 1;
+        }
     }
     var density_asserts: u32 = 0;
     for (functions) |function| {
@@ -961,6 +992,32 @@ test "scan_tokens counts unbounded loops, swallowed errors and allocations outsi
     try std.testing.expectEqual(@as(u32, 2), stats.swallowed_errors);
     try std.testing.expectEqual(@as(u32, 2), stats.allocation_sites);
     try std.testing.expectEqual(@as(u32, 1), stats.tests);
+    const summary = summarize(collection.files.items, collection.functions.items);
+    try std.testing.expectEqual(@as(u32, 1), summary.alloc_untested_files);
+}
+
+test "allocation-failure and fuzz tests are counted, and cover a file that allocates" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn copy(gpa: Allocator, bytes: []const u8) ![]u8 {
+        \\    return gpa.dupe(u8, bytes);
+        \\}
+        \\test "every allocation can fail" {
+        \\    try std.testing.checkAllAllocationFailures(std.testing.allocator, copy_one, .{});
+        \\}
+        \\test "parse never panics" {
+        \\    try std.testing.fuzz({}, parse_one, .{});
+        \\    fuzz(1);
+        \\}
+    ;
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"x.zig"}, &.{source});
+    const stats = collection.files.items[0];
+    try std.testing.expectEqual(@as(u32, 1), stats.alloc_failure_tests);
+    try std.testing.expectEqual(@as(u32, 1), stats.fuzz_tests);
+    const summary = summarize(collection.files.items, collection.functions.items);
+    try std.testing.expectEqual(@as(u32, 0), summary.alloc_untested_files);
+    try std.testing.expectEqual(@as(u32, 1), summary.fuzz_tests);
 }
 
 test "vacuous asserts are counted per file, by line" {

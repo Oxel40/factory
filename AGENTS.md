@@ -63,6 +63,11 @@ library source: `zig env` prints `std_dir`; grep there for `pub fn <name>`.
   directory: `src/quant.zig` for `src/quant/`, `src/gguf.zig` for `src/gguf/`. A new area gets a
   root file, and `src/main.zig` references only the area roots. (Until T-052 lands, areas without
   a root file are still referenced from `src/main.zig`.)
+- **Allocation failure and fuzzing:** a product file that allocates needs a test that runs it
+  under `std.testing.checkAllAllocationFailures`. Fuzz tests use `std.testing.fuzz` and run in
+  the `zig build fuzz` step, whose test artifact needs `.use_llvm = true` (the self-hosted
+  backend emits no fuzzing coverage). Zig's exit status does not report a fuzzer's find; the
+  log does.
 - **Memory-mapped files:** `std.Io.File.MemoryMap.create(io, file, options)`; see
   `std/Io/File/MemoryMap.zig`.
 

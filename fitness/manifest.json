@@ -197,6 +197,31 @@
       "gate": true
     },
     {
+      "id": "allocation-failure-tests",
+      "description": "TigerStyle: handle every error, including out of memory. Counts product files that allocate outside tests (allocation_sites) and have no std.testing.checkAllAllocationFailures test, which fails each allocation in turn. Gated as no_increase: a new allocating file comes with such a test. Once the count reaches 0 it can be tightened to <= 0.",
+      "kind": ["atomic", "temporal", "static", "automated"],
+      "metric": "alloc_untested_files",
+      "op": "no_increase",
+      "gate": true
+    },
+    {
+      "id": "fuzz-tests-never-shrink",
+      "description": "The number of fuzz tests (std.testing.fuzz) never decreases. The GGUF parser reads an 83.6 GB file nobody checked by hand; its fuzz tests are the measuring instrument for that, so they may grow but never go.",
+      "kind": ["atomic", "temporal", "static", "automated"],
+      "metric": "fuzz_tests",
+      "op": "no_decrease",
+      "gate": true
+    },
+    {
+      "id": "fuzz",
+      "description": "The product's `zig build fuzz` step runs FITNESS_FUZZ_LIMIT inputs (default 50K) through every fuzz test without a crash, every round. Null, and passing, until the product has the step. Zig's exit status does not report a fuzzer's find, so fitness/run.sh reads the log.",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "fuzz_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true
+    },
+    {
       "id": "mutation-score",
       "description": "Share of the mutants planted on the lines a task changed that the tests kill, claimed equivalents left out of the count (fitness/mutate.sh; set when FITNESS_MUTATION_BASE is). Advisory: no-surviving-mutants is the gate.",
       "kind": ["atomic", "triggered", "dynamic", "automated"],

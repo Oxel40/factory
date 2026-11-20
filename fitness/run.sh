@@ -17,6 +17,11 @@
 # output must match fitness/holistic/inspect.expected: M0's done-criterion, checked every round.
 # Elsewhere `inspect_real_ok` is null. Tests never read the model; this check is the only reader.
 #
+# When the product has a `zig build fuzz` step, it runs with --fuzz=FITNESS_FUZZ_LIMIT (inputs per
+# fuzz test, default 50K): `fuzz_ok` is 1 when nothing crashed, 0 when something did, null
+# without the step. Zig's exit status does not say whether the fuzzer found a crash, so the log
+# is read for one.
+#
 # The result records which instrument measured it: `manifest` is a hash of the manifest that set
 # the thresholds and `analyzer` a hash of the analyzer's source, so history stays comparable when
 # either changes during a task.
@@ -28,6 +33,7 @@ step_timeout_s=${FITNESS_STEP_TIMEOUT_S:-900}
 log_tail_lines=60
 model_dir=/home/erik/Documents/gits/Strata-data/models/IQ3_S
 model=${FITNESS_MODEL:-$model_dir/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf}
+fuzz_limit=${FITNESS_FUZZ_LIMIT:-50K}
 
 die() { printf 'fitness: %s\n' "$*" >&2; exit 2; }
 
@@ -76,6 +82,32 @@ inspect_real() {
 		tail -n 20 "$work/inspect.log"
 		printf '```\n'
 	} >"$work/inspect.md"
+	printf '0'
+}
+
+# fuzz_run: 1 when `zig build fuzz --fuzz=$fuzz_limit` finds no crash, 0 when it does or cannot
+# run (the report goes to $work/fuzz.md), null when the product has no fuzz step.
+fuzz_run() {
+	if [ "$build_ok" -ne 1 ] ||
+		! (cd "$project" && zig build -l 2>/dev/null) | grep -qE '^[[:space:]]+fuzz([[:space:]]|$)'; then
+		printf 'null'
+		return 0
+	fi
+	local status=0
+	(cd "$project" && timeout "$step_timeout_s" zig build fuzz --fuzz="$fuzz_limit") \
+		>"$work/fuzz.log" 2>&1 || status=$?
+	if [ "$status" -eq 0 ] && ! grep -qE 'terminated with signal|panic: |^error: ' "$work/fuzz.log"
+	then
+		printf '1'
+		return 0
+	fi
+	{
+		printf '### Fuzz: `zig build fuzz --fuzz=%s` crashed or could not run\n\n' "$fuzz_limit"
+		printf 'A crashing input is saved under `.zig-cache/f/`. "pcs_len was zero" means the '
+		printf 'fuzz step was not built with `.use_llvm = true`, so it has no coverage.\n\n```\n'
+		grep -m 30 -E 'panic|error|terminated|\.zig:[0-9]+:[0-9]+' "$work/fuzz.log" || tail -n 20 "$work/fuzz.log"
+		printf '```\n'
+	} >"$work/fuzz.md"
 	printf '0'
 }
 
@@ -139,6 +171,9 @@ main() {
 	: >"$work/inspect.md"
 	local inspect_real_ok
 	inspect_real_ok=$(inspect_real)
+	: >"$work/fuzz.md"
+	local fuzz_ok
+	fuzz_ok=$(fuzz_run)
 
 	local manifest_hash analyzer_hash
 	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
@@ -161,12 +196,14 @@ main() {
 		--argjson build_ok "$build_ok" --argjson test_ok "$test_ok" \
 		--argjson fmt_ok "$fmt_ok" --argjson dependencies "$dependencies" \
 		--argjson inspect_real_ok "$inspect_real_ok" --argjson mutation_ok "$mutation_ok" \
+		--argjson fuzz_ok "$fuzz_ok" \
 		--rawfile build_log "$work/build.log" --rawfile test_log "$work/test.log" \
 		--rawfile fmt_log "$work/fmt.log" --arg root "$project/" \
 		--argjson tail "$log_tail_lines" \
 		-f "$here/evaluate.jq" >"$out.json"
 
-	{ jq -r -f "$here/markdown.jq" "$out.json" && cat "$work/inspect.md" "$work/mutation.md"; } |
+	{ jq -r -f "$here/markdown.jq" "$out.json" &&
+		cat "$work/inspect.md" "$work/fuzz.md" "$work/mutation.md"; } |
 		tee "$out.md"
 	[ "$(jq -r '.pass' "$out.json")" = "true" ]
 }
