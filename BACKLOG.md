@@ -561,7 +561,7 @@ f32, **bit-exact** against the golden samples in `tests/golden/quant/` (layout i
   a scratch copy.
 
 ## T-031: Dequantize Q8_0 and Q2_0
-status: in-progress
+status: done
 
 Milestone M1. Two block formats of the form "one f16 scale times a small integer", on the
 pattern of T-030.
@@ -767,6 +767,28 @@ The evaluator approved T-030 (Dequantize F32, F16 and BF16, and the golden harne
 >    four-sample buffer, e.g. `const doubled = samples_f16 ++ samples_f16;` (98 368 bytes, static)
 >    with `check_file(&doubled, .f16)` → `error.SampleCountTooLarge`; without the guard that input
 >    returns a walk of six samples.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-042: Follow up the evaluator nits from T-031
+status: todo
+origin: nits of T-031
+
+The evaluator approved T-031 (Dequantize Q8_0 and Q2_0) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> - `src/quant/q8_0.zig:37` and `src/quant/q2_0.zig:48` — `const unwritten: f32 = ...` sits at
+>   container scope in product code but is read only by the tests below it. Open its doc comment with
+>   `Test helper:` (the marker the analyzer's product/test split already knows) or move the
+>   declaration into the file's first test, so a reader of the product section sees no constant that
+>   product logic never touches.
+> - `tests/golden/dequantize_test.zig:105` (`compare_sample`, printing at `:112`) — the two corrupt-input tests print
+>   every mismatch they *expect*: a green `zig build test` writes 81 `sample N element M: expected
+>   …` lines to stderr, which is what made this round's implementer report a false "Concerns" entry
+>   and takes real instrumentation to attribute. Give `compare_sample` a `quiet: bool` (true for the
+>   flipped-value and flipped-block tests, which assert only that *some* value disagrees) so only the
+>   walk test prints.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
