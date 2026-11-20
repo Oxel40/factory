@@ -15,6 +15,8 @@ preflight() {
 	if online && [ ! -f "$FACTORY_DEPLOY_KEY" ]; then
 		die "no deploy key at $FACTORY_DEPLOY_KEY (run factory/setup-host.sh)"
 	fi
+	scratch_clean
+	disk_check
 	if ! curl -fsS -m 10 "$STRATA_URL/models" >/dev/null; then
 		log "Strata is not reachable at $STRATA_URL"
 		return 75

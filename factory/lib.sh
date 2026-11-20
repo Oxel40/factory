@@ -37,6 +37,21 @@ notify() {
 
 online() { [ "$FACTORY_OFFLINE" != 1 ]; }
 
+# disk_check: stop with a clear reason before a full disk shows up as empty prompt files, failed
+# pulls and an analyzer that "does not build".
+disk_check() {
+	local free_gb mount
+	read -r free_gb mount < <(df -P -BG "$FACTORY_STATE" | awk 'NR == 2 { print $4 + 0, $6 }')
+	[ "$free_gb" -ge "$DISK_FREE_MIN_GB" ] ||
+		die "disk nearly full: ${free_gb} GB free on $mount, need $DISK_FREE_MIN_GB GB"
+}
+
+# scratch_clean: drop agent scratch and per-task Zig caches. Only the current iteration uses them:
+# a task resumed after a crash starts again from a fresh worktree.
+scratch_clean() {
+	rm -rf "${FACTORY_STATE:?}"/tmp/* "${FACTORY_STATE:?}"/zig/local-*
+}
+
 # ---------------------------------------------------------------------------------------------
 # Git. The main clone ($FACTORY_HOME) is only ever on main and always clean between steps.
 
@@ -197,6 +212,7 @@ run_agent() {
 	local role=$1 worktree=$2 result=$3 timeout_s=$4 mode=$5 prompt_file=$6
 	assert test -d "$worktree"
 	assert test -s "$prompt_file"
+	disk_check
 	local model_var="MODEL_${role^^}"
 	local model=${!model_var}
 	local stamp
@@ -228,6 +244,7 @@ run_agent() {
 	local pid=$!
 	agent_watch "$role" "$worktree" "$result" "$timeout_s" "$pid"
 	local status=$?
+	rm -rf "$tmp"
 	log "$role: finished with status $status (log: $log_file)"
 	return $status
 }

@@ -29,6 +29,9 @@ DONE_GRACE_S=${DONE_GRACE_S:-45}
 STALL_S=${STALL_S:-900}
 WATCH_INTERVAL_S=${WATCH_INTERVAL_S:-15}
 LESSONS_LINES_MAX=${LESSONS_LINES_MAX:-150}
+# Free space needed on $FACTORY_STATE's disk before each iteration and each agent run. One task's
+# Zig cache and agent scratch reach ~20 GB: mutation testing rebuilds the product many times.
+DISK_FREE_MIN_GB=${DISK_FREE_MIN_GB:-25}
 
 # Outer loop pacing.
 IDLE_SLEEP_S=${IDLE_SLEEP_S:-300}
