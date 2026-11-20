@@ -93,11 +93,15 @@ works instead, plan and state the assumption.
   agent was stopped with no report, left its verdicts in the run's `orchestrator.md` instead, and
   that one reverted line failed a round whose every gate passed — no evaluator ran, and a second
   implementer round (~35 min) changed no source line.
-- `fitness-prediction` keys are the analyzer's metric names, copied from `fitness/manifest.json`
-  (`loc`, never `loc_src`); mutant counts are not analyzer metrics, so they go in §Tests, not the
-  block. Its numbers come from the scratch-copy run and may not contradict §8: T-022's block said
-  `tests: 227` for a plan adding 9 tests to 114, and four of its keys measured as null, so that
-  task's plan-vs-actual signal was worthless.
+- `fitness-prediction` keys are analyzer metric names, and a key it does not measure is recorded as
+  `null` and buys nothing: take them from `jq -r '.metrics | keys[]' <any round-N/fitness.json>` (the
+  `metric` fields of `fitness/manifest.json` are a safe subset; `loc`, never `loc_src`). T-035 wrote
+  `alloc_sites` and `todo` for `allocation_sites` and `todo_count` and lost 2 of its 9 keys; T-022
+  lost four. Mutant counts are not analyzer metrics, so they go in §Tests, not the block. And `tests`
+  counts `test` declarations over all of `src/` and `tests/`, not what one `zig build test` step
+  prints: T-035's §7 dictated "180 in the main step" for a step that runs 170, out of 185 declarations
+  over three steps. Its numbers come from the scratch-copy run and may not contradict §8: T-022's
+  block said `tests: 227` for a plan adding 9 tests to 114.
 - A count the plan dictates is the output of one named command, and it must be the command the
   implementer and the evaluator will run. T-026's §3 promised "126 changed lines (63 removed, 63
   added)" from GNU `diff`'s changed-line *pairs* while `git diff --numstat` reports 64/64 for the
