@@ -74,17 +74,23 @@ names the problems.
   mid-plan, silently, and you go on working without noticing. Write §1–§9, the `fitness-prediction`
   block included, in a first call well before minute 30 — before any long code block, because the
   version on disk when you are stopped is what counts — then append each long code block with its own
-  `cat >>` or `edit` call.
+  `cat >>` or `edit` call. Treat `plan.md` as a **heartbeat**, not a deliverable: the watchdog stops a
+  planner 45 s after the last *change* to it, so a `zig build test`, a `fitness/run.sh` or a scratch
+  re-copy run while an appendix is still unwritten kills the attempt between blocks. Append the next
+  block *before* any command that can run that long, and re-touch the file after it.
   Before you stop, read the disk: `tail -20 plan.md`, and `grep -n '^#' plan.md` next to
   `grep -n '§' plan.md`, confirming every section your text cites has a **body** — a heading whose next
   non-blank line is a heading is an empty one, and a body filed under the *next* appendix's heading is
-  the same failure. Four plans lost their tail this way: T-032 stopped after §5's two pasted files, its
-  own heading said "see §7"; T-034's single 14,518-token call ended at a bare `## 5.1 (appendix)`
-  heading with §6–§9 unwritten; T-036 wrote `## 10. Appendix A — … (complete, verbatim)` and put the
-  file under §11, never writing the §11.2–§11.4 that §3 and §6 cite; T-038 spent 74 minutes on its
-  scratch copy and issued its only plan write at minute 74, a single call cut off at
-  `## 10. Appendix A` — the stall watchdog stopped it 59 s later, so the appendices never landed and the
-  implementer reconstructed two files from §4's signatures and §7's literals.
+  the same failure. Five plans lost their tail: T-032 after §5's two pasted files, its own heading said
+  "see §7"; T-034 at a bare `## 5.1 (appendix)` heading with §6–§9 unwritten; T-036 with the file under
+  §11 and the cited §11.2–§11.4 never written; T-038, whose only plan write came at minute 74 and was
+  cut at `## 10. Appendix A`; T-052, which appended §10.1, ran a verification command, and was stopped
+  45 s later with §10.2–§10.4 never started.
+- On a retry, the `cp` of the kept plan *is* your last change: T-052's attempt 2 copied
+  `plan-attempt-1.md` into `plan.md`, went off to re-measure the three sections it had been told were
+  missing, and was stopped 120 s in with the file byte-identical to attempt 1 — so the truncated plan
+  reached the implementer, who rebuilt three of its four code regions from §2.3/§3/§6/§7. Append the
+  missing sections in your first calls, measure afterwards, fix the numbers with `sed -i`.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are

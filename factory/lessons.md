@@ -87,19 +87,19 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   the division next to boundary constants. Every literal the plan dictates is *output*: run one command
   that prints the whole table (offsets, sizes, converted bit patterns) and paste its output verbatim,
   because a retyped paste is a new claim (T-035's §5.4 printed `0x4040404` with `%#x` but pasted
-  `0x04040404`, and `[254, 255]` where the script gave `[126, 255]`; T-027 got 2 of 13 hand-computed
-  sizes wrong and pinned a total matching neither the real number nor its own list). §6 Steps' and §7's
-  greps are predictions too, and each runs on the tree it describes: a step's `Check:` line describes the
+  `0x04040404`; T-027 got 2 of 13 hand-computed sizes wrong and pinned a total matching neither the real
+  number nor its own list). A count *labelling* a block you paste is a second owner of a fact no gate
+  reads: T-052's §10.1 "38 lines" described a paste of 39 — paste `wc -l` from the scratch tree beside the
+  fence. §6 Steps' and §7's greps are predictions too, and each runs on the tree it describes: a step's
+  `Check:` line describes the
   tree *after* that step, so run it in the scratch copy that already has the appendices applied and paste
   what it prints (T-037 dictated three that came out 1 line not 2, 4 not 6, and `git diff --stat` 4/5 not
-  5/1, and its `loc` 10508 was a finished tree of 10507 with every file byte-identical to its own
-  appendix — measure the metrics *last*); the base tree is only for a check that untouched text stays
-  put, and a cached `zig build test` makes an empty log a false 0, so re-run with a fresh
-  `ZIG_LOCAL_CACHE_DIR`. Never dictate text holding a forbidden string (T-025 dictated a comment
-  containing `alignment_max == 4_096` while §7 required that grep to return nothing). A number the
-  scratch *code* already fixes still has to be pasted when §Tests talks about it in prose: two owners of
-  one offset, and only the code is measured (T-031's test wrote block 1's scale to bytes 18 and 19 while
-  its §4.7 prose said `0x4000 at 19..20`) — write a dictated index as arithmetic (`block * block_bytes +
+  5/1, and its `loc` 10508 was a finished tree of 10507 — measure the metrics *last*); the base tree is
+  only for a check that untouched text stays put, and a cached `zig build test` makes an empty log a false
+  0, so re-run with a fresh `ZIG_LOCAL_CACHE_DIR`. Never dictate text holding a forbidden string (T-025
+  dictated a comment containing `alignment_max == 4_096` while §7 required that grep to return nothing).
+  Where the plan gives a number two owners, only one is measured: T-031's §4.7 prose said `0x4000 at
+  19..20` while its test wrote 18 and 19 — dictate such an index as arithmetic (`block * block_bytes +
   scale_bytes`) so the clash shows.
 - A sweep task is defined by its *class*: run the *gate's own* grep (the `history_refs` patterns see a
   paraphrase where `grep -rnE 'T-[0-9]{3}'` does not) over the tree before §3 and rule every hit — T-023
