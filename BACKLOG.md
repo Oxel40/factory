@@ -677,7 +677,7 @@ each 16-element half has its own 4-bit scale: `db = d * (0.5f + (scale & 0xf)) *
   case, and the test of it from T-030, if nothing can reach it any more.
 
 ## T-048: Fix the evaluator nits from T-030 to T-036
-status: in-progress
+status: done
 origin: nits of T-030, T-031, T-032, T-033, T-034, T-035, T-036
 
 The evaluator approved each of these tasks with non-blocking nits. One task for all of them,
