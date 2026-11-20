@@ -652,7 +652,7 @@ tables a golden of their own.
 - `tests/golden/gen/run.sh` reproduces `tests/golden/quant/` byte for byte, tables included.
 
 ## T-036: Dequantize IQ3_S
-status: todo
+status: in-progress
 
 Milestone M1. On the pattern of T-035: port `dequantize_row_iq3_s` (`ggml-quants.c`) into
 `src/quant/iq3_s.zig`, with `iq3s_grid` (512 × u32) added to `src/quant/iq_tables.zig` and to
