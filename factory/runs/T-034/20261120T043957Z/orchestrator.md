@@ -1,0 +1,6 @@
+- 04:40:03Z started T-034: Dequantize IQ4_NL and IQ4_XS (branch factory/T-034-20261120T043957Z, base e1189faa31f8)
+- 05:17:53Z round 1: implementer exited without a report
+- 05:17:56Z round 1: fitness gates pass
+- 05:22:56Z round 1: evaluator verdict REVISE
+- 06:18:48Z round 2: fitness gates pass
+- 06:34:49Z round 2: evaluator verdict APPROVE
