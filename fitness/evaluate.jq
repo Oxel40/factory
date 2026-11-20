@@ -37,6 +37,15 @@ def offenders($metric; $threshold):
       | "\(.path | rel) swallows \(.swallowed_errors) errors with catch {}"]
   elif $metric == "vacuous_asserts" then
     [$analysis[0].vacuous[] | "\(.file | rel):\(.line) assert can never fire (\(.shape))"]
+  elif $metric == "layer_violations" then
+    [$analysis[0].layering.violations[] | "\(.file | rel):\(.line) imports \(.target | rel): " +
+      (if .kind == "upward" then "an area above its own (layers are listed in layers.zig)"
+       else "product code may not import its tests" end)]
+  elif $metric == "import_cycles" then
+    [$analysis[0].layering.cycle_files[] | "\(. | rel) imports itself through other files"]
+  elif $metric == "unlisted_areas" then
+    [$analysis[0].layering.unlisted_areas[]
+      | "src/\(.)/ is in no layer: a human places it in fitness/analyzer/src/layers.zig"]
   elif $metric == "history_refs" then
     [$analysis[0].files[] | select(.history_refs > 0)
       | "\(.path | rel):\(.history_refs_first_line) narrates history" +

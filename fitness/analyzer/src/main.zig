@@ -14,13 +14,15 @@
 //! `const alias = @import("file.zig")`. A method called on a value (`cursor.read(`) is not
 //! resolved; the evaluator covers what the graph cannot see.
 //!
-//! Vacuous assertions (asserts that compare a value with itself) are found by `vacuous.zig`.
+//! Vacuous assertions (asserts that compare a value with itself) are found by `vacuous.zig`,
+//! and imports that break the product's layering by `layers.zig`.
 
 const std = @import("std");
 const assert = std.debug.assert;
 const Ast = std.zig.Ast;
 const Tag = std.zig.Token.Tag;
 
+const layers = @import("layers.zig");
 const mutants = @import("mutants.zig");
 const vacuous = @import("vacuous.zig");
 
@@ -94,6 +96,9 @@ const Summary = struct {
     swallowed_errors: u32,
     allocation_sites: u32,
     vacuous_asserts: u32,
+    layer_violations: u32,
+    import_cycles: u32,
+    unlisted_areas: u32,
 };
 
 const Report = struct {
@@ -101,6 +106,7 @@ const Report = struct {
     files: []const FileStats,
     functions: []const Function,
     vacuous: []const Vacuous,
+    layering: layers.Result,
 };
 
 /// One assert that can never fire, for the evaluator to see by file and line.
@@ -140,6 +146,7 @@ const Collection = struct {
     functions: std.ArrayList(Function) = .empty,
     calls: std.ArrayList(Call) = .empty,
     vacuous: std.ArrayList(Vacuous) = .empty,
+    imports: std.ArrayList(layers.Import) = .empty,
 };
 
 pub fn main(init: std.process.Init) !void {
@@ -170,12 +177,18 @@ pub fn main(init: std.process.Init) !void {
     }
     assert(collection.files.items.len == args.len - 1);
     try mark_recursion(arena, &collection);
+    const layering = try layers.check(arena, collection.imports.items);
 
+    var summary = summarize(collection.files.items, collection.functions.items);
+    summary.layer_violations = @intCast(layering.violations.len);
+    summary.import_cycles = @intCast(layering.cycle_files.len);
+    summary.unlisted_areas = @intCast(layering.unlisted_areas.len);
     const report: Report = .{
-        .summary = summarize(collection.files.items, collection.functions.items),
+        .summary = summary,
         .files = collection.files.items,
         .functions = collection.functions.items,
         .vacuous = collection.vacuous.items,
+        .layering = layering,
     };
 
     var buffer: [4096]u8 = undefined;
@@ -251,6 +264,7 @@ fn analyze_source(
             try collection.vacuous.append(arena, found);
             stats.vacuous_asserts += 1;
         }
+        try collection.imports.appendSlice(arena, try layers.imports(arena, &tree, path));
     }
 
     const function_first: u32 = @intCast(collection.functions.items.len);
@@ -965,6 +979,7 @@ test "vacuous asserts are counted per file, by line" {
 }
 
 test {
+    _ = layers;
     _ = mutants;
     _ = vacuous;
 }

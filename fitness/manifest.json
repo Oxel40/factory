@@ -143,6 +143,33 @@
       "gate": false
     },
     {
+      "id": "layering",
+      "description": "Product code depends downward only: a file may import its own area and the areas below it in fitness/analyzer/src/layers.zig (gguf, quant, ops, model, cli, main), and never a file under tests/. Building Evolutionary Architectures' dependency fitness function: the format reader knows nothing of the model, an op nothing of the CLI. The layer order is a human decision.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "layer_violations",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true
+    },
+    {
+      "id": "no-import-cycles",
+      "description": "No product file imports itself through other files. Layering rules out cycles between areas; this catches two files inside one area that can no longer change apart.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "import_cycles",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true
+    },
+    {
+      "id": "listed-areas",
+      "description": "Every area under src/ has a place in the layer order. Advisory: a new area is not the factory's mistake, but where it belongs is an architecture decision the humans make in fitness/analyzer/src/layers.zig, and until then its imports are not checked.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "unlisted_areas",
+      "op": "<=",
+      "threshold": 0,
+      "gate": false
+    },
+    {
       "id": "no-history-comments",
       "description": "Comments say what the code does, not how it came to be: no backlog task ids, mutants, factory roles (the planner, the evaluator, the reviewer), task documents (this task, the acceptance), or quoted declarations in src/ comments. That history belongs in commits and run journals. T-023 and T-026 removed every one, so the gate is a hard zero (the backlog entry's flip, made by the retro once T-026 merged).",
       "kind": ["atomic", "temporal", "static", "automated"],
