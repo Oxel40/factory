@@ -64,6 +64,27 @@ names the problems.
   spent 13 minutes proving that phantom absent, and blocked the round on it — while the correct
   plan for the real task sat ready in the same report as its appendix 8. A question quoting words
   that are not in `task.md` is a question about a task you invented: re-read the file.
+- Put that title line on disk with a command, never by typing it: the orchestrator string-compares
+  your second non-blank line with `head -n 1 <run>/task.md`, so build the head of the file as
+  `{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF' … } > plan.md` or fix it with `sed`. T-038's
+  attempt 1 typed the right heading with a trailing period: a complete 733-line plan was thrown out as
+  "planned another task", that attempt's plan was not kept, and 38 minutes were spent planning the
+  same task a second time — and the second attempt lost its appendices (below).
+- Never generate the whole plan in one `write` call: the model's output limit cuts that call off
+  mid-plan, silently, and you go on working without noticing. Write §1–§9, the `fitness-prediction`
+  block included, in a first call well before minute 30 — before any long code block, because the
+  version on disk when you are stopped is what counts — then append each long code block with its own
+  `cat >>` or `edit` call.
+  Before you stop, read the disk: `tail -20 plan.md`, and `grep -n '^#' plan.md` next to
+  `grep -n '§' plan.md`, confirming every section your text cites has a **body** — a heading whose next
+  non-blank line is a heading is an empty one, and a body filed under the *next* appendix's heading is
+  the same failure. Four plans lost their tail this way: T-032 stopped after §5's two pasted files, its
+  own heading said "see §7"; T-034's single 14,518-token call ended at a bare `## 5.1 (appendix)`
+  heading with §6–§9 unwritten; T-036 wrote `## 10. Appendix A — … (complete, verbatim)` and put the
+  file under §11, never writing the §11.2–§11.4 that §3 and §6 cite; T-038 spent 74 minutes on its
+  scratch copy and issued its only plan write at minute 74, a single call cut off at
+  `## 10. Appendix A` — the stall watchdog stopped it 59 s later, so the appendices never landed and the
+  implementer reconstructed two files from §4's signatures and §7's literals.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are
@@ -141,23 +162,9 @@ names the problems.
   §6, §7, §8 and §9 unwritten while §3 cited "Exact diff in §5.3" and §5.1.2's own heading said "see
   §7". Nothing was lost from the product (one round, 71/71 mutants killed), but the implementer had to
   reconstruct two file diffs from §3's prose and one stale comment survived into a nits task. Pasting
-  the whole validated file is what earns those one-round approvals: keep doing it, but write §6–§9,
-  the `fitness-prediction` block included, in the *first* write, before any long code block — the
-  version on disk when you are stopped is what counts. Before you stop, re-read your own plan: run
-  `grep -n '§' plan.md` and `grep -n '^## ' plan.md` and confirm every section your text cites exists,
-  *and that each cited one has a body* — and that grep only helps if you read **what follows** each
-  heading: a heading whose next non-blank line is another heading is an empty one, and a body filed under
-  the *next* appendix's heading is the same failure. T-036 wrote `## 10. Appendix A — `src/quant/iq3_s.zig`
-  (complete, verbatim)`, then `## 11. Appendix B — exact edits to the three existing files`, with the
-  finished file sitting under §11 and §11.2–§11.4 — cited by §3 and §6 steps 3 and 6 — never written. The
-  appendix is the part that gets lost: T-034 generated its
-  whole plan in one `write` call (14,518 output tokens over 292 s) and the model's own output limit cut
-  that call off at the trailing `## 5.1 (appendix)` heading, so §5.1 read only "The full 404-line file
-  is appended below under this heading" while §6 step 1 said "Create `src/quant/iq4.zig` with §5.1's
-  content" and §7 said "all seven are in §5.1" — three citations pointing at nothing. So append each
-  long code block with its own write/edit call rather than generating the whole plan in one, and finish
-  with `tail -20 plan.md` to read the last lines you actually wrote. And keep §4's signatures plus §7's
-  literals enough to write the file on their own, so a lost paste costs the implementer some
+  the whole validated file is what earns those one-round approvals: keep doing it, one appended block at
+  a time (the rule and the four lost tails are in the second bullet above). And keep §4's signatures
+  plus §7's literals enough to write the file on their own, so a lost paste costs the implementer some
   reconstruction, not a round.
 - A pasted finished file is the plan's **only** copy of that code. §4 keeps the signature, the constants
   and prose that cites the appendix's lines; §7 keeps each test's name and the fact it pins — never a

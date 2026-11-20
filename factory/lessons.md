@@ -5,24 +5,24 @@ Hard limit of 150 lines: merge and prune rather than only appending.
 - Zig 0.17 is not the Zig most training data shows: when unsure of a std API, grep the standard library
   source (`zig env` prints `lib_dir`) — guessed signatures cost whole rounds. Confirmed 0.17 gotchas:
   array repeat `**` is gone (use `@splat`); `@typeInfo` tags are lowercase (`.int`) and both `@"struct"`
-  and `@"enum"` give `field_names`/`field_values`, never `.fields`; a range whose start exceeds its end
-  panics with "integer overflow", so `for (1..n)` dies at `n <= 1` — bound such a loop with a `while`
-  over an explicitly-sized index (T-010's sort, pinned by its zero/one-type test);
-  `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice: `raw[0..N]`); at container scope write
-  `comptime { assert(x); }`, not `comptime assert(x);`; a `for (a..b) |x|` variable is `usize`, so `for
-  (2..(count + 1)) |n|` cannot reach a `u16` parameter without `@intCast` (T-018's §4 shipped that as a
-  hard compile error). `zig fmt` wraps nothing — not a long call, a trailing comment or `//!` prose — so
-  every line is as long as you typed it: keep them ≤ 98 columns by hand, generated table bodies included
-  (T-035 shipped 99-column grids and 100-column prose, exactly on the gate), and give a long call's
-  arguments named locals. A test binary writing to stderr makes `zig build test` print `failed command: …
-  --listen=-` **while still exiting 0**: read the exit code, not that line (T-030).
+  and `@"enum"` give `field_names`/`field_values`, never `.fields`; `*` and `+` trap on overflow
+  (`panic: integer overflow`) instead of wrapping — a comment saying the product "wraps to 92" is
+  false (T-038's nit) — and a range whose start exceeds its end panics the same way, so `for (1..n)`
+  dies at `n <= 1`: bound such a loop with a `while` over an explicitly-sized index (T-010's sort,
+  pinned by its zero/one-type test); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice:
+  `raw[0..N]`); at container scope write `comptime { assert(x); }`, not `comptime assert(x);`; a
+  `for (a..b) |x|` variable is `usize`, so `for (2..(count + 1)) |n|` cannot reach a `u16` parameter
+  without `@intCast` (T-018's §4 shipped that as a hard compile error). `zig fmt` wraps nothing — not a
+  long call, a trailing comment or `//!` prose — so every line is as long as you typed it: keep them
+  ≤ 98 columns by hand (T-035 shipped 99-column grids and 100-column prose, exactly on the gate), and
+  give a long call's arguments named locals. A test binary writing to stderr makes `zig build test`
+  print `failed command: … --listen=-` **while still exiting 0**: read the exit code, not that line (T-030).
 - Zig analyzes only what it references, so a `pub fn` nothing in the tree calls is never compiled
   (T-018's 148 lines of `open`/`close` left every metric green with `mapped.destroy()` planted in them).
   Code whose caller comes later is anchored in the same change — `_ = &open; _ = &close;` in the file's
-  existing `comptime` block, the reason commented, the anchor deleted when the caller lands; an anchor is
-  not a test, so it breaks no "no new tests" plan — and never write one *as* a test: `test { _ = &f; }`
-  is a declaration the `tests` metric counts forever that asserts nothing (T-035's `iq_tables.zig` one,
-  deleted to no effect).
+  existing `comptime` block, the reason commented, deleted when the caller lands; an anchor is not a
+  test — and never write one *as* a test: `test { _ = &f; }` is a declaration the `tests` metric counts
+  forever that asserts nothing (T-035's `iq_tables.zig` one, deleted to no effect).
 - An assert must pin something independent. Before writing one, name the edit to the lines above it that
   would make it fire; if you cannot, delete it — an assert whose deletion changes no test was vacuous. A
   postcondition loop over the slots the loop just guarded is the same restatement whatever justification

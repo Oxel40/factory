@@ -46,6 +46,12 @@ One sharp lesson beats five vague ones.
   tasks deserves a lesson or a fitness function; a one-off may deserve nothing.
 - Prefer fixing the role that caused a problem over the role that suffered it: an unclear plan
   is a planner lesson, even if the implementer failed.
+- When `planner_attempts` is 2 or the planner seconds jump, read the planner's own sessions under
+  `$FACTORY_STATE/sessions/<id>/` before changing anything: the orchestrator's note names the symptom,
+  not the cause. T-038's "planner attempt 1 planned another task" was a typed title line with a
+  trailing period against an exact string compare, and that rejected attempt had already written a
+  complete 733-line plan — a lesson about a planner inventing tasks would have been wrong, and the real
+  fix (put that line on disk with `head -n 1 task.md`) costs one sentence.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
   `factory/lessons.md` told the evaluator that `run_fitness` never sets `FITNESS_MUTATION_BASE` long
   after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran
