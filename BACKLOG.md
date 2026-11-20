@@ -664,7 +664,7 @@ the signs come from `signs` directly. Port the two-halves loop exactly as ggml w
 - The table test covers `iq3s_grid`.
 
 ## T-037: Dequantize IQ2_S
-status: todo
+status: in-progress
 
 Milestone M1. On the pattern of T-035: port `dequantize_row_iq2_s` (`ggml-quants.c`) into
 `src/quant/iq2_s.zig`, with `iq2s_grid` (1024 × u64) added to `src/quant/iq_tables.zig` and to
