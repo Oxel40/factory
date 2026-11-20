@@ -599,7 +599,7 @@ Milestone M1. The 256-element K-quants with 6-bit scales and mins, on the patter
 - A unit test of the scale unpacking for all 8 sub-blocks, with scales and mins at 0 and 63.
 
 ## T-033: Dequantize Q6_K
-status: todo
+status: in-progress
 
 Milestone M1. On the pattern of T-032: port `dequantize_row_q6_K` (`ggml-quants.c`) into
 `src/quant/k_quants.zig`. Each element has 4 low bits in `ql` and 2 high bits in `qh`, and the
