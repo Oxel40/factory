@@ -25,7 +25,19 @@
  *   element_count f32    the values ggml dequantized them to
  *
  * A README table (file, sample, tensor name, element offset, ggml call) goes to stdout.
+ *
+ * The IQ lookup tables of `ggml/src/ggml-common.h` are written next to the samples, in `tables/`,
+ * as the raw little-endian elements of each array: an IQ code is an index into one of them, so a
+ * Zig copy of one has to be checked against ggml's own array and not only against the values a
+ * sample happens to decode.
  */
+
+/* ggml-common.h emits its `GGML_TABLE_BEGIN` arrays for the first translation unit that defines
+ * both of these macros, and `ggml.h` does not include this header, so including it later than
+ * `ggml.h` would give the declarations of the block structs without the arrays. */
+#define GGML_COMMON_DECL_C
+#define GGML_COMMON_IMPL_C
+#include "ggml-common.h"
 
 #include "ggml.h"
 #include "gguf.h"
@@ -45,6 +57,7 @@
 #endif
 
 #define format_count      13u /* the formats of src/gguf/tensor_type.zig */
+#define table_count        5u /* the IQ arrays of ggml-common.h the IQ dequantizers read */
 #define sample_elements 4096u /* elements per model sample, whole blocks of every format */
 #define special_count      7u /* synthetic values: +0, -0, +inf, -inf, NaN, the smallest
                                  subnormal and the largest finite value */
@@ -71,6 +84,29 @@ static const struct format_spec formats[format_count] = {
     { GGML_TYPE_IQ3_XXS, "iq3_xxs" },
     { GGML_TYPE_IQ3_S,   "iq3_s"   },
     { GGML_TYPE_IQ2_S,   "iq2_s"   },
+};
+
+/* One ggml lookup table, and the stem of the file its elements go into. `data` is the array
+ * itself, `bytes` its `sizeof`, so the file is the array: same element width, same order, no
+ * framing. The element type and entry count are here to be printed in the README. */
+struct table_spec {
+    const char * stem;
+    const void * data;
+    uint64_t     entries;
+    uint64_t     element_bytes;
+    uint64_t     bytes;
+    const char * element_type;
+};
+
+#define TABLE_SPEC(type, name) \
+    { #name, (name), sizeof(name) / sizeof((name)[0]), sizeof((name)[0]), sizeof(name), #type }
+
+static const struct table_spec tables[table_count] = {
+    TABLE_SPEC(uint8_t,  kmask_iq2xs),
+    TABLE_SPEC(uint8_t,  ksigns_iq2xs),
+    TABLE_SPEC(uint32_t, iq3xxs_grid),
+    TABLE_SPEC(uint32_t, iq3s_grid),
+    TABLE_SPEC(uint64_t, iq2s_grid),
 };
 
 /* The boundary values of a two-byte element, as the stored bit patterns. */
@@ -292,6 +328,50 @@ static void print_row(const char * file_name, const char * kind, const char * te
            ggml_call);
 }
 
+/* The five IQ lookup tables, each written as the bytes of its own array and each documented by one
+ * README row. The rows go to stdout after the sample rows, which is where run.sh's README ends up
+ * with its `## Lookup tables` section. */
+static int emit_tables(const char * out_dir) {
+    printf("\n## Lookup tables\n\n");
+    printf("The arrays the IQ formats decode through, written straight out of\n"
+           "`ggml/src/ggml-common.h` by this generator. One file per array, holding its elements in\n"
+           "the order ggml has them, little-endian, with no header, no padding and no count: the\n"
+           "file name is the array name, and its length is `entries * element_bytes`.\n"
+           "`src/quant/iq_tables.zig` copies these entries, and\n"
+           "`tests/golden/dequantize_test.zig` compares the two copies entry for entry.\n\n");
+    printf("| file | ggml array | element type | entries | bytes |\n");
+    printf("| --- | --- | --- | --- | --- |\n");
+    for (uint32_t index = 0; index < table_count; ++index) {
+        const struct table_spec * table = &tables[index];
+        char file_name[512];
+        if (snprintf(file_name, sizeof file_name, "%s/tables/%s.bin", out_dir, table->stem) >=
+            (int) sizeof file_name) {
+            fprintf(stderr, "output path for table %s is too long\n", table->stem);
+            return 1;
+        }
+        /* The element width times the entry count is what fwrite writes, so the file can never be
+         * a prefix of the array or a repetition of part of it. */
+        assert(table->entries * table->element_bytes == table->bytes);
+        FILE * out = fopen(file_name, "wb");
+        if (out == NULL) {
+            fprintf(stderr, "create %s: %s\n", file_name, strerror(errno));
+            return 1;
+        }
+        if (fwrite(table->data, table->bytes, 1, out) != 1) {
+            fprintf(stderr, "writing table %s failed\n", table->stem);
+            fclose(out);
+            return 1;
+        }
+        if (fclose(out) != 0) {
+            fprintf(stderr, "close %s: %s\n", file_name, strerror(errno));
+            return 1;
+        }
+        printf("| tables/%s.bin | `%s` | `%s` | %" PRIu64 " | %" PRIu64 " |\n", table->stem,
+               table->stem, table->element_type, table->entries, table->bytes);
+    }
+    return 0;
+}
+
 int main(int argc, char ** argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: %s OUT_DIR SHARD...\n", argv[0]);
@@ -306,6 +386,7 @@ int main(int argc, char ** argv) {
     }
     assert(sizeof(float) == 4); // the framing writes four bytes per value
     assert(format_count == 13); // the formats of src/gguf/tensor_type.zig
+    assert(table_count == 5);   // the IQ arrays of ggml-common.h the IQ dequantizers read
 
     static uint8_t blocks[sample_elements * 4]; // the widest element is an F32
     static float floats[sample_elements];
@@ -394,6 +475,12 @@ int main(int argc, char ** argv) {
             fprintf(stderr, "close %s: %s\n", file_name, strerror(errno));
             failed = 1;
         }
+    }
+
+    /* The tables come after the samples: their README section follows the sample rows, and a
+     * format whose sample could not be written has already failed the run. */
+    if (!failed && emit_tables(out_dir)) {
+        failed = 1;
     }
 
     for (uint32_t index = 0; index < opened; ++index) {

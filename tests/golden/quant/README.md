@@ -61,4 +61,21 @@ for the two synthetic samples, the number of boundary values written.
 | iq2_s.bin | first | `blk.1.ffn_gate_exps.weight` | 0 | `ggml_get_type_traits(iq2_s)->to_float` |
 | iq2_s.bin | middle | `blk.1.ffn_gate_exps.weight` | 419430400 | `ggml_get_type_traits(iq2_s)->to_float` |
 
+## Lookup tables
+
+The arrays the IQ formats decode through, written straight out of
+`ggml/src/ggml-common.h` by this generator. One file per array, holding its elements in
+the order ggml has them, little-endian, with no header, no padding and no count: the
+file name is the array name, and its length is `entries * element_bytes`.
+`src/quant/iq_tables.zig` copies these entries, and
+`tests/golden/dequantize_test.zig` compares the two copies entry for entry.
+
+| file | ggml array | element type | entries | bytes |
+| --- | --- | --- | --- | --- |
+| tables/kmask_iq2xs.bin | `kmask_iq2xs` | `uint8_t` | 8 | 8 |
+| tables/ksigns_iq2xs.bin | `ksigns_iq2xs` | `uint8_t` | 128 | 128 |
+| tables/iq3xxs_grid.bin | `iq3xxs_grid` | `uint32_t` | 256 | 1024 |
+| tables/iq3s_grid.bin | `iq3s_grid` | `uint32_t` | 512 | 2048 |
+| tables/iq2s_grid.bin | `iq2s_grid` | `uint64_t` | 1024 | 8192 |
+
 Strata commit: `c77572806996349b49995e4f98d41b5294d36a21`

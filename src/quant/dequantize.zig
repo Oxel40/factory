@@ -2,10 +2,10 @@
 //! a row with `gguf/tensor_type.zig`, refuses a byte count that is not that price, and hands it
 //! to the dequantizer of its own format. Every format reaches f32 through here, so the size
 //! relation of `row_bytes` is checked once rather than once per format, and a format whose
-//! dequantizer does not exist yet answers instead of doing nothing. Ten of the thirteen tensor
-//! types reach f32 through this function: seven by dequantization (`q8_0`, `q2_0`, `q4_k`,
-//! `q5_k`, `q6_k`, `iq4_nl`, `iq4_xs`) and three that need no table (`f32`, `f16`, `bf16`); the
-//! three left - `iq3_xxs`, `iq3_s`, `iq2_s` - are named by the switch itself, so a format added
+//! dequantizer does not exist yet answers instead of doing nothing. Eleven of the thirteen tensor
+//! types reach f32 through this function: eight by dequantization (`q8_0`, `q2_0`, `q4_k`,
+//! `q5_k`, `q6_k`, `iq4_nl`, `iq4_xs`, `iq3_xxs`) and three that need no table (`f32`, `f16`,
+//! `bf16`); the two left - `iq3_s`, `iq2_s` - are named by the switch itself, so a format added
 //! to `tensor_type.zig` fails to compile here rather than answering `UnsupportedTensorType`.
 //!
 //! The row functions of `quant/float.zig` are what the ops area will call directly once it has
@@ -17,6 +17,7 @@ const assert = std.debug.assert;
 const tensor_type_module = @import("../gguf/tensor_type.zig");
 const float = @import("float.zig");
 const iq4 = @import("iq4.zig");
+const iq3_xxs = @import("iq3_xxs.zig");
 const k_quants = @import("k_quants.zig");
 const q2_0 = @import("q2_0.zig");
 const q8_0 = @import("q8_0.zig");
@@ -53,7 +54,12 @@ pub fn dequantize(tensor_type: TensorType, blocks: []const u8, out: []f32) !void
         // IQ4_NL block is 18 bytes, an IQ4_XS block 136, and `row_bytes` prices a whole row.
         .iq4_nl => iq4.dequantize_iq4_nl(blocks, out),
         .iq4_xs => iq4.dequantize_iq4_xs(blocks, out),
-        .iq3_xxs, .iq3_s, .iq2_s => return error.UnsupportedTensorType,
+        // The 3.0625 bpw format: `quant/iq3_xxs.zig`, `dequantize_row_iq3_xxs` at
+        // `ggml-quants.c:2575`, the entry ggml reaches for this type through `to_float`
+        // (`ggml/src/ggml.c:829`). An IQ3_XXS block is 98 bytes - one f16 `d` and 96 bytes of grid
+        // indices, group scales and signs - and its values come from `quant/iq_tables.zig`.
+        .iq3_xxs => iq3_xxs.dequantize_iq3_xxs(blocks, out),
+        .iq3_s, .iq2_s => return error.UnsupportedTensorType,
     }
 }
 
@@ -150,23 +156,29 @@ test "blocks one byte short, or one byte long, are refused for every supported f
     const iq4_xs_long = dequantize(.iq4_xs, blocks[0..137], values[0..256]);
     try std.testing.expectError(error.SizeMismatch, iq4_xs_short);
     try std.testing.expectError(error.SizeMismatch, iq4_xs_long);
+
+    // IQ3_XXS: those 256 elements price 98 bytes, 38 fewer than IQ4_XS's, so 97 of them and 99 of
+    // them are both refused for that row - and with the arm below the size check, a row function
+    // handed 97 bytes would assert there instead of answering here.
+    const iq3_xxs_short = dequantize(.iq3_xxs, blocks[0..97], values[0..256]);
+    const iq3_xxs_long = dequantize(.iq3_xxs, blocks[0..99], values[0..256]);
+    try std.testing.expectError(error.SizeMismatch, iq3_xxs_short);
+    try std.testing.expectError(error.SizeMismatch, iq3_xxs_long);
 }
 
 test "a format with no dequantizer yet is refused at its exact row size" {
-    // One whole block of each of the three formats with no dequantizer: elements and bytes come
+    // One whole block of each of the two formats with no dequantizer: elements and bytes come
     // from the table of `gguf/tensor_type.zig`, so every row here is exactly `row_bytes` of its
     // format and only the dispatch can refuse it.
     const Case = struct { kind: TensorType, elements: u32, bytes: u32 };
     const cases = [_]Case{
-        .{ .kind = .iq3_xxs, .elements = 256, .bytes = 98 },
         .{ .kind = .iq3_s, .elements = 256, .bytes = 110 },
         .{ .kind = .iq2_s, .elements = 256, .bytes = 82 },
     };
     comptime {
-        assert(cases.len == 3); // every format of the table with no arm in the switch above
-        assert(cases[0].bytes == tensor_type_module.block_bytes(.iq3_xxs));
-        assert(cases[1].bytes == tensor_type_module.block_bytes(.iq3_s));
-        assert(cases[2].bytes == tensor_type_module.block_bytes(.iq2_s));
+        assert(cases.len == 2); // every format of the table with no arm in the switch above
+        assert(cases[0].bytes == tensor_type_module.block_bytes(.iq3_s));
+        assert(cases[1].bytes == tensor_type_module.block_bytes(.iq2_s));
     }
 
     var blocks: [fixture_block_bytes]u8 = undefined;
@@ -202,13 +214,13 @@ test "an empty row dequantizes to nothing, supported or not" {
     const no_blocks: [0]u8 = .{};
     var no_values: [0]f32 = .{};
     inline for ([_]TensorType{
-        .f32, .f16, .bf16, .q8_0, .q2_0, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs,
+        .f32, .f16, .bf16, .q8_0, .q2_0, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs, .iq3_xxs,
     }) |kind| {
         try dequantize(kind, &no_blocks, &no_values);
     }
     // Zero elements is a legal row of zero bytes of every format, so an unimplemented format is
     // refused as a format rather than as a size.
-    const refused = dequantize(.iq3_xxs, &no_blocks, &no_values);
+    const refused = dequantize(.iq3_s, &no_blocks, &no_values);
     try std.testing.expectError(error.UnsupportedTensorType, refused);
 }
 
@@ -311,6 +323,23 @@ test "the dispatch runs the block formats' own dequantizers" {
     };
     for (iq4_xs_at, iq4_xs_made) |index, want| {
         const got: u32 = @bitCast(iq4_xs_values[index]);
+        try std.testing.expectEqual(want, got);
+    }
+
+    // One whole IQ3_XXS block: the f16 1.0, and group 0's `aux32` low byte 0x01, the sign code the
+    // table maps to the mask byte `1000_0001`. Element 0 and element 7 of that pair come out -1.0
+    // and elements 1, 6 and 8 stay at +1.0, so the grid entry, the sign table and the mask table
+    // have all been read from `quant/iq_tables.zig`. A 97-byte row of this format is refused as a
+    // size in the test above, so these five values say the IQ3_XXS arm ran at its own price.
+    var iq3_xxs_blocks: [98]u8 = @splat(0);
+    iq3_xxs_blocks[1] = 0x3C; // 1.0
+    iq3_xxs_blocks[66] = 0x01; // group 0's sign field 0 is code 1
+    var iq3_xxs_values: [256]f32 = undefined;
+    try dequantize(.iq3_xxs, &iq3_xxs_blocks, &iq3_xxs_values);
+    const iq3_xxs_at = [_]u8{ 0, 1, 6, 7, 8 };
+    const iq3_xxs_made = [_]u32{ 0xBF80_0000, 0x3F80_0000, 0x3F80_0000, 0xBF80_0000, 0x3F80_0000 };
+    for (iq3_xxs_at, iq3_xxs_made) |index, want| {
+        const got: u32 = @bitCast(iq3_xxs_values[index]);
         try std.testing.expectEqual(want, got);
     }
 }

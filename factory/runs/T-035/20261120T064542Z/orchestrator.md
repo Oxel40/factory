@@ -1,0 +1,3 @@
+- 06:45:48Z started T-035: Dequantize IQ3_XXS, with checked lookup tables (branch factory/T-035-20261120T064542Z, base b98862e8e618)
+- 08:23:38Z round 1: fitness gates pass
+- 08:39:24Z round 1: evaluator verdict APPROVE

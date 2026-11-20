@@ -1,6 +1,7 @@
 //! The dequantized values of the golden samples in `tests/golden/quant/`, compared with what ggml
 //! wrote for the same bytes. Every sample of `f32.bin`, `f16.bin`, `bf16.bin`, `q8_0.bin`,
-//! `q2_0.bin`, `q4_k.bin`, `q5_k.bin`, `q6_k.bin`, `iq4_nl.bin` and `iq4_xs.bin` is walked, its
+//! `q2_0.bin`, `q4_k.bin`, `q5_k.bin`, `q6_k.bin`, `iq4_nl.bin`, `iq4_xs.bin` and `iq3_xxs.bin`
+//! is walked, its
 //! block bytes run through `quant.dequantize`, and each value set against the sample's own f32 by
 //! bit pattern rather than by numeric equality, because the synthetic samples carry NaNs and a
 //! negative zero, which a numeric comparison either refuses or waves through. A mismatch prints
@@ -21,6 +22,14 @@ const samples_q5_k = @embedFile("quant/q5_k.bin");
 const samples_q6_k = @embedFile("quant/q6_k.bin");
 const samples_iq4_nl = @embedFile("quant/iq4_nl.bin");
 const samples_iq4_xs = @embedFile("quant/iq4_xs.bin");
+const samples_iq3_xxs = @embedFile("quant/iq3_xxs.bin");
+
+// The five IQ lookup tables, as ggml's own arrays hold them: raw little-endian elements, no header.
+const golden_kmask_iq2xs = @embedFile("quant/tables/kmask_iq2xs.bin");
+const golden_ksigns_iq2xs = @embedFile("quant/tables/ksigns_iq2xs.bin");
+const golden_iq3xxs_grid = @embedFile("quant/tables/iq3xxs_grid.bin");
+const golden_iq3s_grid = @embedFile("quant/tables/iq3s_grid.bin");
+const golden_iq2s_grid = @embedFile("quant/tables/iq2s_grid.bin");
 
 /// Bytes of one sample header: `u32 type_id`, `u32 element_count`, `u64 byte_count`.
 const header_bytes: u64 = 16;
@@ -40,7 +49,7 @@ const sample_count_max: u32 = model_sample_count + 1;
 const file_bytes_max: u64 = 65_568;
 
 comptime {
-    // The ten files, at the lengths they have on disk: a sample section is 16 header bytes plus
+    // The eleven files, at the lengths they have on disk: a sample section is 16 header bytes plus
     // the blocks plus 4 bytes per element, so a length here pins how many samples a file holds.
     assert(samples_f32.len == 65_568);
     assert(samples_f16.len == 49_242);
@@ -60,6 +69,9 @@ comptime {
     // bytes: the same 4096 elements of 16_384 value bytes as the other five quantized files.
     assert(samples_iq4_nl.len == 37_408); // 16 + 2304 + 16384, then 16 + 2304 + 16384
     assert(samples_iq4_xs.len == 37_152); // 16 + 2176 + 16384, then 16 + 2176 + 16384
+    // 1568 block bytes is 16 IQ3_XXS blocks of 98 bytes, the same 4096 elements of 16_384 value
+    // bytes as the other seven quantized files.
+    assert(samples_iq3_xxs.len == 35_936); // 16 + 1568 + 16384, then 16 + 1568 + 16384
     assert(sample_count_max == 3);
     // The element limit is also the out buffer's size, in bytes.
     assert(element_count_max * f32_bytes_per_element == 16_384);
@@ -171,10 +183,11 @@ const golden = [_]Golden{
     .{ .bytes = samples_q6_k, .kind = .q6_k, .samples = 2, .elements = 8_192 },
     .{ .bytes = samples_iq4_nl, .kind = .iq4_nl, .samples = 2, .elements = 8_192 },
     .{ .bytes = samples_iq4_xs, .kind = .iq4_xs, .samples = 2, .elements = 8_192 },
+    .{ .bytes = samples_iq3_xxs, .kind = .iq3_xxs, .samples = 2, .elements = 8_192 },
 };
 
 comptime {
-    assert(golden.len == 10);
+    assert(golden.len == 11);
     for (golden) |file| {
         assert(file.bytes.len <= file_bytes_max); // the corrupt-input buffer holds any of them
         // The values alone are longer than the file, so the blocks are a compressed section of it
@@ -183,7 +196,7 @@ comptime {
     }
 }
 
-test "all samples of the ten walked formats dequantize to the values ggml wrote, bit for bit" {
+test "all samples of the eleven walked formats dequantize to the values ggml wrote, bit for bit" {
     // The counts are of the elements actually compared, not the samples walked: a walk that
     // looked at one value per sample lands thousands short of these.
     for (golden) |file| {
@@ -238,4 +251,48 @@ test "a file that stops inside a sample is refused, not read past its end" {
     std.mem.writeInt(u32, header[4..8], element_count_max, .little);
     std.mem.writeInt(u64, header[8..16], element_count_max * f32_bytes_per_element, .little);
     try std.testing.expectError(error.ByteCountMismatch, check_file(&header, .f16));
+}
+
+test "every entry of every IQ lookup table is the entry ggml's own array holds" {
+    comptime {
+        assert(golden_kmask_iq2xs.len == 8);
+        assert(golden_ksigns_iq2xs.len == 128);
+        assert(golden_iq3xxs_grid.len == 1024);
+        assert(golden_iq3s_grid.len == 2048);
+        assert(golden_iq2s_grid.len == 8192);
+        assert(golden_iq2s_grid.len > golden_iq3s_grid.len); // the widest grid is the u64 one
+    }
+    const no_kmask = quant.first_difference(u8, &quant.kmask_iq2xs, golden_kmask_iq2xs);
+    const no_ksigns = quant.first_difference(u8, &quant.ksigns_iq2xs, golden_ksigns_iq2xs);
+    const no_3xxs = quant.first_difference(u32, &quant.iq3xxs_grid, golden_iq3xxs_grid);
+    const no_3s = quant.first_difference(u32, &quant.iq3s_grid, golden_iq3s_grid);
+    const no_2s = quant.first_difference(u64, &quant.iq2s_grid, golden_iq2s_grid);
+    try std.testing.expectEqual(@as(?u32, null), no_kmask);
+    try std.testing.expectEqual(@as(?u32, null), no_ksigns);
+    try std.testing.expectEqual(@as(?u32, null), no_3xxs);
+    try std.testing.expectEqual(@as(?u32, null), no_3s);
+    try std.testing.expectEqual(@as(?u32, null), no_2s);
+}
+
+test "one changed table entry is reported at its own index, at both ends of the widest grid" {
+    var low_entry: [quant.iq2s_grid.len]u64 = quant.iq2s_grid;
+    var high_entry: [quant.iq2s_grid.len]u64 = quant.iq2s_grid;
+    var middle_entry: [quant.iq3xxs_grid.len]u32 = quant.iq3xxs_grid;
+    var sign_entry: [quant.ksigns_iq2xs.len]u8 = quant.ksigns_iq2xs;
+    low_entry[0] ^= 1;
+    high_entry[quant.iq2s_grid.len - 1] ^= 1;
+    middle_entry[quant.iq3xxs_grid.len / 2] ^= 0x100;
+    sign_entry[1] ^= 0x80;
+    comptime {
+        assert(quant.iq2s_grid.len - 1 == 1023); // the last entry of the widest grid
+        assert(quant.iq3xxs_grid.len / 2 == 128); // and the middle of the 3-bit one
+    }
+    const low = quant.first_difference(u64, &low_entry, golden_iq2s_grid);
+    const high = quant.first_difference(u64, &high_entry, golden_iq2s_grid);
+    const middle = quant.first_difference(u32, &middle_entry, golden_iq3xxs_grid);
+    const signs = quant.first_difference(u8, &sign_entry, golden_ksigns_iq2xs);
+    try std.testing.expectEqual(@as(?u32, 0), low);
+    try std.testing.expectEqual(@as(?u32, 1023), high);
+    try std.testing.expectEqual(@as(?u32, 128), middle);
+    try std.testing.expectEqual(@as(?u32, 1), signs);
 }

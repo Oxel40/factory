@@ -2,8 +2,8 @@
 # Rebuild the golden dequantization samples in tests/golden/quant/.
 #
 # Reads the model in place (only the sampled blocks) and Strata's ggml in place (never a build
-# dependency of the Zig program), and writes nothing into the repository except the sample files
-# and the README that documents them.
+# dependency of the Zig program), and writes nothing into the repository except the sample files,
+# the ggml lookup tables under tables/, and the README that documents them all.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -13,7 +13,7 @@ model_dir=/home/erik/Documents/gits/Strata-data/models/IQ3_S
 out=$root/tests/golden/quant
 build=${TMPDIR:-/tmp}/golden-gen # objects and the binary, never inside the tree
 
-mkdir -p "$build" "$out"
+mkdir -p "$build" "$out" "$out/tables"
 # ggml.c includes the generated ggml-version.h; the checkout has only the .in file.
 printf '#pragma once\n#define GGML_VERSION ""\n#define GGML_COMMIT ""\n' > "$build/ggml-version.h"
 cflags=( -O2 -mcpu=baseline -ffp-contract=off -ffunction-sections -fdata-sections
