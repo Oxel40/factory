@@ -582,7 +582,7 @@ pattern of T-030.
   codes in each of the four positions of a byte.
 
 ## T-032: Dequantize Q4_K and Q5_K
-status: todo
+status: in-progress
 
 Milestone M1. The 256-element K-quants with 6-bit scales and mins, on the pattern of T-030.
 
