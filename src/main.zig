@@ -542,6 +542,7 @@ test {
     _ = @import("quant/dequantize.zig");
     _ = @import("quant/float.zig");
     _ = @import("quant/iq4.zig");
+    _ = @import("quant/iq2_s.zig");
     _ = @import("quant/iq3_xxs.zig");
     _ = @import("quant/iq3_s.zig");
     _ = @import("quant/iq_tables.zig");

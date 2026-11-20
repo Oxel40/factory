@@ -1,12 +1,12 @@
 //! The dequantized values of the golden samples in `tests/golden/quant/`, compared with what ggml
 //! wrote for the same bytes. Every sample of `f32.bin`, `f16.bin`, `bf16.bin`, `q8_0.bin`,
-//! `q2_0.bin`, `q4_k.bin`, `q5_k.bin`, `q6_k.bin`, `iq4_nl.bin`, `iq4_xs.bin`, `iq3_xxs.bin` and
-//! `iq3_s.bin` is walked, its block bytes run through `quant.dequantize`, and each value set
-//! against the sample's own f32 by bit pattern rather than by numeric equality, because the
-//! synthetic samples carry NaNs and a negative zero, which a numeric comparison either refuses or
-//! waves through. A mismatch prints the sample, the element index, and both bit patterns. What
-//! the framing of these files means is `framing_test.zig`'s to check; this file reads the bytes
-//! that framing describes.
+//! `q2_0.bin`, `q4_k.bin`, `q5_k.bin`, `q6_k.bin`, `iq4_nl.bin`, `iq4_xs.bin`, `iq3_xxs.bin`,
+//! `iq3_s.bin` and `iq2_s.bin` is walked, its block bytes run through `quant.dequantize`, and
+//! each value set against the sample's own f32 by bit pattern rather than by numeric equality,
+//! because the synthetic samples carry NaNs and a negative zero, which a numeric comparison
+//! either refuses or waves through. A mismatch prints the sample, the element index, and both
+//! bit patterns. What the framing of these files means is `framing_test.zig`'s to check; this
+//! file reads the bytes that framing describes.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -24,6 +24,7 @@ const samples_iq4_nl = @embedFile("quant/iq4_nl.bin");
 const samples_iq4_xs = @embedFile("quant/iq4_xs.bin");
 const samples_iq3_xxs = @embedFile("quant/iq3_xxs.bin");
 const samples_iq3_s = @embedFile("quant/iq3_s.bin");
+const samples_iq2_s = @embedFile("quant/iq2_s.bin");
 
 // The five IQ lookup tables, as ggml's own arrays hold them: raw little-endian elements, no header.
 const golden_kmask_iq2xs = @embedFile("quant/tables/kmask_iq2xs.bin");
@@ -50,7 +51,7 @@ const sample_count_max: u32 = model_sample_count + 1;
 const file_bytes_max: u64 = 65_568;
 
 comptime {
-    // The twelve files, at their lengths on disk: a sample section is 16 header bytes plus
+    // The thirteen files, at their lengths on disk: a sample section is 16 header bytes plus
     // the blocks plus 4 bytes per element, so a length here pins how many samples a file holds.
     assert(samples_f32.len == 65_568);
     assert(samples_f16.len == 49_242);
@@ -71,11 +72,14 @@ comptime {
     assert(samples_iq4_nl.len == 37_408); // 16 + 2304 + 16384, then 16 + 2304 + 16384
     assert(samples_iq4_xs.len == 37_152); // 16 + 2176 + 16384, then 16 + 2176 + 16384
     // 1568 block bytes is 16 IQ3_XXS blocks of 98 bytes, the same 4096 elements of 16_384 value
-    // bytes as the other eight quantized files.
+    // bytes as the other nine quantized files.
     assert(samples_iq3_xxs.len == 35_936); // 16 + 1568 + 16384, then 16 + 1568 + 16384
     // 1760 block bytes is 16 IQ3_S blocks of 110 bytes, the same 4096 elements of 16_384 value
-    // bytes as the other eight quantized files.
+    // bytes as the other nine quantized files.
     assert(samples_iq3_s.len == 36_320); // 16 + 1760 + 16384, then 16 + 1760 + 16384
+    // 1312 block bytes is 16 IQ2_S blocks of 82 bytes; each sample again holds 4096 elements of
+    // 16_384 value bytes.
+    assert(samples_iq2_s.len == 35_424); // 16 + 1312 + 16384, then 16 + 1312 + 16384
     assert(sample_count_max == 3);
     // The element limit is also the out buffer's size, in bytes.
     assert(element_count_max * f32_bytes_per_element == 16_384);
@@ -189,10 +193,11 @@ const golden = [_]Golden{
     .{ .bytes = samples_iq4_xs, .kind = .iq4_xs, .samples = 2, .elements = 8_192 },
     .{ .bytes = samples_iq3_xxs, .kind = .iq3_xxs, .samples = 2, .elements = 8_192 },
     .{ .bytes = samples_iq3_s, .kind = .iq3_s, .samples = 2, .elements = 8_192 },
+    .{ .bytes = samples_iq2_s, .kind = .iq2_s, .samples = 2, .elements = 8_192 },
 };
 
 comptime {
-    assert(golden.len == 12);
+    assert(golden.len == 13);
     for (golden) |file| {
         assert(file.bytes.len <= file_bytes_max); // the corrupt-input buffer holds any of them
         // The values alone are longer than the file, so the blocks are a compressed section of it
@@ -201,7 +206,7 @@ comptime {
     }
 }
 
-test "all samples of the twelve walked formats dequantize to the values ggml wrote, bit for bit" {
+test "all samples of the thirteen walked formats dequantize to the values ggml wrote, bit for bit" {
     // The counts are of the elements actually compared, not the samples walked: a walk that
     // looked at one value per sample lands thousands short of these.
     for (golden) |file| {

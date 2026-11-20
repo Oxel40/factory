@@ -1,12 +1,12 @@
 //! The one entry point a tensor row's bytes go through on their way to f32. `dequantize` prices
 //! a row with `gguf/tensor_type.zig`, refuses a byte count that is not that price, and hands it
 //! to the dequantizer of its own format. Every format reaches f32 through here, so the size
-//! relation of `row_bytes` is checked once rather than once per format, and a format whose
-//! dequantizer does not exist yet answers instead of doing nothing. Twelve of the thirteen tensor
-//! types reach f32 through this function: nine by dequantization (`q8_0`, `q2_0`, `q4_k`, `q5_k`,
-//! `q6_k`, `iq4_nl`, `iq4_xs`, `iq3_xxs`, `iq3_s`) and three that need no table (`f32`, `f16`,
-//! `bf16`); the one left - `iq2_s` - is named by the switch itself, so a format added to
-//! `tensor_type.zig` fails to compile here rather than answering `UnsupportedTensorType`.
+//! relation of `row_bytes` is checked once rather than once per format, and a byte count that is
+//! not that price is refused before any format's bytes are read. All thirteen tensor types
+//! reach f32 through this function: ten by dequantization (`q8_0`, `q2_0`, `q4_k`, `q5_k`, `q6_k`,
+//! `iq4_nl`, `iq4_xs`, `iq3_xxs`, `iq3_s`, `iq2_s`) and three that need no table (`f32`, `f16`,
+//! `bf16`). Every arm of the switch is written out, so a format added to `tensor_type.zig` fails
+//! to compile here rather than answering `UnsupportedTensorType`.
 //!
 //! The row functions of `quant/float.zig` are what the ops area will call directly once it has
 //! priced a row itself; this is the entry point that has not priced anything yet.
@@ -16,6 +16,7 @@ const assert = std.debug.assert;
 
 const tensor_type_module = @import("../gguf/tensor_type.zig");
 const float = @import("float.zig");
+const iq2_s = @import("iq2_s.zig");
 const iq4 = @import("iq4.zig");
 const iq3_xxs = @import("iq3_xxs.zig");
 const iq3_s = @import("iq3_s.zig");
@@ -30,10 +31,9 @@ const TensorType = tensor_type_module.TensorType;
 /// `blocks` must be exactly `row_bytes(tensor_type, out.len)` bytes, else `error.SizeMismatch`. A
 /// row length that is not a whole number of blocks is `error.NotBlockAligned`, and one past
 /// `row_elements_max` is `error.TooManyElements`: both are answers of `row_bytes`, and both are
-/// given before `blocks` is read at all. A format with no dequantizer yet is
-/// `error.UnsupportedTensorType`, which is the answer for a whole tensor rather than a partial
-/// one: `out` is left untouched by a refusal. Nothing is allocated and no view of `blocks`
-/// outlives the call, so `blocks` may be a window into a mapped shard instead of a copy of one.
+/// given before `blocks` is read at all. A refusal leaves `out` untouched. Nothing is allocated
+/// and no view of `blocks` outlives the call, so `blocks` may be a window into a mapped shard
+/// instead of a copy of one.
 pub fn dequantize(tensor_type: TensorType, blocks: []const u8, out: []f32) !void {
     // No assertion here: every claim this function could make about its arguments is already a
     // documented error answer below, and asserting one would turn a refusal into a panic. The
@@ -66,14 +66,20 @@ pub fn dequantize(tensor_type: TensorType, blocks: []const u8, out: []f32) !void
         // 8 bytes carrying the 9th bit of each index, 32 sign mask bytes and 4 bytes of group
         // scales - and its values come from `iq3s_grid` in `quant/iq_tables.zig`.
         .iq3_s => iq3_s.dequantize_iq3_s(blocks, out),
-        .iq2_s => return error.UnsupportedTensorType,
+        // The 2.5625 bpw format: `quant/iq2_s.zig`, `dequantize_row_iq2_s` at
+        // `ggml-quants.c:2543`, the entry ggml reaches for this type through `to_float`
+        // (`ggml/src/ggml.c:845`). An IQ2_S block is 82 bytes - one f16 `d`, 32 grid index bytes,
+        // the 32 sign mask bytes that share ggml's `qs` field with those indices, 8 bytes carrying
+        // the two top index bits of each index, and 8 bytes of half-group scales - and its values
+        // come from `iq2s_grid` in `quant/iq_tables.zig`.
+        .iq2_s => iq2_s.dequantize_iq2_s(blocks, out),
     }
 }
 
 comptime {
     // `float.zig` and `tensor_type.zig` hold the same widths in two tables; each float format's
-    // block is one element, so its element width is its block width. An unimplemented format is
-    // priced the same way, so `dequantize` compares byte counts before it refuses the format.
+    // block is one element, so its element width is its block width. Every format has a price in
+    // that table, so `dequantize` compares byte counts before it chooses a format.
     assert(float.f32_element_bytes == tensor_type_module.block_bytes(.f32));
     assert(float.f16_element_bytes == tensor_type_module.block_bytes(.f16));
     assert(float.bf16_element_bytes == tensor_type_module.block_bytes(.bf16));
@@ -180,28 +186,14 @@ test "blocks one byte short, or one byte long, are refused for every supported f
     const iq3_s_long = dequantize(.iq3_s, blocks[0..111], values[0..256]);
     try std.testing.expectError(error.SizeMismatch, iq3_s_short);
     try std.testing.expectError(error.SizeMismatch, iq3_s_long);
-}
 
-test "a format with no dequantizer yet is refused at its exact row size" {
-    // One whole block of the one format with no dequantizer: elements and bytes come from the
-    // table of `gguf/tensor_type.zig`, so this row is exactly `row_bytes` of its format and only
-    // the dispatch can refuse it. `iq3_s` is not here: its own arm answers below, at the empty
-    // row, and `tests/golden/dequantize_test.zig` walks its full blocks.
-    const Case = struct { kind: TensorType, elements: u32, bytes: u32 };
-    const cases = [_]Case{
-        .{ .kind = .iq2_s, .elements = 256, .bytes = 82 },
-    };
-    comptime {
-        assert(cases.len == 1); // every format of the table with no arm in the switch above
-        assert(cases[0].bytes == tensor_type_module.block_bytes(.iq2_s));
-    }
-
-    var blocks: [fixture_block_bytes]u8 = undefined;
-    var values: [256]f32 = undefined;
-    for (cases) |case| {
-        const refused = dequantize(case.kind, blocks[0..case.bytes], values[0..case.elements]);
-        try std.testing.expectError(error.UnsupportedTensorType, refused);
-    }
+    // IQ2_S: those 256 elements price 82 bytes, 16 fewer than IQ3_XXS's and 128 fewer than
+    // Q6_K's, so 81 of them and 83 of them are both refused for that row - and with the arm below
+    // the size check, a row function handed 81 bytes would assert there instead of answering here.
+    const iq2_s_short = dequantize(.iq2_s, blocks[0..81], values[0..256]);
+    const iq2_s_long = dequantize(.iq2_s, blocks[0..83], values[0..256]);
+    try std.testing.expectError(error.SizeMismatch, iq2_s_short);
+    try std.testing.expectError(error.SizeMismatch, iq2_s_long);
 }
 
 test "the size answer comes first, and the row answer before it" {
@@ -225,18 +217,15 @@ test "the size answer comes first, and the row answer before it" {
     try std.testing.expectError(error.SizeMismatch, f32_cut);
 }
 
-test "an empty row dequantizes to nothing, supported or not" {
+test "an empty row dequantizes to nothing, for every format of the enum" {
     const no_blocks: [0]u8 = .{};
     var no_values: [0]f32 = .{};
-    inline for ([_]TensorType{
-        .f32, .f16, .bf16, .q8_0, .q2_0, .q4_k, .q5_k, .q6_k, .iq4_nl, .iq4_xs, .iq3_xxs, .iq3_s,
-    }) |kind| {
-        try dequantize(kind, &no_blocks, &no_values);
+    // The enum's own names, not a written-out list, so a format added to `tensor_type.zig` is in
+    // this loop before it has an arm. Zero elements is a legal row of zero bytes of every format,
+    // and no arm reads `blocks` or `out` when both are empty.
+    inline for (@typeInfo(TensorType).@"enum".field_names) |name| {
+        try dequantize(@field(TensorType, name), &no_blocks, &no_values);
     }
-    // Zero elements is a legal row of zero bytes of every format, so an unimplemented format is
-    // refused as a format rather than as a size.
-    const refused = dequantize(.iq2_s, &no_blocks, &no_values);
-    try std.testing.expectError(error.UnsupportedTensorType, refused);
 }
 
 test "the dispatch writes every element of out, in the file's byte order" {
