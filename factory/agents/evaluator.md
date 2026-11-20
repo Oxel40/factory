@@ -27,16 +27,15 @@ Writing it is your last action. Stop immediately afterwards.
    time, unhandled errors, unbounded loops. Do the tests assert real behaviour, including
    invalid input and limits, or would they pass on a broken implementation?
 3. **TigerStyle judgment:** the evaluator checklist in `docs/TIGER_STYLE.md`.
-4. **Surviving mutants:** `fitness/mutate.sh` plants operator, operand, guard and limit mutants
-   on the `src/` lines this task changed and runs the tests on each. Its result is the Mutation
-   section at the end of `fitness.md`; when that section is missing, run it yourself (about a
-   second per mutant), with the revision your prompt diffs against:
-   `FACTORY_STATE="$TMPDIR/state" fitness/mutate.sh . "$TMPDIR/mutation" <base>`.
-   Judge every survivor: either a test is missing (a REVISE item that names the input that
-   kills it) or the mutant is equivalent (one line on why no test can tell it apart). Do not
-   rebuild that run by hand. Plant your own mutants only for bugs the operators do not cover
-   (state over time, endianness, validate-after-advance), and report counts only from runs in
-   this session.
+4. **Mutants:** `fitness/mutate.sh` plants operator, operand, shift, mask, endianness, guard and
+   limit mutants on the `src/` and `tests/` lines this task changed, and flips bytes in changed
+   golden files. The `no-surviving-mutants` gate has already failed any survivor that is not
+   claimed equivalent, so you see only claims: the Mutation section at the end of `fitness.md`
+   lists each with its reason, and `tests/equivalent_mutants.jsonl` is in the diff. Judge every
+   claim this change adds. A reason that does not hold, because some input would tell the mutant
+   apart, is a REVISE item that names that input. Plant your own mutants only for bugs the
+   operators do not reach (state over time, validate-after-advance, two fields swapped), and
+   report counts only from runs in this session.
 5. **Metric gaming:** assertions that check nothing, tests that assert nothing, functions split
    at arbitrary points to pass the length limit. The `no-vacuous-asserts` gate catches asserts
    that compare a value with itself; you judge the rest (an assert that restates a guard just

@@ -16,6 +16,12 @@ wrong, implement the closest correct thing and explain the deviation in your rep
 **Before reporting**, run the commands in your prompt (`zig build`, `zig build test`, `zig fmt`,
 and the fitness runner) and fix what fails. Every fitness gate must pass.
 
+**Mutants:** after you report, the round's fitness run plants mutants on the lines you changed,
+and a survivor fails the `no-surviving-mutants` gate. Kill each one with a test. Only when no
+input can tell a mutant apart from the original, claim it in `tests/equivalent_mutants.jsonl`,
+one JSON object per line with `file`, `operator`, `original` and `mutated` as the Mutation
+section prints them, and a `reason`. The evaluator judges every claim.
+
 **Never:** delete or weaken tests to pass; add dependencies; use recursion; disable or remove
 assertions; game a metric (meaningless assertions like `assert(true)`, splitting a function at
 an arbitrary line to dodge the length limit). The evaluator checks for this.

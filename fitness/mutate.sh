@@ -4,16 +4,24 @@
 #   fitness/mutate.sh <project-dir> <out-prefix> [<base-rev>]
 #
 # Plants one small bug at a time (fitness/analyzer/src/mutants.zig lists the operators) on the
-# src/ lines changed since <base-rev> (every src/ line without one), runs `zig build test` on a
-# copy of the project, and records which mutants the tests kill. A mutant that does not compile
+# src/ and tests/ lines changed since <base-rev> (every such line without one), runs `zig build
+# test` on a copy of the project, and records which mutants the tests kill. In tests/, only code
+# outside test blocks is mutated: the golden harness, whose guards are product code of their own.
+#
+# Golden files are measuring instruments, so a changed one is mutated too (`golden-byte`): one
+# byte flipped at its start, its middle and its end, each of which the tests must notice. A mutant that does not compile
 # is `invalid` and counts for nothing. Writes <out-prefix>.json and <out-prefix>.md, prints the
 # markdown, and exits 0 when it could run (whatever survived), 2 when it could not. At most
 # MUTANTS_MAX mutants run, and none starts after MUTATION_BUDGET_S seconds; the rest are reported
 # as not run.
 #
 # A surviving mutant is either a missing test or an equivalent mutant (one no test can tell apart
-# from the original); the evaluator decides which. This replaces hand-planted mutants: the
-# numbers come from runs, so no role can report a kill it did not see.
+# from the original). An equivalent one is claimed in tests/equivalent_mutants.jsonl, one JSON
+# object per line: {"file", "operator", "original", "mutated", "reason"}, the texts as the
+# survivor line prints them (whitespace does not matter). A claimed survivor counts as
+# `equivalent`, not `survived`, and the evaluator judges every reason: the file is part of the
+# diff under review. This replaces hand-planted mutants: the numbers come from runs, so no role
+# can report a kill it did not see.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -47,13 +55,38 @@ changed_lines() {
 		}'
 }
 
-# changed_files: the src/ Zig files that exist now and changed since $base (all, without a base).
+# changed_files: the src/ and tests/ Zig files that exist now and changed since $base (all,
+# without a base).
 changed_files() {
 	if [ -z "$base" ]; then
-		(cd "$project" && find src -name '*.zig' -type f | sort)
+		(cd "$project" && find src tests -name '*.zig' -type f 2>/dev/null | sort)
 	else
-		git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'src/*.zig' | sort
+		git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'src/*.zig' 'tests/*.zig' |
+			sort
 	fi
+}
+
+# changed_goldens: the golden data files under tests/golden/ that changed since $base. None
+# without a base: a whole-tree run is about code, and every golden file has been flipped once.
+changed_goldens() {
+	[ -n "$base" ] || return 0
+	git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'tests/golden/*.bin' | sort
+}
+
+# golden_mutants: three `golden-byte` mutants per changed golden file, as JSON lines with the
+# byte offset in `byte`.
+golden_mutants() {
+	local file size offset
+	while IFS= read -r file; do
+		[ -n "$file" ] || continue
+		size=$(stat -c %s "$project/$file")
+		[ "$size" -gt 0 ] || continue
+		for offset in 0 $((size / 2)) $((size - 1)); do
+			jq -nc --arg file "$file" --argjson byte "$offset" \
+				'{file: $file, byte: $byte, line: 0, lines: 0, operator: "golden-byte",
+					text: "byte \($byte) flipped", original: "byte \($byte)"}'
+		done | sort -u
+	done < <(changed_goldens)
 }
 
 # collect: every mutant as JSON lines {file, line, lines, operator, text, original}.
@@ -75,10 +108,19 @@ collect() {
 	done < <(changed_files)
 }
 
-# apply_mutant JSON: replaces the mutant's lines in the copy. The original is restored by copy.
+# apply_mutant JSON: replaces the mutant's lines in the copy, or flips its byte. The original is
+# restored by copy.
 apply_mutant() {
-	local mutant=$1 file line count
+	local mutant=$1 file line count byte value
 	file=$(jq -r '.file' <<<"$mutant")
+	byte=$(jq -r '.byte // empty' <<<"$mutant")
+	if [ -n "$byte" ]; then
+		cp "$project/$file" "$tree/$file"
+		value=$(od -An -tu1 -j "$byte" -N 1 "$project/$file" | tr -d ' ')
+		printf "\\$(printf '%03o' $((value ^ 0xFF)))" |
+			dd of="$tree/$file" bs=1 seek="$byte" count=1 conv=notrunc status=none
+		return 0
+	fi
 	line=$(jq -r '.line' <<<"$mutant")
 	count=$(jq -r '.lines' <<<"$mutant")
 	jq -r '.text' <<<"$mutant" >"$work/replacement"
@@ -107,6 +149,20 @@ run_mutant() {
 	fi
 }
 
+# equivalents: the claims of tests/equivalent_mutants.jsonl as one JSON array, [] without the
+# file. A line that is not a claim stops the run: a typo must not hide a survivor.
+equivalents() {
+	local file=$project/tests/equivalent_mutants.jsonl
+	[ -f "$file" ] || { echo '[]' && return 0; }
+	grep -v '^[[:space:]]*$' "$file" | jq -sc '
+		if all(.[]; type == "object" and (.file | type) == "string"
+			and (.operator | type) == "string" and (.original | type) == "string"
+			and (.mutated | type) == "string" and (.reason | type) == "string"
+			and (.reason | length) > 0)
+		then . else error("not a claim") end' ||
+		die "tests/equivalent_mutants.jsonl: every line must be {file, operator, original, mutated, reason}"
+}
+
 main() {
 	[ $# -ge 2 ] && [ $# -le 3 ] || die "usage: mutate.sh <project-dir> <out-prefix> [<base-rev>]"
 	project=$(cd "$1" && pwd)
@@ -118,6 +174,7 @@ main() {
 	trap 'rm -rf "$work"' EXIT
 	tree=$work/tree
 	mkdir -p "$tree"
+	equivalents >"$work/equivalents.json" # Checked first: a bad claim costs no mutant runs.
 	local entry
 	for entry in src tests bench build.zig build.zig.zon; do
 		[ -e "$project/$entry" ] && cp -R "$project/$entry" "$tree/"
@@ -129,7 +186,7 @@ main() {
 	local baseline_s=$((SECONDS - started))
 	mutant_timeout_s=$((baseline_s * 3 > mutant_timeout_min_s ? baseline_s * 3 : mutant_timeout_min_s))
 
-	collect >"$work/mutants.jsonl"
+	{ collect && golden_mutants; } >"$work/mutants.jsonl"
 	local total
 	total=$(wc -l <"$work/mutants.jsonl")
 	head -n "$mutants_max" "$work/mutants.jsonl" >"$work/selected.jsonl"
@@ -143,8 +200,14 @@ main() {
 	done <"$work/selected.jsonl"
 
 	jq -s --arg base "$base" --argjson total "$total" \
-		--argjson seconds "$((SECONDS - started))" '
-		(map(select(.result != "invalid"))) as $valid
+		--argjson seconds "$((SECONDS - started))" --slurpfile claims "$work/equivalents.json" '
+		def norm: gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ");
+		def claim($m): first($claims[0][] | select(.file == $m.file and .operator == $m.operator
+			and (.original | norm) == ($m.original | norm)
+			and (.mutated | norm) == ($m.text | norm))) // null;
+		map(if .result == "survived" and claim(.) != null
+			then . + {result: "equivalent", reason: claim(.).reason} else . end)
+		| (map(select(.result != "invalid"))) as $valid
 		| {
 			base: (if $base == "" then null else $base end),
 			mutants_generated: $total,
@@ -152,13 +215,17 @@ main() {
 			mutants_planted: ($valid | length),
 			mutants_killed: ($valid | map(select(.result == "killed")) | length),
 			mutants_survived: ($valid | map(select(.result == "survived")) | length),
+			mutants_equivalent: ($valid | map(select(.result == "equivalent")) | length),
 			mutants_invalid: (map(select(.result == "invalid")) | length),
 			seconds: $seconds,
 			survivors: [.[] | select(.result == "survived")
-				| {file, line, operator, original, mutated: .text}]
+				| {file, line, operator, original, mutated: .text}],
+			equivalents: [.[] | select(.result == "equivalent")
+				| {file, line, operator, original, mutated: .text, reason}]
 		}
-		| .mutation_score = (if .mutants_planted == 0 then null
-			else (.mutants_killed / .mutants_planted * 1000 | round / 1000) end)' \
+		| (.mutants_planted - .mutants_equivalent) as $real
+		| .mutation_score = (if $real == 0 then null
+			else (.mutants_killed / $real * 1000 | round / 1000) end)' \
 		"$work/results.jsonl" >"$out.json"
 
 	jq -r 'def flat: gsub("^\\s+"; "") | gsub("\n\\s*"; " ⏎ ");
@@ -176,11 +243,19 @@ main() {
 			else "" end),
 		"",
 		(if (.survivors | length) == 0 then "No mutant survived." else
-			"Each survivor is a missing test, or an equivalent mutant (say why no test can tell):",
+			"Each survivor fails the `no-surviving-mutants` gate. Add the test that kills it, or, " +
+			"only when no test can tell it apart, claim it in `tests/equivalent_mutants.jsonl` " +
+			"with the reason (see fitness/mutate.sh):",
 			"",
 			(.survivors[] |
-				"- `\(.file):\(.line)` \(.operator): `\(.original | flat)` → " +
-				"`\(.mutated | flat | if . == "" then "(line deleted)" else . end)`")
+				(if .operator == "golden-byte" then "- `\(.file)` \(.mutated)"
+				else "- `\(.file):\(.line)` \(.operator): `\(.original | flat)` → " +
+				"`\(.mutated | flat | if . == "" then "(line deleted)" else . end)`" end))
+		end),
+		(if (.equivalents | length) == 0 then empty else
+			"", "Claimed equivalent (the evaluator judges each reason):", "",
+			(.equivalents[] | "- `\(.file):\(.line)` \(.operator): `\(.original | flat)` → " +
+				"`\(.mutated | flat)`: \(.reason)")
 		end)
 		end' "$out.json" | tee "$out.md"
 }

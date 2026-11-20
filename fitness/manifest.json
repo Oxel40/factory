@@ -198,9 +198,35 @@
     },
     {
       "id": "mutation-score",
-      "description": "Share of the mutants planted on the lines a task changed that the tests kill (fitness/mutate.sh; set when FITNESS_MUTATION_BASE is). Advisory: a survivor is a missing test or an equivalent mutant, and the evaluator judges which. Roadmap work-queue item 7.",
+      "description": "Share of the mutants planted on the lines a task changed that the tests kill, claimed equivalents left out of the count (fitness/mutate.sh; set when FITNESS_MUTATION_BASE is). Advisory: no-surviving-mutants is the gate.",
       "kind": ["atomic", "triggered", "dynamic", "automated"],
       "metric": "mutation_score",
+      "op": "track",
+      "gate": false
+    },
+    {
+      "id": "mutation-runs",
+      "description": "The mutation run finishes whenever it applies (a base revision and passing tests). A run that cannot finish, a malformed tests/equivalent_mutants.jsonl for one, would otherwise leave the mutation metrics null, and a null metric passes every gate.",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "mutation_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true
+    },
+    {
+      "id": "no-surviving-mutants",
+      "description": "Every mutant planted on the src/ and tests/ lines and golden files a task changed is killed by the tests, or claimed equivalent in tests/equivalent_mutants.jsonl with a reason the evaluator judges. The operators (fitness/analyzer/src/mutants.zig) include shifts, masks, endianness, strides and constants since 2026-11-20, so a kill now says something about the tests.",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "mutants_survived",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true
+    },
+    {
+      "id": "equivalent-mutants",
+      "description": "Survivors claimed equivalent in tests/equivalent_mutants.jsonl. Advisory: each claim is the evaluator's to judge and /steer's to audit; a rising count means the claims need a human look.",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "mutants_equivalent",
       "op": "track",
       "gate": false
     },

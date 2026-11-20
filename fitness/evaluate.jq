@@ -1,7 +1,8 @@
 # Applies fitness/manifest.json thresholds to raw measurements. Invoked by fitness/run.sh.
 # Inputs: $analysis[0], $manifest[0], $previous (metrics of the last history entry or null),
 # step results, log files, $root (project path prefix to strip), $tail (log lines to keep),
-# $mutation[0] (fitness/mutate.sh's result, or {} when it did not run), and the two hashes.
+# $mutation[0] (fitness/mutate.sh's result, or {} when it did not run), $mutation_ok (1, 0, or
+# null when mutation does not apply), and the two hashes.
 
 def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
 def rel: ltrimstr($root);
@@ -37,6 +38,8 @@ def offenders($metric; $threshold):
       | "\(.path | rel) swallows \(.swallowed_errors) errors with catch {}"]
   elif $metric == "vacuous_asserts" then
     [$analysis[0].vacuous[] | "\(.file | rel):\(.line) assert can never fire (\(.shape))"]
+  elif $metric == "mutants_survived" then
+    [$mutation[0].survivors[]? | "\(.file):\(.line) \(.operator) survives (Mutation section below)"]
   elif $metric == "layer_violations" then
     [$analysis[0].layering.violations[] | "\(.file | rel):\(.line) imports \(.target | rel): " +
       (if .kind == "upward" then "an area above its own (layers are listed in layers.zig)"
@@ -56,9 +59,9 @@ def offenders($metric; $threshold):
 
 ($analysis[0].summary + {
   build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies,
-  inspect_real_ok: $inspect_real_ok
+  inspect_real_ok: $inspect_real_ok, mutation_ok: $mutation_ok
 } + ($mutation[0]
-  | {mutants_planted, mutants_killed, mutants_survived, mutation_score}
+  | {mutants_planted, mutants_killed, mutants_survived, mutants_equivalent, mutation_score}
   | with_entries(select(.value != null)))) as $metrics
 | [$manifest[0].functions[] | . as $f
     | ($metrics[$f.metric]) as $value

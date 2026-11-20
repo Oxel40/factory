@@ -10,7 +10,8 @@
 # code under evaluation cannot change its own measuring instrument.
 #
 # With FITNESS_MUTATION_BASE set to a revision (the orchestrator sets the task's base), the src/
-# lines changed since it are mutation-tested too (fitness/mutate.sh), once build and tests pass.
+# and tests/ lines and golden files changed since it are mutation-tested too (fitness/mutate.sh),
+# once build and tests pass. `mutation_ok` says whether that run finished.
 #
 # When the real model is on this machine (the factory host), `app inspect` runs on it and its
 # output must match fitness/holistic/inspect.expected: M0's done-criterion, checked every round.
@@ -119,9 +120,20 @@ main() {
 
 	printf '{}\n' >"$work/mutation.json"
 	: >"$work/mutation.md"
+	local mutation_ok=null # Null where mutation does not apply: no base, or failing tests.
 	if [ -n "${FITNESS_MUTATION_BASE:-}" ] && [ "$test_ok" -eq 1 ]; then
-		"$here/mutate.sh" "$project" "$work/mutation" "$FITNESS_MUTATION_BASE" >/dev/null ||
-			printf '### Mutation: could not run\n' >"$work/mutation.md"
+		mutation_ok=1
+		if ! "$here/mutate.sh" "$project" "$work/mutation" "$FITNESS_MUTATION_BASE" \
+			>/dev/null 2>"$work/mutation.err"; then
+			# A run that cannot finish must fail a gate: its null metrics would pass them all.
+			mutation_ok=0
+			printf '{}\n' >"$work/mutation.json"
+			{
+				printf '### Mutation: could not run\n\n```\n'
+				tail -n 5 "$work/mutation.err"
+				printf '```\n'
+			} >"$work/mutation.md"
+		fi
 	fi
 
 	: >"$work/inspect.md"
@@ -148,7 +160,7 @@ main() {
 		--argjson previous "$previous" \
 		--argjson build_ok "$build_ok" --argjson test_ok "$test_ok" \
 		--argjson fmt_ok "$fmt_ok" --argjson dependencies "$dependencies" \
-		--argjson inspect_real_ok "$inspect_real_ok" \
+		--argjson inspect_real_ok "$inspect_real_ok" --argjson mutation_ok "$mutation_ok" \
 		--rawfile build_log "$work/build.log" --rawfile test_log "$work/test.log" \
 		--rawfile fmt_log "$work/fmt.log" --arg root "$project/" \
 		--argjson tail "$log_tail_lines" \

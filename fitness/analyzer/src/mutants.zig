@@ -13,11 +13,19 @@
 //!
 //! - `boundary`: `<` and `<=`, `>` and `>=` swapped.        - `negate`: `==` and `!=` swapped.
 //! - `logic`: `and` and `or` swapped.                       - `boolean`: `true` and `false`.
-//! - `arithmetic`: binary `+` and `-` swapped.
-//! - `operand`: the right operand of a binary `+`/`-` dropped, `length - start` to `length`.
-//! - `guard-delete`: an `if (...) return error.X;` line removed.
+//! - `arithmetic`: binary `+` and `-` swapped, and `*` and `/`.
+//! - `operand`: the right operand of a binary `+`, `-`, `*` or `/` dropped, `16 * block` to `16`.
+//! - `guard-delete`: an `if (...) return error.X;` guard that no longer returns, `if (...) {}`.
+//!   The condition stays, so the values it reads stay used and the mutant still compiles.
 //! - `guard-swap`: two adjacent guard lines in the other order.
-//! - `limit`: `pub const name: T = N;` becomes N + 1.
+//! - `limit`: `const name: T = N;` or `const name = N;`, `pub` or not, becomes N + 1.
+//!
+//! And the bit-level bugs the quant ports risk, which evaluators planted by hand from T-030 to
+//! T-034 because none of the above reaches them:
+//!
+//! - `shift`: `<<` and `>>` swapped.             - `shift-amount`: `x >> N` becomes `x >> N + 1`.
+//! - `mask`: `x & M` loses M's highest set bit, `& 0x0F` to `& 0x7`.
+//! - `endian`: `.little` and `.big` swapped.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -85,7 +93,27 @@ fn token_mutants(
     const tree = source.tree;
     assert(token < tree.tokens.len);
     const tag = tree.tokenTag(token);
-    const rule: Rule = switch (tag) {
+    const rule = try rule_of(arena, tree, token);
+    const with = rule.with orelse return;
+    const operator = rule.operator;
+    assert(operator.len > 0);
+    const start = tree.tokenStart(token);
+    const end = start + @as(u32, @intCast(tree.tokenSlice(token).len));
+    try mutants.append(arena, try replaced(arena, source, start, end, with, operator));
+    const arithmetic = tag == .plus or tag == .minus or tag == .asterisk or tag == .slash;
+    if (arithmetic and binary(tree, token)) {
+        const last = operand_end(tree, token + 1) orelse return;
+        const drop_end = tree.tokenStart(last) + @as(u32, @intCast(tree.tokenSlice(last).len));
+        const drop_start = operator_start(tree, token);
+        try mutants.append(arena, try replaced(arena, source, drop_start, drop_end, "", "operand"));
+    }
+}
+
+/// What the token at `token` becomes, if anything.
+fn rule_of(arena: std.mem.Allocator, tree: *const Ast, token: Ast.TokenIndex) !Rule {
+    assert(token < tree.tokens.len);
+    const is_binary = binary(tree, token);
+    const rule: Rule = switch (tree.tokenTag(token)) {
         .angle_bracket_left => .{ .with = "<=", .operator = "boundary" },
         .angle_bracket_left_equal => .{ .with = "<", .operator = "boundary" },
         .angle_bracket_right => .{ .with = ">=", .operator = "boundary" },
@@ -94,23 +122,58 @@ fn token_mutants(
         .bang_equal => .{ .with = "==", .operator = "negate" },
         .keyword_and => .{ .with = "or", .operator = "logic" },
         .keyword_or => .{ .with = "and", .operator = "logic" },
-        .plus => .{ .with = if (binary(tree, token)) "-" else null, .operator = "arithmetic" },
-        .minus => .{ .with = if (binary(tree, token)) "+" else null, .operator = "arithmetic" },
-        .identifier => .{ .with = boolean_flip(tree.tokenSlice(token)), .operator = "boolean" },
+        .plus => .{ .with = if (is_binary) "-" else null, .operator = "arithmetic" },
+        .minus => .{ .with = if (is_binary) "+" else null, .operator = "arithmetic" },
+        .asterisk => .{ .with = if (is_binary) "/" else null, .operator = "arithmetic" },
+        .slash => .{ .with = if (is_binary) "*" else null, .operator = "arithmetic" },
+        .angle_bracket_angle_bracket_left => .{ .with = ">>", .operator = "shift" },
+        .angle_bracket_angle_bracket_right => .{ .with = "<<", .operator = "shift" },
+        .number_literal => try literal_rule(arena, tree, token),
+        .identifier => identifier_rule(tree, token),
         else => .{ .with = null, .operator = "none" },
     };
-    const with = rule.with orelse return;
-    const operator = rule.operator;
-    assert(operator.len > 0);
-    const start = tree.tokenStart(token);
-    const end = start + @as(u32, @intCast(tree.tokenSlice(token).len));
-    try mutants.append(arena, try replaced(arena, source, start, end, with, operator));
-    if ((tag == .plus or tag == .minus) and binary(tree, token)) {
-        const last = operand_end(tree, token + 1) orelse return;
-        const drop_end = tree.tokenStart(last) + @as(u32, @intCast(tree.tokenSlice(last).len));
-        const drop_start = operator_start(tree, token);
-        try mutants.append(arena, try replaced(arena, source, drop_start, drop_end, "", "operand"));
+    assert(rule.operator.len > 0);
+    return rule;
+}
+
+/// `true` and `false` flipped, and `.little` and `.big` after a period.
+fn identifier_rule(tree: *const Ast, token: Ast.TokenIndex) Rule {
+    assert(tree.tokenTag(token) == .identifier);
+    const name = tree.tokenSlice(token);
+    assert(name.len > 0);
+    const after_period = token > 0 and tree.tokenTag(token - 1) == .period;
+    if (after_period and std.mem.eql(u8, name, "little")) {
+        return .{ .with = "big", .operator = "endian" };
     }
+    if (after_period and std.mem.eql(u8, name, "big")) {
+        return .{ .with = "little", .operator = "endian" };
+    }
+    return .{ .with = boolean_flip(name), .operator = "boolean" };
+}
+
+/// A shift amount one larger, or a mask without its highest set bit. Other literals stay: their
+/// meaning is not visible in the token stream.
+fn literal_rule(arena: std.mem.Allocator, tree: *const Ast, token: Ast.TokenIndex) !Rule {
+    assert(tree.tokenTag(token) == .number_literal);
+    const none: Rule = .{ .with = null, .operator = "none" };
+    if (token == 0) return none;
+    const before = tree.tokenTag(token - 1);
+    const shift = before == .angle_bracket_angle_bracket_left or
+        before == .angle_bracket_angle_bracket_right;
+    const mask = before == .ampersand and binary(tree, token - 1);
+    if (!shift and !mask) return none;
+    const digits = try std.mem.replaceOwned(u8, arena, tree.tokenSlice(token), "_", "");
+    const value = std.fmt.parseInt(u64, digits, 0) catch return none;
+    if (shift) {
+        if (value >= 63) return none;
+        const with = try std.fmt.allocPrint(arena, "{d}", .{value + 1});
+        return .{ .with = with, .operator = "shift-amount" };
+    }
+    if (value < 2) return none; // A one-bit mask has no lower mask to fall back to.
+    const top = @as(u64, 1) << @intCast(63 - @clz(value));
+    assert(value & top != 0);
+    const with = try std.fmt.allocPrint(arena, "0x{x}", .{value & ~top});
+    return .{ .with = with, .operator = "mask" };
 }
 
 /// The line of byte `start` with bytes `start..end` replaced by `with`, as a one-line mutant.
@@ -138,6 +201,9 @@ fn binary(tree: *const Ast, token: Ast.TokenIndex) bool {
     assert(token < tree.tokens.len);
     assert(tree.tokenTag(token) != .eof);
     if (token == 0) return false;
+    // `[]*T` and `[]const T`: the `]` closes a slice type, not an index.
+    if (token >= 2 and tree.tokenTag(token - 1) == .r_bracket and
+        tree.tokenTag(token - 2) == .l_bracket) return false;
     return switch (tree.tokenTag(token - 1)) {
         .identifier, .number_literal, .r_paren, .r_bracket, .period_asterisk => true,
         else => false,
@@ -193,7 +259,7 @@ fn guard_mutants(arena: std.mem.Allocator, source: Source, mutants: *std.ArrayLi
                 .line = line + 1,
                 .lines = 1,
                 .operator = "guard-delete",
-                .text = "",
+                .text = try guard_disarmed(arena, line_text(source, line)),
             });
         }
         if (guard and previous_guard) {
@@ -212,6 +278,16 @@ fn guard_mutants(arena: std.mem.Allocator, source: Source, mutants: *std.ArrayLi
     assert(mutants.items.len <= mutants_max + 2 * source.line_starts.len);
 }
 
+/// The guard `if (condition) return error.X;` as `if (condition) {}`: it still evaluates the
+/// condition, so every value it reads stays used, but it no longer refuses anything.
+fn guard_disarmed(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
+    assert(is_guard(text));
+    const at = std.mem.find(u8, text, ") return error.").?;
+    const end = std.mem.findScalarPos(u8, text, at, ';').?;
+    assert(at < end);
+    return std.mem.concat(arena, u8, &.{ text[0 .. at + 1], " {}", text[end + 1 ..] });
+}
+
 fn is_guard(text: []const u8) bool {
     const trimmed = std.mem.trim(u8, text, " \t");
     assert(trimmed.len <= text.len);
@@ -221,8 +297,8 @@ fn is_guard(text: []const u8) bool {
     return std.mem.find(u8, trimmed[0..end], ") return error.") != null;
 }
 
-/// `pub const name: T = N;` on a wanted line becomes `N + 1`: a limit one past where the tests
-/// pin it.
+/// `const name: T = N;` and `const name = N;`, `pub` or not, on a wanted line outside test and
+/// comptime blocks, becomes `N + 1`: a limit or a stride one past where the tests pin it.
 fn limit_mutants(
     arena: std.mem.Allocator,
     tree: *const Ast,
@@ -231,17 +307,21 @@ fn limit_mutants(
     mutants: *std.ArrayList(Mutant),
 ) !void {
     assert(wanted.len == line_starts.len);
-    const pattern = [_]Tag{
-        .keyword_pub,    .keyword_const, .identifier, .colon, .identifier, .equal,
-        .number_literal, .semicolon,
+    const typed = [_]Tag{
+        .keyword_const, .identifier, .colon, .identifier, .equal, .number_literal, .semicolon,
     };
-    const source: Source = .{ .tree = tree, .line_starts = line_starts, .eligible = wanted };
+    const untyped = [_]Tag{ .keyword_const, .identifier, .equal, .number_literal, .semicolon };
+    const allowed = try arena.dupe(bool, wanted);
+    exclude(tree, line_starts, allowed);
+    const source: Source = .{ .tree = tree, .line_starts = line_starts, .eligible = allowed };
     var token: Ast.TokenIndex = 0;
-    while (token + pattern.len <= tree.tokens.len) : (token += 1) {
-        if (!tags_match(tree, token, &pattern)) continue;
-        const literal = token + 6;
-        assert(literal < tree.tokens.len);
-        if (!wanted[line_of_token(source, literal)]) continue;
+    while (token + untyped.len <= tree.tokens.len) : (token += 1) {
+        const literal = if (token + typed.len <= tree.tokens.len and
+            tags_match(tree, token, &typed))
+            token + 5
+        else if (tags_match(tree, token, &untyped)) token + 3 else continue;
+        assert(tree.tokenTag(literal) == .number_literal);
+        if (!allowed[line_of_token(source, literal)]) continue;
         const digits = try std.mem.replaceOwned(u8, arena, tree.tokenSlice(literal), "_", "");
         const value = std.fmt.parseInt(u64, digits, 0) catch continue; // Hex floats and such.
         if (value == std.math.maxInt(u64)) continue;
@@ -407,11 +487,42 @@ test "operators, operands, guards and limits each produce their mutant" {
         .{ 4, "negate", "    if (count != 0) return error.Empty;" },
         .{ 6, "arithmetic", "    return self.length + self.start;" },
         .{ 6, "operand", "    return self.length;" },
-        .{ 3, "guard-delete", "" },
-        .{ 4, "guard-delete", "" },
+        .{ 3, "guard-delete", "    if (count > count_max) {}" },
+        .{ 4, "guard-delete", "    if (count == 0) {}" },
         .{ 3, "guard-swap", "    if (count == 0) return error.Empty;\n" ++
             "    if (count > count_max) return error.TooMany;" },
         .{ 1, "limit", "pub const count_max: u32 = 4097;" },
+    };
+    try std.testing.expectEqual(expected.len, mutants.len);
+    for (expected, mutants) |want, mutant| {
+        try std.testing.expectEqual(want[0], mutant.line);
+        try std.testing.expectEqualStrings(want[1], mutant.operator);
+        try std.testing.expectEqualStrings(want[2], mutant.text);
+    }
+}
+
+test "shifts, masks, endianness, products and private limits each produce their mutant" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\const stride = 34;
+        \\fn nibble(bytes: []const u8, block: u32) u32 {
+        \\    const word = std.mem.readInt(u16, bytes[0..2], .little);
+        \\    return (word >> 4) & 0x0F;
+        \\}
+        \\fn offset(block: u32) u32 {
+        \\    return block * stride;
+        \\}
+    ;
+    const mutants = try mutants_of(arena_state.allocator(), source);
+    const expected = [_]struct { u32, []const u8, []const u8 }{
+        .{ 3, "endian", "    const word = std.mem.readInt(u16, bytes[0..2], .big);" },
+        .{ 4, "shift", "    return (word << 4) & 0x0F;" },
+        .{ 4, "shift-amount", "    return (word >> 5) & 0x0F;" },
+        .{ 4, "mask", "    return (word >> 4) & 0x7;" },
+        .{ 7, "arithmetic", "    return block / stride;" },
+        .{ 7, "operand", "    return block;" },
+        .{ 1, "limit", "const stride = 35;" },
     };
     try std.testing.expectEqual(expected.len, mutants.len);
     for (expected, mutants) |want, mutant| {
@@ -436,7 +547,11 @@ test "tests, comptime blocks, test helpers and unary minus are not mutated" {
         \\    return -a;
         \\}
         \\test "anything" {
+        \\    const fixture_count = 3;
         \\    try expect(fixture(1) == true);
+        \\}
+        \\fn slices(items: []*u8) []const u8 {
+        \\    return items[0][0..1];
         \\}
     ;
     const mutants = try mutants_of(arena_state.allocator(), source);
