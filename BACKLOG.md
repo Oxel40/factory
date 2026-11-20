@@ -800,7 +800,7 @@ them: find each place by its text, not its number.
 - Every other nit above is fixed, or dropped with a reason in the report.
 
 ## T-038: Dequantize rows of a model tensor
-status: in-progress
+status: done
 
 Milestone M1, the last task: the API that M2's reference ops read weights through.
 
@@ -993,7 +993,7 @@ The goldens are M2's measuring instrument, so every output value must come from 
 
 ## T-051: Follow up the evaluator nits from T-037
 status: todo
-origin: nits of T-037
+origin: nits of T-037, T-038
 
 The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
 
@@ -1012,6 +1012,19 @@ The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fi
 >    nine and now print three different numbers. Either make all four read `the other nine
 >    quantized files`, or state the count once above the `samples_q8_0.len` assert and drop it from
 >    the other three comments.
+
+### Nits from T-038 (Dequantize rows of a model tensor)
+
+> - `src/quant/dequantize.zig:683-686` — the comment states three false numbers about the overflow
+>   boundary it is defending. `2^32` rows of *68* bytes is 292 GB (272 GiB), not "275 gigabytes"
+>   (275 GB is `2^32 × 64`, the very stride this design refuses). `maxInt(u64) × 68` does not "wrap
+>   to 92, well inside the tensor": with Zig's checked `*` in a Debug build it traps with
+>   `panic: integer overflow` — that is exactly how my multiply-first mutant died — and were it to
+>   wrap the product would be 2^64 − 68 = 18446744073709551548, still past the 204-byte tensor.
+>   Restate the mechanism truthfully, e.g.: `2^32` rows of 68 bytes is 292 gigabytes past a
+>   204-byte tensor, `2^40` is 75 terabytes, and `maxInt(u64)` is what a byte offset worked out
+>   before the comparison traps on ("integer overflow"); the guard divides first so that product is
+>   never formed.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
