@@ -652,15 +652,16 @@ change_locality() {
 }
 
 record_metrics() {
-	local file=$1 predicted actual mutation diff_lines locality
+	local file=$1 predicted actual mutation diff_lines locality claimed
 	predicted=$(plan_prediction)
 	actual=$(plan_actual "$predicted")
 	mutation=$(last_mutation)
 	diff_lines=$(product_diff_lines)
 	locality=$(change_locality)
+	claimed=$(claims_added | grep -c . || true)
 	jq -nc --argjson predicted "$predicted" --argjson actual "$actual" --arg task "$ID" --arg attempt "$STAMP" --arg title "$TITLE" --arg outcome "$OUTCOME" \
 		--argjson mutation "$mutation" --argjson diff_lines "$diff_lines" \
-		--argjson locality "$locality" \
+		--argjson locality "$locality" --argjson claimed "$claimed" \
 		--arg reason "$REASON" --argjson rounds "$ROUNDS" --arg date "$(date -u +%FT%TZ)" \
 		--argjson planner "$SECONDS_PLANNER" --argjson implementer "$SECONDS_IMPLEMENTER" \
 		--argjson evaluator "$SECONDS_EVALUATOR" --argjson first "$FIRST_ROUND_PASS" \
@@ -678,6 +679,7 @@ record_metrics() {
 			timeouts: $timeouts, planner_attempts: $planner_attempts,
 			implementer_retries: $implementer_retries, empty_rounds: $empty,
 			product_diff_lines: $diff_lines, change_locality: $locality,
+			equivalents_claimed: $claimed,
 			plan_prediction: $predicted, plan_actual: $actual, mutation: $mutation,
 			models: {planner: $mp, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"
@@ -768,19 +770,43 @@ retro_publish() {
 # Proposals need the humans (new measurements, loosening, process changes): a file in
 # factory/proposals/ that we review in /steer and mark accepted or rejected.
 retro_proposals() {
-	local retro_wt=$1 retro=$1/$RUN_REL/retro.md proposals rel
-	[ -s "$retro" ] || return 0
-	proposals=$(awk '/^## Proposals/ { on = 1; next } /^## / { on = 0 } on' "$retro")
-	grep -qviE '^[[:space:]]*(-[[:space:]]*)?(none\.?)?[[:space:]]*$' <<<"$proposals" || return 0
+	local retro_wt=$1 retro=$1/$RUN_REL/retro.md proposals='' claims rel
+	if [ -s "$retro" ]; then
+		proposals=$(awk '/^## Proposals/ { on = 1; next } /^## / { on = 0 } on' "$retro")
+		grep -qviE '^[[:space:]]*(-[[:space:]]*)?(none\.?)?[[:space:]]*$' <<<"$proposals" ||
+			proposals=''
+	fi
+	claims=$(claims_added)
+	[ -n "$proposals" ] || [ -n "$claims" ] || return 0
 	rel=factory/proposals/$ID-$STAMP.md
 	mkdir -p "$retro_wt/factory/proposals"
 	{
 		printf '# Proposals from the retro for %s: %s\n\nstatus: open\n' "$ID" "$TITLE"
 		printf 'date: %s\nretro: `%s/retro.md`\n\n' "$(date -u +%F)" "$RUN_REL"
-		printf '%s\n' "$proposals"
+		[ -z "$proposals" ] || printf '%s\n' "$proposals"
+		[ -z "$claims" ] || claims_section "$claims"
 	} >"$retro_wt/$rel"
-	notify "Retro proposals from $ID" "$(head -c 300 <<<"$proposals")" default \
+	notify "Retro proposals from $ID" "$(head -c 300 <<<"${proposals:-$claims}")" default \
 		"$GITHUB_URL/blob/main/$rel"
+}
+
+# claims_added: the equivalent-mutant claims this attempt added to
+# tests/equivalent_mutants.jsonl, one line each. The implementer may claim a survivor that no
+# test can tell apart, so the gate does not block a task on a true equivalent; every claim then
+# reaches the humans here, so a claim made to dodge a test does not stay unseen.
+claims_added() {
+	g -C "$WT" diff "$BASE" HEAD -- tests/equivalent_mutants.jsonl | sed -n 's/^+\({.*\)$/\1/p'
+}
+
+# claims_section CLAIMS: the claims as a proposals section for /steer to audit.
+claims_section() {
+	printf '\n## Equivalent mutants claimed (audit)\n\n'
+	printf 'The evaluator accepted these. Confirm that no input can tell each one apart, or '
+	printf 'queue the test that kills it.\n\n'
+	jq -Rr 'def flat: gsub("^\\s+"; "") | gsub("\n\\s*"; " ⏎ ");
+		(fromjson? // {file: "?", operator: "?", original: ., mutated: "", reason: "not JSON"})
+		| "- `\(.file)` \(.operator): `\(.original | flat)` → `\(.mutated | flat)`: \(.reason)"' \
+		<<<"$1"
 }
 
 # ---------------------------------------------------------------------------------------------

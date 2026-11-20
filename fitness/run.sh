@@ -86,26 +86,34 @@ inspect_real() {
 }
 
 # fuzz_run: 1 when `zig build fuzz --fuzz=$fuzz_limit` finds no crash, 0 when it does or cannot
-# run (the report goes to $work/fuzz.md), null when the product has no fuzz step.
+# run (the report goes to $work/fuzz.md), null when the product has no fuzz step. Zig's exit
+# status does not say whether the fuzzer found a crash, so three signals must agree on a pass:
+# exit status 0, no crashing input saved in the cache (the fuzzer writes it to f/crash), and a
+# fuzzing report with its run count. Text Zig might reword fails a run instead of passing it.
 fuzz_run() {
 	if [ "$build_ok" -ne 1 ] ||
 		! (cd "$project" && zig build -l 2>/dev/null) | grep -qE '^[[:space:]]+fuzz([[:space:]]|$)'; then
 		printf 'null'
 		return 0
 	fi
-	local status=0
+	local crash=${ZIG_LOCAL_CACHE_DIR:-$project/.zig-cache}/f/crash status=0
+	rm -f "$crash"
 	(cd "$project" && timeout "$step_timeout_s" zig build fuzz --fuzz="$fuzz_limit") \
 		>"$work/fuzz.log" 2>&1 || status=$?
-	if [ "$status" -eq 0 ] && ! grep -qE 'terminated with signal|panic: |^error: ' "$work/fuzz.log"
-	then
+	if [ "$status" -eq 0 ] && [ ! -e "$crash" ] && grep -q '^Runs: ' "$work/fuzz.log" &&
+		! grep -qE 'terminated with signal|panic: ' "$work/fuzz.log"; then
 		printf '1'
 		return 0
 	fi
 	{
 		printf '### Fuzz: `zig build fuzz --fuzz=%s` crashed or could not run\n\n' "$fuzz_limit"
-		printf 'A crashing input is saved under `.zig-cache/f/`. "pcs_len was zero" means the '
-		printf 'fuzz step was not built with `.use_llvm = true`, so it has no coverage.\n\n```\n'
-		grep -m 30 -E 'panic|error|terminated|\.zig:[0-9]+:[0-9]+' "$work/fuzz.log" || tail -n 20 "$work/fuzz.log"
+		if [ -e "$crash" ]; then
+			printf 'The crashing input is saved at `%s`.\n\n' "${crash#"$project"/}"
+		fi
+		printf '"pcs_len was zero" means the fuzz step was not built with `.use_llvm = true`, so '
+		printf 'it has no coverage. No `Runs:` line means no fuzzing report was printed.\n\n```\n'
+		grep -m 30 -E 'panic|error|terminated|\.zig:[0-9]+:[0-9]+' "$work/fuzz.log" ||
+			tail -n 20 "$work/fuzz.log"
 		printf '```\n'
 	} >"$work/fuzz.md"
 	printf '0'

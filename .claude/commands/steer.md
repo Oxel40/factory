@@ -28,6 +28,8 @@ functions, answers to its questions, and changes to the orchestrator itself.
    - Answer a question by writing under `## Answer` in `factory/questions/<task>.md`. The
      factory treats it as authoritative guidance, so write only what the user approved.
    - Settle a proposal: set its `status:` to `accepted` or `rejected`, and act on accepted ones.
+     An `Equivalent mutants claimed (audit)` section lists survivors the factory called
+     equivalent: check each reason, and queue a test for any that some input could tell apart.
    - Edit `BACKLOG.md` (order is priority; follow the task template in the file).
    - Change `fitness/manifest.json`, `fitness/analyzer/`, prompts or the orchestrator. Humans
      may loosen thresholds; say why in the commit message. Run `fitness/run.sh . /tmp/fitness`
