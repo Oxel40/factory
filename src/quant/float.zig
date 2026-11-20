@@ -65,7 +65,7 @@ pub fn dequantize_bf16(blocks: []const u8, out: []f32) void {
 /// and a stored subnormal is scaled up out of the denormal range by the magic-number trick, so
 /// the pair `0x03FF` and `0x0400` stays split at the `1 << 27` cutoff. A NaN keeps the payload
 /// the scaling gives it rather than a quieted one.
-fn f16_to_f32(stored: u16) f32 {
+pub fn f16_to_f32(stored: u16) f32 {
     const wide: u32 = @as(u32, stored) << 16;
     const sign: u32 = wide & 0x8000_0000;
     const twice: u32 = wide +% wide; // C's `w + w` on a uint32_t: the sign bit shifts out

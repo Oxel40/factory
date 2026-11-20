@@ -1,0 +1,3 @@
+- 23:40:19Z started T-031: Dequantize Q8_0 and Q2_0 (branch factory/T-031-20261119T234014Z, base fed72241ad4a)
+- 00:47:53Z round 1: fitness gates pass
+- 01:02:53Z round 1: evaluator verdict APPROVE

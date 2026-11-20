@@ -12,6 +12,8 @@ const assert = std.debug.assert;
 
 const tensor_type_module = @import("../gguf/tensor_type.zig");
 const float = @import("float.zig");
+const q2_0 = @import("q2_0.zig");
+const q8_0 = @import("q8_0.zig");
 
 const TensorType = tensor_type_module.TensorType;
 
@@ -34,6 +36,8 @@ pub fn dequantize(tensor_type: TensorType, blocks: []const u8, out: []f32) !void
         .f32 => float.dequantize_f32(blocks, out),
         .f16 => float.dequantize_f16(blocks, out),
         .bf16 => float.dequantize_bf16(blocks, out),
+        .q8_0 => q8_0.dequantize_q8_0(blocks, out),
+        .q2_0 => q2_0.dequantize_q2_0(blocks, out),
         else => return error.UnsupportedTensorType,
     }
 }
@@ -61,7 +65,7 @@ comptime {
 
 test "blocks one byte short, or one byte long, are refused for every supported format" {
     var blocks: [fixture_block_bytes]u8 = undefined;
-    var values: [8]f32 = undefined;
+    var values: [64]f32 = undefined; // Q2_0's block: 64 elements, the most of any arm's block
 
     // Four F16 elements cost eight bytes: that row is taken, and both of its neighbours are not.
     try dequantize(.f16, blocks[0..8], values[0..4]);
@@ -82,17 +86,29 @@ test "blocks one byte short, or one byte long, are refused for every supported f
     const bf16_long = dequantize(.bf16, blocks[0..5], values[0..2]);
     try std.testing.expectError(error.SizeMismatch, bf16_short);
     try std.testing.expectError(error.SizeMismatch, bf16_long);
+
+    // Q8_0: 32 elements price 34 bytes, so 33 of them and 35 of them are both the wrong count.
+    const q8_0_short = dequantize(.q8_0, blocks[0..33], values[0..32]);
+    const q8_0_long = dequantize(.q8_0, blocks[0..35], values[0..32]);
+    try std.testing.expectError(error.SizeMismatch, q8_0_short);
+    try std.testing.expectError(error.SizeMismatch, q8_0_long);
+
+    // Q2_0: 64 elements price 18 bytes. Both formats now have a switch arm below the size check,
+    // so these two refusals are also what says the byte count is priced before the dispatch: a
+    // row function handed the wrong count asserts instead of answering.
+    const q2_0_short = dequantize(.q2_0, blocks[0..17], values[0..64]);
+    const q2_0_long = dequantize(.q2_0, blocks[0..19], values[0..64]);
+    try std.testing.expectError(error.SizeMismatch, q2_0_short);
+    try std.testing.expectError(error.SizeMismatch, q2_0_long);
 }
 
 test "a format with no dequantizer yet is refused at its exact row size" {
-    // One whole block of each of the ten formats with no dequantizer: elements and bytes come
+    // One whole block of each of the eight formats with no dequantizer: elements and bytes come
     // from the table of `gguf/tensor_type.zig`, so every row here is exactly `row_bytes` of its
     // format and only the dispatch can refuse it.
     const Case = struct { kind: TensorType, elements: u32, bytes: u32 };
     const cases = [_]Case{
-        .{ .kind = .q8_0, .elements = 32, .bytes = 34 },
         .{ .kind = .iq4_nl, .elements = 32, .bytes = 18 },
-        .{ .kind = .q2_0, .elements = 64, .bytes = 18 },
         .{ .kind = .q4_k, .elements = 256, .bytes = 144 },
         .{ .kind = .q5_k, .elements = 256, .bytes = 176 },
         .{ .kind = .q6_k, .elements = 256, .bytes = 210 },
@@ -102,7 +118,7 @@ test "a format with no dequantizer yet is refused at its exact row size" {
         .{ .kind = .iq4_xs, .elements = 256, .bytes = 136 },
     };
     comptime {
-        assert(cases.len == 10); // every format but the three floats
+        assert(cases.len == 8); // every format of the table with no arm in the switch above
     }
 
     var blocks: [fixture_block_bytes]u8 = undefined;
@@ -136,7 +152,7 @@ test "the size answer comes first, and the row answer before it" {
 test "an empty row dequantizes to nothing, supported or not" {
     const no_blocks: [0]u8 = .{};
     var no_values: [0]f32 = .{};
-    inline for ([_]TensorType{ .f32, .f16, .bf16 }) |tensor_type| {
+    inline for ([_]TensorType{ .f32, .f16, .bf16, .q8_0, .q2_0 }) |tensor_type| {
         try dequantize(tensor_type, &no_blocks, &no_values);
     }
     // Zero elements is a legal row of zero bytes of every format, so an unimplemented format is
@@ -166,4 +182,38 @@ test "the dispatch writes every element of out, in the file's byte order" {
     try dequantize(.bf16, &bf16_blocks, &single);
     const shifted: u32 = @bitCast(single[0]);
     try std.testing.expectEqual(@as(u32, 0x8000_0000), shifted);
+}
+
+test "the dispatch runs the block formats' own dequantizers" {
+    // One whole Q8_0 block: the f16 scale 1.0 and the two signed quants -128 and 127. A Q2_0
+    // block handed to the Q8_0 row function asserts on its byte count, 18 against 34, so these
+    // two values say which of the two arms ran.
+    var q8_0_blocks: [34]u8 = @splat(0);
+    q8_0_blocks[0] = 0x00;
+    q8_0_blocks[1] = 0x3C; // 1.0
+    q8_0_blocks[2] = 0x80; // -128
+    q8_0_blocks[3] = 0x7F; // 127
+    var q8_0_values: [32]f32 = undefined;
+    try dequantize(.q8_0, &q8_0_blocks, &q8_0_values);
+    const q8_0_made = [_]u32{ 0xC300_0000, 0x42FE_0000 };
+    for (q8_0_made, 0..) |want, index| {
+        const got: u32 = @bitCast(q8_0_values[index]);
+        try std.testing.expectEqual(want, got);
+    }
+
+    // One whole Q2_0 block: the same scale, and one byte holding the codes 00, 01, 10 and 11.
+    // Element 4 is the next byte's first code, and that byte is zero bits, so it is -1 and not
+    // the +2 of the byte before it.
+    var q2_0_blocks: [18]u8 = @splat(0);
+    q2_0_blocks[0] = 0x00;
+    q2_0_blocks[1] = 0x3C; // 1.0
+    q2_0_blocks[2] = 0xE4; // 11100100: codes 00, 01, 10, 11 from the low bits up
+    var q2_0_values: [64]f32 = undefined;
+    try dequantize(.q2_0, &q2_0_blocks, &q2_0_values);
+    const code_00: u32 = @bitCast(q2_0_values[0]);
+    const code_11: u32 = @bitCast(q2_0_values[3]);
+    const next_byte: u32 = @bitCast(q2_0_values[4]);
+    try std.testing.expectEqual(@as(u32, 0xBF80_0000), code_00); // code 00 is -1
+    try std.testing.expectEqual(@as(u32, 0x4000_0000), code_11); // code 11 is +2
+    try std.testing.expectEqual(@as(u32, 0xBF80_0000), next_byte);
 }
