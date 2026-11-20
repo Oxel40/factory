@@ -582,7 +582,7 @@ pattern of T-030.
   codes in each of the four positions of a byte.
 
 ## T-032: Dequantize Q4_K and Q5_K
-status: in-progress
+status: done
 
 Milestone M1. The 256-element K-quants with 6-bit scales and mins, on the pattern of T-030.
 
@@ -789,6 +789,36 @@ The evaluator approved T-031 (Dequantize Q8_0 and Q2_0) with these non-blocking 
 >   and takes real instrumentation to attribute. Give `compare_sample` a `quiet: bool` (true for the
 >   flipped-value and flipped-block tests, which assert only that *some* value disagrees) so only the
 >   walk test prints.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-043: Follow up the evaluator nits from T-032
+status: todo
+origin: nits of T-032
+
+The evaluator approved T-032 (Dequantize Q4_K and Q5_K) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> 1. `src/quant/dequantize.zig:150-151` — the comment "A dispatch above the size check would answer
+>    `UnsupportedTensorType` here instead" became false in this very change: `.q4_k` now has an arm, so
+>    a dispatch above the size check would call `dequantize_q4_k`, whose assert on `blocks.len` panics
+>    on 143 bytes. Say that, or use `.q6_k` (256 elements price 210 bytes, so `blocks[0..143]` is
+>    still a wrong count) if the intent is to keep the format refusal as the wrong alternative.
+> 2. `src/quant/k_quants.zig:440` — "Adding the 5th bit after the multiply would give 53.5 instead of
+>    76.75" omits this fixture's own `m1 = 0.25 * 3 = 0.75`: the element under that mutation is
+>    `37.5 + 16 - 0.75 = 52.75`. Write 52.75, or name 53.5 as the product before `m1` is subtracted.
+> 3. `src/quant/k_quants.zig:500` — `// group 1 has no qs byte of its own` is false: every group owns
+>    32 bytes of `qs` (group 1's are block bytes 80..111); the fixture merely leaves them zero. Write
+>    "0.0: element 64 reads qs byte 80, which is zero, and qh[0] bit 2 is clear".
+> 4. `src/quant/k_quants.zig:352-353` — rewrap left a doubled word: "Block 1 starts at / at byte 144".
+>    Drop one "at".
+> 5. `src/quant/k_quants.zig:211-212, 253-254, 289-290, 328-330` — these fixture comments name
+>    scale-section offsets ("bytes 0..3", "bytes 4..7", "bytes 8..11") while the code they describe
+>    writes block bytes 4..7 and 12..15, and the same words in `scale_min`'s own doc
+>    (`:83`) do mean section bytes. Give one of them the second coordinate once ("scale bytes, 4 on in
+>    the block"), or set the fixtures through `blocks[2 * half_bytes ..][0..scale_min_bytes]` so
+>    comment and code count from the same byte.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
