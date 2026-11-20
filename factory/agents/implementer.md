@@ -52,3 +52,10 @@ appears, so write it only when the work is finished.
   step 9 ordered a whole-tree pass, ~500 s with the worktree diff unchanged, and the watchdog read
   that as a stall (900 s) so the round ended with no report at all). If a
   named case cannot kill what it claims, add the missing input as a test-only diff and say so.
+- When the task moves a case from refused to supported — a new switch arm, a new table entry — the
+  *prose* that used its refusal as an example goes false too, wherever it sits: grep the case's name
+  through `src/ tests/` and re-read every comment that calls it unsupported, not just the code beside
+  it. T-032 added the `.q4_k` and `.q5_k` arms and updated the refusal table, the empty-row list and
+  the case count, but left `dequantize.zig:151` saying a dispatch above the size check "would answer
+  `UnsupportedTensorType` here" about `.q4_k` — which now has an arm and would assert — and that one
+  line queued a whole nits-follow-up task.

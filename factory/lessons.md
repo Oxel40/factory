@@ -117,19 +117,18 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   scratch copy proves nothing about it. For each one name the line that makes it true, and give a
   stated position its coordinate system. T-025 — whose only deliverable was true comments — wrote `//
   the second tensor sits exactly at that start` for `const second_offset = dup_data_start;`: false, a
-  tensor's `offset` is relative to `data_start`; that cost the round. Its other comment claimed the
-  alignment loop "would also fail on a bad ceiling", but that loop walks only values ≤ the ceiling, so
-  the clause cannot fire. A superlative names the set it ranks and the two numbers that decide it,
-  read from the table that holds them: `// wide enough for one block of the widest block format` on a
-  `[64]f32` was false because `tensor_type.zig` prices Q6_K at 256 elements (T-031); four shapes now,
-  two of them costing a whole comment-only task (T-025, T-028). A claim about what *another repo*
-  contains: grep it there, do not recall it (T-028 wrote "the type-traits table has no entry for
-  GGML_TYPE_F32"; `ggml.c:663` has one, it sets no `to_float`). A test comment naming *where* an input
-  fails: feed that input and quote the error (T-028's missing value section fails at `try read_sample`
-  with `TruncatedSample`, not at the pair count below). A guarantee stronger than the mechanism gives:
-  name what it detects (a 64-bit checksum moves when a byte changes or two samples trade places; it
-  does not "pin the goldens bit for bit" — T-027's phrase, nitted again in T-028). No gate catches a
-  wrong fact.
+  tensor's `offset` is relative to `data_start`; that cost the round, and so did claiming that an
+  alignment loop "would also fail on a bad ceiling" in a loop that walks only values ≤ the ceiling. A
+  superlative names the set it ranks and the two numbers that decide it, read from the table holding
+  them: `// wide enough for one block of the widest block format` on a `[64]f32` was false because
+  `tensor_type.zig` prices Q6_K at 256 elements (T-031). A claim about what *another repo, or another
+  file of this one*, contains: grep it, do not recall it (T-028's "the type-traits table has no entry
+  for GGML_TYPE_F32"; `ggml.c:663` has one; T-032's §2 called Q4_K and Q5_K ids 10 and 11, where
+  `tensor_type.zig:23` has 12 and 13). A test comment naming *where* an input fails: feed it and quote
+  the error (T-028's fails at `try read_sample` with `TruncatedSample`, not the pair count below). A
+  guarantee stronger than the mechanism gives: name what it detects (a 64-bit checksum moves when a
+  byte changes or two samples trade places; it does not "pin the goldens bit for bit" — T-027's phrase,
+  nitted again in T-028). No gate catches a wrong fact.
 ## Implementer
 - Write the tests the plan's §Tests names, including its operand cases, before reporting. Running
   mutants is the evaluator's job, not yours.

@@ -122,9 +122,27 @@ works instead, plan and state the assumption.
 - Baseline numbers come from measuring the current tree in this session (`fitness/run.sh` or the
   analyzer), never from a row of `factory/metrics.jsonl` or `fitness/history.jsonl`: that same failed
   attempt quoted an older task's `tests 42, loc 1589` as "the current tree".
-- Keep all the contract's numbered sections even when §Design carries the tests inline. T-005's
-  plan skipped Steps/Tests/Fitness risks, so no `fitness-prediction` block was parsed and the
-  factory recorded `plan_prediction: null` — the plan-vs-actual signal was lost for that task.
+- Keep all the contract's numbered sections even when §Design carries the tests inline, and even when
+  §5 pastes whole validated files. T-005's plan skipped Steps/Tests/Fitness risks, so no
+  `fitness-prediction` block was parsed and the factory recorded `plan_prediction: null` — the
+  plan-vs-actual signal was lost for that task. T-032 lost it the same way from the other end: its
+  planner pasted §5's two complete code blocks (207 and 299 lines), then *stopped on its own* at
+  2836 s believing the code was the end — status 0, no timeout, no stall — and left §5.2, §5.3, §5.4,
+  §6, §7, §8 and §9 unwritten while §3 cited "Exact diff in §5.3" and §5.1.2's own heading said "see
+  §7". Nothing was lost from the product (one round, 71/71 mutants killed), but the implementer had to
+  reconstruct two file diffs from §3's prose and one stale comment survived into a nits task. Pasting
+  the whole validated file is what earns those one-round approvals: keep doing it, but write §6–§9,
+  the `fitness-prediction` block included, in the *first* write, before any long code block — the
+  version on disk when you are stopped is what counts. Before you stop, re-read your own plan: run
+  `grep -n '§' plan.md` and `grep -n '^## ' plan.md` and confirm every section your text cites exists.
+- Two comment shapes keep shipping false, and the scratch copy settles both (the general rule is in
+  `factory/lessons.md`). A label naming *which* iteration produced a listed element is read off that
+  loop's own division: element 64 of 64-element groups is group **1**, and T-032 dictated "group 2"
+  twice — in a fixture comment and in the prose beside it — plus a "group 1 has no qs byte of its own"
+  when every group owns 32. And a comment saying what a *different* formula would give states the whole
+  expression under that change, the fixture's own subtrahend included: "would give 53.5" shipped where
+  the mutated element is `37.5 + 16 - 0.75 = 52.75`. Make the change in the scratch copy and print the
+  number, or do not write the sentence.
 - Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
   fixture-shape claims in tests. The scratch-copy `fitness/run.sh` you already run now measures them
   (`no-vacuous-asserts`, gate, `no_increase` off 0 since T-023 cleared the tree: any new one fails
