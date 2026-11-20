@@ -612,7 +612,7 @@ signed 8-bit scales come one per 16 elements. Follow ggml's index arithmetic ove
   any mixed-up index shows which one.
 
 ## T-034: Dequantize IQ4_NL and IQ4_XS
-status: in-progress
+status: done
 
 Milestone M1. The two non-linear 4-bit formats share the 16-entry table `kvalues_iq4nl`
 (`ggml-common.h`).
@@ -838,6 +838,24 @@ The evaluator approved T-033 (Dequantize Q6_K) with these non-blocking nits. Fix
 > - `src/quant/k_quants.zig:279`: the doc comment wraps mid phrase — "…is the block's 16 scales. A
 >   code is" / "read as `code - 32`, so both factors…". Rewrap the sentence to a break at a clause
 >   boundary (the line has 47 columns of slack); `zig fmt` will not do it.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
+
+## T-045: Follow up the evaluator nits from T-034
+status: todo
+origin: nits of T-034
+
+The evaluator approved T-034 (Dequantize IQ4_NL and IQ4_XS) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
+
+> 
+> - `src/quant/iq4.zig:293-294` — the test 5 comment says "Without the offset of 32 every value below
+>   is zero, because code 0 times anything is zero". False for two of the five asserted elements:
+>   sub-block 7 holds code 63, so with the bias dropped its pair would be `63·-127 = -8001` and
+>   `63·113 = 7119`, not zero — only elements 0, 16 and 32 (sub-blocks 0 and 1, code 0) go to zero.
+>   Rewrite as: "Without the offset of 32 the three values that come from code 0 are zero; sub-block
+>   7's two become 63 times the table entry instead." (The bias mutant is killed either way —
+>   elements 0/16/32 mismatch first — so this is about what the comment teaches, not about coverage.)
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
