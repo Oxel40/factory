@@ -903,7 +903,7 @@ those allocations, so the `allocation-failure-tests` fitness function counts it 
   with a leak.
 
 ## T-054: Fuzz the GGUF parser
-status: in-progress
+status: done
 
 The GGUF parser reads an 83.6 GB file that nobody checked by hand, and its tests only feed it
 inputs someone thought of. Fuzzing feeds it inputs nobody thought of. The `fuzz` fitness function
