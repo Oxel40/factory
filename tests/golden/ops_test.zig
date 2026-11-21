@@ -5,13 +5,17 @@
 //! rather than re-deriving the arithmetic: one FNV-1a per file and one per output section say
 //! which bytes ggml made, and a matvec case holds ggml's row beside the exact row so the two can
 //! be told apart. The bytes come from `@embedFile`, so nothing here opens a file or reads the
-//! model.
+//! model. `rms_norm.bin` is the one op file whose op has a file in `src/ops/` so far, so the test
+//! at the end of this file hands that case's two f32 operands to `src/ops/rms_norm.zig` and counts
+//! every value it writes that differs from the golden's, bit for bit; `matvec.bin` and `swiglu.bin`
+//! are the goldens of the two ops that `src/ops/` does not have yet.
 
 const std = @import("std");
 const assert = std.debug.assert;
 const quant = @import("quant"); // `build.zig` points this at `src/quant.zig`
 const TensorType = quant.TensorType;
 const sample = @import("sample.zig"); // the case reader and the walk over a file
+const rms_norm = @import("ops").rms_norm; // `build.zig` points this at `src/ops.zig`
 
 const rms_norm_bin = @embedFile("ops/rms_norm.bin");
 const matvec_bin = @embedFile("ops/matvec.bin");
@@ -596,4 +600,87 @@ test "the README names the tensors, the metadata and the ggml build the run reco
     // lines above a fact about this model rather than a placeholder the run left in.
     try std.testing.expectEqual(@as(u32, 0), count(ops_readme, "unknown"));
     try std.testing.expectEqual(@as(u32, 0), count(ops_readme, "not found"));
+}
+
+// The epsilon the RMSNorm golden was computed with: `README.md` records it as the f32 the model's
+// metadata holds under `qwen4exp.attention.layer_norm_rms_epsilon`, written 9.99999997e-07, which
+// is the f32 0x3586_37bd. An op case's header carries no epsilon of its own, so the op is handed
+// the value `ops.c` handed ggml, and the golden's output is what that value produced.
+const rms_norm_epsilon: f32 = 9.99999997e-07;
+
+// What no op writes for these cases: a float whose bits are all ones is a quiet NaN, every operand
+// of every case here is finite, and so an output slot that an op left unwritten keeps it and the
+// comparison below counts it as a difference.
+const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));
+
+/// Test helper: the `values.len` little-endian f32 values of `bytes`, read into `values` in place.
+/// Four bytes per value, taken through `readInt` from a fixed-size window, so the alignment of the
+/// embedded file's bytes is nothing the read has to assume.
+fn f32_values(bytes: []const u8, values: []f32) void {
+    assert(bytes.len == values.len * sample.f32_bytes_per_element);
+    for (values, 0..) |*value, index| {
+        const at = index * sample.f32_bytes_per_element;
+        value.* = @bitCast(std.mem.readInt(u32, bytes[at..][0..4], .little));
+    }
+}
+
+/// Test helper: how many of `made` differ in their bits from the f32 values held by `output`. The
+/// first four differences are printed with the index of the value, which is how a porting
+/// difference gets found rather than only counted.
+fn count_differences(made: []const f32, output: []const u8) u32 {
+    assert(made.len * sample.f32_bytes_per_element == output.len);
+    var different: u32 = 0;
+    for (made, 0..) |value, index| {
+        const at = index * sample.f32_bytes_per_element;
+        const golden_bits = std.mem.readInt(u32, output[at..][0..4], .little);
+        if (@as(u32, @bitCast(value)) != golden_bits) {
+            if (different < 4) {
+                std.debug.print("output[{d}] is {x:0>8}, the golden holds {x:0>8}\n", .{
+                    index, @as(u32, @bitCast(value)), golden_bits,
+                });
+            }
+            different += 1;
+        }
+    }
+    return different;
+}
+
+test "the RMSNorm op reproduces the output of its golden case bit for bit" {
+    // `rms_norm.bin`, the first of the three: its one case names f32, so `Cases.init` refuses the
+    // file unless every case is f32, and its element count is inside the limit that makes the three
+    // buffers below long enough for whatever the header declares.
+    const file = files[0];
+    var weight: [sample.case_vector_elements_max]f32 = undefined;
+    var vector: [sample.case_vector_elements_max]f32 = undefined;
+    var made: [sample.case_vector_elements_max]f32 = @splat(unwritten);
+    var position: u64 = 0;
+    var walked: u32 = 0;
+    var walk = try sample.Cases.init(file.bytes, file.kind);
+    while (try walk.next()) |one| {
+        // The weight vector is operand `a` and the vector being normalized operand `b`, the order
+        // `ops.c` writes them in. All three sections are f32, so each costs 4 bytes per element.
+        const weight_start: u64 = position + sample.case_header_bytes;
+        const vector_start: u64 = weight_start + one.tensor_bytes;
+        const output_start: u64 = vector_start + one.vector_bytes;
+        f32_values(file.bytes[weight_start..][0..one.tensor_bytes], weight[0..one.vector_elements]);
+        f32_values(file.bytes[vector_start..][0..one.vector_bytes], vector[0..one.vector_elements]);
+        rms_norm(
+            made[0..one.vector_elements],
+            vector[0..one.vector_elements],
+            weight[0..one.vector_elements],
+            rms_norm_epsilon,
+        );
+        try std.testing.expectEqual(@as(u32, 0), count_differences(
+            made[0..one.vector_elements],
+            file.bytes[output_start..][0..one.output_bytes],
+        ));
+        const consumed: u64 = sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
+            one.output_bytes;
+        position += consumed;
+        walked += 1;
+    }
+    // Every RMSNorm case of the file ran: the walk stopped exactly where the table says the file
+    // ends, and it handed out one case per table row.
+    try std.testing.expectEqual(@as(u32, rms_norm_cases.len), walked);
+    try std.testing.expectEqual(@as(u64, file.file_bytes), position);
 }

@@ -1,0 +1,20 @@
+//! The module root at `src/` for a test module that lives outside this directory. Zig resolves a
+//! module's relative `@import` inside the directory of that module's root file, so a test rooted
+//! in `tests/golden/` cannot name `src/ops/rms_norm.zig` as a path; it imports this root instead.
+//! Only names are re-exported here: `main.zig` names this root in its test block, and the product
+//! reaches an op by path from the file that calls it; nothing re-declares a type or a table.
+//! It is
+//! also the area root of `src/ops/`: the block at the end names every file of the area, so a
+//! file no other file imports still reaches the build and its tests run. The area sits above
+//! `quant`
+//! and below `model`, the order `fitness/analyzer/src/layers.zig` lists: an op knows the slices
+//! its caller hands it and nothing of the model that calls it, so a value the model reads out of
+//! the GGUF metadata arrives as an argument.
+
+const rms_norm_module = @import("ops/rms_norm.zig");
+
+pub const rms_norm = rms_norm_module.rms_norm;
+
+test {
+    _ = @import("ops/rms_norm.zig");
+}

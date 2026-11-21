@@ -23,5 +23,6 @@ test {
     _ = @import("cli.zig");
     _ = @import("gguf.zig");
     _ = @import("model.zig");
+    _ = @import("ops.zig");
     _ = @import("quant.zig");
 }

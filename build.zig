@@ -74,6 +74,17 @@ pub fn build(b: *std.Build) void {
     dequantize_tests.root_module.addImport("quant", quant_module);
     test_step.dependOn(&b.addRunArtifact(dequantize_tests).step);
 
+    // The ops of `src/ops/`, handed to the module that reads the CPU op goldens: the RMSNorm case
+    // of `tests/golden/ops/rms_norm.bin` holds its two input vectors as f32 operands, and the test
+    // runs `src/ops/rms_norm.zig` on them. It comes in as `src/ops.zig`, the area root that
+    // re-exports the op's name, for the same reason `quant_module` does: a second module rooted at
+    // `src/ops/rms_norm.zig` would put one file in two modules.
+    const ops_module = b.createModule(.{
+        .root_source_file = b.path("src/ops.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+
     // The CPU op goldens of `tests/golden/ops/`, one file per reference op of milestone M2, read
     // by the case framing of `tests/golden/sample.zig` and priced by the same size table.
     const ops_tests = b.addTest(.{
@@ -83,6 +94,7 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    ops_tests.root_module.addImport("ops", ops_module);
     ops_tests.root_module.addImport("quant", quant_module);
     test_step.dependOn(&b.addRunArtifact(ops_tests).step);
 }
