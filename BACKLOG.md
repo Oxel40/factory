@@ -949,7 +949,7 @@ happens, keep exactly one.
   values and one byte of a header in a scratch copy and shows `zig build test` failing on each.
 
 ## T-050: Golden data for the first reference ops: RMSNorm, matvec and SwiGLU
-status: todo
+status: in-progress
 
 Milestone M2 (CPU reference ops; see `docs/ROADMAP.md`) tests every op against golden output
 from Strata's ggml, as M1 did for the formats (T-027). This task writes the generator for the
