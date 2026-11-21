@@ -115,7 +115,9 @@ which names the problems.
   9 ordered that run and its §3 Files table listed `factory/runs/<task>/<stamp>/report.md`: the
   agent was stopped with no report, left its verdicts in the run's `orchestrator.md` instead, and
   that one reverted line failed a round whose every gate passed — no evaluator ran, and a second
-  implementer round (~35 min) changed no source line.
+  implementer round (~35 min) changed no source line. §9 may forbid the *whole-tree* pass, never the pass
+  your prompt shows: T-049's §9 "No mutation run, `tests/equivalent_mutants.jsonl` out of scope" contradicts
+  the role's contract, which orders that run and names that file for a survivor it cannot kill.
 - `fitness-prediction` keys are analyzer metric names, and a key it does not measure is recorded as
   `null` and buys nothing: take them from `jq -r '.metrics | keys[]' <any round-N/fitness.json>` (the
   `metric` fields of `fitness/manifest.json` are a safe subset; `loc`, never `loc_src`). T-035 wrote
@@ -215,3 +217,17 @@ which names the problems.
   dead stack frame and a `MissingKey` test passed for the wrong reason. §4 takes the buffer as a
   parameter and states the contract in the doc comment; §Tests names the bounds check that fails
   when a later task moves the buffer back inside the callee.
+- `build.zig` wiring is part of the design, so §6's build step is applied in the scratch copy like any other
+  edit before you dictate it. Zig roots one file in one module: with `src/quant.zig` already re-exporting
+  `src/gguf/tensor_type.zig`, adding `addImport("tensor_type", tensor_type_module)` to a test module that also
+  imports `quant` fails `error: file exists in modules 'quant' and 'tensor_type'`, and a name the area root
+  does *not* re-export (`block_elements_max`) is invisible to a test helper whose only import is that root —
+  an assert on it is uncompilable when `src/` is out of scope. T-049's §2 called both "(measured: it
+  compiles)" without ever building that wiring: the implementer re-derived the module graph and silently
+  replaced §4.1's assert, and every §6 grep that mentioned `tensor_type` predicted nothing.
+- In a §Tests item that stacks several inputs in one sentence, each input names the call it is handed to and
+  the state its fixture is in when it arrives, because a reused mutable buffer carries the previous case's
+  writes. T-049 §7 item 1 said `type_id = 12 again → TruncatedSample` after a case that had written id 0 into
+  that header, so the call answered `TypeMismatch`; item 5 handed a 31-byte tail to `read_sample`, which reads
+  only the sample at the front and answers no error — the guard for a short tail lives in the `Samples` walk
+  above it. Both became round-1 test failures once the implementer wrote them from prose.

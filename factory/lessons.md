@@ -128,8 +128,10 @@ Hard limit of 150 lines: merge and prune rather than only appending.
   detects (a 64-bit checksum moves when a byte changes or two samples trade places; it does not "pin the
   goldens bit for bit", T-027's phrase, nitted again in T-028). No gate catches a wrong fact.
 ## Implementer
-- Write the tests the plan's §Tests names, including its operand cases, before reporting. Running mutants is
-  the evaluator's job, not yours.
+- Write the tests the plan's §Tests names, including its operand cases, before reporting, and run the
+  mutation pass your prompt shows with the task's base — the round runs it again, but a survivor you found is
+  a survivor already fixed (T-049's one true equivalent claim came from that run). Never a whole-tree pass:
+  that is the 900 s stall.
 - A comment *you* wrote is as checkable as an assert: if it names a boundary or says what code prints,
   compute the value or paste the output first (T-030's report called `0x0100` "bf16's smallest normal, 2⁻¹²⁶";
   it is 2⁻¹²⁵). A Deviation about a tool's behaviour is the same claim — run the tool and paste it: T-035

@@ -46,6 +46,11 @@ One sharp lesson beats five vague ones.
   tasks deserves a lesson or a fitness function; a one-off may deserve nothing.
 - Prefer fixing the role that caused a problem over the role that suffered it: an unclear plan
   is a planner lesson, even if the implementer failed.
+- When a gate fails on a file the plan never lists, open with the diff, not the report: `git diff
+  --name-only <base>` against §3's file table. T-049's round 1 failed `fmt_ok`, `line-length` (117 columns)
+  and `usize_count` on one file, a 38-line scratch probe the implementer wrote *in the worktree* — one
+  hygiene slip, three of the round's four gate/metric lines (the fourth, a 101-column line in the new file,
+  was real code), and no product line to blame.
 - When `planner_attempts` is 2 or the planner seconds jump, read the planner's own sessions under
   `$FACTORY_STATE/sessions/<id>/` before changing anything: the orchestrator's note names the symptom,
   not the cause. T-038's "planner attempt 1 planned another task" was a typed title line with a
@@ -56,19 +61,20 @@ One sharp lesson beats five vague ones.
   read its **last** entry. T-040's four status-2 runs were sessions killed in the middle of one long bash
   call — a batched plant loop doing full rebuilds from a cold cache, a `python3` patch that never returned
   for 58 minutes — and its implementer "stall" was the same thing seen from the diff side. That is a
-  watchdog and per-call-budget problem (Proposals), never a role's diligence.
-- Read the plan the orchestrator committed before believing any report about it: `plan_problems` fails a
-  section with *no* body, so a plan whose bodies are the prompt's `- draft` placeholders is committed and
-  handed on as the plan (T-040: 34 lines of `- draft`, `plan_prediction: {"tests": 0}`). The implementer
-  then "re-checks the plan" by inventing it and the evaluator burns a pass disproving phantoms: fix the
-  checker (a placeholder body is an empty section) and the role prompt's citation rule, not the
-  implementer's character. A `plan.md` of 2 lines (`PLAN` plus the copied title) is the same fault one step
-  earlier and invisible to that checker for the same reason — the `## T-NNN:` title heading is exempt from
-  the empty-section rule, so the only note is the missing prediction block, which the retry then repeats
-  (T-053: both attempts killed by the 45 s grace after the seed write, 572 planner seconds for nothing, and
-  `cmp -s plan-attempt-1.md plan.md` true, as in T-052). That is an `agent_watch`/`plan_problems` fix under
-  Proposals, not a role lesson; the planner's half is that the seed write is the head of §1-§9, never its
-  own write.
+  watchdog and per-call-budget problem (Proposals), never a role's diligence — but which call to make *is*
+  the role's choice, so name it in the proposal and fix the role's habit too: T-049's 15 minutes went to an
+  ad-hoc `zig run --dep … -Mroot=… -Mquant=…` probe of code its own test module already compiled.
+- Read the plan the orchestrator committed before believing any report about it. The three shapes that make
+  a plan a fiction are all cut-off writes, not a role's character: bodies of `- draft` (T-040, 34 lines,
+  `plan_prediction: {"tests": 0}`), a 2-line stub of `PLAN` plus the title (T-053), and §1–§9 citing
+  `Appendix A`/`Appendix B` the file never contains (T-054, T-049 — the implementer then wrote the measured
+  292-line file itself and a round went on inputs §7 never specified). Since fb9a48c `agent_watch` gives a
+  planner `INCOMPLETE_GRACE_S` (600 s) while `plan_problems` says the plan is unfinished, and `plan_problems`
+  reports all three shapes, so re-run it on the committed plan before proposing anything: `awk` the checker
+  out of `factory/iterate.sh` over `plan.md` and read what it prints. When the run predates that commit
+  (T-049's planner died at 946 s under the old 45 s grace), say so and change no prompt for it.
+  The planner's half is durable: the seed write is the head of §1–§9, never its own write, and a lost paste
+  is reported as a gap, not papered over.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
   `factory/lessons.md` told the evaluator that `run_fitness` never sets `FITNESS_MUTATION_BASE` long
   after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran

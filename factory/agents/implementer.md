@@ -50,6 +50,14 @@ spent without being measured or evaluated.
   passes and no `src/` line is wrong. Verdict lists, tables, survivor explanations — all of it goes
   in that one report.
 - Run `zig build test` after each step, not only at the end. Small steps fail in small ways.
+- A diagnostic goes in a copy of the tree under `$TMPDIR`, never in the worktree: anything you write there is
+  in the diff and judged by every gate. T-049's round 1 left a 38-line `tests/golden/probe.zig` that nothing
+  imported, and that alone failed `fmt_ok`, put `line_length_max` at 117 and `usize_count` at 3; round 2
+  deleted it. Inspect the code through the module that already imports it — a temporary `test` block and
+  `zig build test`, which is incremental — not `zig run --dep quant -Mroot=tests/… -Mquant=src/…`: that
+  re-links the whole area, and T-049's call never came back inside `STALL_S` (900 s), so the round ended
+  status 3 with no report and was judged on a diff whose `zig build test` failed. A killed session leaves
+  whatever is on disk, so keep `zig build test` exit 0 between steps.
 - In the report, a claim about what a command printed is judged exactly like a claim about the code: paste
   the output. A negative claim needs the whole object — one `jq '.summary.history_refs_first_line'` returning
   `null` made T-029's report say the field was null "in both the `summary` and the per-file record", and it
