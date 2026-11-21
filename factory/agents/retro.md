@@ -64,15 +64,20 @@ One sharp lesson beats five vague ones.
   watchdog and per-call-budget problem (Proposals), never a role's diligence — but which call to make *is*
   the role's choice, so name it in the proposal and fix the role's habit too: T-049's 15 minutes went to an
   ad-hoc `zig run --dep … -Mroot=… -Mquant=…` probe of code its own test module already compiled.
-- Read the plan the orchestrator committed before believing any report about it. The three shapes that make
-  a plan a fiction are all cut-off writes, not a role's character: bodies of `- draft` (T-040, 34 lines,
+- Read the plan the orchestrator committed before believing any report about it. Four shapes make a plan a
+  fiction, not a role's character. Three are cut-off writes: bodies of `- draft` (T-040, 34 lines,
   `plan_prediction: {"tests": 0}`), a 2-line stub of `PLAN` plus the title (T-053), and §1–§9 citing
   `Appendix A`/`Appendix B` the file never contains (T-054, T-049 — the implementer then wrote the measured
-  292-line file itself and a round went on inputs §7 never specified). `agent_watch` now arms no grace at
-  all while `plan_problems` says the plan is unfinished (T-050's planner was stopped mid-work by the 600 s
-  grace that came before), and `plan_problems` reports all three shapes, so re-run it on the committed plan before proposing anything: `awk` the checker
-  out of `factory/iterate.sh` over `plan.md` and read what it prints. When the run predates that commit
-  (T-049's planner died at 946 s under the old 45 s grace), say so and change no prompt for it.
+  292-line file itself and a round went on inputs §7 never specified). `agent_watch` now arms no grace at all
+  while `plan_problems` says the plan is unfinished (T-050's planner was stopped mid-work by the 600 s grace
+  that came before), and `plan_problems` reports those three, so re-run it on the committed plan (`awk` the
+  checker out of `factory/iterate.sh` over `plan.md`) before proposing anything. The fourth it cannot see is a
+  section that exists but is a *stale* paste: T-050's Appendix A is `sed -n '431,602p'` of a 716-line `ops.c`
+  taken before the generator's last patch, and §4.6's "measured" checksums hashed an earlier build, so the
+  implementer copied a file cut mid-function and literals no `.bin` matches. Its tell is a plan literal no
+  artifact matches: hash the plan's own checksums against the generated files, and diff its stated line counts
+  against `wc -l`. When a run predates that commit (T-049's planner died at 946 s under the old 45 s grace),
+  say so and change no prompt for it.
   The planner's half is durable: the seed write is the head of §1–§9, never its own write, and a lost paste
   is reported as a gap, not papered over.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
