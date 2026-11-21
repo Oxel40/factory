@@ -1151,7 +1151,7 @@ already lists it). `src/main.zig` references the new root, as it does the others
   large-value case where an f32 accumulator would lose precision.
 
 ## T-057: SwiGLU reference op
-status: todo
+status: in-progress
 
 `src/ops/swiglu.zig`: `pub fn swiglu(out: []f32, gate: []const f32, up: []const f32) void`,
 `silu(gate) * up` element by element, ported from ggml's `ggml_vec_swiglu_f32` (or `ggml_silu_f32`
