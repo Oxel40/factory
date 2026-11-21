@@ -842,3 +842,28 @@ test "deinit frees both arrays and makes every lookup find nothing" {
     try std.testing.expectEqual(null, find_tensor(&file, "blk.bias"));
     try std.testing.expectEqual(null, find_tensor(&file, "blk.weight"));
 }
+
+/// Test helper: `parse` with the allocator its caller hands it, so each of its two array
+/// allocations can be failed in turn. The arrays of a parse that succeeded are released here by
+/// `deinit`; those of a parse that failed are released by the parse itself, on the way out.
+fn parse_with_allocator(allocator: std.mem.Allocator, bytes: []const u8) Error!void {
+    var file: File = try parse(allocator, bytes);
+    deinit(&file, allocator);
+}
+
+test "each array allocation failing is OutOfMemory and frees what the parse already holds" {
+    // The example file: 3 entries and 2 tensors, both counts non-zero. Allocation 0 is the
+    // metadata array and allocation 1 the tensor array's, so at the second failure the entries
+    // array is already allocated and already holds three parsed entries; the `errdefer` beside it
+    // is the only thing that releases them, and a parse without it returns OutOfMemory holding
+    // 3 entries' worth of bytes that no one can free.
+    var buffer: [example_file_bytes]u8 = @splat(0xa5);
+    var data: [example_data_bytes]u8 = undefined;
+    write_pattern(&data);
+    const bytes: []const u8 = try build_example_file(&buffer, &data);
+    try std.testing.checkAllAllocationFailures(
+        std.testing.allocator,
+        parse_with_allocator,
+        .{bytes},
+    );
+}
