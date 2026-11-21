@@ -1128,7 +1128,7 @@ then fails on a mutant it did not cause. T-038's evaluator already judged two of
 - Only `tests/` and the test blocks of `src/quant/dequantize.zig` change.
 
 ## T-056: RMSNorm, the first reference op
-status: in-progress
+status: done
 
 M2 starts here (`docs/ROADMAP.md`). This task places the `ops` area: `src/ops/` with its root
 file `src/ops.zig`, layered above `quant` and below `model` (`fitness/analyzer/src/layers.zig`
@@ -1241,3 +1241,28 @@ it back with `gguf/file.zig`'s `parse`.
 - Deleting the round-trip comparison of one field (for example the tensor offset) makes the fuzz
   step fail. The evaluator checks this by planting it.
 - Only `src/gguf/` and `build.zig` change.
+
+## T-062: Fix the evaluator nits of recent tasks
+status: todo
+origin: nits of T-056
+
+The evaluator approved each task below with non-blocking nits. Fix the ones that
+still hold; drop the others with a reason. Line numbers are from when each nit was
+written, and later tasks move them: find each place by its text.
+
+### Nits from T-056 (RMSNorm, the first reference op)
+
+> - `tests/golden/ops_test.zig:609`: the value of `rms_norm_epsilon` is pinned by nothing, and the
+>   comment above it ("the op is handed the value `ops.c` handed ggml") reads as if the golden
+>   validated it. Measured in this session's scratch copy: changing the constant to `1.0e-4` —
+>   100× the recorded epsilon — leaves `246/246 tests passed`, exit 0, because for this row
+>   `epsilon / mean = 3e-12` (the plan measured the same for four variants). The output is insensitive
+>   to it, so no op-side test can pin it; the independent source is already in the file. Fix in
+>   `tests/`: read the epsilon out of the embedded `ops_readme` (`:23`; `README.md:50` records
+>   `Epsilon: \`9.99999997e-07\``), `std.fmt.parseFloat` it, and
+>   `expectEqual(@as(u32, @bitCast(rms_norm_epsilon)), @as(u32, @bitCast(recorded)))` — then that
+>   plant fails. Pre-existing at the base in the sense that the op case header carries no epsilon;
+>   T-059's format work may make it moot.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
