@@ -1128,7 +1128,7 @@ then fails on a mutant it did not cause. T-038's evaluator already judged two of
 - Only `tests/` and the test blocks of `src/quant/dequantize.zig` change.
 
 ## T-056: RMSNorm, the first reference op
-status: todo
+status: in-progress
 
 M2 starts here (`docs/ROADMAP.md`). This task places the `ops` area: `src/ops/` with its root
 file `src/ops.zig`, layered above `quant` and below `model` (`fitness/analyzer/src/layers.zig`
