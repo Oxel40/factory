@@ -40,3 +40,7 @@ test {
 test {
     _ = @import("gguf/tensor_type.zig");
 }
+
+test {
+    _ = @import("gguf/testing.zig");
+}

@@ -25,6 +25,7 @@ const gguf_builder = @import("builder.zig"); // test-only: the writer these test
 const gguf_file = @import("file.zig");
 const gguf_metadata = @import("metadata.zig");
 const gguf_tensor_info = @import("tensor_info.zig");
+const gguf_testing = @import("testing.zig"); // test-only: the fixture path these tests open
 
 const File = gguf_file.File;
 const MemoryMap = std.Io.File.MemoryMap; // one shard's bytes, mapped read-only
@@ -944,33 +945,6 @@ fn build_split_third(buffer: []u8, data: []const u8) gguf_builder.Error![]const 
     return builder.finish(gguf_file.alignment_default, data);
 }
 
-/// The directory `std.testing.tmpDir` makes, as a path: it opens `.zig-cache/tmp` under the
-/// process's own working directory and then a random sub-directory of it (`std/testing.zig`,
-/// `tmpDir`), and `open` resolves a path that does not start with `/` against that same working
-/// directory (`std.Io.Dir.cwd`, `openFile`). So joining these names the file a test just wrote.
-const tmp_subdirectory: []const u8 = ".zig-cache/tmp";
-
-/// Test helper: `buffer` filled with the path of `name` inside `tmp`, answered as a view into it.
-/// The three parts are joined by two slashes, and nothing else is written.
-fn tmp_path(buffer: []u8, tmp: *const std.testing.TmpDir, name: []const u8) []const u8 {
-    assert(@as(u64, buffer.len) >= path_bytes_max); // Precondition: a path buffer of this file's.
-    assert(@as(u64, name.len) > 0); // Paired: an empty name would end in a slash.
-    var written: u64 = 0; // units: bytes of `buffer` used
-    for ([_][]const u8{ tmp_subdirectory, &tmp.sub_path, name }) |part| {
-        if (written > 0) { // a slash between the parts, never before the first
-            buffer[written] = '/';
-            written += 1;
-        }
-        @memcpy(buffer[written .. written + part.len], part);
-        written += @as(u64, part.len);
-    }
-    // Postconditions on the bytes just written: the join is the three parts and two slashes, and
-    // the last byte is the extension's, so a part dropped or reordered answers a different path.
-    assert(written == @as(u64, tmp_subdirectory.len) + @as(u64, tmp.sub_path.len) + name.len + 2);
-    assert(buffer[written - 1] == shard_extension[shard_extension.len - 1]);
-    return buffer[0..written];
-}
-
 test "open maps a three-shard model, and each tensor's bytes come from its own shard" {
     var threaded: std.Io.Threaded = std.Io.Threaded.init(std.testing.allocator, .{});
     defer threaded.deinit();
@@ -1003,7 +977,7 @@ test "open maps a three-shard model, and each tensor's bytes come from its own s
     try tmp.dir.writeFile(io, .{ .sub_path = third_shard_name, .data = third_bytes });
 
     var path_buffer: [path_bytes_max]u8 = undefined;
-    const path: []const u8 = tmp_path(&path_buffer, &tmp, first_shard_name);
+    const path: []const u8 = gguf_testing.tmp_path(&path_buffer, &tmp, first_shard_name);
     var model: ModelFiles = try open(io, std.testing.allocator, path);
     defer close(&model, io); // whatever the assertions below do, the shards get unmapped
 
@@ -1084,7 +1058,7 @@ test "close unmaps every shard, and a second close unmaps nothing" {
     try tmp.dir.writeFile(io, .{ .sub_path = second_shard_name, .data = second_bytes });
     try tmp.dir.writeFile(io, .{ .sub_path = third_shard_name, .data = third_bytes });
     var path_buffer: [path_bytes_max]u8 = undefined;
-    const path: []const u8 = tmp_path(&path_buffer, &tmp, first_shard_name);
+    const path: []const u8 = gguf_testing.tmp_path(&path_buffer, &tmp, first_shard_name);
 
     var model: ModelFiles = try open(io, std.testing.allocator, path);
     defer close(&model, io); // the third close, on the way out of the test
@@ -1128,7 +1102,7 @@ test "a declared second shard that is not there is refused, and the first is rel
     // first shard's two parsed arrays on the error path.
     try tmp.dir.writeFile(io, .{ .sub_path = first_shard_name, .data = first_bytes });
     var path_buffer: [path_bytes_max]u8 = undefined;
-    const path: []const u8 = tmp_path(&path_buffer, &tmp, first_shard_name);
+    const path: []const u8 = gguf_testing.tmp_path(&path_buffer, &tmp, first_shard_name);
     try std.testing.expectError(error.FileNotFound, open(io, std.testing.allocator, path));
 
     // The same path again, now that the second shard exists but stops 32 bytes short of the data
@@ -1152,6 +1126,9 @@ test "open on a directory is refused before anything is mapped" {
     defer tmp.cleanup();
 
     // `tmpDir` made this directory, and nothing was written into it. Its own path needs no join:
-    // it is the one constant above, relative to the working directory this process has.
-    try std.testing.expectError(error.IsDir, open(io, std.testing.allocator, tmp_subdirectory));
+    // `gguf_testing.tmp_subdirectory` names it relative to this process's working directory.
+    try std.testing.expectError(
+        error.IsDir,
+        open(io, std.testing.allocator, gguf_testing.tmp_subdirectory),
+    );
 }

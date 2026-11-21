@@ -11,9 +11,8 @@
 const std = @import("std");
 const assert = std.debug.assert;
 
-const gguf_builder = @import("../gguf/builder.zig"); // test-only: the fixture shard's writer
-const gguf_file = @import("../gguf/file.zig"); // test-only: the alignment that fixture pads to
 const gguf_model = @import("../gguf/model_files.zig");
+const gguf_testing = @import("../gguf/testing.zig"); // test-only: the fixture shard
 const quant_dequantize = @import("../quant/dequantize.zig");
 
 const Tensor = gguf_model.Tensor;
@@ -99,30 +98,6 @@ fn test_tensor(elements: u64, rows: u64, data: []u8) Tensor {
 /// back rather than sent to the terminal.
 fn capture(captured: *std.ArrayList(u8)) Writer {
     return Writer.fromArrayList(captured);
-}
-
-/// The one tensor of the fixture shard and the shard's own name. Units of
-/// `fixture_row_elements`: elements in that tensor's row.
-const fixture_tensor_name: []const u8 = "t";
-const fixture_row_elements: u64 = 12;
-const fixture_shard_name: []const u8 = "model.gguf";
-
-/// Where `std.testing.tmpDir` writes, relative to the process's working directory
-/// (`std/testing.zig`, `tmpDir`), and the directory `gguf/model_files.zig`'s `open` resolves a
-/// path against: the same working directory. Joining these names the file a test just wrote.
-const tmp_subdirectory: []const u8 = ".zig-cache/tmp";
-
-/// Test helper: the whole one-shard model of the end-to-end test below, built into `buffer` by
-/// `gguf/builder.zig`: the 24-byte header, no metadata entries, one F32 tensor info of
-/// `fixture_row_elements` elements at offset 0, padding to the default alignment, then `data`. A
-/// file with no `split.count` entry is a model of one shard, so `open` opens this path and no
-/// other.
-fn build_shard(buffer: []u8, data: []const u8) gguf_builder.Error![]const u8 {
-    // Precondition: F32 prices four bytes an element, so this is the whole data section.
-    assert(@as(u64, data.len) == fixture_row_elements * 4);
-    var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 1, 0);
-    try builder.add_tensor(fixture_tensor_name, &.{ fixture_row_elements, 1, 1, 1 }, .f32, 0);
-    return builder.finish(gguf_file.alignment_default, data);
 }
 
 /// Test helper: `write_row` with the allocator its caller hands it, so
@@ -229,10 +204,10 @@ test "the command refuses through a shard this repository wrote, mapped and pars
     // it, and bounds every tensor's bytes, so `find_tensor` and `dequantize_rows` below are
     // reached the way the runtime reaches them. The bytes are the ones `test_tensor` writes —
     // element `i` holding `i + 1` — and the tensor's 48 bytes are the whole data section.
-    var data: [fixture_row_elements * 4]u8 = undefined;
-    _ = test_tensor(fixture_row_elements, 1, &data);
+    var data: [gguf_testing.fixture_row_elements * 4]u8 = undefined;
+    _ = test_tensor(gguf_testing.fixture_row_elements, 1, &data);
     var shard_buffer: [1024]u8 = undefined;
-    const shard_bytes: []const u8 = try build_shard(&shard_buffer, &data);
+    const shard_bytes: []const u8 = try gguf_testing.build_shard(&shard_buffer, &data);
     // The fixture's shape, counted off the bytes the writer built: 24 of header, one info of four
     // dimensions at 8 + 1 + 4 + 4 * 8 + 4 + 8 = 57, the padding out to the 96th byte, and the
     // tensor's own 48 bytes last.
@@ -243,12 +218,15 @@ test "the command refuses through a shard this repository wrote, mapped and pars
     const io: std.Io = threaded.io();
     var tmp: std.testing.TmpDir = std.testing.tmpDir(.{}); // a real directory, as `open` needs
     defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = fixture_shard_name, .data = shard_bytes });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = gguf_testing.fixture_shard_name,
+        .data = shard_bytes,
+    });
     var path_buffer: [128]u8 = undefined;
-    const path: []const u8 = try std.fmt.bufPrint(
+    const path: []const u8 = gguf_testing.tmp_path(
         &path_buffer,
-        "{s}/{s}/{s}",
-        .{ tmp_subdirectory, &tmp.sub_path, fixture_shard_name },
+        &tmp,
+        gguf_testing.fixture_shard_name,
     );
 
     // Both refusals, reached through a model that opened cleanly: the library's own answers, not
@@ -271,7 +249,7 @@ test "the command refuses through a shard this repository wrote, mapped and pars
         error.RowOutOfRange,
         print_row(io, std.testing.allocator, .{
             .path = path,
-            .name = fixture_tensor_name,
+            .name = gguf_testing.fixture_tensor_name,
             .row = 1,
         }),
     );

@@ -1,0 +1,42 @@
+### Fitness: all gates pass
+
+| fitness function | metric | value | threshold | previous | gate | result |
+|---|---|---|---|---|---|---|
+| build | build_ok | 1 | == 1 | 1 | yes | pass |
+| tests | test_ok | 1 | == 1 | 1 | yes | pass |
+| format | fmt_ok | 1 | == 1 | 1 | yes | pass |
+| function-length | fn_lines_max | 48 | <= 70 | 48 | yes | pass |
+| line-length | line_length_max | 100 | <= 100 | 100 | yes | pass |
+| assertion-density | assert_density | 2.125874125874126 | >= 2 | 2.1180555555555554 | yes | pass |
+| no-recursion | recursive_fns | 0 | <= 0 | 0 | yes | pass |
+| bounded-loops | unbounded_loops | 0 | <= 0 | 0 | yes | pass |
+| handled-errors | swallowed_errors | 0 | <= 0 | 0 | yes | pass |
+| no-vacuous-asserts | vacuous_asserts | 0 | <= 0 | 0 | yes | pass |
+| zero-dependencies | dependencies | 0 | <= 0 | 0 | yes | pass |
+| parse-errors | parse_errors | 0 | <= 0 | 0 | yes | pass |
+| tests-never-shrink | tests | 252 | no_decrease - | 251 | yes | pass |
+| explicit-int-sizes | usize_count | 0 | no_increase - | 0 | no | pass |
+| allocation-sites | allocation_sites | 3 | track - | 3 | no | pass |
+| layering | layer_violations | 0 | <= 0 | 0 | yes | pass |
+| no-import-cycles | import_cycles | 0 | <= 0 | 0 | yes | pass |
+| listed-areas | unlisted_areas | 0 | <= 0 | 0 | no | pass |
+| referenced-files | unreferenced_files | 0 | <= 0 | 0 | yes | pass |
+| registered-files | unregistered_files | 0 | <= 0 | 0 | yes | pass |
+| no-history-comments | history_refs | 0 | <= 0 | 0 | yes | pass |
+| real-model-inspect | inspect_real_ok | 1 | == 1 | 1 | yes | pass |
+| todo-markers | todo_count | 0 | <= 0 | 0 | yes | pass |
+| allocation-failure-tests | alloc_untested_files | 0 | <= 0 | 0 | yes | pass |
+| fuzz-tests-never-shrink | fuzz_tests | 5 | no_decrease - | 5 | yes | pass |
+| fuzz | fuzz_ok | 1 | == 1 | 1 | yes | pass |
+| fuzz-coverage | fuzz_edges | 616 | track - | 615 | no | pass |
+| mutation-score | mutation_score | 1 | track - | - | no | pass |
+| mutation-runs | mutation_ok | 1 | == 1 | 1 | yes | pass |
+| no-surviving-mutants | mutants_survived | 0 | <= 0 | 0 | yes | pass |
+| equivalent-mutants | mutants_equivalent | 0 | track - | 0 | no | pass |
+| size | loc | 13280 | track - | 13280 | no | pass |
+
+### Mutation: 1 of 1 mutants killed (lines changed since `026cf554517c`)
+
+0 did not compile and count for nothing; 2 s.
+
+No mutant survived.

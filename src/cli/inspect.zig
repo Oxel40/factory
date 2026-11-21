@@ -10,12 +10,12 @@
 const std = @import("std");
 const assert = std.debug.assert;
 
-const gguf_builder = @import("../gguf/builder.zig"); // test-only: the fixture shard's writer
 const gguf_file = @import("../gguf/file.zig"); // test-only: the alignment the fixture shards use
 const gguf_header = @import("../gguf/header.zig");
 const gguf_model = @import("../gguf/model_files.zig");
 const gguf_tensor_info = @import("../gguf/tensor_info.zig");
 const gguf_tensor_type = @import("../gguf/tensor_type.zig");
+const gguf_testing = @import("../gguf/testing.zig"); // test-only: the fixture shard
 const model_config = @import("../model/config.zig");
 
 const Config = model_config.Config;
@@ -228,30 +228,6 @@ test "inspect with a path that names no file is the file's own answer" {
     try std.testing.expectError(error.IsDir, inspect(io, std.testing.allocator, "."));
 }
 
-/// The one tensor of the fixture shard built by `build_shard` below, and that shard's name. Units
-/// of `fixture_row_elements`: elements in that tensor's row.
-const fixture_tensor_name: []const u8 = "t";
-const fixture_row_elements: u64 = 12;
-const fixture_shard_name: []const u8 = "model.gguf";
-
-/// Where `std.testing.tmpDir` writes, relative to the process's working directory
-/// (`std/testing.zig`, `tmpDir`), and the directory `gguf/model_files.zig`'s `open` resolves a
-/// path against: the same working directory. Joining these names the file a test just wrote.
-const tmp_subdirectory: []const u8 = ".zig-cache/tmp";
-
-/// Test helper: the whole one-shard model of the test below, built into `buffer` by
-/// `gguf/builder.zig`: the 24-byte header, no metadata entries, one F32 tensor info of
-/// `fixture_row_elements` elements at offset 0, padding out to the default alignment, then the
-/// tensor's own bytes. A file with no `split.count` entry is a model of one shard, so `open` opens
-/// this path and no other, and a file with no metadata entries has no `general.architecture`.
-fn build_shard(buffer: []u8, data: []const u8) gguf_builder.Error![]const u8 {
-    // Precondition: F32 prices four bytes an element, so this is the whole data section.
-    assert(@as(u64, data.len) == fixture_row_elements * 4);
-    var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 1, 0);
-    try builder.add_tensor(fixture_tensor_name, &.{ fixture_row_elements, 1, 1, 1 }, .f32, 0);
-    return builder.finish(gguf_file.alignment_default, data);
-}
-
 test "the shard a report is read from is unregistered even when the config is refused" {
     // The whole front end of the command over bytes this repository wrote: `open` maps and parses
     // the shard, and `from_metadata` refuses it for the architecture key it never holds — so the
@@ -259,9 +235,9 @@ test "the shard a report is read from is unregistered even when the config is re
     // armed by then and runs on the way out. The testing allocator does the asserting: the parsed
     // shard's tensor array is allocated by `parse` and freed only by that `close`, so an `inspect`
     // that leaves the model registered shows up as a leak in this test.
-    var data: [fixture_row_elements * 4]u8 = undefined;
+    var data: [gguf_testing.fixture_row_elements * 4]u8 = undefined;
     var shard_buffer: [1024]u8 = undefined;
-    const shard_bytes: []const u8 = try build_shard(&shard_buffer, &data);
+    const shard_bytes: []const u8 = try gguf_testing.build_shard(&shard_buffer, &data);
     // The fixture's shape, counted off the bytes the writer built: 24 of header, one info of four
     // dimensions at 8 + 1 + 4 + 4 * 8 + 4 + 8 = 57, padding out to the 96th byte, and the tensor's
     // 48 bytes last. The tensor is what makes `parse` allocate: a shard of no tensors and no
@@ -273,12 +249,15 @@ test "the shard a report is read from is unregistered even when the config is re
     const io: std.Io = threaded.io();
     var tmp: std.testing.TmpDir = std.testing.tmpDir(.{}); // a real directory, as `open` needs
     defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = fixture_shard_name, .data = shard_bytes });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = gguf_testing.fixture_shard_name,
+        .data = shard_bytes,
+    });
     var path_buffer: [128]u8 = undefined;
-    const path: []const u8 = try std.fmt.bufPrint(
+    const path: []const u8 = gguf_testing.tmp_path(
         &path_buffer,
-        "{s}/{s}/{s}",
-        .{ tmp_subdirectory, &tmp.sub_path, fixture_shard_name },
+        &tmp,
+        gguf_testing.fixture_shard_name,
     );
 
     try std.testing.expectError(
