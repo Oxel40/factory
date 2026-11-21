@@ -992,7 +992,7 @@ The goldens are M2's measuring instrument, so every output value must come from 
   and the exact one, measured by the generator. M2's matvec tolerance will be set from it.
 
 ## T-051: Follow up the evaluator nits from T-037
-status: in-progress
+status: done
 origin: nits of T-037, T-038, T-052, T-039, T-040, T-050
 
 The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
