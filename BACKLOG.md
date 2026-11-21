@@ -1067,3 +1067,114 @@ The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fi
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
+
+## T-055: Kill or claim every surviving mutant in `src/quant/dequantize.zig`
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes, so survivors in code
+written before the gate existed stay hidden until a later task edits next to them, and that task
+then fails on a mutant it did not cause. T-038's evaluator already judged two of them in
+`src/quant/dequantize.zig` equivalent: the `run_end <= data_end` postcondition in
+`dequantize_rows`, and `@divExact` → `/` on the row count under its `%` guard. Neither is claimed.
+
+- Run `fitness/mutate.sh` with the whole of `src/quant/dequantize.zig` counted as changed (T-039's
+  round-2 evaluation shows how: a base commit in which the file is a stub).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents.
+- Tests and the claims file change; product code does not.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/quant/dequantize.zig`. The report
+  lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/` and the test blocks of `src/quant/dequantize.zig` change.
+
+## T-056: RMSNorm, the first reference op
+status: todo
+
+M2 starts here (`docs/ROADMAP.md`). This task places the `ops` area: `src/ops/` with its root
+file `src/ops.zig`, layered above `quant` and below `model` (`fitness/analyzer/src/layers.zig`
+already lists it). `src/main.zig` references the new root, as it does the others.
+
+- `src/ops/rms_norm.zig`: `pub fn rms_norm(out: []f32, x: []const f32, weight: []const f32,
+  epsilon: f32) void`, ported from ggml's `ggml_compute_forward_rms_norm_f32` (`ggml-cpu/ops.cpp`)
+  followed by the `ggml_mul` by the weight, with the same accumulator type and the same order of
+  operations, citing both. `epsilon` is a parameter: `ops` may not import `model`.
+- Assert the shapes (all four slices the same length, above 0) and that `epsilon` is positive and
+  finite.
+- `tests/golden/ops_test.zig` (or the file T-050 created for its framing test) checks the op
+  against both RMSNorm cases of `tests/golden/ops/`, through the shared sample reader from T-049.
+
+### Acceptance
+- Both golden cases match **bit for bit**. The generator follows plain C float semantics
+  (`-ffp-contract=off`), so a mismatch is a porting difference: find it rather than add a
+  tolerance. If one is truly needed, the planner asks with `NEEDS_GUIDANCE`.
+- Unit tests cover: a zero vector (the result is 0, not NaN), a length-1 vector, and the
+  large-value case where an f32 accumulator would lose precision.
+
+## T-057: SwiGLU reference op
+status: todo
+
+`src/ops/swiglu.zig`: `pub fn swiglu(out: []f32, gate: []const f32, up: []const f32) void`,
+`silu(gate) * up` element by element, ported from ggml's `ggml_vec_swiglu_f32` (or `ggml_silu_f32`
+and the multiply, whichever T-050's generator called), citing it.
+
+`silu` uses `exp`, and Zig's `@exp` need not round like the C library's `expf`, so this op cannot
+promise bit equality. The plan measures the largest difference in ULPs against both SwiGLU golden
+cases of `tests/golden/ops/` and the test pins that bound: at most 4 ULPs per element. If it is
+larger, port ggml's `exp` approximation instead of using `@exp`.
+
+### Acceptance
+- Every element of both golden cases is within the pinned ULP bound, which is at most 4. The test
+  prints the worst element's index and its ULP difference when it fails.
+- Unit tests cover: large positive gates (silu(x) → x), large negative gates (silu(x) → -0 or a
+  tiny negative, never NaN), `gate = 0`, and mismatched lengths refused by an assert.
+
+## T-058: Quantized matvec reference op
+status: todo
+
+`src/ops/matvec.zig`: `out[r] = row(r) · x` for the rows of a quantized tensor, the plain
+reference that M5's fast kernels are tested against. Each row is dequantized with
+`quant.dequantize_rows` into a caller-owned scratch buffer of one row, then dotted with `x` in
+`f64` in index order, and the sum rounded to f32 once. That is the "exact" output T-050's
+generator writes, so the two agree bit for bit.
+
+- Signature: `pub fn matvec(out: []f32, tensor: Tensor, first_row: u64, x: []const f32,
+  scratch: []f32) !void`, or what fits `dequantize_rows` best; the plan decides. No allocation.
+- Refuse a shape mismatch (`x.len` not the row length, `scratch` shorter than a row, rows out of
+  range) with an error, not a crash, as `dequantize_rows` does.
+
+### Acceptance
+- For each of the five formats in `tests/golden/ops/`, every row matches the exact golden output
+  bit for bit, and ggml's own output within the bound T-050's README measured for that format.
+- Unit tests cover: one row, the last row of a tensor, `first_row` past the end, and a
+  mismatched `x`.
+
+## T-059: Golden data for mRoPE, router top-k and causal conv1d
+status: todo
+
+The next three M2 ops, the same way T-050 did the first three: extend `tests/golden/gen/ops.c`
+and check in the output under `tests/golden/ops/`, through the same layout, README and framing
+test. No op is added to `src/`.
+
+Find how Strata builds each op for this model before writing the generator: the graph-building
+code for the `qwen4exp` architecture in Strata's llama.cpp (`src/models/` or `src/llama-model.cpp`)
+gives the exact ggml calls, parameters and their order. Cite the file and lines in `ops.c` and
+the README, and use the model's values from the GGUF metadata (`app inspect`).
+
+- **mRoPE:** `ggml_rope_multi` as the attention layers call it: 64 rotary dims of a 256-dim head,
+  sections 11/11/10, base 1e7, on a query of 24 heads and a key of 2 heads, at token positions 0,
+  1, 4096 and 131071.
+- **Router top-k:** the router's BF16 matvec of a 2560-element hidden vector over all 512
+  experts, then the gating exactly as Strata applies it (softmax or sigmoid, top 10, any
+  normalization or scale of the weights), recording the logits, the 10 expert ids in order and
+  their weights. Include one case with a tie between two logits and state which one ggml keeps.
+- **Causal conv1d:** `ggml_ssm_conv` with kernel 4 over the DeltaNet's conv channels, for one
+  token after a zero state and for one token after three earlier tokens, recording the state
+  before and after.
+
+### Acceptance
+- `tests/golden/gen/run.sh` reproduces every file byte for byte, and `tests/golden/` stays under
+  1 MB in total.
+- The README names, for each op, the Strata source lines it follows and every parameter's value
+  and source.
+- `ops.c` calls ggml for every value it writes; the evaluator checks this by reading it.

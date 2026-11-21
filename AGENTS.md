@@ -61,8 +61,7 @@ library source: `zig env` prints `std_dir`; grep there for `pub fn <name>`.
 - **Tests of a new file only run if the file is referenced.** Zig compiles only what is
   reachable, so add each new file to the test block of its area's root file, next to the area's
   directory: `src/quant.zig` for `src/quant/`, `src/gguf.zig` for `src/gguf/`. A new area gets a
-  root file, and `src/main.zig` references only the area roots. (Until T-052 lands, areas without
-  a root file are still referenced from `src/main.zig`.)
+  root file, and `src/main.zig` references only the area roots.
 - **Allocation failure and fuzzing:** a product file that allocates needs a test that runs it
   under `std.testing.checkAllAllocationFailures`. Fuzz tests use `std.testing.fuzz` and run in
   the `zig build fuzz` step, whose test artifact needs `.use_llvm = true` (the self-hosted
