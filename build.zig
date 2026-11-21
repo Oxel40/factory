@@ -24,6 +24,21 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run all tests");
     test_step.dependOn(&b.addRunArtifact(tests).step);
 
+    // `zig build fuzz --fuzz=N` runs N generated inputs through every `std.testing.fuzz` test.
+    // Its root is `src/gguf.zig`, the GGUF area root, so the step fuzzes the parser's tests and
+    // nothing else. `.use_llvm = true` because Zig's own x86 backend emits no coverage counters,
+    // and the fuzzer generates nothing without them (it fails with "pcs_len was zero").
+    const fuzz_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/gguf.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+        .use_llvm = true,
+    });
+    const fuzz_step = b.step("fuzz", "Fuzz the GGUF parser with generated inputs");
+    fuzz_step.dependOn(&b.addRunArtifact(fuzz_tests).step);
+
     // The golden samples of `tests/golden/quant/` are embedded by a test module rooted in
     // `tests/golden/`, which needs the size table of `src/gguf/tensor_type.zig` handed to it.
     const tensor_type_module = b.createModule(.{

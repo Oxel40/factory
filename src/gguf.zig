@@ -19,6 +19,10 @@ test {
 }
 
 test {
+    _ = @import("gguf/fuzz.zig");
+}
+
+test {
     _ = @import("gguf/header.zig");
 }
 
