@@ -864,7 +864,7 @@ never read the real model.
 - Only tests change; no product behaviour does.
 
 ## T-040: Give `main` a testable front
-status: in-progress
+status: done
 
 `src/main.zig:70`, `if (argv.len == 0) &no_arguments else argv[1..]`, survives every
 mutation: no test can reach `main`'s argument handling. Move everything after the argument
@@ -993,7 +993,7 @@ The goldens are M2's measuring instrument, so every output value must come from 
 
 ## T-051: Follow up the evaluator nits from T-037
 status: todo
-origin: nits of T-037, T-038, T-052, T-039
+origin: nits of T-037, T-038, T-052, T-039, T-040
 
 The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
 
@@ -1052,6 +1052,18 @@ The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fi
 >   declare 3, and assert `model.shard_count == 3`, the third map's `memory.len`, and that tensor's
 >   bytes. That also runs the loop's second iteration — the one the comment at 291–292
 >   ("before the next iteration overwrites them") describes but no test exercises.
+
+### Nits from T-040 (Give `main` a testable front)
+
+> - `src/cli/inspect.zig:188-190` and `src/cli/dequantize.zig:66-67` both say a test-level negative
+>   that their own file disproves. `dequantize.zig:67` says "no test of this file reads a model file",
+>   but `src/cli/dequantize.zig:225-262` writes a whole one-shard GGUF with `gguf/builder.zig` to a
+>   `tmpDir` and has `print_row` map, parse and bound it; `inspect.zig:190` says "No test of this
+>   file reads a model" one line after saying the command-level call "opens a whole one-shard model
+>   that `gguf/builder.zig` wrote into a temporary directory". A reader who trusts either sentence
+>   believes the file's fixtures are all in memory and misses the one test that reaches `open`. Fix
+>   both copies in one edit to what is true: no test of these files opens one of the **real** model
+>   files under `models/`; each has one command-level test that opens a shard this repository built.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
