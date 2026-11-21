@@ -1083,7 +1083,7 @@ The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fi
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-060: One GGUF test fixture for every area that opens a model file
-status: todo
+status: in-progress
 
 `src/cli/inspect.zig` and `src/cli/dequantize.zig` each hold a byte-identical copy of the
 one-shard fixture: `fixture_tensor_name`, `fixture_row_elements`, `fixture_shard_name`,
