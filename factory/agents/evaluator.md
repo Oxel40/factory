@@ -100,6 +100,12 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   — false, misleading about a boundary, dead, or untested. T-033's two bullets (a duplicated but true
   comment, a doc comment wrapped mid phrase) queued T-044, a cycle of pure wording; wording, wrapping
   and duplication of a sentence that is true belong under `## Notes`.
+- A gap your own plant *measures* is a nit even when the task did not cause it and the plan forbids new
+  tests: put the plant and the passing count in the bullet and say "pre-existing at the base". Notes are read
+  by nobody after the run, and `nits_followup` is the only route a finding has to `BACKLOG.md` — T-060's
+  `## Notes` recorded that `.f32` → `.f16` at `src/gguf/testing.zig:34` passes 266/266 (and did so at the
+  base, 265/265), so the one property of the fixture three areas now share that no test pins — its element
+  type, and with it any decoded value — would have been lost with the run.
 - Quote `plan.md` from the file, never from memory: re-grep it for the section id and the literal
   before citing either. T-027's evaluation "verified" two plan errors with numbers that appear
   nowhere in the plan it judged — `file_bytes_max = 600_000`, "§4.3's literals are wrong for 10 of

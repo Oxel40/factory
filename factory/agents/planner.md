@@ -81,7 +81,11 @@ which names the problems.
   eight times and never appended it; the implementer wrote 411 lines from §4's signatures instead of
   pasting the measured 265), and a section whose body is still a placeholder such as `- draft` (T-040's
   attempt 2 left §2–§9 that way). The orchestrator checks all of these now; a plan that fails them is
-  not finished.
+  not finished. An appendix's fenced block is that file's *bytes*, blank lines included: append the output of
+  `cat "$scratch/file.zig"`, never retyped text, then re-count the fence in the plan you wrote (`awk` the block
+  out of `plan.md` into `wc -l`) so it equals the heading's `(N lines`, §3's table and §6's `wc -l` Check —
+  T-060 wrote 61 in all three and pasted 55, so the implementer spent a Deviation adding six blank lines back
+  and the evaluator a paragraph judging that choice.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are
