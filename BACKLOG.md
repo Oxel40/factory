@@ -949,7 +949,7 @@ happens, keep exactly one.
   values and one byte of a header in a scratch copy and shows `zig build test` failing on each.
 
 ## T-050: Golden data for the first reference ops: RMSNorm, matvec and SwiGLU
-status: in-progress
+status: done
 
 Milestone M2 (CPU reference ops; see `docs/ROADMAP.md`) tests every op against golden output
 from Strata's ggml, as M1 did for the formats (T-027). This task writes the generator for the
@@ -993,7 +993,7 @@ The goldens are M2's measuring instrument, so every output value must come from 
 
 ## T-051: Follow up the evaluator nits from T-037
 status: todo
-origin: nits of T-037, T-038, T-052, T-039, T-040
+origin: nits of T-037, T-038, T-052, T-039, T-040, T-050
 
 The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fix the ones that still hold; drop the others with a reason.
 
@@ -1064,6 +1064,20 @@ The evaluator approved T-037 (Dequantize IQ2_S) with these non-blocking nits. Fi
 >   believes the file's fixtures are all in memory and misses the one test that reaches `open`. Fix
 >   both copies in one edit to what is true: no test of these files opens one of the **real** model
 >   files under `models/`; each has one command-level test that opens a shard this repository built.
+
+### Nits from T-050 (Golden data for the first reference ops: RMSNorm, matvec and SwiGLU)
+
+> - `tests/golden/ops_test.zig:346` — the comment `operand a, 1 440 more than the file gives that
+>   case` is false. 2 816 elements × 16 rows is 45 056 elements = 176 q4_K blocks × 144 bytes =
+>   25 344 bytes, against the 160 blocks = 23 040 bytes the first matvec case really has: the
+>   difference is **2 304** bytes (144 is one row's extra block, 1 440 is what one 2 560-element row
+>   costs). Write `2 304 more than the file gives that case`, or `one more 144-byte block per row`.
+> - `tests/golden/sample.zig:157-158` — `Most cases one op file may hold. Units: cases.
+>   \`matvec.bin\` holds one case per format the product covers` is false: the product covers
+>   thirteen formats (the same diff says "the thirteen the product knows" at
+>   `tests/golden/ops_test.zig:293`, and `framing_test.zig` holds thirteen quant files), while
+>   `matvec.bin` holds five. Say it names five: "one case for each of the five formats the matvec
+>   goldens start with: q4_K, q6_K, iq3_s, iq4_xs and bf16."
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
