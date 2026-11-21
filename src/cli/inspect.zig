@@ -187,7 +187,8 @@ pub fn inspect(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !void
 // Tests: every fixture here is hand-built — a `TensorInfo`, or a whole `ModelFiles` of
 // `gguf_file.File`s whose `bytes` are empty — except the one command-level call, which opens a
 // whole one-shard model that `gguf/builder.zig` wrote into a temporary directory. No test of this
-// file reads a model.
+// file reads one of the real model files under `models/`: the only model file any test of this
+// file opens is the one this repository wrote.
 // The byte counts are `row_bytes(type, n) = ceil(n / block_elements) × block_bytes`, from
 // `gguf/tensor_type.zig`: Q4_K 256 elements / 144 bytes, Q8_0 32 / 34, IQ3_S 256 / 110,
 // Q6_K 256 / 210, F16 and BF16 1 / 2, F32 1 / 4.

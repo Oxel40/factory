@@ -343,7 +343,7 @@ test "a case header field used as a section length is refused" {
     try std.testing.expectError(error.TruncatedCase, first_case(&rms, .f32));
     // A q4_K case whose vector is one whole q4_K block wider, in a buffer the size of the 33 424
     // bytes the first matvec case really takes: 2 816 elements over 16 rows costs 25 344 bytes of
-    // operand a, 1 440 more than the file gives that case.
+    // operand a, 2 304 more than the file gives that case — one more block a row, 16 rows.
     var wide_a: [33_424]u8 = undefined;
     @memcpy(&wide_a, matvec_bin[0..33_424]);
     @memcpy(wide_a[0..16], &header(12, 2_816, 16, 32));

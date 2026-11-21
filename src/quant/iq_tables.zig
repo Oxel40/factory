@@ -6,9 +6,12 @@
 //! every table with the file that `tests/golden/gen/run.sh` writes out of ggml's own arrays, so a
 //! typo in any of the 1792 grid entries below fails there whatever else the model does.
 //!
-//! The grid entries hold four element values packed little-endian into one integer: ggml reads
-//! them back as a `const uint8_t *`, and `quant/iq3_xxs.zig` does the same with shifts, so entry
-//! `n` of `iq3xxs_grid` gives the values of elements 0..3 of its group in bytes 0, 1, 2 and 3.
+//! The u32 grids hold four element values each, packed little-endian into one integer, and
+//! `iq2s_grid`'s u64 entries hold eight: ggml reads them back as a `const uint8_t *`
+//! (`dequantize_row_iq2_s`, `ggml/src/ggml-quants.c:2561`), and `quant/iq2_s.zig` reads them as
+//! eight bytes of its own, so entry `n` of `iq3xxs_grid` gives the values of elements 0..3 of its
+//! group in bytes 0, 1, 2 and 3, and entry `n` of `iq2s_grid` the eight values of its own group
+//! in bytes 0..7.
 
 const std = @import("std");
 const assert = std.debug.assert;

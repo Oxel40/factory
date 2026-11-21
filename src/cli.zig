@@ -1,7 +1,7 @@
 //! The area root of `src/cli/`: `src/main.zig`'s test block names this file, and this file names
 //! every file of the area, so a file added under `src/cli/` is referenced here rather than in
 //! `src/main.zig`. Zig analyzes only what it references: a file no other file names reaches the
-//! build through the block below, and the tests of `src/cli/` run because of it. Nothing is
+//! build through the block below, and its tests run because of it. Nothing is
 //! re-exported; the area's files are imported by path from the files above them.
 
 test {

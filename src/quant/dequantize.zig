@@ -681,9 +681,10 @@ test "rows past the tensor's last row are refused, and leave out untouched" {
     try expect_untouched(&norm_three);
 
     // A row index so far past the tensor that a byte offset worked out before the comparison would
-    // wrap or overflow: 2^32 rows of 68 bytes is 275 gigabytes past a 204-byte tensor, 2^40 is 75
-    // terabytes, and `maxInt(u64)` is the case a multiply before the guard dies on — its product
-    // wraps to 92, well inside the tensor. Both formats, and `out` untouched in every case.
+    // overflow: 2^32 rows of 68 bytes is 292 gigabytes, far past a 204-byte tensor, and 2^40 rows
+    // of it is 75 terabytes. `maxInt(u64)` names the case a multiply before the guard dies on:
+    // Zig's `*` traps on overflow ("integer overflow") instead of wrapping, and the guard divides
+    // first, so that product is never formed. Both formats, and `out` untouched in every case.
     for ([_]u64{ 1 << 32, 1 << 40, std.math.maxInt(u64) }) |far| {
         @memset(&row, unwritten);
         try std.testing.expectError(error.RowOutOfRange, dequantize_rows(fixture.attn, far, &row));

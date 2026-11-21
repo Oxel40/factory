@@ -64,9 +64,11 @@ fn write_row(out: *Writer, allocator: std.mem.Allocator, tensor: Tensor, row: u6
 
 // ---------------------------------------------------------------------------
 // Tests: every tensor here is hand-built — a `TensorInfo` and the bytes of its own data section —
-// because no test of this file reads a model file. Every fixture is F32, the one format whose
-// decoded values are exact, so the printed lines are the row's own values: element `i` of the
-// tensor's bytes holds the value `i + 1`, and `{e}` prints those twelve values as `1e0` to `1.2e1`.
+// except the one command-level test, which writes a whole one-shard model with `gguf/builder.zig`
+// into a temporary directory and opens it. No test of this file reads one of the real model files
+// under `models/`. Every fixture is F32, the one format whose decoded values are exact, so the
+// printed lines are the row's own values: element `i` of the tensor's bytes holds the value
+// `i + 1`, and `{e}` prints those twelve values as `1e0` to `1.2e1`.
 // ---------------------------------------------------------------------------
 
 /// Test helper: the F32 tensor of `rows` rows of `elements` elements each, element `i` of the whole

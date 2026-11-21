@@ -328,9 +328,9 @@ pub fn close(files: *ModelFiles, io: std.Io) void {
     files.shard_count = 0; // last: the loops above had to see every shard
 }
 
-// The two shards every test below builds in memory with `gguf_builder`, both a complete GGUF with
-// their own header, one metadata entry and their own tensors, as `docs/GGUF.md` requires of a
-// split model. Units: bytes.
+// The two shards the `find_tensor` fixtures below build in memory with `gguf_builder`, both a
+// complete GGUF with their own header, one metadata entry and their own tensors, as
+// `docs/GGUF.md` requires of a split model. Units: bytes.
 const entry_bytes: u64 = 8 + 20 + 4 + (8 + 8); // "general.architecture" = "qwen4exp": 48
 const weight_info_bytes: u64 = 8 + 10 + 4 + 2 * 8 + 4 + 8; // "blk.weight", 2 dims: 50
 const bias_info_bytes: u64 = 8 + 8 + 4 + 8 + 4 + 8; // "blk.bias", 1 dim: 40
@@ -869,38 +869,47 @@ test "find_tensor returns null for a name no shard holds" {
     try std.testing.expectEqual(@as(u64, bias_bytes), @as(u64, bias.data.len));
 }
 
-// The two shards of a model that **declares** its shard count, written into a real directory by
+// The three shards of a model that **declares** its shard count, written into a real directory by
 // the tests below: the same tensors as the fixtures above and one metadata entry more, the
 // `split.count` that tells `open` how many siblings to look for. Units: bytes.
-const split_entry_bytes: u64 = 8 + 11 + 4 + 2; // "split.count" = 2: prefix, key, type id, u16
+const split_entry_bytes: u64 = 8 + 11 + 4 + 2; // "split.count" = 3: prefix, key, type id, u16
 const split_first_infos_bytes: u64 = 24 + entry_bytes + split_entry_bytes + weight_info_bytes;
-const split_second_infos_bytes: u64 = 24 + entry_bytes + embd_info_bytes; // 24+48+67
+const split_second_infos_bytes: u64 = 24 + entry_bytes + embd_info_bytes; // 24+48+67 = 139
+const split_third_infos_bytes: u64 = 24 + entry_bytes + bias_info_bytes; // 24+48+40 = 112
 const split_first_data_bytes: u64 = weight_bytes; // 288: "blk.weight" alone
 const split_second_data_bytes: u64 = embd_bytes; // 72: the embedding alone
-// Both data sections start at 160, the nearest multiple of the default 32-byte alignment past
-// each file's own infos: 147 and 139 bytes of header, entries and infos, 13 and 21 bytes of
-// padding. The two files therefore differ only in how much padding they carry.
+const split_third_data_bytes: u64 = bias_bytes; // 68: the bias, held by no other shard
+// The first two data sections start at 160, the nearest multiple of the default 32-byte alignment
+// past each file's own infos: 147 and 139 bytes of header, entries and infos, 13 and 21 bytes of
+// padding. The third shard's infos are 112 bytes, so its own section starts at 128, after 16
+// bytes of padding: the three files differ only in how much padding they carry.
 const split_data_start_bytes: u64 = 160;
+const split_third_data_start_bytes: u64 = 128; // the nearest 32-byte boundary past 112
 
-const first_shard_name: []const u8 = "model-00001-of-00002.gguf"; // the name `open` is given
-const second_shard_name: []const u8 = "model-00002-of-00002.gguf"; // the one `shard_path` derives
+const first_shard_name: []const u8 = "model-00001-of-00003.gguf"; // the name `open` is given
+const second_shard_name: []const u8 = "model-00002-of-00003.gguf"; // the one `shard_path` derives
+const third_shard_name: []const u8 = "model-00003-of-00003.gguf"; // and the one after that
 
 comptime {
     // The entry's four parts, counted: a GGUF string key is 8 length bytes plus its bytes, then a
     // 4-byte type id, then the value's own width.
     assert(split_entry_bytes == 25);
-    assert(split_first_infos_bytes == 147); // the two residues are what put the data at 160 ...
+    assert(split_first_infos_bytes == 147); // the first two residues put their data at 160 ...
     assert(split_second_infos_bytes == 139);
+    assert(split_third_infos_bytes == 112); // ... and the third's residue puts its data at 128
     assert(split_first_infos_bytes % 32 == 19); // ... 13 bytes of padding after the first ...
-    assert(split_second_infos_bytes % 32 == 11); // ... and 21 after the second
+    assert(split_second_infos_bytes % 32 == 11); // ... 21 after the second ...
+    assert(split_third_infos_bytes % 32 == 16); // ... and 16 after the third
     assert(split_data_start_bytes % 32 == 0); // a multiple of the default alignment ...
     assert(split_data_start_bytes - split_first_infos_bytes < 32); // ... and the nearest one
     assert(split_data_start_bytes - split_second_infos_bytes < 32); // for the second file too
+    assert(split_third_data_start_bytes - split_third_infos_bytes == 16); // and for the third
+    assert(split_third_data_bytes < split_third_data_start_bytes); // its tensor fits its file
 }
 
 /// Test helper: the first shard of a split model: two metadata entries (the architecture and
 /// `split.count`, which declares `shards` shards) and one tensor info, then `data`. The declared
-/// count is what makes `open` go looking for a second file.
+/// count is what makes `open` go looking for the sibling files.
 fn build_split_first(buffer: []u8, data: []const u8, shards: u16) gguf_builder.Error![]const u8 {
     assert(@as(u64, data.len) == split_first_data_bytes); // Precondition: this shard's data.
     assert(shards >= 1); // Paired: `split_count` refuses a model of no shards.
@@ -920,6 +929,18 @@ fn build_split_second(buffer: []u8, data: []const u8) gguf_builder.Error![]const
     try builder.add_string("general.architecture", "qwen4exp");
     try builder.add_tensor(embd_name, &embd_dims, .iq4_nl, 0);
     assert(builder.position == split_second_infos_bytes); // Paired: the byte map counted above.
+    return builder.finish(gguf_file.alignment_default, data);
+}
+
+/// Test helper: the third shard of the same model: one entry, one tensor info, then `data`. Its
+/// tensor is in no other shard, so reading it back says this shard was opened too, which is what
+/// the second iteration of `open`'s sibling loop does.
+fn build_split_third(buffer: []u8, data: []const u8) gguf_builder.Error![]const u8 {
+    assert(@as(u64, data.len) == split_third_data_bytes); // Precondition: this shard's data.
+    var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 1, 1);
+    try builder.add_string("general.architecture", "qwen4exp");
+    try builder.add_tensor(bias_name, &bias_dims, .q8_0, 0);
+    assert(builder.position == split_third_infos_bytes); // Paired: the byte map counted above.
     return builder.finish(gguf_file.alignment_default, data);
 }
 
@@ -950,7 +971,7 @@ fn tmp_path(buffer: []u8, tmp: *const std.testing.TmpDir, name: []const u8) []co
     return buffer[0..written];
 }
 
-test "open maps a two-shard model, and each tensor's bytes come from its own shard" {
+test "open maps a three-shard model, and each tensor's bytes come from its own shard" {
     var threaded: std.Io.Threaded = std.Io.Threaded.init(std.testing.allocator, .{});
     defer threaded.deinit();
     const io: std.Io = threaded.io();
@@ -959,33 +980,45 @@ test "open maps a two-shard model, and each tensor's bytes come from its own sha
 
     var first_buffer: [split_first_infos_bytes + 32 + split_first_data_bytes]u8 = @splat(0xa5);
     var second_buffer: [split_second_infos_bytes + 32 + split_second_data_bytes]u8 = @splat(0xa5);
+    var third_buffer: [split_third_infos_bytes + 32 + split_third_data_bytes]u8 = @splat(0xa5);
     var first_data: [split_first_data_bytes]u8 = undefined;
     var second_data: [split_second_data_bytes]u8 = undefined;
+    var third_data: [split_third_data_bytes]u8 = undefined;
     write_data(&first_data, 1);
     write_data(&second_data, 200); // a different pattern from the first shard's bytes
-    const first_bytes: []const u8 = try build_split_first(&first_buffer, &first_data, 2);
+    write_data(&third_data, 400); // and different again from the second shard's
+    const first_bytes: []const u8 = try build_split_first(&first_buffer, &first_data, 3);
     const second_bytes: []const u8 = try build_split_second(&second_buffer, &second_data);
-    // The fixture's size, pinned on the bytes the writer built: 160 bytes of header, entries,
-    // infos and padding, then the tensor's own bytes.
+    const third_bytes: []const u8 = try build_split_third(&third_buffer, &third_data);
+    // Each fixture's size, pinned on the bytes the writer built: the data start named above plus
+    // that shard's own tensor bytes.
     try std.testing.expectEqual(@as(u64, 448), @as(u64, first_bytes.len));
     try std.testing.expectEqual(@as(u64, 232), @as(u64, second_bytes.len));
+    try std.testing.expectEqual(@as(u64, 196), @as(u64, third_bytes.len));
 
-    // The two names a two-shard model carries: `open` is given the first and derives the second.
+    // The three names a three-shard model carries: `open` is given the first and derives the
+    // other two, one per iteration of its sibling loop.
     try tmp.dir.writeFile(io, .{ .sub_path = first_shard_name, .data = first_bytes });
     try tmp.dir.writeFile(io, .{ .sub_path = second_shard_name, .data = second_bytes });
+    try tmp.dir.writeFile(io, .{ .sub_path = third_shard_name, .data = third_bytes });
 
     var path_buffer: [path_bytes_max]u8 = undefined;
     const path: []const u8 = tmp_path(&path_buffer, &tmp, first_shard_name);
     var model: ModelFiles = try open(io, std.testing.allocator, path);
     defer close(&model, io); // whatever the assertions below do, the shards get unmapped
 
-    try std.testing.expectEqual(@as(u16, 2), model.shard_count); // the declared count, opened
+    // Three shards registered means the sibling loop ran twice. Handing `shard_path` the count
+    // where it expects the shard number asks for shard 3 of a count of 2 and never reaches this
+    // line, and an implementation that opened only one sibling leaves `maps[2]` empty.
+    try std.testing.expectEqual(@as(u16, 3), model.shard_count); // the declared count, opened
     // Every registered shard owns a mapping, and its `bytes` are that whole mapping: not a copy,
-    // and not the other shard's. The two lengths are the two file sizes above.
+    // and not another shard's. The three lengths are the three file sizes above.
     const first_map: MemoryMap = model.maps[0].?;
     const second_map: MemoryMap = model.maps[1].?;
+    const third_map: MemoryMap = model.maps[2].?; // unwraps: a third map has to exist
     try std.testing.expectEqual(@as(u64, 448), @as(u64, first_map.memory.len));
     try std.testing.expectEqual(@as(u64, 232), @as(u64, second_map.memory.len));
+    try std.testing.expectEqual(@as(u64, 196), @as(u64, third_map.memory.len));
     try std.testing.expectEqual(
         @intFromPtr(first_map.memory.ptr),
         @intFromPtr(model.files[0].bytes.ptr),
@@ -994,10 +1027,15 @@ test "open maps a two-shard model, and each tensor's bytes come from its own sha
         @intFromPtr(second_map.memory.ptr),
         @intFromPtr(model.files[1].bytes.ptr),
     );
+    try std.testing.expectEqual(
+        @intFromPtr(third_map.memory.ptr),
+        @intFromPtr(model.files[2].bytes.ptr),
+    );
     // Each file's data section starts where *its own* infos end, padded out to the default
     // alignment, and each tensor's bytes sit at that start of the mapping of its own file.
     try std.testing.expectEqual(split_data_start_bytes, model.files[0].data_start);
     try std.testing.expectEqual(split_data_start_bytes, model.files[1].data_start);
+    try std.testing.expectEqual(split_third_data_start_bytes, model.files[2].data_start);
 
     const weight: Tensor = find_tensor(&model, weight_name) orelse
         return error.TestUnexpectedResult; // the first shard holds this one
@@ -1014,6 +1052,14 @@ test "open maps a two-shard model, and each tensor's bytes come from its own sha
         @intFromPtr(second_map.memory.ptr) + split_data_start_bytes,
         @intFromPtr(embd.data.ptr),
     );
+
+    const bias: Tensor = find_tensor(&model, bias_name) orelse
+        return error.TestUnexpectedResult; // and only the third shard holds this one
+    try std.testing.expectEqualSlices(u8, &third_data, bias.data); // all 68 bytes, likewise
+    try std.testing.expectEqual(
+        @intFromPtr(third_map.memory.ptr) + split_third_data_start_bytes,
+        @intFromPtr(bias.data.ptr),
+    );
 }
 
 test "close unmaps every shard, and a second close unmaps nothing" {
@@ -1024,14 +1070,19 @@ test "close unmaps every shard, and a second close unmaps nothing" {
     defer tmp.cleanup();
     var first_buffer: [split_first_infos_bytes + 32 + split_first_data_bytes]u8 = @splat(0xa5);
     var second_buffer: [split_second_infos_bytes + 32 + split_second_data_bytes]u8 = @splat(0xa5);
+    var third_buffer: [split_third_infos_bytes + 32 + split_third_data_bytes]u8 = @splat(0xa5);
     var first_data: [split_first_data_bytes]u8 = undefined;
     var second_data: [split_second_data_bytes]u8 = undefined;
+    var third_data: [split_third_data_bytes]u8 = undefined;
     write_data(&first_data, 1);
     write_data(&second_data, 200);
-    const first_bytes: []const u8 = try build_split_first(&first_buffer, &first_data, 2);
+    write_data(&third_data, 400);
+    const first_bytes: []const u8 = try build_split_first(&first_buffer, &first_data, 3);
     const second_bytes: []const u8 = try build_split_second(&second_buffer, &second_data);
+    const third_bytes: []const u8 = try build_split_third(&third_buffer, &third_data);
     try tmp.dir.writeFile(io, .{ .sub_path = first_shard_name, .data = first_bytes });
     try tmp.dir.writeFile(io, .{ .sub_path = second_shard_name, .data = second_bytes });
+    try tmp.dir.writeFile(io, .{ .sub_path = third_shard_name, .data = third_bytes });
     var path_buffer: [path_bytes_max]u8 = undefined;
     const path: []const u8 = tmp_path(&path_buffer, &tmp, first_shard_name);
 
@@ -1040,19 +1091,22 @@ test "close unmaps every shard, and a second close unmaps nothing" {
     close(&model, io);
 
     // Nothing is registered and no map is left: `close` zeroes the count last, so the loops above
-    // ran over both shards, and the slots they cleared are the ones the assertions read.
+    // ran over all three shards, and the slots they cleared are the ones the assertions read.
     try std.testing.expectEqual(@as(u16, 0), model.shard_count);
     try std.testing.expectEqual(null, model.maps[0]);
     try std.testing.expectEqual(null, model.maps[1]);
+    try std.testing.expectEqual(null, model.maps[2]);
     // A lookup after `close` walks the zero registered slots, so it answers null rather than
     // reading pages that are gone or arrays that were freed.
     try std.testing.expectEqual(null, find_tensor(&model, weight_name));
     try std.testing.expectEqual(null, find_tensor(&model, embd_name));
+    try std.testing.expectEqual(null, find_tensor(&model, bias_name));
 
     close(&model, io); // the second close: no slot holds a map, so nothing is released twice
     try std.testing.expectEqual(@as(u16, 0), model.shard_count);
     try std.testing.expectEqual(null, model.maps[0]);
     try std.testing.expectEqual(null, model.maps[1]);
+    try std.testing.expectEqual(null, model.maps[2]);
 }
 
 test "a declared second shard that is not there is refused, and the first is released" {
@@ -1067,9 +1121,9 @@ test "a declared second shard that is not there is refused, and the first is rel
     var second_data: [split_second_data_bytes]u8 = undefined;
     write_data(&first_data, 1);
     write_data(&second_data, 200);
-    const first_bytes: []const u8 = try build_split_first(&first_buffer, &first_data, 2);
+    const first_bytes: []const u8 = try build_split_first(&first_buffer, &first_data, 3);
     const second_bytes: []const u8 = try build_split_second(&second_buffer, &second_data);
-    // Only the first shard is on disk, and it declares two. `std.testing.allocator` fails this
+    // Only the first shard is on disk, and it declares three. `std.testing.allocator` fails this
     // test if an allocation is still live when it ends, which is what pins the release of the
     // first shard's two parsed arrays on the error path.
     try tmp.dir.writeFile(io, .{ .sub_path = first_shard_name, .data = first_bytes });

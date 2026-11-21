@@ -1,10 +1,11 @@
 //! The module root at `src/` for a test module that lives outside this directory. Zig resolves a
 //! module's relative `@import` inside the directory of that module's root file, so a test rooted
 //! in `tests/golden/` cannot name `src/quant/dequantize.zig` as a path; it imports this root
-//! instead. Only names are re-exported here: `main.zig` imports the same files directly, and
-//! nothing below re-declares a type, a function or a table of entries. It is also the area root
-//! of `src/quant/`: the block at the end names every file of the area, so a file no other file
-//! imports still reaches the build and its tests run.
+//! instead. Only names are re-exported here: `main.zig` names this root in its test block, and
+//! the product's own path to `quant/dequantize.zig` runs through `src/cli/`, not through
+//! `main.zig`; nothing below re-declares a type, a function or a table of entries. It is also the
+//! area root of `src/quant/`: the block at the end names every file of the area, so a file no
+//! other file imports still reaches the build and its tests run.
 
 const tensor_type_module = @import("gguf/tensor_type.zig");
 const dequantize_module = @import("quant/dequantize.zig");

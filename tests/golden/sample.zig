@@ -154,8 +154,9 @@ pub const case_vector_elements_max: u32 = element_count_max;
 /// Most rows of operand `a` one case may declare. Units: rows. The matvec cases were generated
 /// with 16 rows of one model tensor each, and that is the most any case declares.
 pub const case_row_count_max: u32 = 16;
-/// Most cases one op file may hold. Units: cases. `matvec.bin` holds one case per format the
-/// product covers, which is more than the single-case files hold.
+/// Most cases one op file may hold. Units: cases. `matvec.bin` holds one case for each of the
+/// five formats its goldens start with — q4_K, q6_K, iq3_s, iq4_xs and bf16 — which is more than
+/// the single-case files hold.
 pub const case_count_max: u32 = 5;
 
 /// One op case: what its header declares, and the three section lengths derived from that.
