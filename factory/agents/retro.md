@@ -46,6 +46,9 @@ One sharp lesson beats five vague ones.
   tasks deserves a lesson or a fitness function; a one-off may deserve nothing.
 - Prefer fixing the role that caused a problem over the role that suffered it: an unclear plan
   is a planner lesson, even if the implementer failed.
+- On a run approved in one round with every gate green, the evaluation's `## Nits` section is the whole signal:
+  each bullet there is a future whole task. Ask who *authored* the false line — a plan-dictated comment the
+  implementer applied verbatim is a planner and implementer fix, never a product finding.
 - When a gate fails on a file the plan never lists, open with the diff, not the report: `git diff
   --name-only <base>` against §3's file table. T-049's round 1 failed `fmt_ok`, `line-length` (117 columns)
   and `usize_count` on one file, a 38-line scratch probe the implementer wrote *in the worktree* — one

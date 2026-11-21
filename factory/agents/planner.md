@@ -202,6 +202,13 @@ which names the problems.
   instead of hand-summing a per-entry formula that forgets a string value's own 8-byte length prefix
   (T-009 said 1194 for a fixture that ends at 1202). `assertion-density` is TigerStyle's 2.0 and
   fixed; never author a restatement to reach it. T-007 shipped six vacuous ones.
+- An assert's trailing comment is a second claim, and the checker only sees the comparison. The shape that ships
+  is the noun the line never mentions: §4 of T-051 dictated
+  `assert(split_third_data_bytes < split_third_data_start_bytes); // its tensor fits its file`, a line that
+  compares 68 < 128, while the fit is `data_start + data == 196`, the size the writer builds — deleting that
+  assert left the whole suite green (the evaluator's plant, the round's only nit). Name in the comment the two
+  quantities and the operator the line holds, and pin a byte map's fit on the writer-built length rather than on
+  a bound the constants satisfy by luck.
 - A fact about what a **tool answers** is measured by asking that tool in this session, on the finished
   scratch copy — the error set the compiler *infers*, and every command line the plan tells someone to run.
   T-037's §2 and §3 ordered "`dequantize`'s error set shrinks to `error{ SizeMismatch }`", which is

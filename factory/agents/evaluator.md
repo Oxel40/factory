@@ -84,6 +84,10 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   then the *inverse rename*: undo every rename in a scratch copy and diff against the base revision,
   and only a byte-identical result counts. T-026's implementer and evaluator both ran it; run it
   yourself instead of reasoning about mutants that cannot exist.
+- Read the Mutation section's **footer**, not just its numbers: `None of the 1 mutants compiled, so no test was
+  checked` (T-051, a comment-heavy diff) means the analyzer's only mutant was rejected by the build, so
+  `mutants_planted 0`, `0 of 0 killed` and a green `no-surviving-mutants` carry no information at all. Plant by
+  hand, and say in `## Notes` that the gate was vacuous rather than reporting it as evidence.
 - `## Nits (non-blocking)` is machine-parsed: `factory/iterate.sh nits_followup` quotes everything under
   that heading into a "Follow up the evaluator nits from …" backlog task, and only a blank section or a
   literal `None` skips it (the whole section must be blank lines or `- None`, so a bullet starting "Nothing

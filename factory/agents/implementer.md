@@ -77,6 +77,12 @@ spent without being measured or evaluated.
   the case count, but left `dequantize.zig:151` saying a dispatch above the size check "would answer
   `UnsupportedTensorType` here" about `.q4_k` — which now has an arm and would assert — and that one
   line queued a whole nits-follow-up task.
+- A plan appendix applied by `git apply` still puts your name on every comment in it: re-derive each claim about a
+  boundary, a count or a set the change grows exactly as you re-derive your own. T-051's implementer caught two
+  plan-dictated false facts with greps and copied a third verbatim —
+  `assert(split_third_data_bytes < split_third_data_start_bytes); // its tensor fits its file`, a line comparing
+  68 < 128 — which came back as a nit and queued another nits task. The check is the same one the plan failed: do
+  the two quantities the comment names appear on that line?
 - Every turn ends in a tool call until your report is written. A reply with no tool call ends your
   session: T-034's round-1 implementer emitted a message holding only a `thinking` block 75 s in
   (`stopReason: stop`), exited with the tree byte-identical to the task base and no report, and the

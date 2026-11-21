@@ -116,12 +116,14 @@
   tree, and 4 of its 9 Deviations disproved phantoms. A `file:NNN` citation is that claim too: copy the number
   `grep -n` prints (T-035's three `ggml- quants.c` ones were 4 lines off), and a comment naming *where* an input
   fails: feed it and quote the error (T-028's fails at `try read_sample` with `TruncatedSample`). A count in a
-  comment is a claim about a set the change grows, and its grep must match the *phrase* in any number (`grep -nE
-  'other [a-z]+ quantized files'`), never the number the base happens to show: that phrase repeats four times in
-  one golden table, and T-037's plan updated the two copies reading "eight" and left "four" and "five" false.
-  Fix every copy in one edit, or state it once where the set lives. A guarantee stronger than the mechanism
-  gives names what it detects (a 64-bit checksum moves when a byte changes or two samples trade places; it does
-  not "pin the goldens bit for bit", T-027's phrase, nitted again in T-028). No gate catches a wrong fact.
+  comment is a claim about a set the change grows: grep the *phrase* in any number (`grep -nE 'other [a-z]+
+  quantized files'`), not the number the base shows — it repeats four times in a golden table, and T-037's plan
+  fixed the two reading "eight" and left "four" and "five" false. Fix every copy in one edit, or state it once
+  where the set lives. A quantifier over it (`both`, `every`, `differ only in`) goes false the same way when a
+  member is added, above all the copy a plan dictates by widening the smaller case: T-051's "the three files
+  differ only in how much padding they carry", where the three data starts are 160, 160 and 128. A guarantee
+  stronger than the mechanism names what it detects: a 64-bit checksum moves when a byte changes or two samples
+  trade places, not "bit for bit" (T-027, nitted again in T-028). No gate catches a wrong fact.
 ## Implementer
 - Write the tests the plan's §Tests names, including its operand cases, before reporting, and run the mutation
   pass your prompt shows with the task's base — the round runs it again, but a survivor you found is a survivor
