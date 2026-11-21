@@ -81,7 +81,11 @@ names the problems.
   Before you stop, read the disk: `tail -20 plan.md`, and `grep -n '^#' plan.md` next to
   `grep -n '§' plan.md`, confirming every section your text cites has a **body** — a heading whose next
   non-blank line is a heading is an empty one, and a body filed under the *next* appendix's heading is
-  the same failure. Five plans lost their tail: T-032 after §5's two pasted files, its own heading said
+  the same failure. A body that is the prompt's own `- draft` placeholder is the same failure with no
+  detector behind it: `plan_problems` sees text, so the stub is committed as *the plan* and every later
+  role is told to work from it. T-040's attempt 2 stopped 12 minutes in with §2-§9 still `- draft`: three
+  rounds, 1893 changed lines, `plan_prediction: {"tests": 0}`, and an implementer that "re-checked the
+  plan" by inventing its sections. Five plans lost their tail: T-032 after §5's two pasted files, its own heading said
   "see §7"; T-034 at a bare `## 5.1 (appendix)` heading with §6–§9 unwritten; T-036 with the file under
   §11 and the cited §11.2–§11.4 never written; T-038, whose only plan write came at minute 74 and was
   cut at `## 10. Appendix A`; T-052, which appended §10.1, ran a verification command, and was stopped

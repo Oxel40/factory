@@ -52,6 +52,17 @@ One sharp lesson beats five vague ones.
   trailing period against an exact string compare, and that rejected attempt had already written a
   complete 733-line plan — a lesson about a planner inventing tasks would have been wrong, and the real
   fix (put that line on disk with `head -n 1 task.md`) costs one sentence.
+- `timeouts` and `stalls` are not a slow model: open the session under `$FACTORY_STATE/sessions/<id>/` and
+  read its **last** entry. T-040's four status-2 runs were sessions killed in the middle of one long bash
+  call — a batched plant loop doing full rebuilds from a cold cache, a `python3` patch that never returned
+  for 58 minutes — and its implementer "stall" was the same thing seen from the diff side. That is a
+  watchdog and per-call-budget problem (Proposals), never a role's diligence.
+- Read the plan the orchestrator committed before believing any report about it: `plan_problems` fails a
+  section with *no* body, so a plan whose bodies are the prompt's `- draft` placeholders is committed and
+  handed on as the plan (T-040: 34 lines of `- draft`, `plan_prediction: {"tests": 0}`). The implementer
+  then "re-checks the plan" by inventing it and the evaluator burns a pass disproving phantoms: fix the
+  checker (a placeholder body is an empty section) and the role prompt's citation rule, not the
+  implementer's character.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
   `factory/lessons.md` told the evaluator that `run_fitness` never sets `FITNESS_MUTATION_BASE` long
   after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran

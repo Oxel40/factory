@@ -57,8 +57,20 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   made every other check in that round vacuous.
 - Kill the tests before approving. The Mutation section of `fitness.md` covers bounds, operands,
   guards and limits; add by hand only what it cannot plant (the endianness, validate-after-advance,
-  state carried between calls) and confirm a test fails for each. T-001's evaluator killed 11/11;
-  that is the evidence an APPROVE rests on.
+  state carried between calls, a swapped call argument, and **a whole deleted statement** —
+  `try out.flush();`, `defer close(...)`, `defer free(...)`) and confirm a test fails for each.
+  Statement deletion is the commonest gap: a writer captured in an `ArrayList` makes a `flush`
+  unpinnable and `no-surviving-mutants` says nothing about it (T-040 round 2: 26 of 26 tool mutants
+  killed while three deletions survived). T-001's evaluator killed 11/11; that is the evidence an APPROVE
+  rests on.
+- You are stopped at `TIMEOUT_EVALUATOR_S` (2400 s), and an attempt that ends with no verdict costs the
+  round *and* repeats every measurement: T-040 lost three attempts that way — each killed inside one long
+  bash call, a batched plant loop doing many full rebuilds from a cold `$TMPDIR` cache — and its retry
+  redid 36 minutes of work in 20. So one plant per bash call, one scratch copy and one cache directory
+  reused across them, and the smallest plant that answers the question. Do not write the missing test
+  yourself (one round-1 attempt spent 15 minutes building an end-to-end test to prove one was feasible):
+  a REVISE item naming the input and the expected failure is what the implementer needs. Judge the task's
+  acceptance items and the three or four load-bearing plants first, so a verdict exists by minute 30.
 - `zig build test` in the read-only worktree is not evidence. The tree now has tests that touch the
   filesystem (`model_files.zig`'s four `std.testing.tmpDir` tests, since T-039), so there it ends
   `211/215 tests passed (4 crashed)` with `could not open file '.zig-cache/tmp/…': AccessDenied`, and with

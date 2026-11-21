@@ -78,3 +78,18 @@ spent without being measured or evaluated.
   from §4's signatures, §6's step order and §7's literals, and record the gap under `## Deviations
   from the plan`. T-034's §5.1 promised "the complete new file" and was empty; round 2 wrote 380 lines
   from §4/§7 and was approved, so the missing paste cost nothing once it was treated as a gap.
+- A plan whose section bodies are the prompt's `- draft` placeholders is not a plan: say so in the first
+  line of the report, implement from `task.md`, and quote **nothing** from it. T-040's round 2 filled
+  `## Deviations from the plan` with five defects in a 34-line stub — `plan.md:50`, `:60`, `:74-77`,
+  `parse_inspect`, `usage_text`, `file_count_max` — none of which exists in any revision, plus mutant
+  counts that contradicted `round-2/fitness.json`. A plan citation is a claim like any other: it counts
+  only with the text `sed -n '48,62p' <run>/plan.md` prints in *this* session, because the evaluator
+  greps every one and a fabricated one buries the three items that were real.
+- A claim that a command *writes* something is pinned only at the sink. A test that captures the bytes in
+  an `ArrayList` makes `try out.flush()` a no-op, so deleting that line — or the `defer close` beside it —
+  leaves `zig build test` green while the real CLI prints 0 bytes and leaks its mapping, and the mutation
+  tool has no statement-deletion operator to catch it (T-040 round 2: three such items under `26 of 26
+  mutants killed`). Give every command that builds a writer one test through a `std.Io.File.Writer` over a
+  `std.testing.tmpDir` file, read the file back, and assert the fixture's length first. Never drive a
+  command's own standard output: `zig build test` runs the artifact with `--listen=-` on that descriptor,
+  so a test that lets a command print there hangs the build (T-040 round 3 measured it past 400 s).
