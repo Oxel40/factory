@@ -59,7 +59,9 @@ One sharp lesson beats five vague ones.
   not the cause. T-038's "planner attempt 1 planned another task" was a typed title line with a
   trailing period against an exact string compare, and that rejected attempt had already written a
   complete 733-line plan — a lesson about a planner inventing tasks would have been wrong, and the real
-  fix (put that line on disk with `head -n 1 task.md`) costs one sentence.
+  fix (put that line on disk with `head -n 1 task.md`) costs one sentence. Also `diff plan-attempt-1.md
+  plan.md`: the `>` count is what the retry actually cost (T-056: 192 added, 6 changed — one missing
+  appendix, not a bad plan), and it shows whether a retry re-measured or just kept writing.
 - `timeouts` and `stalls` are not a slow model: open the session under `$FACTORY_STATE/sessions/<id>/` and
   read its **last** entry. T-040's four status-2 runs were sessions killed in the middle of one long bash
   call — a batched plant loop doing full rebuilds from a cold cache, a `python3` patch that never returned
@@ -73,7 +75,11 @@ One sharp lesson beats five vague ones.
   `Appendix A`/`Appendix B` the file never contains (T-054, T-049 — the implementer then wrote the measured
   292-line file itself and a round went on inputs §7 never specified). `agent_watch` now arms no grace at all
   while `plan_problems` says the plan is unfinished (T-050's planner was stopped mid-work by the 600 s grace
-  that came before), and `plan_problems` reports those three, so re-run it on the committed plan (`awk` the
+  that came before), and `plan_problems` reports the first two reliably but not the appendix case: its
+  `have_appendix` set is filled by *any* heading naming `Appendix X`, so a §3 row reading "(Appendix C)" makes
+  the missing appendix invisible (T-056 attempt 1, 183 lines unwritten; the checker's only complaint was a stray
+  `§2.2`). Count the appendix headings yourself with `grep -c '^## Appendix' plan.md` beside
+  `grep -o 'Appendix [A-Z0-9]+' plan.md | sort -u`, and re-run the checker on the committed plan (`awk` the
   checker out of `factory/iterate.sh` over `plan.md`) before proposing anything. The fourth it cannot see is a
   section that exists but is a *stale* paste: T-050's Appendix A is `sed -n '431,602p'` of a 716-line `ops.c`
   taken before the generator's last patch, and §4.6's "measured" checksums hashed an earlier build, so the

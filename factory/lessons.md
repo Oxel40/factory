@@ -21,7 +21,7 @@
   `test { _ = &f; }` is a counted declaration that asserts nothing (T-035's `iq_tables.zig` one, deleted to no
   effect).
 - An assert must pin something independent. Before writing one, name the edit to the lines above it that would
-  make it fire; if you cannot, delete it — an assert whose deletion changes no test was vacuous. A postcondition
+  make it fire; if you cannot, delete it. A postcondition
   loop over the slots the loop just guarded is the same restatement whatever justification the plan appends —
   the independent range is the one the writes cannot reach (`for (dimensions[count..]) assert(dim == 1)`,
   T-005). Round-trips that re-decode with the primitives they just encoded check the std pair, not your layout;
@@ -32,17 +32,17 @@
   code cannot produce — `const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));`, a NaN no quant can make,
   marked `/// Test helper:` (T-031); under `@splat(0)` or `undefined` an unwritten slot agrees with the expected
   zero by luck. `assertion-density` is TigerStyle's 2.0 and fixed, so never write a restatement to reach it, and
-  delete the vacuous ones you find. The `no-vacuous- asserts` gate measures four shapes mechanically
-  (`fitness/analyzer/src/vacuous.zig`) and fails a round on any new one: a constant compared with its own value
-  or with the sum of the constants that *define* it, a restated assignment, and a runtime twin of a `comptime`
-  assert. What it cannot see stays a judgment, in five nitted shapes: a guard restated across a boundary a few
-  lines above; a fact the enclosing loop's length gives above it already; an argument precondition no fixture in
+  delete the vacuous ones you find. The `no-vacuous-asserts` gate (`fitness/analyzer/src/vacuous.zig`) fails the
+  round on any new one it can see; six shapes it cannot see stay a judgment: a guard restated across a boundary a
+  few lines above; a fact the enclosing loop's length gives above it already; an argument precondition no
+  fixture in
   the suite can reach (its justification named a *hypothetical* input); an assert on the length of a `*const
   [N]T` parameter, whose type already fixes it (T-037's `signs.len == group_indices` was copied into three
   files, so fix the family): assert a length only on a dynamic slice. Byte arithmetic belongs on the bytes the
   writer built (`position`, a returned slice's `len`), never on the constants that define it. And a fixture's
   keys are literal strings, not the `key_*` constants the code reads: shared constants make a typo agree on both
-  sides (T-009 killed two typo'd keys only because its table was literal).
+  sides (T-009); and a fixture *parameter* the output is blind to — perturb it in scratch, and where nothing
+  changes (T-056's `rms_norm_epsilon`, 100×), pin it to the artifact's own record (its README's `Epsilon:` line).
 ## Planner
 - Every claim the plan makes needs an input that distinguishes it — in a test name, a test comment, or §Design
   prose that says one guard runs *before* another. "Refused *before* the count is read" needs a buffer that

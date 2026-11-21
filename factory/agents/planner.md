@@ -80,8 +80,14 @@ which names the problems.
   the same failure. So is a named appendix the text cites but never writes (T-054 named "Appendix A"
   eight times and never appended it; the implementer wrote 411 lines from §4's signatures instead of
   pasting the measured 265), and a section whose body is still a placeholder such as `- draft` (T-040's
-  attempt 2 left §2–§9 that way). The orchestrator checks all of these now; a plan that fails them is
-  not finished. An appendix's fenced block is that file's *bytes*, blank lines included: append the output of
+  attempt 2 left §2–§9 that way). The orchestrator checks these, but run the two cheap greps yourself over what
+  is on disk, because its appendix rule is satisfied by the name appearing in *any* heading: `grep -o
+  'Appendix [A-Z0-9]\+' plan.md | sort -u` beside `grep -n '^## Appendix' plan.md`, and every `§N.M` you cite
+  beside a heading of that exact number (a flat §2 has no §2.2). T-056's attempt 1 stopped after Appendix B with
+  Appendix C unwritten — 183 lines of `build.zig`, `src/main.zig` and `tests/golden/ops_test.zig` wiring that §3,
+  §4.3 and §6 cite — and only the stray `§2.2` citation got the plan rejected, so a 30-minute retry bought back
+  what one `grep` at the end finds. The plan is not finished until the *last* appendix it cites is on disk. An
+  appendix's fenced block is that file's *bytes*, blank lines included: append the output of
   `cat "$scratch/file.zig"`, never retyped text, then re-count the fence in the plan you wrote (`awk` the block
   out of `plan.md` into `wc -l`) so it equals the heading's `(N lines`, §3's table and §6's `wc -l` Check —
   T-060 wrote 61 in all three and pasted 55, so the implementer spent a Deviation adding six blank lines back
