@@ -1108,7 +1108,7 @@ import.
   and `src/cli/dequantize.zig` change.
 
 ## T-055: Kill or claim every surviving mutant in `src/quant/dequantize.zig`
-status: todo
+status: in-progress
 
 The `no-surviving-mutants` gate mutates only the lines a task changes, so survivors in code
 written before the gate existed stay hidden until a later task edits next to them, and that task
