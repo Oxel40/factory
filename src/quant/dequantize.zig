@@ -570,6 +570,15 @@ test "the first row, the middle row and the last row of a Q8_0 tensor come from 
     try std.testing.expectEqual(fixture_data_start, fixture.file.data_start);
     try std.testing.expectEqual(@as(u64, fixture_file_bytes), @as(u64, fixture.file.bytes.len));
 
+    // The 20 bytes between the two tensors are covered by no tensor's rows, and their fill byte is
+    // this fixture's own marker. It is spelled here as a literal, at both ends of the gap, and not
+    // as the constant the writer fills with: its own assert on that byte reads the constant, so a
+    // literal is the second source for the value, and the only one that says it is still 0xEE.
+    const gap_first: u8 = fixture.file.bytes[fixture_data_start + attn_bytes]; // file byte 332
+    const gap_last: u8 = fixture.file.bytes[fixture_data_start + norm_offset - 1]; // file byte 351
+    try std.testing.expectEqual(@as(u8, 0xEE), gap_first);
+    try std.testing.expectEqual(@as(u8, 0xEE), gap_last);
+
     var row: [64]f32 = undefined; // one row of attn.weight: 68 of its 204 bytes
     for (0..attn_rows) |index| { // rows 0, 1 and 2: row 2 ends at byte 203, the tensor's last
         try dequantize_rows(fixture.attn, index, &row);
