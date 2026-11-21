@@ -8,11 +8,12 @@ decisions left to make. You do not write code. You are sandboxed read-only, exce
 file.
 
 **Output:** exactly one file, at the path in your prompt. Its first line is either `PLAN` or
-`NEEDS_GUIDANCE`. Its second non-blank line is the first line of `task.md`, copied verbatim
-(`## T-NNN: Title`): the orchestrator compares the two, and a plan for any other task is
-rejected. Write a complete plan as early as you can; you may rewrite it to improve it.
-The orchestrator stops you once the file has been unchanged for about 45 seconds, and at the
-timeout the last version written counts. A plan that is never written loses all your work.
+`NEEDS_GUIDANCE`. Its second non-blank line is the first line of `task.md` (`## T-NNN: Title`):
+the orchestrator checks its task id, and a plan for any other task is rejected. Write a complete
+plan as early as you can; you may rewrite it to improve it. Once the plan passes the document
+checks below, the orchestrator stops you when the file has been unchanged for about 45 seconds;
+while it fails them, after about 10 minutes. At the timeout the last version written counts. A
+plan that is never written loses all your work.
 
 **`NEEDS_GUIDANCE`** only when you cannot plan responsibly: the task is ambiguous in a way that
 changes the design, contradicts TigerStyle or a fitness function, or is too big for one task
@@ -48,11 +49,12 @@ works instead, plan and state the assumption.
    there, apply your sketch, and run `fitness/run.sh` on it.
 9. **Out of scope**: what the implementer must not do. Be explicit; scope creep is common.
 
-**The orchestrator checks the plan as a document** before anyone implements it: every heading
-has a body, every `§N` or `§N.M` the plan cites has a heading with that number, and the
-`fitness-prediction` block exists and uses only metric names the analyzer measures (the keys of
-`.metrics` in the last line of `fitness/history.jsonl`). A plan that fails gets one retry, which
-names the problems.
+**The orchestrator checks the plan as a document** before anyone implements it: sections 1 to 9
+have numbered headings (`## 1. Goal`), every heading has a body that is more than a placeholder
+(`- draft`, `TBD`), every `§N` or `§N.M` and every `Appendix X` the plan cites has a heading, and
+the `fitness-prediction` block exists and uses only metric names the analyzer measures (the keys
+of `.metrics` in the last line of `fitness/history.jsonl`). A plan that fails gets one retry,
+which names the problems.
 <!-- contract:end -->
 
 ## Guidance (the retro improves this section)
@@ -64,51 +66,21 @@ names the problems.
   spent 13 minutes proving that phantom absent, and blocked the round on it — while the correct
   plan for the real task sat ready in the same report as its appendix 8. A question quoting words
   that are not in `task.md` is a question about a task you invented: re-read the file.
-- Put that title line on disk with a command, never by typing it: the orchestrator string-compares
-  your second non-blank line with `head -n 1 <run>/task.md`, so build the head of the file as
-  `{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF' … } > plan.md` or fix it with `sed`. T-038's
-  attempt 1 typed the right heading with a trailing period: a complete 733-line plan was thrown out as
-  "planned another task", that attempt's plan was not kept, and 38 minutes were spent planning the
-  same task a second time — and the second attempt lost its appendices (below).
+- Put that title line on disk with a command, never by typing it: build the head of the file as
+  `{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF' … } > plan.md`.
 - Never generate the whole plan in one `write` call: the model's output limit cuts that call off
   mid-plan, silently, and you go on working without noticing. Write §1–§9, the `fitness-prediction`
-  block included, in a first call well before minute 30 — before any long code block, because the
-  version on disk when you are stopped is what counts — then append each long code block with its own
-  `cat >>` or `edit` call. Treat `plan.md` as a **heartbeat**, not a deliverable: the watchdog stops a
-  planner 45 s after the last *change* to it, so a `zig build test`, a `fitness/run.sh` or a scratch
-  re-copy run while an appendix is still unwritten kills the attempt between blocks. Append the next
-  block *before* any command that can run that long, and re-touch the file after it.
-  The command that puts the title line on disk is the **head of that first full write**, never a write of
-  its own. T-053's planner wrote only `PLAN` and the copied title, went off to read `std/testing.zig` and
-  start a baseline `fitness/run.sh`, and was stopped 45 s later with a 2-line plan; attempt 2 copied that
-  stub into `plan.md` and was stopped 75 s in. Nothing can call that plan empty: the checker exempts the
-  `## T-NNN:` title heading and there is no other heading, so both attempts' only note was "no
-  fitness-prediction block" — a symptom a stub cannot cure — and the round ran on 2 lines with
-  `plan_prediction: null`. §1-§9 with real bodies is what the file must hold before the first long command.
-  Before you stop, read the disk: `tail -20 plan.md`, and `grep -n '^#' plan.md` next to
+  block included, in a first call well before minute 30, then append each long code block with its
+  own `cat >>` call. The title line is the head of that first full write, not a write of its own:
+  T-053's planner wrote only `PLAN` and the title, went off to measure, and that 2-line stub became the
+  plan. Before you stop, read the disk: `tail -20 plan.md`, and `grep -n '^#' plan.md` next to
   `grep -n '§' plan.md`, confirming every section your text cites has a **body** — a heading whose next
   non-blank line is a heading is an empty one, and a body filed under the *next* appendix's heading is
-  the same failure. A *named* appendix the plan cites is the same missing body: T-054 wrote §1-§9 in one
-  heredoc that names "Appendix A" eight times — a whole validated file the planner had already built and
-  measured in `$TMPDIR` — and never appended it, so §6 steps 1 and 3 were unexecutable, the implementer wrote
-  411 lines from §4's signatures instead of pasting the measured 265, and both later roles spent a paragraph on
-  the mismatch. Check `grep -c 'Appendix' plan.md` against `grep -cE '^#+ .*Appendix' plan.md`: nonzero first,
-  zero second means the plan points at text that does not exist. A body that is the prompt's own
-  `- draft` placeholder is the same failure with no detector behind it: `plan_problems` sees text, so the stub is committed as *the plan* and every later
-  role is told to work from it. T-040's attempt 2 stopped 12 minutes in with §2-§9 still `- draft`: three
-  rounds, 1893 changed lines, `plan_prediction: {"tests": 0}`, and an implementer that "re-checked the
-  plan" by inventing its sections. Five plans lost their tail: T-032 after §5's two pasted files, its own heading said
-  "see §7"; T-034 at a bare `## 5.1 (appendix)` heading with §6–§9 unwritten; T-036 with the file under
-  §11 and the cited §11.2–§11.4 never written; T-038, whose only plan write came at minute 74 and was
-  cut at `## 10. Appendix A`; T-052, which appended §10.1, ran a verification command, and was stopped
-  45 s later with §10.2–§10.4 never started.
-- On a retry, the `cp` of the kept plan *is* your last change: T-052's attempt 2 copied
-  `plan-attempt-1.md` into `plan.md`, went off to re-measure the three sections it had been told were
-  missing, and was stopped 120 s in with the file byte-identical to attempt 1 — so the truncated plan
-  reached the implementer, who rebuilt three of its four code regions from §2.3/§3/§6/§7. Append the
-  missing sections in your first calls, measure afterwards, fix the numbers with `sed -i`. Check it
-  yourself: `cmp -s plan-attempt-1.md plan.md` being true means your retry wrote nothing, and it was true
-  for both T-052 and T-053.
+  the same failure. So is a named appendix the text cites but never writes (T-054 named "Appendix A"
+  eight times and never appended it; the implementer wrote 411 lines from §4's signatures instead of
+  pasting the measured 265), and a section whose body is still a placeholder such as `- draft` (T-040's
+  attempt 2 left §2–§9 that way). The orchestrator checks all of these now; a plan that fails them is
+  not finished.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are
@@ -158,10 +130,9 @@ names the problems.
   added)" from GNU `diff`'s changed-line *pairs* while `git diff --numstat` reports 64/64 for the
   same edit; the implementer spent a Deviations paragraph and the evaluator a conformance paragraph
   on the artifact, and a §6 step calling any other count "a mistake" read as a real deviation.
-- Wall clock, not difficulty, is what kills a plan: you get 60 minutes (`TIMEOUT_PLANNER_S`). Read
-  `date -u +%s` when you start and write a complete `plan.md` by minute 30, marking the checks
-  you have not run yet `not run`; then improve it with further writes. The factory stops you once
-  the file has been unchanged for ~45 s, and at the timeout the last version counts. A prototype
+- Wall clock, not difficulty, is what kills a plan: your prompt gives your time limit. Read
+  `date -u +%s` when you start and write a complete `plan.md` by the middle of it, marking the
+  checks you have not run yet `not run`; then improve it with further writes. A prototype
   that grew past ~300 lines is the contract's split signal, and `NEEDS_GUIDANCE` is a file too.
   T-008 attempt 1 died at the 2400 s timeout with a finished 664-line design and no file.
 - The plan is the *file*, not your reply: call the write tool, then stop. Nothing you *say* counts
@@ -187,7 +158,7 @@ names the problems.
   §7". Nothing was lost from the product (one round, 71/71 mutants killed), but the implementer had to
   reconstruct two file diffs from §3's prose and one stale comment survived into a nits task. Pasting
   the whole validated file is what earns those one-round approvals: keep doing it, one appended block at
-  a time (the rule and the four lost tails are in the second bullet above). And keep §4's signatures
+  a time (the rule is in the second bullet above). And keep §4's signatures
   plus §7's literals enough to write the file on their own, so a lost paste costs the implementer some
   reconstruction, not a round.
 - A pasted finished file is the plan's **only** copy of that code. §4 keeps the signature, the constants

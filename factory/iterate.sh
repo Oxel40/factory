@@ -122,11 +122,12 @@ prompt_planner() {
 		[ -n "$earlier" ] && printf 'Earlier attempts at this task:\n%s\n\n' "$earlier"
 		[ -n "$retry" ] && printf '**This is a retry.** %s\n\n' "$retry"
 		printf 'Write the plan to `%s/plan.md`. It is the only file you may create.\n' "$RUN_REL"
-		printf 'Write a complete plan by the middle of your %s s, then improve it if you like: ' \
+		printf 'Write a complete plan by the middle of your %s s, then improve it if you like. ' \
 			"$TIMEOUT_PLANNER_S"
-		printf 'you are stopped once the file has not changed for %s s, and at the timeout ' \
+		printf 'Once the plan passes the document checks of your contract, you are stopped %s s ' \
 			"$DONE_GRACE_S"
-		printf 'the last version written counts.\n'
+		printf 'after your last change to it; while it does not, %s s after. ' "$INCOMPLETE_GRACE_S"
+		printf 'At the timeout the last version written counts.\n'
 	} >"$file"
 	printf '%s\n' "$file"
 }
@@ -138,14 +139,18 @@ plan_phase() {
 		started=$SECONDS
 		status=0
 		PLANNER_ATTEMPTS=$attempt
-		run_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" ||
-			status=$?
+		run_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" \
+			plan_complete || status=$?
 		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started))
 		[ "$status" -eq 0 ] && ! plan_names_task "$plan" && status=$status_wrong_task
 		if [ "$status" -eq 0 ]; then
 			problems=$(plan_problems "$plan")
 			[ -z "$problems" ] && break
-			note "planner attempt $attempt wrote an incomplete plan: ${problems//$'\n'/; }"
+			if [ "$attempt" -eq 2 ] && cmp -s "$plan" "$kept"; then
+				note "planner attempt 2 changed nothing: ${problems//$'\n'/; }"
+			else
+				note "planner attempt $attempt wrote an incomplete plan: ${problems//$'\n'/; }"
+			fi
 			# A second incomplete plan is still a plan: the implementer works around a gap.
 			[ "$attempt" -eq 2 ] && break
 			status=$status_plan_incomplete
@@ -195,37 +200,75 @@ status_plan_incomplete=5
 # §5.2-§9, T-034 ended at an empty appendix heading, and T-036 filed its appendix under the next
 # heading and never wrote the §11.2-§11.4 that it cites. T-035 predicted metrics under names the
 # analyzer does not measure, which records null.
+# A plan cut off at its end is reported as such, with every section it cites but never wrote on
+# one line: T-052's three separate "cites §10.N" lines read as citation typos, and its retry went
+# off to re-measure instead of writing the missing sections.
 plan_problems() {
-	local plan=$1 prediction known unknown
+	local plan=$1 prediction known unknown first
+	first=$(grep -m 1 -v '^[[:space:]]*$' "$plan" || true)
+	# A NEEDS_GUIDANCE file is a list of questions, not a plan.
+	[[ $first == *NEEDS_GUIDANCE* ]] && return 0
 	LC_ALL=C awk '
-		/^[ \t]*```/ { pending = ""; fence = !fence; next }
+		function placeholder_check() {
+			if (section != "" && body > 0 && real == 0) print "placeholder section: `" section "`"
+		}
+		/^[ \t]*```/ { pending = ""; fence = !fence; body++; real++; next }
 		fence { next }
 		/^#+[ \t]/ {
 			level = match($0, /[^#]/) - 1
 			if (pending != "" && level <= pending_level) print "empty section: `" pending "`"
+			placeholder_check()
 			pending = $0
 			pending_level = level
+			last = $0
+			section = $0
+			body = 0
+			real = 0
 			# The task title the contract puts first is a heading followed by the first section.
-			if ($0 ~ /^#+[ \t]+T-[0-9]+:/) pending = ""
+			if ($0 ~ /^#+[ \t]+T-[0-9]+:/) { pending = ""; section = "" }
 			title = $0
 			sub(/^#+[ \t]+(§)?/, "", title)
 			if (match(title, /^[0-9]+(\.[0-9]+)*/)) have[substr(title, 1, RLENGTH)] = 1
+			if (match($0, /Appendix [A-Z0-9]+/)) have_appendix[substr($0, RSTART, RLENGTH)] = 1
 			next
 		}
-		/[^ \t]/ { pending = "" }
+		/[^ \t]/ {
+			pending = ""
+			body++
+			# T-040 attempt 2 shipped §2-§9 with bodies of "- draft": text, but no plan.
+			line = tolower($0)
+			if (line !~ /^[ \t]*([-*][ \t]*)?(draft|tbd|todo|\(?filled in below\)?|\.\.\.)[ \t.:]*$/) real++
+		}
 		{
 			rest = $0
 			while (match(rest, /§[0-9]+(\.[0-9]+)*/)) {
 				cited[substr(rest, RSTART + 2, RLENGTH - 2)] = 1
 				rest = substr(rest, RSTART + RLENGTH)
 			}
+			rest = $0
+			while (match(rest, /Appendix [A-Z0-9]+/)) {
+				cited_appendix[substr(rest, RSTART, RLENGTH)] = 1
+				rest = substr(rest, RSTART + RLENGTH)
+			}
 		}
 		END {
-			if (pending != "") print "empty section at the end: `" pending "`"
-			for (number in cited) {
-				if (!(number in have)) print "cites §" number ", but no heading has that number"
+			placeholder_check()
+			if (fence) print "the plan is cut off inside a code block under `" last "`"
+			else if (pending != "") print "the plan is cut off: its last heading `" pending "` has no body"
+			for (number = 1; number <= 9; number++) {
+				if (!(number in have)) print "missing §" number
 			}
-		}' "$plan" | sort
+			for (number in cited) {
+				if (!(number in have)) print "missing §" number
+			}
+			# T-054 cited "Appendix A" eight times and never wrote it.
+			for (name in cited_appendix) {
+				if (!(name in have_appendix)) print "cites " name ", but no heading has it"
+			}
+		}' "$plan" | sort -uV | awk '
+		/^missing §/ { missing = missing (missing == "" ? "" : ", ") substr($0, 9); next }
+		{ print }
+		END { if (missing != "") print "sections that have no heading: " missing }'
 	if ! grep -q '^```fitness-prediction' "$plan"; then
 		printf 'no ```fitness-prediction block\n'
 		return 0
@@ -250,9 +293,20 @@ plan_named_line() {
 	printf '%s\n' "${named%"${named##*[![:space:]]}"}"
 }
 
-# plan_names_task PLAN: whether the plan names the task it was handed, verbatim.
+# plan_names_task PLAN: whether the plan names the task it was handed, by its id. The title is
+# not compared: T-038's attempt 1 lost a complete 733-line plan to a trailing period.
 plan_names_task() {
-	[ "$(plan_named_line "$1")" = "$(head -n 1 "$WT/$RUN_REL/task.md")" ]
+	local named
+	named=$(plan_named_line "$1")
+	[[ $named =~ ^#+[[:space:]]+(T-[0-9]+): ]] && [ "${BASH_REMATCH[1]}" = "$ID" ]
+}
+
+# plan_complete PLAN: whether the planner has finished writing the plan, for agent_watch's grace.
+plan_complete() {
+	local first
+	first=$(grep -m 1 -v '^[[:space:]]*$' "$1" || true)
+	[[ $first == *NEEDS_GUIDANCE* ]] && return 0
+	plan_names_task "$1" && [ -z "$(plan_problems "$1")" ]
 }
 
 # planner_retry_reason ATTEMPT STATUS [PROBLEMS]: why that attempt failed, for the next prompt.
@@ -261,12 +315,12 @@ planner_retry_reason() {
 	if [ "$status" -eq "$status_plan_incomplete" ]; then
 		printf 'Attempt %s wrote a plan that is incomplete as a document:\n\n' "$attempt"
 		sed 's/^/- /' <<<"$problems"
-		printf '\nIt is kept at `%s/plan-attempt-1.md`. Copy it to `plan.md` with `cp`, then ' \
+		printf '\nIt is kept at `%s/plan-attempt-1.md`. Start with `cp` of it to `plan.md`, and ' \
 			"$RUN_REL"
-		printf 'fix exactly these problems in place with bash (`cat >>`, `sed -i`): write each '
-		printf 'missing section, or remove what cites it. Do not regenerate the whole file: that '
-		printf 'is what ran into the output limit. If this attempt writes no plan, attempt '
-		printf '1'"'"'s is used as it is.'
+		printf 'write the missing sections next, with bash (`cat >>`, `sed -i`), before you '
+		printf 'measure anything: write each missing section, or remove what cites it. Do not '
+		printf 'regenerate the whole file: that is what ran into the output limit. If this attempt '
+		printf 'writes no plan, attempt 1'"'"'s is used as it is.'
 	elif [ "$status" -eq "$status_wrong_task" ]; then
 		printf 'Attempt %s planned a different task. The second non-blank line of `plan.md` ' \
 			"$attempt"
@@ -621,7 +675,9 @@ plan_actual() {
 	jq -c --argjson p "$1" '.metrics as $m | $p | with_entries(.value = $m[.key])' "$fitness"
 }
 
-# last_mutation: the last round's mutation counts ({planted, killed, survived}), or null.
+# last_mutation: the last round's mutation counts ({planted, killed, survived}), or null where
+# mutation did not apply: no mutable src/ line changed. T-048's `planted: 0, survived: 0` read as
+# a clean sweep while its evaluator found three survivors by hand.
 last_mutation() {
 	local fitness
 	fitness=$(ls "$WT/$RUN_REL"/round-*/fitness.json 2>/dev/null | sort -V | tail -n 1 || true)
@@ -629,7 +685,7 @@ last_mutation() {
 		echo null
 		return 0
 	fi
-	jq -c '.mutation // null | if . == null then null else
+	jq -c '.mutation // null | if . == null or .mutants_generated == 0 then null else
 		{planted: .mutants_planted, killed: .mutants_killed, survived: .mutants_survived} end' \
 		"$fitness" 2>/dev/null || echo null
 }

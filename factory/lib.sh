@@ -204,12 +204,13 @@ backlog_check() {
 # Agents. Each role runs headless pi under guard in a worktree, with a scrubbed environment, and
 # must write exactly one result file. The orchestrator owns stopping it.
 
-# run_agent ROLE WORKTREE RESULT_FILE TIMEOUT_S MODE PROMPT_FILE
+# run_agent ROLE WORKTREE RESULT_FILE TIMEOUT_S MODE PROMPT_FILE [COMPLETE_FN]
 # MODE is "readonly" (writes only to the result directory) or "write" (writes in the worktree).
-# Returns 0 when the result file was written, 1 if pi exited without it, 2 on timeout, 3 when
-# an implementer stalled (diff unchanged for STALL_S).
+# COMPLETE_FN RESULT_FILE, when given, says whether a result the agent is still writing is whole
+# yet; see agent_watch. Returns 0 when the result file was written, 1 if pi exited without it, 2
+# on timeout, 3 when an implementer stalled (diff unchanged for STALL_S).
 run_agent() {
-	local role=$1 worktree=$2 result=$3 timeout_s=$4 mode=$5 prompt_file=$6
+	local role=$1 worktree=$2 result=$3 timeout_s=$4 mode=$5 prompt_file=$6 complete_fn=${7:-}
 	assert test -d "$worktree"
 	assert test -s "$prompt_file"
 	disk_check
@@ -242,29 +243,36 @@ run_agent() {
 		--append-system-prompt "$FACTORY_HOME/factory/lessons.md" \
 		"$(cat "$prompt_file")") >"$log_file" 2>&1 &
 	local pid=$!
-	agent_watch "$role" "$worktree" "$result" "$timeout_s" "$pid"
-	local status=$?
+	local status=0
+	agent_watch "$role" "$worktree" "$result" "$timeout_s" "$pid" "$complete_fn" || status=$?
 	rm -rf "$tmp"
 	log "$role: finished with status $status (log: $log_file)"
 	return $status
 }
 
-# agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID: the watchdog behind run_agent.
+# agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID [COMPLETE_FN]: the watchdog behind run_agent.
 agent_watch() {
-	local role=$1 worktree=$2 result=$3 timeout_s=$4 pid=$5
+	local role=$1 worktree=$2 result=$3 timeout_s=$4 pid=$5 complete_fn=${6:-}
 	local started=$SECONDS written_at=0 stable_since=$SECONDS hash='' hash_now status=1
-	local result_hash='' result_hash_now
+	local result_hash='' result_hash_now grace=$DONE_GRACE_S
 	while kill -0 "$pid" 2>/dev/null; do
 		sleep "$WATCH_INTERVAL_S"
 		# The grace period restarts whenever the result changes, so a role may write a complete
 		# draft early and keep improving it: a timeout then keeps the last version, not nothing.
+		# A result that COMPLETE_FN finds unfinished gets INCOMPLETE_GRACE_S instead: a planner
+		# writes its plan in parts, and each part takes minutes to generate. With one 45 s grace
+		# for everything, T-038, T-052 and T-039 were stopped between parts, mid-plan.
 		if [ -s "$result" ]; then
 			result_hash_now=$(sha256sum <"$result" | cut -c1-16)
 			if [ "$result_hash_now" != "$result_hash" ]; then
 				result_hash=$result_hash_now
 				written_at=$SECONDS
-			elif [ $((SECONDS - written_at)) -ge "$DONE_GRACE_S" ]; then
-				log "$role: result unchanged for ${DONE_GRACE_S}s; stopping it"
+				grace=$DONE_GRACE_S
+				if [ -n "$complete_fn" ] && ! "$complete_fn" "$result"; then
+					grace=$INCOMPLETE_GRACE_S
+				fi
+			elif [ $((SECONDS - written_at)) -ge "$grace" ]; then
+				log "$role: result unchanged for ${grace}s; stopping it"
 				break
 			fi
 		fi

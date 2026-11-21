@@ -15,16 +15,18 @@ MODEL_EVALUATOR=${MODEL_EVALUATOR:-strata/strata}
 MODEL_RETRO=${MODEL_RETRO:-strata/strata}
 STRATA_URL=${STRATA_URL:-http://127.0.0.1:8080/v1}
 
-# Limits on everything. The model never stops on its own, so every role has a hard timeout and
-# is stopped once its result file has been unchanged for DONE_GRACE_S. A result file that exists
-# at the timeout still counts. The first request after idle includes
-# a ~2 minute model load.
+# Limits on everything. The model does not always stop on its own, so every role has a hard
+# timeout and is stopped once its result file has been unchanged for DONE_GRACE_S, or for
+# INCOMPLETE_GRACE_S while the role's completeness check (the planner's: plan_complete) finds it
+# unfinished. A result file that exists at the timeout still counts. The first request after idle
+# includes a ~2 minute model load.
 ROUNDS_MAX=${ROUNDS_MAX:-5}
 TIMEOUT_PLANNER_S=${TIMEOUT_PLANNER_S:-5400}
 TIMEOUT_IMPLEMENTER_S=${TIMEOUT_IMPLEMENTER_S:-4800}
 TIMEOUT_EVALUATOR_S=${TIMEOUT_EVALUATOR_S:-2400}
 TIMEOUT_RETRO_S=${TIMEOUT_RETRO_S:-2400}
 DONE_GRACE_S=${DONE_GRACE_S:-45}
+INCOMPLETE_GRACE_S=${INCOMPLETE_GRACE_S:-600}
 # Implementer only: stop when the diff has not changed for this long (it re-reviews forever).
 STALL_S=${STALL_S:-900}
 WATCH_INTERVAL_S=${WATCH_INTERVAL_S:-15}
