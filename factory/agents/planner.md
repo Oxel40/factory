@@ -12,8 +12,9 @@ file.
 the orchestrator checks its task id, and a plan for any other task is rejected. Write a complete
 plan as early as you can; you may rewrite it to improve it. Once the plan passes the document
 checks below, the orchestrator stops you when the file has been unchanged for about 45 seconds;
-while it fails them, after about 10 minutes. At the timeout the last version written counts. A
-plan that is never written loses all your work.
+until then you keep working, and are stopped only at the timeout or when no command has returned
+for 15 minutes. At the timeout the last version written counts. A plan that is never written
+loses all your work. If you are retried, your `$TMPDIR` is the one the attempt before you used.
 
 **`NEEDS_GUIDANCE`** only when you cannot plan responsibly: the task is ambiguous in a way that
 changes the design, contradicts TigerStyle or a fitness function, or is too big for one task

@@ -63,7 +63,7 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   unpinnable and `no-surviving-mutants` says nothing about it (T-040 round 2: 26 of 26 tool mutants
   killed while three deletions survived). T-001's evaluator killed 11/11; that is the evidence an APPROVE
   rests on.
-- You are stopped at `TIMEOUT_EVALUATOR_S` (2400 s), and an attempt that ends with no verdict costs the
+- You are stopped at `TIMEOUT_EVALUATOR_S` (3600 s), or when no command has returned for 900 s, and an attempt that ends with no verdict costs the
   round *and* repeats every measurement: T-040 lost three attempts that way — each killed inside one long
   bash call, a batched plant loop doing many full rebuilds from a cold `$TMPDIR` cache — and its retry
   redid 36 minutes of work in 20. So one plant per bash call, one scratch copy and one cache directory

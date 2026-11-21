@@ -68,9 +68,9 @@ One sharp lesson beats five vague ones.
   a plan a fiction are all cut-off writes, not a role's character: bodies of `- draft` (T-040, 34 lines,
   `plan_prediction: {"tests": 0}`), a 2-line stub of `PLAN` plus the title (T-053), and §1–§9 citing
   `Appendix A`/`Appendix B` the file never contains (T-054, T-049 — the implementer then wrote the measured
-  292-line file itself and a round went on inputs §7 never specified). Since fb9a48c `agent_watch` gives a
-  planner `INCOMPLETE_GRACE_S` (600 s) while `plan_problems` says the plan is unfinished, and `plan_problems`
-  reports all three shapes, so re-run it on the committed plan before proposing anything: `awk` the checker
+  292-line file itself and a round went on inputs §7 never specified). `agent_watch` now arms no grace at
+  all while `plan_problems` says the plan is unfinished (T-050's planner was stopped mid-work by the 600 s
+  grace that came before), and `plan_problems` reports all three shapes, so re-run it on the committed plan before proposing anything: `awk` the checker
   out of `factory/iterate.sh` over `plan.md` and read what it prints. When the run predates that commit
   (T-049's planner died at 946 s under the old 45 s grace), say so and change no prompt for it.
   The planner's half is durable: the seed write is the head of §1–§9, never its own write, and a lost paste

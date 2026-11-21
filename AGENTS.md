@@ -62,6 +62,10 @@ library source: `zig env` prints `std_dir`; grep there for `pub fn <name>`.
   reachable, so add each new file to the test block of its area's root file, next to the area's
   directory: `src/quant.zig` for `src/quant/`, `src/gguf.zig` for `src/gguf/`. A new area gets a
   root file, and `src/main.zig` references only the area roots.
+- **A file belongs to one module.** Rooting it in a second module is a compile error (`file exists
+  in modules 'a' and 'b'`), so a helper shared by test modules under `tests/` is reached by a
+  relative `@import`. Its `test` blocks then run in every test binary that imports it, while the
+  `tests` metric counts them once (`tests/golden/sample.zig`).
 - **Allocation failure and fuzzing:** a product file that allocates needs a test that runs it
   under `std.testing.checkAllAllocationFailures`. Fuzz tests use `std.testing.fuzz` and run in
   the `zig build fuzz` step, whose test artifact needs `.use_llvm = true` (the self-hosted
@@ -95,3 +99,6 @@ covers the model's architecture, the milestones, and how testing works under res
 - Follow `docs/TIGER_STYLE.md`. The fitness functions in `fitness/manifest.json` must pass.
 - Stay inside the paths your role allows. The orchestrator reverts anything else.
 - Write your one result file last, then stop.
+- You are stopped when your session has been idle for 15 minutes: no command returned and no reply
+  ended. Give any command that may run long a `timeout` of its own, and never start one that waits
+  for input.

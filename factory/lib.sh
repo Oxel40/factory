@@ -207,8 +207,12 @@ backlog_check() {
 # run_agent ROLE WORKTREE RESULT_FILE TIMEOUT_S MODE PROMPT_FILE [COMPLETE_FN]
 # MODE is "readonly" (writes only to the result directory) or "write" (writes in the worktree).
 # COMPLETE_FN RESULT_FILE, when given, says whether a result the agent is still writing is whole
-# yet; see agent_watch. Returns 0 when the result file was written, 1 if pi exited without it, 2
-# on timeout, 3 when an implementer stalled (diff unchanged for STALL_S).
+# yet; see agent_watch. Returns 0 when the result file was written, 1 if pi exited on its own
+# without it, 2 on timeout, 3 when the session was idle for STALL_S (no tool call returned, no
+# reply written). AGENT_LOG names the run's log afterwards. When AGENT_TMPDIR is set, it is the
+# agent's $TMPDIR and survives the run, so a retry finds the scratch work of the attempt before
+# it; the caller removes it.
+AGENT_LOG=''
 run_agent() {
 	local role=$1 worktree=$2 result=$3 timeout_s=$4 mode=$5 prompt_file=$6 complete_fn=${7:-}
 	assert test -d "$worktree"
@@ -220,9 +224,11 @@ run_agent() {
 	stamp=$(date -u +%Y%m%dT%H%M%SZ)
 	local log_file=$FACTORY_STATE/logs/${FACTORY_TASK:-adhoc}/$role-$stamp.log
 	local sessions=$FACTORY_STATE/sessions/${FACTORY_TASK:-adhoc}
-	local tmp=$FACTORY_STATE/tmp/$role-$stamp
+	local tmp=${AGENT_TMPDIR:-$FACTORY_STATE/tmp/$role-$stamp}
+	local marker=$FACTORY_STATE/tmp/.started-$role-$stamp
 	mkdir -p "$(dirname "$log_file")" "$sessions" "$tmp" "$(dirname "$result")"
 	rm -f "$result"
+	AGENT_LOG=$log_file
 
 	local guard_args=(--allow "$(dirname "$result")" --allow "$sessions"
 		--allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer")
@@ -233,6 +239,7 @@ run_agent() {
 	fi
 
 	log "$role: starting ($model, $mode, timeout ${timeout_s}s)"
+	touch "$marker"
 	(cd "$worktree" && exec setsid env -i HOME="$HOME" PATH="$PATH" TERM=dumb LANG=C.UTF-8 \
 		TMPDIR="$tmp" PI_SUBAGENT=1 FACTORY_STATE="$FACTORY_STATE" \
 		ZIG_GLOBAL_CACHE_DIR="$FACTORY_STATE/zig/global" \
@@ -244,35 +251,61 @@ run_agent() {
 		"$(cat "$prompt_file")") >"$log_file" 2>&1 &
 	local pid=$!
 	local status=0
-	agent_watch "$role" "$worktree" "$result" "$timeout_s" "$pid" "$complete_fn" || status=$?
-	rm -rf "$tmp"
+	agent_watch "$role" "$worktree" "$result" "$timeout_s" "$pid" "$sessions" "$marker" \
+		"$complete_fn" || status=$?
+	rm -f "$marker"
+	[ -n "${AGENT_TMPDIR:-}" ] || rm -rf "$tmp"
+	# An engine crash and a reply without a tool call both end pi on its own: its last line says which.
+	[ "$status" -eq 1 ] && log "$role: exited on its own without its result: $(agent_last_line)"
 	log "$role: finished with status $status (log: $log_file)"
 	return $status
 }
 
-# agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID [COMPLETE_FN]: the watchdog behind run_agent.
+# agent_last_line: the last non-blank line of the last agent's log, for journals and retry prompts.
+agent_last_line() {
+	[ -n "$AGENT_LOG" ] && [ -f "$AGENT_LOG" ] || return 0
+	grep -v '^[[:space:]]*$' "$AGENT_LOG" | tail -n 1 | cut -c1-200
+}
+
+# agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID SESSIONS MARKER [COMPLETE_FN]: the watchdog
+# behind run_agent.
+#
+# Progress is the session growing: pi appends to its session file under SESSIONS each time a
+# reply ends or a tool call returns. A role is stopped when it has been idle for STALL_S (one
+# command that never returns, a reply that never ends), not when the files it writes stand still:
+# T-050's planner was fixing linker errors for its Appendix D, a tool call every few seconds, when
+# the 600 s grace on an unchanged plan.md stopped it; T-054's and T-049's implementers were stopped
+# by an unchanged diff while they verified finished code. The longest single reply seen is ~7 min.
+#
+# A result that is whole is the role's signal that it is done: it is stopped DONE_GRACE_S after the
+# last change to it. The grace restarts whenever the result changes, so a role may write a complete
+# draft early and keep improving it. A result that COMPLETE_FN finds unfinished arms no grace: a
+# planner writes its plan in parts, and each part takes minutes to generate.
 agent_watch() {
-	local role=$1 worktree=$2 result=$3 timeout_s=$4 pid=$5 complete_fn=${6:-}
-	local started=$SECONDS written_at=0 stable_since=$SECONDS hash='' hash_now status=1
-	local result_hash='' result_hash_now grace=$DONE_GRACE_S
+	local role=$1 worktree=$2 result=$3 timeout_s=$4 pid=$5 sessions=$6 marker=$7
+	local complete_fn=${8:-}
+	local started=$SECONDS written_at=0 active_at=$SECONDS status=1 whole=false
+	local result_hash='' result_hash_now session_size=0 session_size_now
 	while kill -0 "$pid" 2>/dev/null; do
 		sleep "$WATCH_INTERVAL_S"
-		# The grace period restarts whenever the result changes, so a role may write a complete
-		# draft early and keep improving it: a timeout then keeps the last version, not nothing.
-		# A result that COMPLETE_FN finds unfinished gets INCOMPLETE_GRACE_S instead: a planner
-		# writes its plan in parts, and each part takes minutes to generate. With one 45 s grace
-		# for everything, T-038, T-052 and T-039 were stopped between parts, mid-plan.
+		session_size_now=$(session_bytes "$sessions" "$marker")
+		if [ "$session_size_now" != "$session_size" ]; then
+			session_size=$session_size_now
+			active_at=$SECONDS
+		fi
 		if [ -s "$result" ]; then
 			result_hash_now=$(sha256sum <"$result" | cut -c1-16)
 			if [ "$result_hash_now" != "$result_hash" ]; then
 				result_hash=$result_hash_now
 				written_at=$SECONDS
-				grace=$DONE_GRACE_S
+				active_at=$SECONDS
+				whole=true
 				if [ -n "$complete_fn" ] && ! "$complete_fn" "$result"; then
-					grace=$INCOMPLETE_GRACE_S
+					whole=false
 				fi
-			elif [ $((SECONDS - written_at)) -ge "$grace" ]; then
-				log "$role: result unchanged for ${grace}s; stopping it"
+			elif [ "$whole" = true ] && [ $((SECONDS - written_at)) -ge "$DONE_GRACE_S" ]; then
+				log "$role: result unchanged for ${DONE_GRACE_S}s; stopping it"
+				status=0
 				break
 			fi
 		fi
@@ -281,13 +314,8 @@ agent_watch() {
 			status=2
 			break
 		fi
-		[ "$role" = implementer ] || continue
-		hash_now=$(worktree_hash "$worktree")
-		if [ "$hash_now" != "$hash" ]; then
-			hash=$hash_now
-			stable_since=$SECONDS
-		elif [ "$hash" != "$(empty_hash)" ] && [ $((SECONDS - stable_since)) -ge "$STALL_S" ]; then
-			log "$role: diff unchanged for ${STALL_S}s; stopping it"
+		if [ $((SECONDS - active_at)) -ge "$STALL_S" ]; then
+			log "$role: session idle for ${STALL_S}s; stopping it"
 			status=3
 			break
 		fi
@@ -297,14 +325,12 @@ agent_watch() {
 	return $status
 }
 
-worktree_hash() {
-	(cd "$1" && {
-		g diff HEAD
-		g ls-files --others --exclude-standard -z | xargs -0 -r cat --
-	} | sha256sum | cut -c1-16)
+# session_bytes SESSIONS MARKER: the size of the pi sessions written since MARKER was touched.
+# Earlier roles' sessions in the same directory are older than MARKER and count for nothing.
+session_bytes() {
+	find "$1" -maxdepth 1 -name '*.jsonl' -newer "$2" -printf '%s\n' 2>/dev/null |
+		awk '{ total += $1 } END { print total + 0 }'
 }
-
-empty_hash() { printf '' | sha256sum | cut -c1-16; }
 
 # kill_group PID: stop pi and everything it spawned (it runs as its own session leader).
 kill_group() {

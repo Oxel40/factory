@@ -69,7 +69,7 @@ question_answer() {
 
 ID='' TITLE='' STAMP='' RUN_REL='' WT='' BRANCH='' BASE=''
 OUTCOME='' REASON='' ROUNDS=0 QUESTION_FILE='' VERDICT=''
-SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0 PLANNER_ATTEMPTS=0
+SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0 PLANNER_ATTEMPTS=0 PLAN_PROBLEMS=null
 FITNESS_FAIL_ROUNDS=0 REVISE_ROUNDS=0 VIOLATIONS=0 STALLS=0 TIMEOUTS=0 FIRST_ROUND_PASS=false
 IMPLEMENTED=true IMPLEMENTER_RETRIES=0 EMPTY_ROUNDS=0
 
@@ -126,7 +126,8 @@ prompt_planner() {
 			"$TIMEOUT_PLANNER_S"
 		printf 'Once the plan passes the document checks of your contract, you are stopped %s s ' \
 			"$DONE_GRACE_S"
-		printf 'after your last change to it; while it does not, %s s after. ' "$INCOMPLETE_GRACE_S"
+		printf 'after your last change to it. Until then you work on, and are stopped only at the '
+		printf 'timeout or when no command has returned for %s s. ' "$STALL_S"
 		printf 'At the timeout the last version written counts.\n'
 	} >"$file"
 	printf '%s\n' "$file"
@@ -135,6 +136,9 @@ prompt_planner() {
 plan_phase() {
 	local plan=$WT/$RUN_REL/plan.md kept=$WT/$RUN_REL/plan-attempt-1.md
 	local attempt status started retry='' problems=''
+	# Both attempts share one $TMPDIR: T-050's retry got an empty one and spent its time rebuilding
+	# the scratch tree and the ggml objects attempt 1 had already built and measured.
+	local AGENT_TMPDIR=$FACTORY_STATE/tmp/planner-$ID-$STAMP
 	for attempt in 1 2; do
 		started=$SECONDS
 		status=0
@@ -158,6 +162,7 @@ plan_phase() {
 			cp "$plan" "$kept"
 		fi
 		[ "$status" -eq 2 ] && TIMEOUTS=$((TIMEOUTS + 1))
+		[ "$status" -eq 3 ] && STALLS=$((STALLS + 1))
 		if [ "$attempt" -eq 2 ] && [ -s "$kept" ]; then
 			note "planner attempt 2 failed (status $status); kept the plan of attempt 1"
 			cp "$kept" "$plan"
@@ -166,10 +171,11 @@ plan_phase() {
 		if [ "$status" -eq "$status_wrong_task" ]; then
 			note "planner attempt $attempt planned another task: $(plan_named_line "$plan")"
 		elif [ "$status" -ne "$status_plan_incomplete" ]; then
-			note "planner attempt $attempt produced no plan (status $status)"
+			note "planner attempt $attempt produced no plan (status $status: $(status_words "$status"))"
 		fi
 		retry=$(planner_retry_reason "$attempt" "$status" "$problems")
 	done
+	rm -rf "$AGENT_TMPDIR"
 	if [ ! -s "$plan" ]; then
 		OUTCOME=failed REASON="the planner produced no plan"
 		return 1
@@ -185,6 +191,9 @@ plan_phase() {
 		OUTCOME=blocked REASON="the planner needs guidance" QUESTION_FILE=$plan
 		return 1
 	fi
+	# The problems left in the plan the implementer gets: a trend in metrics.jsonl, not only a line
+	# in an evaluator's notes (T-053 proposal 3).
+	PLAN_PROBLEMS=$(plan_problems "$plan" | grep -c . || true)
 	worktree_commit "$WT" "$ID: plan"
 	branch_push
 }
@@ -328,13 +337,33 @@ planner_retry_reason() {
 			"$RUN_REL" "$(head -n 1 "$WT/$RUN_REL/task.md")"
 		printf 'Re-read `task.md`: it is the task, whatever else you remember.'
 	elif [ "$status" -eq 2 ]; then
-		printf 'Attempt %s ran into the %s s timeout before `plan.md` existed, ' \
+		printf 'Attempt %s ran into the %s s timeout before `plan.md` existed. ' \
 			"$attempt" "$TIMEOUT_PLANNER_S"
-		printf 'so all its work was lost. Write the file first, then refine it.'
+		printf 'Write the file first, then refine it.'
+	elif [ "$status" -eq 3 ]; then
+		printf 'Attempt %s was stopped before `plan.md` existed: no command returned for %s s. ' \
+			"$attempt" "$STALL_S"
+		printf 'Find the call that hung in your scratch work, and give a long command a '
+		printf '`timeout` of its own.'
 	else
-		printf 'Attempt %s ended without writing `plan.md` (status %s). ' "$attempt" "$status"
-		printf 'A plan in your reply does not count: only the file does. Call the write tool.'
+		printf 'Attempt %s ended without writing `plan.md`; its last output was `%s`. ' \
+			"$attempt" "$(agent_last_line)"
+		printf 'If that is an engine error, nothing you did caused it. Otherwise: a plan in your '
+		printf 'reply does not count, only the file does. Call the write tool.'
 	fi
+	printf ' Your `$TMPDIR` is the one attempt %s used: its scratch copies and builds are still ' \
+		"$attempt"
+	printf 'there, so reuse them instead of measuring again.'
+}
+
+# status_words STATUS: what a run_agent status means, for the journal.
+status_words() {
+	case $1 in
+	1) printf 'exited on its own: %s' "$(agent_last_line)" ;;
+	2) printf 'timed out' ;;
+	3) printf 'idle for %s s' "$STALL_S" ;;
+	*) printf 'status %s' "$1" ;;
+	esac
 }
 
 # Task branches are pushed after every step, so work in progress is visible on GitHub.
@@ -376,10 +405,12 @@ prompt_implementer() {
 	printf '%s\n' "$file"
 }
 
+# prompt_evaluator ROUND [RETRY]: RETRY, when set, says why the previous attempt wrote no verdict.
 prompt_evaluator() {
-	local round=$1 file=$FACTORY_STATE/prompts/$ID-evaluator-$1.md dir=$RUN_REL/round-$1
+	local round=$1 retry=${2:-} file=$FACTORY_STATE/prompts/$ID-evaluator-$1.md dir=$RUN_REL/round-$1
 	{
 		printf '# Task %s, round %s of %s: evaluate the change\n\n' "$ID" "$round" "$ROUNDS_MAX"
+		[ -n "$retry" ] && printf '**This is a retry.** %s\n\n' "$retry"
 		printf 'All fitness gates passed: `%s/fitness.md`.\n\nRead:\n\n' "$dir"
 		printf -- '- `%s/task.md`, `%s/plan.md`, `%s/implementer.md`\n' "$RUN_REL" "$RUN_REL" "$dir"
 		if [ "$round" -gt 1 ]; then
@@ -417,8 +448,11 @@ implement_step() {
 		case $status in
 		0) ;;
 		2) TIMEOUTS=$((TIMEOUTS + 1)) && note "round $round: implementer timed out" ;;
-		3) STALLS=$((STALLS + 1)) && note "round $round: implementer stalled; evaluating its diff" ;;
-		*) note "round $round: implementer exited without a report" ;;
+		3)
+			STALLS=$((STALLS + 1))
+			note "round $round: implementer idle for ${STALL_S} s, stopped; evaluating its diff"
+			;;
+		*) note "round $round: implementer exited without a report ($(status_words "$status"))" ;;
 		esac
 		if [ -n "$violations" ]; then
 			VIOLATIONS=$((VIOLATIONS + 1))
@@ -489,23 +523,34 @@ fitness_step() {
 # evaluate_step ROUND: sets VERDICT to APPROVE, REVISE or NEEDS_GUIDANCE. Not called in $(...),
 # so its counters survive.
 evaluate_step() {
-	local round=$1 dir=$WT/$RUN_REL/round-$1 attempt status started verdict=''
+	local round=$1 dir=$WT/$RUN_REL/round-$1 attempt status started verdict='' retry=''
+	# A retry reuses the scratch copies and caches of the attempt before it (T-040 proposal 3).
+	local AGENT_TMPDIR=$FACTORY_STATE/tmp/evaluator-$ID-$STAMP-$round
 	for attempt in 1 2; do
 		started=$SECONDS
 		status=0
 		run_agent evaluator "$WT" "$dir/evaluation.md" "$TIMEOUT_EVALUATOR_S" readonly \
-			"$(prompt_evaluator "$round")" || status=$?
+			"$(prompt_evaluator "$round" "$retry")" || status=$?
 		SECONDS_EVALUATOR=$((SECONDS_EVALUATOR + SECONDS - started))
 		[ "$status" -eq 2 ] && TIMEOUTS=$((TIMEOUTS + 1))
+		[ "$status" -eq 3 ] && STALLS=$((STALLS + 1))
 		[ -s "$dir/evaluation.md" ] && break
-		note "round $round: evaluator attempt $attempt wrote no verdict (status $status)"
+		note "round $round: evaluator attempt $attempt wrote no verdict ($(status_words "$status"))"
+		retry="Attempt $attempt wrote no verdict ($(status_words "$status")). Your \`\$TMPDIR\` is "
+		retry+='the one it used: its scratch copies, plants and caches are still there, so reuse '
+		retry+='what they measured instead of measuring again, and write the verdict early.'
 	done
+	rm -rf "$AGENT_TMPDIR"
 	if [ -s "$dir/evaluation.md" ]; then
 		verdict=$(grep -m 1 -oE 'VERDICT:[*_[:space:]]*(APPROVE|REVISE|NEEDS_GUIDANCE)' \
 			"$dir/evaluation.md" | grep -oE 'APPROVE|REVISE|NEEDS_GUIDANCE' || true)
 		cp "$dir/evaluation.md" "$dir/feedback.md"
 	else
-		printf 'VERDICT: REVISE\n\nThe evaluator failed twice; re-check the plan.\n' >"$dir/feedback.md"
+		# Not "re-check the plan": T-040's plan was a stub, and the implementer cannot fix it.
+		printf 'VERDICT: REVISE\n\nThe evaluator failed twice, so nothing reviewed this round. ' \
+			>"$dir/feedback.md"
+		printf 'Re-check the change against `%s/task.md` and `round-%s/fitness.md`.\n' \
+			"$RUN_REL" "$round" >>"$dir/feedback.md"
 	fi
 	[ -n "$verdict" ] || verdict=REVISE
 	note "round $round: evaluator verdict $verdict"
@@ -726,6 +771,7 @@ record_metrics() {
 		--argjson fitness_fail "$FITNESS_FAIL_ROUNDS" --argjson revise "$REVISE_ROUNDS" \
 		--argjson violations "$VIOLATIONS" --argjson stalls "$STALLS" \
 		--argjson timeouts "$TIMEOUTS" --argjson planner_attempts "$PLANNER_ATTEMPTS" \
+		--argjson plan_problems "$PLAN_PROBLEMS" \
 		--argjson implementer_retries "$IMPLEMENTER_RETRIES" --argjson empty "$EMPTY_ROUNDS" \
 		--arg mp "$MODEL_PLANNER" --arg mi "$MODEL_IMPLEMENTER" \
 		--arg me "$MODEL_EVALUATOR" --arg mr "$MODEL_RETRO" '{
@@ -734,7 +780,7 @@ record_metrics() {
 			seconds: {planner: $planner, implementer: $implementer, evaluator: $evaluator},
 			first_round_fitness_pass: $first, fitness_fail_rounds: $fitness_fail,
 			revise_rounds: $revise, path_violations: $violations, stalls: $stalls,
-			timeouts: $timeouts, planner_attempts: $planner_attempts,
+			timeouts: $timeouts, planner_attempts: $planner_attempts, plan_problems: $plan_problems,
 			implementer_retries: $implementer_retries, empty_rounds: $empty,
 			product_diff_lines: $diff_lines, change_locality: $locality,
 			equivalents_claimed: $claimed,

@@ -16,18 +16,21 @@ MODEL_RETRO=${MODEL_RETRO:-strata/strata}
 STRATA_URL=${STRATA_URL:-http://127.0.0.1:8080/v1}
 
 # Limits on everything. The model does not always stop on its own, so every role has a hard
-# timeout and is stopped once its result file has been unchanged for DONE_GRACE_S, or for
-# INCOMPLETE_GRACE_S while the role's completeness check (the planner's: plan_complete) finds it
-# unfinished. A result file that exists at the timeout still counts. The first request after idle
-# includes a ~2 minute model load.
+# timeout, and is stopped when its session has been idle for STALL_S: no reply ended and no tool
+# call returned, which is one command that never returns. A role whose result file is whole is
+# stopped once the file has been unchanged for DONE_GRACE_S; a planner's plan is whole once
+# plan_complete says so. A result file that exists at the timeout still counts. The first request
+# after idle includes a ~2 minute model load.
 ROUNDS_MAX=${ROUNDS_MAX:-5}
 TIMEOUT_PLANNER_S=${TIMEOUT_PLANNER_S:-5400}
 TIMEOUT_IMPLEMENTER_S=${TIMEOUT_IMPLEMENTER_S:-4800}
-TIMEOUT_EVALUATOR_S=${TIMEOUT_EVALUATOR_S:-2400}
+# 3600, not 2400: T-040's evaluator did 36 minutes of measured work and was stopped four minutes
+# short of its verdict. An evaluator that hangs is now stopped by STALL_S, not by this.
+TIMEOUT_EVALUATOR_S=${TIMEOUT_EVALUATOR_S:-3600}
 TIMEOUT_RETRO_S=${TIMEOUT_RETRO_S:-2400}
 DONE_GRACE_S=${DONE_GRACE_S:-45}
-INCOMPLETE_GRACE_S=${INCOMPLETE_GRACE_S:-600}
-# Implementer only: stop when the diff has not changed for this long (it re-reviews forever).
+# Longer than the longest single reply seen (~7 min, T-050's planner) and than one mutation pass
+# (~500 s), the longest command a role is asked to run.
 STALL_S=${STALL_S:-900}
 WATCH_INTERVAL_S=${WATCH_INTERVAL_S:-15}
 LESSONS_LINES_MAX=${LESSONS_LINES_MAX:-150}
