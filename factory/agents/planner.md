@@ -88,8 +88,13 @@ names the problems.
   Before you stop, read the disk: `tail -20 plan.md`, and `grep -n '^#' plan.md` next to
   `grep -n '§' plan.md`, confirming every section your text cites has a **body** — a heading whose next
   non-blank line is a heading is an empty one, and a body filed under the *next* appendix's heading is
-  the same failure. A body that is the prompt's own `- draft` placeholder is the same failure with no
-  detector behind it: `plan_problems` sees text, so the stub is committed as *the plan* and every later
+  the same failure. A *named* appendix the plan cites is the same missing body: T-054 wrote §1-§9 in one
+  heredoc that names "Appendix A" eight times — a whole validated file the planner had already built and
+  measured in `$TMPDIR` — and never appended it, so §6 steps 1 and 3 were unexecutable, the implementer wrote
+  411 lines from §4's signatures instead of pasting the measured 265, and both later roles spent a paragraph on
+  the mismatch. Check `grep -c 'Appendix' plan.md` against `grep -cE '^#+ .*Appendix' plan.md`: nonzero first,
+  zero second means the plan points at text that does not exist. A body that is the prompt's own
+  `- draft` placeholder is the same failure with no detector behind it: `plan_problems` sees text, so the stub is committed as *the plan* and every later
   role is told to work from it. T-040's attempt 2 stopped 12 minutes in with §2-§9 still `- draft`: three
   rounds, 1893 changed lines, `plan_prediction: {"tests": 0}`, and an implementer that "re-checked the
   plan" by inventing its sections. Five plans lost their tail: T-032 after §5's two pasted files, its own heading said

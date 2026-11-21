@@ -78,3 +78,9 @@ One sharp lesson beats five vague ones.
   evaluator nits from T-NNN` backlog entry (T-037's two nits became T-051) and a human batches those.
   Proposals are for what no role can do: a product change outside the task's scope, an analyzer feature,
   a threshold, a backlog decision.
+- On a round that adds a harness (fuzz, property, golden), a pass on every gate says only that nothing
+  crashed: open the log for what the inputs *reached*. T-054's round 1 was all-green (`fuzz_ok` 1, `tests`
+  237, 0 mutants planted) with 23 of the new file's 32 asserts unreachable, and the number that showed it
+  (`Coverage: 166/13919`, 1.19%) was already in the planner's own scratch log and quoted nowhere. Fix the
+  plan's measurement rule, not the implementer that followed it; propose a fitness function only once the
+  analyzer can measure the number (`Coverage:` lives in the `zig build fuzz` log, not in `summary.json`).

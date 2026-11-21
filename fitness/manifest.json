@@ -198,10 +198,11 @@
     },
     {
       "id": "allocation-failure-tests",
-      "description": "TigerStyle: handle every error, including out of memory. Counts product files that allocate outside tests (allocation_sites) and have no std.testing.checkAllAllocationFailures test, which fails each allocation in turn. Gated as no_increase: a new allocating file comes with such a test. Once the count reaches 0 it can be tightened to <= 0.",
+      "description": "TigerStyle: handle every error, including out of memory. Counts product files that allocate outside tests (allocation_sites) and have no std.testing.checkAllAllocationFailures test, which fails each allocation in turn. T-053 closed the last one, so the gate is a hard zero: a new allocating file comes with such a test.",
       "kind": ["atomic", "temporal", "static", "automated"],
       "metric": "alloc_untested_files",
-      "op": "no_increase",
+      "op": "<=",
+      "threshold": 0,
       "gate": true
     },
     {
