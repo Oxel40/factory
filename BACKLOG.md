@@ -927,7 +927,7 @@ test (`--fuzz=50K`), and fails on any crash.
   `zig build fuzz --fuzz=50K` crashing on it.
 
 ## T-049: One golden-sample reader for every golden test
-status: in-progress
+status: done
 
 `tests/golden/framing_test.zig` and `tests/golden/dequantize_test.zig` each hold their own copy
 of the sample framing: `Sample`, `Progress`, `read_sample` and its guards. A guard fixed in one
