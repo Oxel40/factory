@@ -131,7 +131,10 @@ which names the problems.
   counts `test` declarations over all of `src/` and `tests/`, not what one `zig build test` step
   prints: T-035's §7 dictated "180 in the main step" for a step that runs 170, out of 185 declarations
   over three steps. Its numbers come from the scratch-copy run and may not contradict §8: T-022's
-  block said `tests: 227` for a plan adding 9 tests to 114.
+  block said `tests: 227` for a plan adding 9 tests to 114. One key is unpredictable by nature:
+  `fuzz_edges` is Zig's random-fuzzer edge count, and one scratch tree printed 615 while the three
+  runs after it printed 618, 642 and 614 (T-055) — that bought an implementer's Deviations paragraph
+  and an evaluator paragraph for noise. Leave it out of the block; §8 may say it tracks.
 - A count the plan dictates is the output of one named command, and it must be the command the
   implementer and the evaluator will run. T-026's §3 promised "126 changed lines (63 removed, 63
   added)" from GNU `diff`'s changed-line *pairs* while `git diff --numstat` reports 64/64 for the
@@ -243,3 +246,8 @@ which names the problems.
   that header, so the call answered `TypeMismatch`; item 5 handed a 31-byte tail to `read_sample`, which reads
   only the sample at the front and answers no error — the guard for a short tail lives in the `Samples` walk
   above it. Both became round-1 test failures once the implementer wrote them from prose.
+- A §Tests rationale for a new pin names an edit that still *compiles*. A constant a `comptime` block pins
+  cannot move, so "a fixture whose padding were 19 or 21 bytes moves this byte" is not a reachable input
+  (T-055 §7.2, the round's only plan defect, found by the evaluator's plant). The reachable edit is the
+  *write* that produces the byte — there, the `@memset` range at `src/quant/dequantize.zig:461`, which is
+  what the pin really catches. Right pin, wrong argument: only a plant tells them apart.
