@@ -1,0 +1,5 @@
+- 09:52:39Z started T-049: One golden-sample reader for every golden test (branch factory/T-049-20261121T095233Z, base 8545c7d16359)
+- 10:55:02Z round 1: implementer stalled; evaluating its diff
+- 10:55:19Z round 1: fitness gates failed
+- 11:16:17Z round 2: fitness gates pass
+- 11:29:17Z round 2: evaluator verdict APPROVE

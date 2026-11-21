@@ -14,6 +14,7 @@
 const std = @import("std");
 const assert = std.debug.assert;
 const quant = @import("quant"); // `build.zig` points this at `src/quant.zig`
+const sample = @import("sample.zig"); // the sample header reader, shared with the framing tests
 
 const samples_f32 = @embedFile("quant/f32.bin");
 const samples_f16 = @embedFile("quant/f16.bin");
@@ -36,22 +37,9 @@ const golden_iq3xxs_grid = @embedFile("quant/tables/iq3xxs_grid.bin");
 const golden_iq3s_grid = @embedFile("quant/tables/iq3s_grid.bin");
 const golden_iq2s_grid = @embedFile("quant/tables/iq2s_grid.bin");
 
-/// Bytes of one sample header: `u32 type_id`, `u32 element_count`, `u64 byte_count`.
-const header_bytes: u64 = 16;
-/// Bytes of one dequantized value. Units: bytes per element.
-const f32_bytes_per_element: u64 = 4;
-/// Most elements one sample may declare. Units: elements. Every model sample holds this many, and
-/// the limit is what keeps `element_count × 4` small before any multiply or slice happens.
-const element_count_max: u32 = 4_096;
-/// Samples each golden file takes from the model: the start of one tensor and the middle of the
-/// largest one. Units: samples.
-const model_sample_count: u32 = 2;
-/// Most samples one golden file may hold, the two model samples plus a synthetic one. Units:
-/// samples. This is what bounds the walk of a file.
-const sample_count_max: u32 = model_sample_count + 1;
 /// The largest golden file, `f32.bin`. Units: bytes. Sizes the buffer a corrupt-input test copies
 /// a whole file into.
-const file_bytes_max: u64 = 65_568;
+const largest_file_bytes: u64 = 65_568;
 
 comptime {
     // The thirteen files, at their lengths on disk: a sample section is 16 header bytes plus
@@ -85,21 +73,9 @@ comptime {
     // 1312 block bytes is 16 IQ2_S blocks of 82 bytes; each sample again holds 4096 elements of
     // 16_384 value bytes.
     assert(samples_iq2_s.len == 35_424); // 16 + 1312 + 16384, then 16 + 1312 + 16384
-    assert(sample_count_max == 3);
     // The element limit is also the out buffer's size, in bytes.
-    assert(element_count_max * f32_bytes_per_element == 16_384);
+    assert(sample.element_count_max * sample.f32_bytes_per_element == 16_384);
 }
-
-/// One sample: the format it declares, how many elements it holds, and the two sections of its
-/// bytes. The blocks are the model's own bytes; the values are what ggml made of them.
-const Sample = struct {
-    tensor_type: quant.TensorType,
-    elements: u32,
-    blocks: []const u8,
-    values: []const u8,
-};
-
-const Progress = struct { sample: Sample, rest: []const u8 };
 
 /// What one walk over a golden file covered. Units: samples, and elements compared.
 const Walk = struct { samples: u32, elements: u64 };
@@ -113,33 +89,6 @@ const Golden = struct {
     elements: u64,
 };
 
-/// The sample at the front of `bytes`, and the bytes after it. `expected` is the format the file
-/// is named for: a sample that declares another type is corrupt, not a surprise. Each guard below
-/// is the reason the slicing after it is inside the buffer.
-fn read_sample(bytes: []const u8, expected: quant.TensorType) !Progress {
-    if (bytes.len < header_bytes) return error.TruncatedSample; // bounds the header read
-    const type_id = std.mem.readInt(u32, bytes[0..4], .little);
-    const elements = std.mem.readInt(u32, bytes[4..8], .little);
-    const byte_count = std.mem.readInt(u64, bytes[8..16], .little);
-    const kind = try quant.from_u32(type_id); // refuses the ids outside the 13
-    if (kind != expected) return error.TypeMismatch;
-    if (elements == 0) return error.EmptySample;
-    if (elements > element_count_max) return error.TooManyElements; // before any multiply
-    // The width of a row comes from the size table, never from the file's own byte count, so a
-    // count that is not a whole number of blocks is refused here as `NotBlockAligned`.
-    const block_bytes: u64 = try quant.row_bytes(kind, elements);
-    if (byte_count != block_bytes) return error.ByteCountMismatch;
-    const value_bytes: u64 = elements * f32_bytes_per_element;
-    if (block_bytes + value_bytes > bytes.len - header_bytes) return error.TruncatedSample;
-    const sample: Sample = .{
-        .tensor_type = kind,
-        .elements = elements,
-        .blocks = bytes[header_bytes..][0..block_bytes],
-        .values = bytes[header_bytes + block_bytes ..][0..value_bytes],
-    };
-    return .{ .sample = sample, .rest = bytes[header_bytes + block_bytes + value_bytes ..] };
-}
-
 /// Every value of one sample against the bits ggml wrote for it, by pattern rather than by value,
 /// so a NaN payload and a negative zero count as the differences they are. Returns how many
 /// elements disagreed. It prints each one unless `quiet` is true, which is what a test that
@@ -148,7 +97,7 @@ fn read_sample(bytes: []const u8, expected: quant.TensorType) !Progress {
 fn compare_sample(out: []const f32, values: []const u8, sample_index: u32, quiet: bool) u32 {
     var mismatches: u32 = 0;
     for (out, 0..) |element, index| {
-        const base = index * f32_bytes_per_element;
+        const base = index * sample.f32_bytes_per_element;
         const expected: u32 = std.mem.readInt(u32, values[base..][0..4], .little);
         const made: u32 = @bitCast(element);
         if (expected != made) {
@@ -168,25 +117,19 @@ fn compare_sample(out: []const f32, values: []const u8, sample_index: u32, quiet
 /// function and no sample's values escape it. `quiet` reaches `compare_sample`: pass true
 /// unless the test's expectation is that every value of the file agrees.
 fn check_file(all: []const u8, kind: quant.TensorType, quiet: bool) !Walk {
-    if (all.len == 0) return error.TruncatedSample; // an empty file holds no samples
-    var out: [element_count_max]f32 = undefined;
-    var rest: []const u8 = all;
-    var walked: Walk = .{ .samples = 0, .elements = 0 };
+    var walk = try sample.Samples.init(all, kind); // the framing guards, an empty file included
+    var out: [sample.element_count_max]f32 = undefined;
+    var totals: Walk = .{ .samples = 0, .elements = 0 };
     var mismatches: u32 = 0;
-    while (rest.len > 0) {
-        // The sample limit bounds the walk: junk after the last sample cannot make it run on.
-        if (walked.samples == sample_count_max) return error.SampleCountTooLarge;
-        const progress = try read_sample(rest, kind);
-        const sample: Sample = progress.sample;
-        const row: []f32 = out[0..sample.elements];
-        try quant.dequantize(sample.tensor_type, sample.blocks, row);
-        mismatches += compare_sample(row, sample.values, walked.samples, quiet);
-        walked.samples += 1;
-        walked.elements += sample.elements;
-        rest = progress.rest;
+    while (try walk.next()) |one| {
+        const row: []f32 = out[0..one.element_count];
+        try quant.dequantize(one.tensor_type, one.block_bytes, row);
+        mismatches += compare_sample(row, one.value_bytes, totals.samples, quiet);
+        totals.samples += 1;
+        totals.elements += one.element_count;
     }
-    if (mismatches != 0) return error.ValueMismatch;
-    return walked;
+    if (mismatches != 0) return error.ValueMismatch; // one mismatch is enough, all are printed
+    return totals;
 }
 
 const golden = [_]Golden{
@@ -208,10 +151,10 @@ const golden = [_]Golden{
 comptime {
     assert(golden.len == 13);
     for (golden) |file| {
-        assert(file.bytes.len <= file_bytes_max); // the corrupt-input buffer holds any of them
+        assert(file.bytes.len <= largest_file_bytes); // the corrupt-input buffer holds any of them
         // The values alone are longer than the file, so the blocks are a compressed section of it
         // and not the whole of it: the walk has somewhere to put both.
-        assert(file.bytes.len > file.elements * f32_bytes_per_element);
+        assert(file.bytes.len > file.elements * sample.f32_bytes_per_element);
     }
 }
 
@@ -227,14 +170,14 @@ test "all samples of the thirteen walked formats dequantize to the values ggml w
 
 test "a flipped value byte is a mismatch, and the walk names the format it belongs to" {
     for (golden) |file| {
-        var buffer: [file_bytes_max]u8 = undefined;
+        var buffer: [largest_file_bytes]u8 = undefined;
         @memcpy(buffer[0..file.bytes.len], file.bytes);
         const whole: []const u8 = buffer[0..file.bytes.len];
         // The last byte of every file is the top byte of the last value of its last sample: for
         // `f16.bin` that is the 0x47 of ggml's 65504.0. The loop runs each file as the kind its
         // table entry names, and a printed mismatch says only the sample index, the element
         // index and both bit patterns: what says the kind reached the row function is that this
-        // is a value mismatch and not `read_sample`'s refusal of a foreign type id.
+        // is a value mismatch and not the shared reader's refusal of a foreign type id.
         buffer[whole.len - 1] ^= 0x01;
         try std.testing.expectError(error.ValueMismatch, check_file(whole, file.kind, true));
     }
@@ -242,64 +185,15 @@ test "a flipped value byte is a mismatch, and the walk names the format it belon
 
 test "a flipped block byte is a mismatch too, so the blocks really are what is read" {
     for (golden) |file| {
-        var buffer: [file_bytes_max]u8 = undefined;
+        var buffer: [largest_file_bytes]u8 = undefined;
         @memcpy(buffer[0..file.bytes.len], file.bytes);
         // The first block byte of the first sample, with the value section left exactly as ggml
         // wrote it: a dequantizer that read the wrong section, or nothing at all, agrees with the
         // values here and fails on this.
-        buffer[header_bytes] ^= 0xFF;
+        buffer[sample.header_bytes] ^= 0xFF;
         const whole: []const u8 = buffer[0..file.bytes.len];
         try std.testing.expectError(error.ValueMismatch, check_file(whole, file.kind, true));
     }
-}
-
-test "a file that stops inside a sample is refused, not read past its end" {
-    // Three bytes of the last value of the last sample are missing.
-    const cut: []const u8 = samples_f16[0..49_239];
-    try std.testing.expectError(error.TruncatedSample, check_file(cut, .f16, true));
-
-    // A header with nothing after it: the type answer comes before anything is sliced as block or
-    // value bytes, so a truncated file cannot hide a wrong type.
-    var header: [header_bytes]u8 = undefined;
-    @memcpy(&header, samples_f16[0..header_bytes]);
-    try std.testing.expectError(error.TypeMismatch, check_file(&header, .bf16, true));
-    std.mem.writeInt(u32, header[0..4], 2, .little); // Q4_0, a ggml type outside the 13
-    try std.testing.expectError(error.UnsupportedTensorType, check_file(&header, .f16, true));
-
-    // 4096 F16 elements are 8192 block bytes: the 16_384 of an F32 row of the same length is
-    // refused as a byte count, before the file's length could be blamed for it.
-    std.mem.writeInt(u32, header[0..4], 1, .little); // F16, the format asked for
-    std.mem.writeInt(u32, header[4..8], element_count_max, .little);
-    std.mem.writeInt(u64, header[8..16], element_count_max * f32_bytes_per_element, .little);
-    try std.testing.expectError(error.ByteCountMismatch, check_file(&header, .f16, true));
-
-    // 8_191, one byte short of the same 4_096 F16 elements' 8_192 block bytes. A guard that
-    // read `byte_count > block_bytes` would pass this one and blame the file's own length for
-    // it, so this is the input that pins the `!=` rather than only the `>` side.
-    std.mem.writeInt(u64, header[8..16], 8_192 - 1, .little);
-    try std.testing.expectError(error.ByteCountMismatch, check_file(&header, .f16, true));
-
-    // The same 16 header bytes with nothing after them and no elements declared. `row_bytes`
-    // prices 0 elements at 0 bytes and a 0-byte section is a slice of the 0 bytes left, so
-    // without the empty guard the walk reads a sample of nothing, walks on to the end of the
-    // buffer, and answers `Walk` of 1 sample and 0 elements instead of refusing.
-    std.mem.writeInt(u32, header[4..8], 0, .little);
-    std.mem.writeInt(u64, header[8..16], 0, .little);
-    try std.testing.expectError(error.EmptySample, check_file(&header, .f16, true));
-
-    // 0 elements declaring 8 block bytes, a byte count that is not the price of nothing. The
-    // empty answer comes before `row_bytes` is called; a guard that also demanded
-    // `byte_count == 0` would walk past this header and answer `ByteCountMismatch`.
-    std.mem.writeInt(u64, header[8..16], 8, .little);
-    try std.testing.expectError(error.EmptySample, check_file(&header, .f16, true));
-
-    // The same empty header (0 elements, 0 block bytes) with a type id this harness walks under
-    // another name: 0 is F32, a golden format, so `from_u32` accepts it and only the type check
-    // can refuse it. Both guards fire on this one input, and the type answer is the one given; an
-    // empty guard moved above the type check answers `EmptySample` here instead.
-    std.mem.writeInt(u32, header[0..4], 0, .little); // F32, walked as its own file
-    std.mem.writeInt(u64, header[8..16], 0, .little);
-    try std.testing.expectError(error.TypeMismatch, check_file(&header, .f16, true));
 }
 
 test "a sample over the element limit is refused, not read into a row of its size" {
@@ -307,28 +201,12 @@ test "a sample over the element limit is refused, not read into a row of its siz
     // = 4_097 elements and the 4_097 * 4 = 16_388 bytes that count prices: the byte-count guard
     // accepts that pair, so the limit is the only thing between this header and the row of 4_097
     // elements that `out` cannot hold.
-    var buffer: [file_bytes_max]u8 = undefined;
+    var buffer: [largest_file_bytes]u8 = undefined;
     @memcpy(&buffer, samples_f32);
-    const declared: u32 = element_count_max + 1;
+    const declared: u32 = sample.element_count_max + 1;
     std.mem.writeInt(u32, buffer[4..8], declared, .little);
-    std.mem.writeInt(u64, buffer[8..16], declared * f32_bytes_per_element, .little);
+    std.mem.writeInt(u64, buffer[8..16], declared * sample.f32_bytes_per_element, .little);
     try std.testing.expectError(error.TooManyElements, check_file(&buffer, .f32, true));
-}
-
-test "a file with more samples than the limit is refused, not walked to its end" {
-    // `f16.bin` twice: six well-formed samples where the limit allows three, all of them
-    // agreeing with their own values. Without the limit the walk returns six samples and
-    // 2 * 8_199 = 16_398 elements, because junk after the last sample is the only thing that
-    // would stop it.
-    const doubled = samples_f16 ++ samples_f16;
-    try std.testing.expectError(error.SampleCountTooLarge, check_file(doubled, .f16, true));
-
-    // `q4_k.bin` twice: 74_816 bytes of four well-formed samples where the limit allows three, so
-    // the guard is what stops this walk: after a fourth sample nothing is left to refuse. A
-    // guard reading `walked.samples > sample_count_max`, or one firing at 4 rather than 3, has no
-    // fifth sample to trip it and returns `Walk` of 4 samples, 4 * 4_096 = 16_384 elements.
-    const quad = samples_q4_k ++ samples_q4_k;
-    try std.testing.expectError(error.SampleCountTooLarge, check_file(quad, .q4_k, true));
 }
 
 test "every entry of every IQ lookup table is the entry ggml's own array holds" {
