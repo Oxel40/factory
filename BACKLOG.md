@@ -885,7 +885,7 @@ holds the CLI and the test registry, and every new command would make that worse
 - The `main.zig:70` mutant is killed.
 
 ## T-053: Fail every allocation of the GGUF file parser
-status: in-progress
+status: done
 
 TigerStyle: handle every error, out of memory included. `src/gguf/file.zig` is the only product
 file that allocates (`parse` allocates the metadata and tensor-info arrays), and no test fails
