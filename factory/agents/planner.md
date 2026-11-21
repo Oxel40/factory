@@ -78,6 +78,13 @@ names the problems.
   planner 45 s after the last *change* to it, so a `zig build test`, a `fitness/run.sh` or a scratch
   re-copy run while an appendix is still unwritten kills the attempt between blocks. Append the next
   block *before* any command that can run that long, and re-touch the file after it.
+  The command that puts the title line on disk is the **head of that first full write**, never a write of
+  its own. T-053's planner wrote only `PLAN` and the copied title, went off to read `std/testing.zig` and
+  start a baseline `fitness/run.sh`, and was stopped 45 s later with a 2-line plan; attempt 2 copied that
+  stub into `plan.md` and was stopped 75 s in. Nothing can call that plan empty: the checker exempts the
+  `## T-NNN:` title heading and there is no other heading, so both attempts' only note was "no
+  fitness-prediction block" — a symptom a stub cannot cure — and the round ran on 2 lines with
+  `plan_prediction: null`. §1-§9 with real bodies is what the file must hold before the first long command.
   Before you stop, read the disk: `tail -20 plan.md`, and `grep -n '^#' plan.md` next to
   `grep -n '§' plan.md`, confirming every section your text cites has a **body** — a heading whose next
   non-blank line is a heading is an empty one, and a body filed under the *next* appendix's heading is
@@ -94,7 +101,9 @@ names the problems.
   `plan-attempt-1.md` into `plan.md`, went off to re-measure the three sections it had been told were
   missing, and was stopped 120 s in with the file byte-identical to attempt 1 — so the truncated plan
   reached the implementer, who rebuilt three of its four code regions from §2.3/§3/§6/§7. Append the
-  missing sections in your first calls, measure afterwards, fix the numbers with `sed -i`.
+  missing sections in your first calls, measure afterwards, fix the numbers with `sed -i`. Check it
+  yourself: `cmp -s plan-attempt-1.md plan.md` being true means your retry wrote nothing, and it was true
+  for both T-052 and T-053.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are

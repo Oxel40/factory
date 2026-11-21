@@ -62,7 +62,13 @@ One sharp lesson beats five vague ones.
   handed on as the plan (T-040: 34 lines of `- draft`, `plan_prediction: {"tests": 0}`). The implementer
   then "re-checks the plan" by inventing it and the evaluator burns a pass disproving phantoms: fix the
   checker (a placeholder body is an empty section) and the role prompt's citation rule, not the
-  implementer's character.
+  implementer's character. A `plan.md` of 2 lines (`PLAN` plus the copied title) is the same fault one step
+  earlier and invisible to that checker for the same reason — the `## T-NNN:` title heading is exempt from
+  the empty-section rule, so the only note is the missing prediction block, which the retry then repeats
+  (T-053: both attempts killed by the 45 s grace after the seed write, 572 planner seconds for nothing, and
+  `cmp -s plan-attempt-1.md plan.md` true, as in T-052). That is an `agent_watch`/`plan_problems` fix under
+  Proposals, not a role lesson; the planner's half is that the seed write is the head of §1-§9, never its
+  own write.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
   `factory/lessons.md` told the evaluator that `run_fitness` never sets `FITNESS_MUTATION_BASE` long
   after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran
