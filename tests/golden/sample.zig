@@ -1,9 +1,12 @@
-//! The framing of one golden sample in `tests/golden/quant/`, the reader every golden test shares:
-//! the 16-byte sample header, the guards that read it, and the walk over a whole file. A sample
-//! declares its format, its element count and the width of its block section, and only the first
-//! two are taken at face value: the block section is priced by `row_bytes` of
-//! `src/gguf/tensor_type.zig`, and the file's own count only has to agree with that price. The
-//! walk ends when the samples of a file cover it exactly, so a cut tail or trailing junk is a
+//! The framing of the golden files, the reader every golden test shares. One framing is a sample
+//! of `tests/golden/quant/`: the 16-byte sample header, the guards that read it, and the walk over
+//! a whole file. A sample declares its format, its element count and the width of its block
+//! section, and only the first two are taken at face value: the block section is priced by
+//! `row_bytes` of `src/gguf/tensor_type.zig`, and the file's own count only has to agree with that
+//! price. The other framing is a case of `tests/golden/ops/`: a 16-byte header of four `u32` that
+//! declares a format, a vector width, a row count and an output length, and every section length
+//! follows from those four, so an op file stores no length the reader has to trust either. Both
+//! walks end only when what they read covers the file exactly, so a cut tail or trailing junk is a
 //! refusal rather than a short read. The bytes come from `@embedFile`: nothing here opens a file.
 
 const std = @import("std");
@@ -137,6 +140,132 @@ pub const Samples = struct {
 fn drain(all: []const u8, expected: TensorType) !void {
     var walk = try Samples.init(all, expected);
     while (try walk.next()) |_| {}
+}
+
+/// Bytes of one op case header: `u32 type_id`, `u32 vector_elements`, `u32 row_count` and
+/// `u32 output_values`. The three section lengths follow from those four, which is why no op case
+/// header carries a byte count for the reader to disagree with.
+pub const case_header_bytes: u64 = 16;
+/// Most elements one case may declare, for operand `b` and for one row of operand `a`.
+/// Units: elements. It is the sample limit under another name, and it fires before any length is
+/// derived: `case_vector_elements_max × case_row_count_max` is 65 536 elements, a count the size
+/// table itself prices without refusing it.
+pub const case_vector_elements_max: u32 = element_count_max;
+/// Most rows of operand `a` one case may declare. Units: rows. The matvec cases were generated
+/// with 16 rows of one model tensor each, and that is the most any case declares.
+pub const case_row_count_max: u32 = 16;
+/// Most cases one op file may hold. Units: cases. `matvec.bin` holds one case per format the
+/// product covers, which is more than the single-case files hold.
+pub const case_count_max: u32 = 5;
+
+/// One op case: what its header declares, and the three section lengths derived from that.
+/// None of the three lengths comes from the file, and the walk slices by them.
+const Case = struct {
+    tensor_type: TensorType,
+    vector_elements: u32, // elements of operand b, and of one row of operand a
+    row_count: u32, // rows of operand a
+    output_values: u32, // f32 values ggml wrote
+    tensor_bytes: u64, // operand a, the model's own block bytes
+    vector_bytes: u64, // operand b, f32
+    output_bytes: u64, // the op's result, f32
+};
+
+const CaseProgress = struct { case: Case, rest: []const u8 };
+
+/// The case at the front of `bytes`, and the bytes after it. `expected` is the format the file is
+/// named for, or `null` for a file like `matvec.bin` that holds one case per format and so names
+/// none. Every guard below is the reason the slicing after it stays inside the buffer, and each
+/// answers an error a hand-assembled header can hand this function; the two limits are what keep
+/// the derived lengths inside the integers that hold them before any of them is multiplied.
+fn read_case(bytes: []const u8, expected: ?TensorType) !CaseProgress {
+    if (bytes.len < case_header_bytes) return error.TruncatedCase; // bounds the header read
+    const type_id = std.mem.readInt(u32, bytes[0..4], .little);
+    const vector_elements = std.mem.readInt(u32, bytes[4..8], .little);
+    const row_count = std.mem.readInt(u32, bytes[8..12], .little);
+    const output_values = std.mem.readInt(u32, bytes[12..16], .little);
+    const kind = try quant.from_u32(type_id); // refuses the ids outside the 13
+    // A file that names one format refuses a case of any other; a file that names none accepts
+    // every id the table knows, and only the size table prices what it then costs.
+    const named: TensorType = expected orelse kind;
+    if (kind != named) return error.TypeMismatch;
+    // A case with nothing to read is refused before its counts are measured against the limits:
+    // a header with no vector elements and 17 rows is an empty case, not an over-large one.
+    if (vector_elements == 0 or row_count == 0 or output_values == 0) return error.EmptyCase;
+    if (vector_elements > case_vector_elements_max) return error.TooManyElements; // before price
+    if (row_count > case_row_count_max) return error.TooManyRows;
+    // Neither length is the file's: the rows of operand `a` are priced by the size table, so a
+    // count that is not a whole number of blocks of the declared format answers
+    // `NotBlockAligned` here. The `TooManyElements` that `row_bytes` can answer is unreachable:
+    // the two limits above multiply to 65 536 elements, far under `row_elements_max`.
+    const row_elements: u64 = @as(u64, vector_elements) * row_count;
+    const tensor_bytes: u64 = try quant.row_bytes(kind, row_elements);
+    const vector_bytes: u64 = @as(u64, vector_elements) * f32_bytes_per_element;
+    const output_bytes: u64 = @as(u64, output_values) * f32_bytes_per_element;
+    // What the case costs altogether, header included: no term of the sum comes from the file, and
+    // each is at most `case_row_count_max × case_vector_elements_max × 4` bytes, so the sum cannot
+    // wrap in `u64`. The whole case has to be in hand before anything is sliced, which is why this
+    // guard, not a bounds check on a slice, answers for a file cut inside a case.
+    const consumed: u64 = case_header_bytes + tensor_bytes + vector_bytes + output_bytes;
+    if (consumed > bytes.len) return error.TruncatedCase;
+    const case: Case = .{
+        .tensor_type = kind,
+        .vector_elements = vector_elements,
+        .row_count = row_count,
+        .output_values = output_values,
+        .tensor_bytes = tensor_bytes,
+        .vector_bytes = vector_bytes,
+        .output_bytes = output_bytes,
+    };
+    return .{ .case = case, .rest = bytes[consumed..] };
+}
+
+/// The cases of one op file, in order: the walk ends only when the cases cover the file exactly,
+/// so a cut tail or trailing junk is a refusal and never a short read. Every slice it hands out
+/// borrows `all`, which the caller owns for the whole walk.
+pub const Cases = struct {
+    rest: []const u8, // the bytes not yet walked; empty when the file is covered
+    expected: ?TensorType, // the format the file names, or `null` for a file of several formats
+    walked: u32, // cases handed out so far; never above `case_count_max`
+
+    /// A file of cases, either all of `expected` or, with `expected` null, of whatever format each
+    /// case declares. An empty file holds no case at all, which is a refusal, not an empty walk. A
+    /// buffer shorter than one header starts a walk: the refusal comes from reading the first case,
+    /// which is what keeps that refusal reachable for a buffer of any length.
+    pub fn init(all: []const u8, expected: ?TensorType) !Cases {
+        if (all.len == 0) return error.TruncatedCase; // an empty file holds no case
+        return .{ .rest = all, .expected = expected, .walked = 0 };
+    }
+
+    /// The next case, or `null` once the file is covered. The case limit fires before the next
+    /// header is read, so junk after the last whole case answers `CasesCountTooLarge` and not the
+    /// short read that walking off the end would give.
+    pub fn next(self: *Cases) !?Case {
+        if (self.rest.len == 0) return null; // the cases cover the file
+        if (self.walked == case_count_max) return error.CasesCountTooLarge; // bounds the walk
+        const progress = try read_case(self.rest, self.expected);
+        // Every case takes at least its header, so each call moves the walk forward.
+        assert(progress.rest.len < self.rest.len);
+        self.walked += 1;
+        assert(self.walked <= case_count_max); // Postcondition: the walk keeps its own limit.
+        self.rest = progress.rest;
+        return progress.case;
+    }
+};
+
+/// FNV-1a 64-bit start value, the hash of an empty input. Units: none.
+const fnv_offset_basis: u64 = 14_695_981_039_346_656_037;
+/// FNV-1a 64-bit prime, the multiplier of one round. Units: none.
+const fnv_prime: u64 = 10_995_116_282_11;
+
+/// FNV-1a over every byte of `bytes`, in order: the value moves when any byte of the range moves,
+/// and when two of its samples or cases trade places. Every checksum in the golden tests was read
+/// off the generated file, so the tests that compare them pin the goldens bit for bit for the ops
+/// that will be measured against them.
+pub fn checksum(bytes: []const u8) u64 {
+    assert(bytes.len > 0); // an empty range would pin nothing
+    var hash: u64 = fnv_offset_basis;
+    for (bytes) |byte| hash = (hash ^ byte) *% fnv_prime;
+    return hash;
 }
 
 test "a sample that declares another format or an id outside the table is refused" {

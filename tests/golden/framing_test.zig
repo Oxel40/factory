@@ -27,31 +27,18 @@ const samples_iq3_s = @embedFile("quant/iq3_s.bin");
 const samples_iq2_s = @embedFile("quant/iq2_s.bin");
 const samples_iq4_xs = @embedFile("quant/iq4_xs.bin");
 
-/// One golden file's size budget. Units: bytes, over all thirteen files together.
+/// Size budget of the quant goldens. Units: bytes, over the thirteen files of
+/// `tests/golden/quant/` together; the op files of `tests/golden/ops/` are held to their own
+/// budget of the same width in `ops_test.zig`.
 const file_bytes_max: u64 = 1_048_576;
 /// Boundary values in the synthetic F16 and BF16 samples: +0, -0, +inf, -inf, NaN, the smallest
 /// subnormal and the largest finite value. Units: elements.
 const special_count: u32 = 7;
 /// Bytes of a synthetic sample: its header, the stored two-byte patterns, and their f32 values.
 const special_sample_bytes: u64 = sample.header_bytes + special_count * 2 + special_count * 4;
-/// FNV-1a 64-bit start value, the hash of an empty input. Units: none.
-const fnv_offset_basis: u64 = 14_695_981_039_346_656_037;
-/// FNV-1a 64-bit prime, the multiplier of one round. Units: none.
-const fnv_prime: u64 = 10_995_116_282_11;
 /// Byte pairs the F32 rule compares: both samples of `f32.bin`, each holding `element_count_max`
 /// elements in its block section and its value section. Units: byte pairs.
 const f32_compared_pairs: u64 = 32_768;
-
-/// FNV-1a over every byte of `bytes`, in order: the value moves when any byte of the file moves,
-/// and when two of its samples trade places. Every `checksum` in the table below was read off the
-/// generated file, so the test that compares them pins the goldens bit for bit for the
-/// dequantizers that will be measured against them.
-fn checksum(bytes: []const u8) u64 {
-    assert(bytes.len > 0); // an empty file would pin nothing
-    var hash: u64 = fnv_offset_basis;
-    for (bytes) |byte| hash = (hash ^ byte) *% fnv_prime;
-    return hash;
-}
 
 /// One row per golden file: the embedded bytes, the format its name names, and the sizes measured
 /// from the generated file. Units: bytes, and samples.
@@ -282,7 +269,7 @@ test "every golden file holds the bytes the generator wrote" {
         // two samples of one file trade places. Neither changes the framing of a whole sample,
         // so nothing else here would see it, and these files are what the dequantizers of
         // `src/quant/` will be measured bit-exact against.
-        try std.testing.expectEqual(file.checksum, checksum(file.bytes));
+        try std.testing.expectEqual(file.checksum, sample.checksum(file.bytes));
     }
 }
 

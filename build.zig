@@ -73,4 +73,16 @@ pub fn build(b: *std.Build) void {
     });
     dequantize_tests.root_module.addImport("quant", quant_module);
     test_step.dependOn(&b.addRunArtifact(dequantize_tests).step);
+
+    // The CPU op goldens of `tests/golden/ops/`, one file per reference op of milestone M2, read
+    // by the case framing of `tests/golden/sample.zig` and priced by the same size table.
+    const ops_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/ops_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    ops_tests.root_module.addImport("quant", quant_module);
+    test_step.dependOn(&b.addRunArtifact(ops_tests).step);
 }
