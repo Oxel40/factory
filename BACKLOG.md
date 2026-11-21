@@ -1116,8 +1116,8 @@ then fails on a mutant it did not cause. T-038's evaluator already judged two of
 `src/quant/dequantize.zig` equivalent: the `run_end <= data_end` postcondition in
 `dequantize_rows`, and `@divExact` → `/` on the row count under its `%` guard. Neither is claimed.
 
-- Run `fitness/mutate.sh` with the whole of `src/quant/dequantize.zig` counted as changed (T-039's
-  round-2 evaluation shows how: a base commit in which the file is a stub).
+- Run `fitness/mutate.sh` with the whole of `src/quant/dequantize.zig` counted as changed: name the
+  file after the base, `fitness/mutate.sh . "$TMPDIR/m" HEAD src/quant/dequantize.zig`.
 - Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
   that names the mechanism, the way `fitness/mutate.sh` documents.
 - Tests and the claims file change; product code does not.

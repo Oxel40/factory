@@ -95,9 +95,9 @@ spent without being measured or evaluated.
   greps every one and a fabricated one buries the three items that were real.
 - A claim that a command *writes* something is pinned only at the sink. A test that captures the bytes in
   an `ArrayList` makes `try out.flush()` a no-op, so deleting that line — or the `defer close` beside it —
-  leaves `zig build test` green while the real CLI prints 0 bytes and leaks its mapping, and the mutation
-  tool has no statement-deletion operator to catch it (T-040 round 2: three such items under `26 of 26
-  mutants killed`). Give every command that builds a writer one test through a `std.Io.File.Writer` over a
+  leaves `zig build test` green while the real CLI prints 0 bytes and leaks its mapping (T-040 round 2:
+  three such items under `26 of 26 mutants killed`; the tool's `statement-delete` operator now plants
+  them). Give every command that builds a writer one test through a `std.Io.File.Writer` over a
   `std.testing.tmpDir` file, read the file back, and assert the fixture's length first. Never drive a
   command's own standard output: `zig build test` runs the artifact with `--listen=-` on that descriptor,
   so a test that lets a command print there hangs the build (T-040 round 3 measured it past 400 s).

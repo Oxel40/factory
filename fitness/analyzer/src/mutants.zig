@@ -26,6 +26,13 @@
 //! - `shift`: `<<` and `>>` swapped.             - `shift-amount`: `x >> N` becomes `x >> N + 1`.
 //! - `mask`: `x & M` loses M's highest set bit, `& 0x0F` to `& 0x7`.
 //! - `endian`: `.little` and `.big` swapped.
+//!
+//! And the bug no token operator can plant, which made all three of T-040's round-2 REVISE items:
+//!
+//! - `statement-delete`: one whole statement gone, a `flush()`, a counter's `+= 1`, or a `defer`
+//!   or `errdefer` that frees. Only calls, `try`, assignments and `defer`/`errdefer` are deleted,
+//!   and only when the statement is alone on its lines: a declaration's uses would stop compiling,
+//!   and `return`, `break` and `continue` are control flow the guard operators already reach.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -73,6 +80,8 @@ pub fn generate(
     }
     try guard_mutants(arena, source, &mutants);
     try limit_mutants(arena, tree, line_starts, wanted, &mutants);
+    if (mutants.items.len > mutants_max) return error.TooManyMutants;
+    try statement_mutants(arena, source, &mutants);
     if (mutants.items.len > mutants_max) return error.TooManyMutants;
     return mutants.items;
 }
@@ -332,6 +341,88 @@ fn limit_mutants(
     }
 }
 
+/// Each deletable statement of every block on eligible lines, deleted one at a time. Its lines
+/// become one empty line, which `fitness/mutate.sh` reports as "(line deleted)".
+fn statement_mutants(
+    arena: std.mem.Allocator,
+    source: Source,
+    mutants: *std.ArrayList(Mutant),
+) !void {
+    const tree = source.tree;
+    assert(source.eligible.len == source.line_starts.len);
+    const count_before = mutants.items.len;
+    var buffer: [2]Ast.Node.Index = undefined;
+    for (0..tree.nodes.len) |index| {
+        const node: Ast.Node.Index = @fromBackingInt(@intCast(@as(u32, @intCast(index))));
+        const statements = tree.blockStatements(&buffer, node) orelse continue;
+        for (statements) |statement| {
+            if (!deletable(tree, statement)) continue;
+            const lines = statement_lines(source, statement) orelse continue;
+            try mutants.append(arena, .{
+                .line = lines.first + 1,
+                .lines = lines.last - lines.first + 1,
+                .operator = "statement-delete",
+                .text = "",
+            });
+        }
+    }
+    assert(mutants.items.len - count_before <= tree.nodes.len);
+}
+
+/// Whether deleting `statement` is a plausible bug that still compiles: a call, a `try`, an
+/// assignment other than a `_ = x;` discard, or a `defer`/`errdefer`.
+fn deletable(tree: *const Ast, statement: Ast.Node.Index) bool {
+    const first = tree.firstToken(statement);
+    assert(first < tree.tokens.len);
+    const result = switch (tree.nodeTag(statement)) {
+        .@"defer", .@"errdefer", .@"try" => true,
+        .call, .call_one, .call_comma, .call_one_comma => true,
+        .builtin_call, .builtin_call_comma, .builtin_call_two, .builtin_call_two_comma => true,
+        .assign_mul, .assign_div, .assign_mod, .assign_add, .assign_sub => true,
+        .assign_shl, .assign_shl_sat, .assign_shr, .assign_bit_and, .assign_bit_xor => true,
+        .assign_bit_or, .assign_mul_wrap, .assign_add_wrap, .assign_sub_wrap => true,
+        .assign_mul_sat, .assign_add_sat, .assign_sub_sat => true,
+        .assign => !(tree.tokenTag(first) == .identifier and
+            std.mem.eql(u8, tree.tokenSlice(first), "_")),
+        else => false,
+    };
+    assert(!result or tree.lastToken(statement) >= first);
+    return result;
+}
+
+/// The first and last line (0-based) of a statement and its semicolon.
+const Lines = struct {
+    first: u32,
+    last: u32,
+};
+
+/// The lines `statement` fills, when it fills them alone: only indentation before it, only a
+/// comment after its semicolon, and every line eligible. Null otherwise.
+fn statement_lines(source: Source, statement: Ast.Node.Index) ?Lines {
+    const tree = source.tree;
+    const first_token = tree.firstToken(statement);
+    var end = tree.lastToken(statement);
+    if (end + 1 < tree.tokens.len and tree.tokenTag(end + 1) == .semicolon) end += 1;
+    const lines: Lines = .{
+        .first = line_of_token(source, first_token),
+        .last = line_of_token(source, end),
+    };
+    assert(lines.first <= lines.last);
+    for (lines.first..lines.last + 1) |line| {
+        if (!source.eligible[line]) return null;
+    }
+    const first_text = line_text(source, lines.first);
+    const before = first_text[0 .. tree.tokenStart(first_token) - source.line_starts[lines.first]];
+    if (std.mem.trim(u8, before, " \t").len != 0) return null;
+    const last_text = line_text(source, lines.last);
+    const end_column = tree.tokenStart(end) - source.line_starts[lines.last] +
+        @as(u32, @intCast(tree.tokenSlice(end).len));
+    assert(end_column <= last_text.len);
+    const after = std.mem.trim(u8, last_text[end_column..], " \t");
+    if (after.len != 0 and !std.mem.startsWith(u8, after, "//")) return null;
+    return lines;
+}
+
 /// Per line: whether a mutant may touch it. Wanted, inside a non-test function, and without an
 /// assert on it.
 fn eligible_lines(
@@ -556,4 +647,51 @@ test "tests, comptime blocks, test helpers and unary minus are not mutated" {
     ;
     const mutants = try mutants_of(arena_state.allocator(), source);
     try std.testing.expectEqual(@as(usize, 0), mutants.len);
+}
+
+test "calls, tries, assignments and defers are deleted whole; declarations and returns are not" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn flush(writer: *W, count: *u32) !void {
+        \\    defer writer.unlock();
+        \\    errdefer count.* = 0;
+        \\    count.* += 1;
+        \\    try writer.flush(); // the bytes leave here
+        \\    _ = writer.end;
+        \\    const width = 1;
+        \\    writer.print(
+        \\        "{d}",
+        \\        .{width},
+        \\    );
+        \\    if (count.* == 2) {
+        \\        writer.reset();
+        \\    }
+        \\    if (count.* == 3) writer.reset();
+        \\    writer.a(); writer.b();
+        \\    assert(count.* > 0);
+        \\    return;
+        \\}
+    ;
+    const mutants = try mutants_of(arena_state.allocator(), source);
+    const expected = [_]struct { u32, u32, []const u8 }{
+        .{ 12, 1, "negate" },
+        .{ 15, 1, "negate" },
+        .{ 7, 1, "limit" },
+        .{ 13, 1, "statement-delete" },
+        .{ 2, 1, "statement-delete" },
+        .{ 3, 1, "statement-delete" },
+        .{ 4, 1, "statement-delete" },
+        .{ 5, 1, "statement-delete" },
+        .{ 8, 4, "statement-delete" },
+    };
+    try std.testing.expectEqual(expected.len, mutants.len);
+    for (expected, mutants) |want, mutant| {
+        try std.testing.expectEqual(want[0], mutant.line);
+        try std.testing.expectEqual(want[1], mutant.lines);
+        try std.testing.expectEqualStrings(want[2], mutant.operator);
+        if (std.mem.eql(u8, want[2], "statement-delete")) {
+            try std.testing.expectEqualStrings("", mutant.text);
+        }
+    }
 }

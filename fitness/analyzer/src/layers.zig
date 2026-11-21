@@ -35,6 +35,8 @@ pub const Import = struct {
     line: u32,
     from: []const u8,
     to: []const u8,
+    /// Inside a `test` block: an import that makes the target's tests run (`reach.zig`).
+    in_test: bool,
 };
 
 pub const Kind = enum { upward, imports_tests };
@@ -62,8 +64,10 @@ pub fn imports(arena: std.mem.Allocator, tree: *const Ast, path: []const u8) ![]
     const from = try std.fs.path.resolveAlloc(arena, &.{path});
     const directory = std.fs.path.dirname(path) orelse ".";
     var found: std.ArrayList(Import) = .empty;
+    var test_end: Ast.TokenIndex = 0; // The closing brace of the test block `token` is in.
     var token: Ast.TokenIndex = 0;
     while (token + 2 < tree.tokens.len) : (token += 1) {
+        if (tree.tokenTag(token) == .keyword_test) test_end = test_block_end(tree, token);
         if (tree.tokenTag(token) != .builtin) continue;
         if (!std.mem.eql(u8, tree.tokenSlice(token), "@import")) continue;
         if (tree.tokenTag(token + 1) != .l_paren) continue;
@@ -78,10 +82,32 @@ pub fn imports(arena: std.mem.Allocator, tree: *const Ast, path: []const u8) ![]
             .line = @intCast(std.mem.count(u8, tree.source[0..start], "\n") + 1),
             .from = from,
             .to = try std.fs.path.resolveAlloc(arena, &.{ directory, target }),
+            .in_test = token < test_end,
         });
     }
     assert(found.items.len <= tree.tokens.len);
     return found.items;
+}
+
+/// The closing brace of the `test` block that starts at `test_token`, or the token itself when
+/// the block has none (a parse the analyzer reports elsewhere).
+fn test_block_end(tree: *const Ast, test_token: Ast.TokenIndex) Ast.TokenIndex {
+    assert(tree.tokenTag(test_token) == .keyword_test);
+    var depth: u32 = 0;
+    var token = test_token;
+    while (token < tree.tokens.len) : (token += 1) {
+        switch (tree.tokenTag(token)) {
+            .l_brace => depth += 1,
+            .r_brace => {
+                if (depth == 0) return test_token; // A brace closing something outside.
+                depth -= 1;
+                if (depth == 0) return token;
+            },
+            else => {},
+        }
+    }
+    assert(token == tree.tokens.len);
+    return test_token;
 }
 
 /// Checks every import of a product file against `layers`, and finds the files on cycles.
@@ -276,6 +302,28 @@ test "imports down the layers pass; up a layer, or into tests, is a violation" {
     try std.testing.expectEqual(@as(u32, 2), result.violations[1].line);
     try std.testing.expectEqual(@as(usize, 0), result.cycle_files.len);
     try std.testing.expectEqual(@as(usize, 0), result.unlisted_areas.len);
+}
+
+test "an import inside a test block is marked as one, and one outside it is not" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const paths = [_][]const u8{"src/quant.zig"};
+    const sources = [_][:0]const u8{
+        \\const table = @import("gguf/tensor_type.zig");
+        \\test {
+        \\    if (true) {}
+        \\    _ = @import("quant/float.zig");
+        \\}
+        \\const late = @import("quant/q8_0.zig");
+        ,
+    };
+    const found = try imports_of(arena, &paths, &sources);
+    try std.testing.expectEqual(@as(usize, 3), found.len);
+    try std.testing.expect(!found[0].in_test);
+    try std.testing.expect(found[1].in_test);
+    try std.testing.expectEqualStrings("src/quant/float.zig", found[1].to);
+    try std.testing.expect(!found[2].in_test);
 }
 
 test "files on an import cycle are found, and an unlisted area is reported once" {

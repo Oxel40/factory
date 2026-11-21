@@ -24,6 +24,7 @@ const Tag = std.zig.Token.Tag;
 
 const layers = @import("layers.zig");
 const mutants = @import("mutants.zig");
+const reach = @import("reach.zig");
 const vacuous = @import("vacuous.zig");
 
 /// Put a limit on everything: inputs beyond these bounds are rejected, not processed slowly.
@@ -106,6 +107,10 @@ const Summary = struct {
     /// Files that allocate outside tests and have no allocation-failure test.
     alloc_untested_files: u32,
     fuzz_tests: u32,
+    /// Files no `build.zig` root reaches; null without `--build`.
+    unreferenced_files: ?u32,
+    /// Files whose tests never run: their area root (or `src/main.zig`) skips them.
+    unregistered_files: u32,
 };
 
 const Report = struct {
@@ -114,6 +119,7 @@ const Report = struct {
     functions: []const Function,
     vacuous: []const Vacuous,
     layering: layers.Result,
+    reach: reach.Result,
 };
 
 /// One assert that can never fire, for the evaluator to see by file and line.
@@ -169,9 +175,16 @@ pub fn main(init: std.process.Init) !void {
     if (args.len >= 3 and std.mem.eql(u8, args[1], "--mutants")) {
         return print_mutants(arena, io, args[2], args[3..]);
     }
+    // `--build <build.zig>` names the roots that `reach.zig` searches from.
+    var sources_first: u32 = 1;
+    var roots: ?[]const []const u8 = null;
+    if (args.len >= 3 and std.mem.eql(u8, args[1], "--build")) {
+        roots = try read_build_roots(arena, io, args[2]);
+        sources_first = 3;
+    }
 
     var collection: Collection = .{};
-    for (args[1..]) |path| {
+    for (args[sources_first..]) |path| {
         const source = try std.Io.Dir.cwd().readFileAllocOptions(
             io,
             path,
@@ -182,20 +195,26 @@ pub fn main(init: std.process.Init) !void {
         );
         try analyze_source(arena, path, source, &collection);
     }
-    assert(collection.files.items.len == args.len - 1);
+    assert(collection.files.items.len == args.len - sources_first);
     try mark_recursion(arena, &collection);
     const layering = try layers.check(arena, collection.imports.items);
+    const resolved = try arena.alloc([]const u8, collection.units.items.len);
+    for (collection.units.items, resolved) |unit, *path| path.* = unit.resolved;
+    const reached = try reach.check(arena, resolved, collection.imports.items, roots);
 
     var summary = summarize(collection.files.items, collection.functions.items);
     summary.layer_violations = @intCast(layering.violations.len);
     summary.import_cycles = @intCast(layering.cycle_files.len);
     summary.unlisted_areas = @intCast(layering.unlisted_areas.len);
+    if (reached.unreferenced) |files| summary.unreferenced_files = @intCast(files.len);
+    summary.unregistered_files = @intCast(reached.unregistered.len);
     const report: Report = .{
         .summary = summary,
         .files = collection.files.items,
         .functions = collection.functions.items,
         .vacuous = collection.vacuous.items,
         .layering = layering,
+        .reach = reached,
     };
 
     var buffer: [4096]u8 = undefined;
@@ -204,6 +223,27 @@ pub fn main(init: std.process.Init) !void {
     try std.json.Stringify.value(report, .{ .whitespace = .indent_2 }, writer);
     try writer.writeByte('\n');
     try writer.flush();
+}
+
+/// The roots `build.zig` at `path` names, resolved against its directory.
+fn read_build_roots(
+    arena: std.mem.Allocator,
+    io: std.Io,
+    path: []const u8,
+) ![]const []const u8 {
+    assert(path.len > 0);
+    const source = try std.Io.Dir.cwd().readFileAllocOptions(
+        io,
+        path,
+        arena,
+        .limited(file_size_max),
+        .of(u8),
+        0,
+    );
+    const tree = try Ast.parse(arena, source, .{});
+    const roots = try reach.build_roots(arena, &tree, path);
+    assert(roots.len <= tree.tokens.len);
+    return roots;
 }
 
 /// Prints the mutants of `path` on `lines` (1-based; every line when none are given), one JSON
@@ -1038,6 +1078,7 @@ test "vacuous asserts are counted per file, by line" {
 test {
     _ = layers;
     _ = mutants;
+    _ = reach;
     _ = vacuous;
 }
 

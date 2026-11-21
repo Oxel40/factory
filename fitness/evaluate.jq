@@ -2,8 +2,8 @@
 # Inputs: $analysis[0], $manifest[0], $previous (metrics of the last history entry or null),
 # step results, log files, $root (project path prefix to strip), $tail (log lines to keep),
 # $mutation[0] (fitness/mutate.sh's result, or {} when it did not run), $mutation_ok (1, 0, or
-# null when mutation does not apply), $fuzz_ok (1, 0, or null without a fuzz step), and the two
-# hashes.
+# null when mutation does not apply), $fuzz_ok (1, 0, or null without a fuzz step), $fuzz_edges
+# (covered edges, or null), and the two hashes.
 
 def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
 def rel: ltrimstr($root);
@@ -53,6 +53,13 @@ def offenders($metric; $threshold):
   elif $metric == "unlisted_areas" then
     [$analysis[0].layering.unlisted_areas[]
       | "src/\(.)/ is in no layer: a human places it in fitness/analyzer/src/layers.zig"]
+  elif $metric == "unreferenced_files" then
+    [$analysis[0].reach.unreferenced[]? | "\(. | rel) is reached from no root in build.zig: " +
+      "nothing builds or tests it (a scratch file belongs in $TMPDIR)"]
+  elif $metric == "unregistered_files" then
+    [$analysis[0].reach.unregistered[] | "\(. | rel) is not imported in a test block of " +
+      (if test("/src/[^/]+\\.zig$") then "src/main.zig" else "its area root src/<area>.zig" end) +
+      ", so its tests never run"]
   elif $metric == "history_refs" then
     [$analysis[0].files[] | select(.history_refs > 0)
       | "\(.path | rel):\(.history_refs_first_line) narrates history" +
@@ -63,7 +70,8 @@ def offenders($metric; $threshold):
 
 ($analysis[0].summary + {
   build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies,
-  inspect_real_ok: $inspect_real_ok, mutation_ok: $mutation_ok, fuzz_ok: $fuzz_ok
+  inspect_real_ok: $inspect_real_ok, mutation_ok: $mutation_ok, fuzz_ok: $fuzz_ok,
+  fuzz_edges: $fuzz_edges
 } + ($mutation[0]
   | {mutants_planted, mutants_killed, mutants_survived, mutants_equivalent, mutation_score}
   | with_entries(select(.value != null)))) as $metrics

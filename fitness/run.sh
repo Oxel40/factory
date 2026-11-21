@@ -20,7 +20,12 @@
 # When the product has a `zig build fuzz` step, it runs with --fuzz=FITNESS_FUZZ_LIMIT (inputs per
 # fuzz test, default 50K): `fuzz_ok` is 1 when nothing crashed, 0 when something did, null
 # without the step. Zig's exit status does not say whether the fuzzer found a crash, so the log
-# is read for one.
+# is read for one. `fuzz_edges` is the edge count of the log's last `Coverage: a/n -> b/n` line
+# (b): the one sign that the inputs reach the code, where `fuzz_ok` only says nothing crashed.
+# It depends on how warm the corpus in the Zig cache is, so it is tracked, not gated.
+#
+# The analyzer gets `build.zig` with `--build`: its `.zig` paths are the roots from which
+# `unreferenced_files` counts the files nothing reaches.
 #
 # The result records which instrument measured it: `manifest` is a hash of the manifest that set
 # the thresholds and `analyzer` a hash of the analyzer's source, so history stays comparable when
@@ -90,6 +95,18 @@ inspect_real() {
 # status does not say whether the fuzzer found a crash, so three signals must agree on a pass:
 # exit status 0, no crashing input saved in the cache (the fuzzer writes it to f/crash), and a
 # fuzzing report with its run count. Text Zig might reword fails a run instead of passing it.
+# fuzz_edges: the covered edge count of the fuzz run's last `Coverage:` line, or null.
+fuzz_edges() {
+	local line
+	line=$(grep -E '^Coverage: ' "$work/fuzz.log" 2>/dev/null | tail -n 1 || true)
+	# `Coverage: 674/12842 -> 742/12842 (5.78%)`: the count after the arrow, or the only one.
+	if [[ $line =~ \-\>\ ([0-9]+)/ ]] || [[ $line =~ ^Coverage:\ ([0-9]+)/ ]]; then
+		printf '%s' "${BASH_REMATCH[1]}"
+	else
+		printf 'null'
+	fi
+}
+
 fuzz_run() {
 	if [ "$build_ok" -ne 1 ] ||
 		! (cd "$project" && zig build -l 2>/dev/null) | grep -qE '^[[:space:]]+fuzz([[:space:]]|$)'; then
@@ -140,7 +157,10 @@ main() {
 		while IFS= read -r -d '' f; do sources+=("$f"); done \
 			< <(find "$project/$dir" -name '*.zig' -type f -print0 | sort -z)
 	done
-	"$analyzer" "${sources[@]+"${sources[@]}"}" >"$work/analysis.json" || die "analyzer failed"
+	local build_args=()
+	[ -f "$project/build.zig" ] && build_args=(--build "$project/build.zig")
+	"$analyzer" "${build_args[@]+"${build_args[@]}"}" "${sources[@]+"${sources[@]}"}" \
+		>"$work/analysis.json" || die "analyzer failed"
 
 	local fmt_targets=("${sources[@]+"${sources[@]}"}")
 	[ -f "$project/build.zig" ] && fmt_targets+=("$project/build.zig")
@@ -180,8 +200,9 @@ main() {
 	local inspect_real_ok
 	inspect_real_ok=$(inspect_real)
 	: >"$work/fuzz.md"
-	local fuzz_ok
+	local fuzz_ok fuzz_edges_count=null
 	fuzz_ok=$(fuzz_run)
+	[ "$fuzz_ok" = null ] || fuzz_edges_count=$(fuzz_edges)
 
 	local manifest_hash analyzer_hash
 	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
@@ -204,7 +225,7 @@ main() {
 		--argjson build_ok "$build_ok" --argjson test_ok "$test_ok" \
 		--argjson fmt_ok "$fmt_ok" --argjson dependencies "$dependencies" \
 		--argjson inspect_real_ok "$inspect_real_ok" --argjson mutation_ok "$mutation_ok" \
-		--argjson fuzz_ok "$fuzz_ok" \
+		--argjson fuzz_ok "$fuzz_ok" --argjson fuzz_edges "$fuzz_edges_count" \
 		--rawfile build_log "$work/build.log" --rawfile test_log "$work/test.log" \
 		--rawfile fmt_log "$work/fmt.log" --arg root "$project/" \
 		--argjson tail "$log_tail_lines" \

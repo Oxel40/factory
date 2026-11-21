@@ -56,13 +56,13 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   round 1 shipped 148 lines of `open`/`close` with three planted errors all green; that is what
   made every other check in that round vacuous.
 - Kill the tests before approving. The Mutation section of `fitness.md` covers bounds, operands,
-  guards and limits; add by hand only what it cannot plant (the endianness, validate-after-advance,
-  state carried between calls, a swapped call argument, and **a whole deleted statement** —
-  `try out.flush();`, `defer close(...)`, `defer free(...)`) and confirm a test fails for each.
-  Statement deletion is the commonest gap: a writer captured in an `ArrayList` makes a `flush`
-  unpinnable and `no-surviving-mutants` says nothing about it (T-040 round 2: 26 of 26 tool mutants
-  killed while three deletions survived). T-001's evaluator killed 11/11; that is the evidence an APPROVE
-  rests on.
+  guards, limits and whole deleted statements (`statement-delete`: a call, a `try`, an assignment, a
+  `defer`/`errdefer`, when it is alone on its lines); add by hand only what it cannot plant (the
+  endianness, validate-after-advance, state carried between calls, a swapped call argument, a
+  statement that shares its line) and confirm a test fails for each. The deletion operator came
+  from T-040 round 2, where a writer captured in an `ArrayList` made `flush` unpinnable: 26 of 26
+  tool mutants killed while three deletions survived. T-001's evaluator killed 11/11; that is the
+  evidence an APPROVE rests on.
 - You are stopped at `TIMEOUT_EVALUATOR_S` (3600 s), or when no command has returned for 900 s, and an attempt that ends with no verdict costs the
   round *and* repeats every measurement: T-040 lost three attempts that way — each killed inside one long
   bash call, a batched plant loop doing many full rebuilds from a cold `$TMPDIR` cache — and its retry

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # fitness/mutate.sh: mutation testing of the product lines a change touched.
 #
-#   fitness/mutate.sh <project-dir> <out-prefix> [<base-rev>]
+#   fitness/mutate.sh <project-dir> <out-prefix> [<base-rev> [<file>...]]
 #
 # Plants one small bug at a time (fitness/analyzer/src/mutants.zig lists the operators) on the
 # src/ and tests/ lines changed since <base-rev> (every such line without one), runs `zig build
 # test` on a copy of the project, and records which mutants the tests kill. In tests/, only code
 # outside test blocks is mutated: the golden harness, whose guards are product code of their own.
+#
+# Files named after the base (paths relative to the project) are mutated whole, as if every line
+# had changed, and nothing else is: that is how a task kills the survivors in code written before
+# the gate existed (`fitness/mutate.sh . "$TMPDIR/m" HEAD src/quant/dequantize.zig`).
 #
 # Golden files are measuring instruments, so a changed one is mutated too (`golden-byte`): one
 # byte flipped at its start, its middle and its end, each of which the tests must notice. A mutant that does not compile
@@ -55,10 +59,12 @@ changed_lines() {
 		}'
 }
 
-# changed_files: the src/ and tests/ Zig files that exist now and changed since $base (all,
-# without a base).
+# changed_files: the named files; else the src/ and tests/ Zig files that exist now and changed
+# since $base (all, without a base).
 changed_files() {
-	if [ -z "$base" ]; then
+	if [ ${#named[@]} -gt 0 ]; then
+		printf '%s\n' "${named[@]}"
+	elif [ -z "$base" ]; then
 		(cd "$project" && find src tests -name '*.zig' -type f 2>/dev/null | sort)
 	else
 		{
@@ -83,7 +89,7 @@ tracked() {
 # changed_goldens: the golden data files under tests/golden/ that changed since $base. None
 # without a base: a whole-tree run is about code, and every golden file has been flipped once.
 changed_goldens() {
-	[ -n "$base" ] || return 0
+	[ -n "$base" ] && [ ${#named[@]} -eq 0 ] || return 0
 	{
 		git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'tests/golden/*.bin'
 		untracked 'tests/golden/*.bin'
@@ -112,7 +118,7 @@ collect() {
 	while IFS= read -r file; do
 		[ -n "$file" ] || continue
 		lines=()
-		if [ -n "$base" ] && tracked "$file"; then
+		if [ -n "$base" ] && [ ${#named[@]} -eq 0 ] && tracked "$file"; then
 			mapfile -t lines < <(changed_lines "$file")
 			[ ${#lines[@]} -gt 0 ] || continue
 		fi
@@ -180,11 +186,20 @@ equivalents() {
 		die "tests/equivalent_mutants.jsonl: every line must be {file, operator, original, mutated, reason}"
 }
 
+named_json() {
+	if [ ${#named[@]} -eq 0 ]; then echo '[]'; else printf '%s\n' "${named[@]}" | jq -R . | jq -sc .; fi
+}
+
 main() {
-	[ $# -ge 2 ] && [ $# -le 3 ] || die "usage: mutate.sh <project-dir> <out-prefix> [<base-rev>]"
+	[ $# -ge 2 ] || die "usage: mutate.sh <project-dir> <out-prefix> [<base-rev> [<file>...]]"
 	project=$(cd "$1" && pwd)
 	local out=$2
 	base=${3:-}
+	named=("${@:4}") # Global, like $base: changed_files and collect read it.
+	local file
+	for file in "${named[@]+"${named[@]}"}"; do
+		[ -f "$project/$file" ] || die "no file $file in $project"
+	done
 	mkdir -p "$(dirname "$out")"
 	analyzer=$(build_analyzer)
 	work=$(mktemp -d) # Global: the EXIT trap runs after main returns.
@@ -216,7 +231,7 @@ main() {
 		jq -c --arg result "$result" '. + {result: $result}' <<<"$mutant" >>"$work/results.jsonl"
 	done <"$work/selected.jsonl"
 
-	jq -s --arg base "$base" --argjson total "$total" \
+	jq -s --arg base "$base" --argjson total "$total" --argjson named "$(named_json)" \
 		--argjson seconds "$((SECONDS - started))" --slurpfile claims "$work/equivalents.json" '
 		def norm: gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ");
 		def claim($m): first($claims[0][] | select(.file == $m.file and .operator == $m.operator
@@ -227,6 +242,7 @@ main() {
 		| (map(select(.result != "invalid"))) as $valid
 		| {
 			base: (if $base == "" then null else $base end),
+			files: (if ($named | length) == 0 then null else $named end),
 			mutants_generated: $total,
 			mutants_truncated: ($total > length),
 			mutants_planted: ($valid | length),
@@ -248,13 +264,19 @@ main() {
 	jq -r 'def flat: gsub("^\\s+"; "") | gsub("\n\\s*"; " ⏎ ");
 		if .mutants_generated == 0 then
 			"### Mutation: not applicable" +
-				(if .base then " (no mutable src/ line changed since `\(.base[0:12])`)"
-				else " (no mutable line in src/)" end)
+				(if .files then " (no mutable line in \(.files | map("`\(.)`") | join(", ")))"
+				elif .base then " (no src/ or tests/ line changed since `\(.base[0:12])` is " +
+					"mutable: only test blocks, `comptime` blocks, `/// Test helper` bodies, " +
+					"declarations and asserts changed)"
+				else " (no mutable line in src/ or tests/)" end)
 		else
 		"### Mutation: \(.mutants_killed) of \(.mutants_planted) mutants killed" +
-			(if .base then " (lines changed since `\(.base[0:12])`)" else " (all of src/)" end),
+			(if .files then " (all of \(.files | map("`\(.)`") | join(", ")))"
+			elif .base then " (lines changed since `\(.base[0:12])`)" else " (all of src/)" end),
 		"",
-		"\(.mutants_invalid) did not compile and count for nothing; \(.seconds) s." +
+		(if .mutants_planted == 0 then
+			"None of the \(.mutants_invalid) mutants compiled, so no test was checked; \(.seconds) s."
+		else "\(.mutants_invalid) did not compile and count for nothing; \(.seconds) s." end) +
 			(if .mutants_truncated then
 				" Only the first \(.mutants_planted + .mutants_invalid) of \(.mutants_generated) ran."
 			else "" end),

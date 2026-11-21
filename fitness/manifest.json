@@ -170,6 +170,24 @@
       "gate": false
     },
     {
+      "id": "referenced-files",
+      "description": "Every Zig file under src/, tests/ and bench/ is reached through .zig imports from a root that build.zig names. Zig compiles only what a root reaches, so an unreached file is checked by the line rules but never built or tested: T-049's scratch probe failed three gates as dead code. Null without a build.zig.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "unreferenced_files",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true
+    },
+    {
+      "id": "registered-files",
+      "description": "Every file under src/<area>/ is imported inside a test block of its area root src/<area>.zig, and every area root inside a test block of src/main.zig. Otherwise its tests never run while tests and test_ok stay green (AGENTS.md: tests of a new file only run if the file is referenced).",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "unregistered_files",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true
+    },
+    {
       "id": "no-history-comments",
       "description": "Comments say what the code does, not how it came to be: no backlog task ids, mutants, factory roles (the planner, the evaluator, the reviewer), task documents (this task, the acceptance), or quoted declarations in src/ comments. That history belongs in commits and run journals. T-023 and T-026 removed every one, so the gate is a hard zero (the backlog entry's flip, made by the retro once T-026 merged).",
       "kind": ["atomic", "temporal", "static", "automated"],
@@ -221,6 +239,15 @@
       "op": "==",
       "threshold": 1,
       "gate": true
+    },
+    {
+      "id": "fuzz-coverage",
+      "description": "Edges the `zig build fuzz` run covered, from the last `Coverage:` line of its log: the one sign that the fuzz inputs reach the code they are meant to, where fuzz_ok only says nothing crashed (T-054's round 1 passed every gate at 1.19% coverage). Tracked, not gated: the count depends on how warm the corpus in the Zig cache is. Null without a fuzz step.",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "fuzz_edges",
+      "op": "track",
+      "threshold": null,
+      "gate": false
     },
     {
       "id": "mutation-score",

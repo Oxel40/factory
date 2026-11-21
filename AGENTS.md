@@ -61,7 +61,9 @@ library source: `zig env` prints `std_dir`; grep there for `pub fn <name>`.
 - **Tests of a new file only run if the file is referenced.** Zig compiles only what is
   reachable, so add each new file to the test block of its area's root file, next to the area's
   directory: `src/quant.zig` for `src/quant/`, `src/gguf.zig` for `src/gguf/`. A new area gets a
-  root file, and `src/main.zig` references only the area roots.
+  root file, and `src/main.zig` references only the area roots. The `registered-files` gate
+  checks both, and `referenced-files` fails any Zig file no `build.zig` root reaches: a scratch
+  probe belongs in `$TMPDIR`, not in the tree.
 - **A file belongs to one module.** Rooting it in a second module is a compile error (`file exists
   in modules 'a' and 'b'`), so a helper shared by test modules under `tests/` is reached by a
   relative `@import`. Its `test` blocks then run in every test binary that imports it, while the
