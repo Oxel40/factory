@@ -1189,7 +1189,7 @@ generator writes, so the two agree bit for bit.
   mismatched `x`.
 
 ## T-063: Pin the SIMD width of the golden generator
-status: todo
+status: in-progress
 
 `tests/golden/gen/run.sh` builds ggml with `-mcpu=baseline`, and this toolchain no longer
 accepts that flag (`printf '\n' | zig c++ -mcpu=baseline -E -dM -` fails with `unsupported
