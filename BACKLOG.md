@@ -1169,7 +1169,7 @@ larger, port ggml's `exp` approximation instead of using `@exp`.
   tiny negative, never NaN), `gate = 0`, and mismatched lengths refused by an assert.
 
 ## T-058: Quantized matvec reference op
-status: in-progress
+status: done
 
 `src/ops/matvec.zig`: `out[r] = row(r) · x` for the rows of a quantized tensor, the plain
 reference that M5's fast kernels are tested against. Each row is dequantized with
@@ -1244,7 +1244,7 @@ it back with `gguf/file.zig`'s `parse`.
 
 ## T-062: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-056, T-057
+origin: nits of T-056, T-057, T-058
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -1284,6 +1284,17 @@ written, and later tasks move them: find each place by its text.
 >   `tests/golden/gen/run.sh`: replace the unsupported `-mcpu=baseline` with flags that actually pin
 >   the SIMD width (e.g. `-mno-avx -mno-avx2 -mno-avx512f -mno-fma`), and state in line 40 that
 >   x86-64 always takes the `__SSE2__` branch of `ggml_vec_swiglu_f32`.
+
+### Nits from T-058 (Quantized matvec reference op)
+
+> - `src/ops/matvec.zig:256-257`: "No other input in the suite hands `matvec` an `x` longer than one
+>   row" is false as written — `matvec(&made, empty_row, 0, &short_x, &empty)` at
+>   `src/ops/matvec.zig:318` hands a 7-element `x` to a tensor whose rows hold 0 elements. The
+>   conclusion survives, so state that instead: no other input *reaches the length comparison* with
+>   a long `x`, because that call is answered `NotWholeRows` at line 40, before line 51. Suggested
+>   wording: "No other input in the suite reaches that comparison with an `x` longer than one row -
+>   the zero-element row case is refused as `NotWholeRows` first - so this test's crash is what
+>   kills the weakening."
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
