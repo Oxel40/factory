@@ -11,13 +11,26 @@
 //! its caller hands it and nothing of the model that calls it, so a value the model reads out of
 //! the GGUF metadata arrives as an argument.
 
+const gguf_model = @import("gguf/model_files.zig"); // the tensor pair an op is handed
+// The size table prices the rows an op reads.
+const tensor_type_module = @import("gguf/tensor_type.zig");
+
+pub const Tensor = gguf_model.Tensor;
+pub const TensorType = tensor_type_module.TensorType;
+pub const row_bytes = tensor_type_module.row_bytes;
+pub const from_u32 = tensor_type_module.from_u32;
+
 const rms_norm_module = @import("ops/rms_norm.zig");
 const swiglu_module = @import("ops/swiglu.zig");
+const matvec_module = @import("ops/matvec.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
 
+pub const matvec = matvec_module.matvec;
+
 test {
     _ = @import("ops/rms_norm.zig");
     _ = @import("ops/swiglu.zig");
+    _ = @import("ops/matvec.zig");
 }

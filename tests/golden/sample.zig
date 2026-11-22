@@ -161,7 +161,7 @@ pub const case_count_max: u32 = 5;
 
 /// One op case: what its header declares, and the three section lengths derived from that.
 /// None of the three lengths comes from the file, and the walk slices by them.
-const Case = struct {
+pub const Case = struct {
     tensor_type: TensorType,
     vector_elements: u32, // elements of operand b, and of one row of operand a
     row_count: u32, // rows of operand a

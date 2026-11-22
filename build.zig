@@ -94,7 +94,12 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
+    // `src/ops/matvec.zig` imports `src/quant/dequantize.zig` by path, so the `ops` module holds
+    // every file the `quant` module roots, and Zig keeps one file in one module. The name `quant`
+    // still resolves in this module - `tests/golden/sample.zig`, shared with the two test modules
+    // above, imports it - but to the ops root, which re-exports the table names the framing prices
+    // a case with.
     ops_tests.root_module.addImport("ops", ops_module);
-    ops_tests.root_module.addImport("quant", quant_module);
+    ops_tests.root_module.addImport("quant", ops_module);
     test_step.dependOn(&b.addRunArtifact(ops_tests).step);
 }
