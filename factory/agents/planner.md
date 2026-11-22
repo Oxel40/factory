@@ -91,7 +91,12 @@ which names the problems.
   `cat "$scratch/file.zig"`, never retyped text, then re-count the fence in the plan you wrote (`awk` the block
   out of `plan.md` into `wc -l`) so it equals the heading's `(N lines`, §3's table and §6's `wc -l` Check —
   T-060 wrote 61 in all three and pasted 55, so the implementer spent a Deviation adding six blank lines back
-  and the evaluator a paragraph judging that choice.
+  and the evaluator a paragraph judging that choice. For a block *appended* to an existing file the base is a
+  fourth owner: the fence count must equal §3's `+N` **and** `Check_after − wc -l (base)`, and the pasted range
+  is `base+1..end`, never a line number remembered from the scratch tree. T-058's Appendix D is "lines 837–1069
+  of the measured file" over an 833-line base: 233 fenced lines against a §3 row of `+236`, and the three lost
+  lines are the blank and the two `@import("ops")` consts the block needs to compile — the implementer invented
+  their wording, and §6.5's `wc -l 1069` was only reachable once they existed.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are
@@ -146,7 +151,11 @@ which names the problems.
   runs after it printed 618, 642 and 614 (T-055) — that bought an implementer's Deviations paragraph
   and an evaluator paragraph for noise. Leave it out of the block; §8 may say it tracks.
 - A count the plan dictates is the output of one named command, and it must be the command the
-  implementer and the evaluator will run. T-026's §3 promised "126 changed lines (63 removed, 63
+  implementer and the evaluator will run. A column *derived* from the other columns of the same table row is
+  output too: T-058's §4.3 `|measured − figure|` column was hand-computed and wrong on all five rows by 10²–10³
+  (`4.63e-11` for `4.63e-8`), and the evaluator repeated one of those numbers in round-1 feedback, so the mistake
+  outlived the plan. Print the column with `awk` over the two pasted literals and paste what it gives.
+  T-026's §3 promised "126 changed lines (63 removed, 63
   added)" from GNU `diff`'s changed-line *pairs* while `git diff --numstat` reports 64/64 for the
   same edit; the implementer spent a Deviations paragraph and the evaluator a conformance paragraph
   on the artifact, and a §6 step calling any other count "a mistake" read as a real deviation.
@@ -154,7 +163,11 @@ which names the problems.
   `date -u +%s` when you start and write a complete `plan.md` by the middle of it, marking the
   checks you have not run yet `not run`; then improve it with further writes. A prototype
   that grew past ~300 lines is the contract's split signal, and `NEEDS_GUIDANCE` is a file too.
-  T-008 attempt 1 died at the 2400 s timeout with a finished 664-line design and no file.
+  T-008 attempt 1 died at the 2400 s timeout with a finished 664-line design and no file. Append each appendix
+  with `cat >>` the moment the command that measured it returns: a design that lives only in `$TMPDIR` is worth
+  nothing at the timeout, and T-058's attempt 1 lost its whole 5400 s that way — scratch tree at 292/292 tests,
+  its `build.zig` diff written, no `plan.md` and so no `plan-attempt-1.md` to fall back on, and a second attempt
+  that re-measured the same thing.
 - The plan is the *file*, not your reply: call the write tool, then stop. Nothing you *say* counts
   as evidence either. T-006 attempt 1 emitted the plan as chat text and claimed "plan written"
   (status 1, 7 minutes lost); T-008 attempt 2 made 25 tool calls, never called write, and reported
@@ -191,14 +204,22 @@ which names the problems.
   two signs from `element + 1` where ggml masks `signs[l]` with `kmask_iq2xs[j]`. The appendix's file had
   all of it right. Two versions of one mapping in one plan is one bad copy-paste from a wrong port, and
   the golden test is what finds it out.
-- Two comment shapes keep shipping false, and the scratch copy settles both (the general rule is in
-  `factory/lessons.md`). A label naming *which* iteration produced a listed element is read off that
+- Four comment shapes keep shipping false; the scratch copy settles two of them, and the plan itself
+  settles the other two (the general rule is in `factory/lessons.md`). A label naming *which* iteration produced a listed element is read off that
   loop's own division: element 64 of 64-element groups is group **1**, and T-032 dictated "group 2"
   twice — in a fixture comment and in the prose beside it — plus a "group 1 has no qs byte of its own"
   when every group owns 32. And a comment saying what a *different* formula would give states the whole
   expression under that change, the fixture's own subtrahend included: "would give 53.5" shipped where
   the mutated element is `37.5 + 16 - 0.75 = 52.75`. Make the change in the scratch copy and print the
-  number, or do not write the sentence.
+  number, or do not write the sentence. An **order** claim must agree with the line order in the same
+  appendix *and* with every §7 test name that mentions those guards: T-058 dictated "`x` of any other length is
+  `VectorLengthMismatch` and a `scratch` shorter than one row `ScratchTooSmall`, both refused before a byte of
+  the tensor is priced" 250 lines above its own test `the buffer guards run before the range guard, and the row
+  price before both`, with `row_bytes` the second statement of §4.1 — it shipped verbatim and was the round's
+  first feedback item. A **digits** claim must agree with the format string it cites, which the same fenced block
+  often quotes a little lower: T-058's "written to the seven significant digits the README prints" sits above a
+  line quoting `%.6g`, in a file that already said "six" elsewhere. Before pasting, grep the plan for the noun
+  inside the comment (`price`, `significant`, `before`) and read every hit.
 - Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
   fixture-shape claims in tests. The scratch-copy `fitness/run.sh` you already run now measures them
   (`no-vacuous-asserts`, gate, `no_increase` off 0 since T-023 cleared the tree: any new one fails

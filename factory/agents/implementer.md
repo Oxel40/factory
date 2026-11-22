@@ -82,7 +82,15 @@ spent without being measured or evaluated.
   plan-dictated false facts with greps and copied a third verbatim —
   `assert(split_third_data_bytes < split_third_data_start_bytes); // its tensor fits its file`, a line comparing
   68 < 128 — which came back as a nit and queued another nits task. The check is the same one the plan failed: do
-  the two quantities the comment names appear on that line?
+  the two quantities the comment names appear on that line? A comment *you* write to replace a plan-false one is a
+  new claim, judged the same way: plant the change it describes and paste what the build prints. T-058 round 1
+  rewrote a plan comment as "a guard that refused only the short side would answer the long vector with row 0's
+  dot, 36.0, and both the second refusal below and the untouched buffer would catch that it was taken" — the
+  weakened guard produces no value at all (`panic: for loop over objects with non-equal lengths`, lengths 8 and 9),
+  so that sentence became the round's second feedback item. And an appended appendix that does not compile because
+  it names a symbol the file does not hold is a plan gap, not your mistake: the paste lost the join. Add the import
+  the block needs, count those lines in the report, and measure the gap by comparing §3's `+N` with `wc -l` of the
+  appendix's fenced block (T-058: 233 fenced against `+236`, the difference a blank and two `@import("ops")` consts).
 - Every turn ends in a tool call until your report is written. A reply with no tool call ends your
   session: T-034's round-1 implementer emitted a message holding only a `thinking` block 75 s in
   (`stopReason: stop`), exited with the tree byte-identical to the task base and no report, and the

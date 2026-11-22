@@ -121,4 +121,9 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   13 formats", "q4_k is 18 704, not 18 688" (11 of the plan's 13 sizes were right, and §7, not §4.3,
   holds them) — plus bf16 patterns attributed to §4.4 that §4.4 never wrote. The two real defects
   still came out, but an unquotable "verified by me" is unfalsifiable and the retro reads numbers as
-  fact.
+  fact. The reverse error costs the same: a number *copied out* of the plan is a claim about the tree, so
+  re-measure it before repeating it. T-058's round-1 feedback item 5 carried the plan's §4.3 difference figure
+  (`4.84e-10`) unqueried; the helper prints `4.84e-9`, and the round-2 implementer spent a paragraph correcting the
+  evaluator over a plan that round had already superseded. Same for the text you order rewritten: name the
+  `plan.md:NNN` lines your fix contradicts, or the next round records "Deviations from the plan: None" while its
+  line counts move.
