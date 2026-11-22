@@ -1151,7 +1151,7 @@ already lists it). `src/main.zig` references the new root, as it does the others
   large-value case where an f32 accumulator would lose precision.
 
 ## T-057: SwiGLU reference op
-status: in-progress
+status: done
 
 `src/ops/swiglu.zig`: `pub fn swiglu(out: []f32, gate: []const f32, up: []const f32) void`,
 `silu(gate) * up` element by element, ported from ggml's `ggml_vec_swiglu_f32` (or `ggml_silu_f32`
@@ -1244,7 +1244,7 @@ it back with `gguf/file.zig`'s `parse`.
 
 ## T-062: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-056
+origin: nits of T-056, T-057
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -1263,6 +1263,27 @@ written, and later tasks move them: find each place by its text.
 >   `expectEqual(@as(u32, @bitCast(rms_norm_epsilon)), @as(u32, @bitCast(recorded)))` — then that
 >   plant fails. Pre-existing at the base in the sense that the op case header carries no epsilon;
 >   T-059's format work may make it moot.
+
+### Nits from T-057 (SwiGLU reference op)
+
+> - `tests/golden/ops_test.zig:747` — nothing pins `report.worst_index`, so weakening
+>   `if (apart > report.worst_ulp)` to `>=` survives (planted in a copy: `zig build test` exits 0),
+>   even though two comments (lines 695 and 819) state the element as a fact ("3 ulps at element
+>   585"). Add `try std.testing.expectEqual(@as(u32, 585), report.worst_index);` beside the
+>   `worst_ulp`/`differing_elements` pins in the SwiGLU walk test: 585 is measured (the bound-lowered
+>   run prints it), and it kills that plant and pins the index the failure print reports.
+> - `tests/golden/gen/run.sh:21` and `:40` — the `-mcpu=baseline` the golden build is recorded with no
+>   longer exists in this toolchain (`printf '\n' | zig c++ -mcpu=baseline -E -dM -` → `zig: error:
+>   unsupported option '-mcpu=' for target 'x86_64-pc-linux-gnu'`), so line 23's "the baseline CPU"
+>   and line 40's "`-mcpu=baseline` asks for no SIMD path in the first place" guarantee nothing, and
+>   `tests/golden/ops/README.md:10`'s "Re-running `run.sh` reproduces these bytes" cannot currently be
+>   run. Measured at the base: x86-64 defines `__SSE2__` whatever the `-mcpu`, and the golden's 640
+>   output words are exactly the SSE2 `ggml_v_silu`/`ggml_v_expf` polynomial's (0 differ), so a
+>   regeneration whose compiler defaults to AVX2/AVX512 would take a different polynomial and move
+>   every SwiGLU output byte, invalidating this task's 12/3 pins and possibly the bound of 4. Fix in
+>   `tests/golden/gen/run.sh`: replace the unsupported `-mcpu=baseline` with flags that actually pin
+>   the SIMD width (e.g. `-mno-avx -mno-avx2 -mno-avx512f -mno-fma`), and state in line 40 that
+>   x86-64 always takes the `__SSE2__` branch of `ggml_vec_swiglu_f32`.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
