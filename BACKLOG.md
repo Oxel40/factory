@@ -1169,7 +1169,7 @@ larger, port ggml's `exp` approximation instead of using `@exp`.
   tiny negative, never NaN), `gate = 0`, and mismatched lengths refused by an assert.
 
 ## T-058: Quantized matvec reference op
-status: todo
+status: in-progress
 
 `src/ops/matvec.zig`: `out[r] = row(r) · x` for the rows of a quantized tensor, the plain
 reference that M5's fast kernels are tested against. Each row is dequantized with
