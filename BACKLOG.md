@@ -1218,6 +1218,38 @@ ggml's SSE2 polynomial, because the runtime will have its own SIMD and GPU paths
 - Only `tests/golden/gen/` and `tests/golden/ops/README.md` change.
 
 
+## T-066: One golden test file per op
+status: todo
+
+`tests/golden/ops_test.zig` is the second hotspot of the last 20 tasks (1 073 lines, five tasks),
+because every M2 op task appends its comparison tests to it. Three more op goldens come next
+(T-059, T-064, T-065). Split the file before they land, so that an op task changes its own test
+file plus, at most, one shared helper.
+
+- `tests/golden/ops_test.zig` keeps what is about the op files as files: the case tables, the
+  byte budget, the framing refusals, the bit-for-bit pins of files and output sections, and the
+  README checks.
+- Each op's comparison tests move to its own file: `tests/golden/rms_norm_test.zig`,
+  `tests/golden/swiglu_test.zig`, `tests/golden/matvec_test.zig`.
+- The comparison helpers they share (`f32_values`, `count_differences`, `unwritten`,
+  `ulp_order`, `ulp_difference`, `worst_ulp_difference`, `UlpReport`, and whatever else more
+  than one op file uses) move to one shared file, `tests/golden/compare.zig`, reached by a
+  relative `@import` (see the module notes in `AGENTS.md`).
+- Move the code; do not rewrite it. Every test keeps its name and its body, apart from the
+  imports and the names of helpers that become `pub`.
+- While here: the op case header's `output_values` has no named limit (T-050 proposal). It is
+  safe today because it is widened to `u64` and then bounded by the buffer. Give it a named
+  maximum in `tests/golden/sample.zig` like `case_row_count_max`, refuse a larger value before it
+  is used, and test both sides of the bound.
+
+### Acceptance
+- `zig build test` passes, and the `tests` metric goes up only by the new bound tests: no test
+  is lost or counted twice.
+- No op's comparison test is left in `tests/golden/ops_test.zig`, and no op test file defines a
+  helper that another op test file also needs.
+- Only `tests/golden/` and `build.zig` change.
+
+
 ## T-059: Golden data for mRoPE
 status: todo
 
@@ -1260,7 +1292,9 @@ a tensor format. T-064 and T-065 reuse it.
   source.
 - `ops.c` calls ggml for every value it writes; the evaluator checks this by reading it.
 - The new framing has refusal tests like the first one's (short header, unknown op, too many
-  values, the walk ends only at the end of the file).
+  values, the walk ends only at the end of the file), and every count in its header has a named
+  maximum that is checked before the count sizes anything.
+- The mRoPE comparison tests live in their own file under `tests/golden/`, as T-066 set up.
 
 
 ## T-064: Golden data for the MoE router's top-k gating
@@ -1384,3 +1418,236 @@ written, and later tasks move them: find each place by its text.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
+
+## T-067: Move the quant test fixture out of `src/quant/dequantize.zig`
+status: todo
+
+`src/quant/dequantize.zig` is the top hotspot of the last 20 tasks (8 tasks, 841 lines now). It
+changes together with `src/main.zig` and `tests/golden/dequantize_test.zig` in five tasks each. About
+300 of its lines are a test fixture inside a product file: the byte-map constants from
+`attn_name` to `fixture_file_bytes`, `write_fixture_data`, `build_fixture_file`, `Fixture`,
+`parse_fixture`, `unwritten` and the `expect_*` helpers, plus the `dequantize_rows` tests that
+use them. That forced T-055's scope to say "only the test blocks of `dequantize.zig`", and its
+seven `limit` mutants of fixture constants come back as `invalid` in every mutation run of the
+file.
+
+- Move the fixture to `src/quant/testing.zig`, the pattern `src/gguf/testing.zig` already uses:
+  a file only tests import, registered from `src/quant.zig`'s test block. Its helpers keep their
+  `/// Test helper` comments, so the mutation tool leaves them alone.
+- Move the `dequantize_rows` tests that are built on the fixture with it, or next to it; the
+  planner decides which, and says why.
+- Move the code; do not rewrite it. Every test keeps its name and its body.
+- Do not merge it with `src/gguf/testing.zig` or with `src/model/config.zig`'s `build_fixture`.
+  All three already build through `gguf/builder.zig`, and their shapes differ (T-060 proposal 5,
+  decided).
+
+### Acceptance
+- `zig build test` passes with the same `tests` count.
+- `src/quant/dequantize.zig` holds `dequantize`, `dequantize_rows` and the tests that need no
+  fixture, and is at least 250 lines shorter.
+- A mutation run of the file, `fitness/mutate.sh . "$TMPDIR/m" HEAD src/quant/dequantize.zig`,
+  plants no mutant in fixture code and leaves no unclaimed survivor.
+- Only `src/quant/`, `src/quant.zig` and `tests/equivalent_mutants.jsonl` change.
+
+
+## T-068: Kill or claim every surviving mutant in the GGUF cursor, header and tensor types
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
+before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
+(`8fff92a`), so those operators have never run on them. T-055 did the same for
+`src/quant/dequantize.zig`; follow it.
+
+- Run `fitness/mutate.sh . "$TMPDIR/m" HEAD src/gguf/cursor.zig src/gguf/header.zig src/gguf/tensor_type.zig` with a `timeout` of its own (about 100 s per file).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents. A claim needs a reason a
+  reader can check, not "no test reaches it".
+- Also pin the shared fixture's element type (T-060 proposal 1): changing `.f32` to `.f16` in
+  `src/gguf/testing.zig`'s `build_shard` passes every test today, because each test that uses the
+  fixture asserts a refusal. Add one test that opens the shard through `model_files.open` and
+  asserts the tensor's type and the length of its bytes. A gguf test cannot decode values: quant
+  sits above gguf in the layering.
+- Tests and the claims file change; product code does not, unless a survivor shows a real bug.
+  Then fix the bug, and say so first in the report.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/gguf/cursor.zig`, `src/gguf/header.zig`, `src/gguf/tensor_type.zig`. The report quotes the
+  run's summary line and lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/`, the test blocks of the named files and of `src/gguf/testing.zig`, and
+  `tests/equivalent_mutants.jsonl` change (or the product fix the report names).
+
+
+## T-069: Kill or claim every surviving mutant in the GGUF metadata and tensor infos
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
+before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
+(`8fff92a`), so those operators have never run on them. T-055 did the same for
+`src/quant/dequantize.zig`; follow it.
+
+- Run `fitness/mutate.sh . "$TMPDIR/m" HEAD src/gguf/metadata.zig src/gguf/tensor_info.zig` with a `timeout` of its own (about 100 s per file).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents. A claim needs a reason a
+  reader can check, not "no test reaches it".
+- Tests and the claims file change; product code does not, unless a survivor shows a real bug.
+  Then fix the bug, and say so first in the report.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/gguf/metadata.zig`, `src/gguf/tensor_info.zig`. The report quotes the
+  run's summary line and lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/`, the test blocks of the named files, and `tests/equivalent_mutants.jsonl` change
+  (or the product fix the report names).
+
+
+## T-070: Kill or claim every surviving mutant in the GGUF file parser and builder
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
+before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
+(`8fff92a`), so those operators have never run on them. T-055 did the same for
+`src/quant/dequantize.zig`; follow it.
+
+- Run `fitness/mutate.sh . "$TMPDIR/m" HEAD src/gguf/file.zig src/gguf/builder.zig` with a `timeout` of its own (about 100 s per file).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents. A claim needs a reason a
+  reader can check, not "no test reaches it".
+- Tests and the claims file change; product code does not, unless a survivor shows a real bug.
+  Then fix the bug, and say so first in the report.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/gguf/file.zig`, `src/gguf/builder.zig`. The report quotes the
+  run's summary line and lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/`, the test blocks of the named files, and `tests/equivalent_mutants.jsonl` change
+  (or the product fix the report names).
+
+
+## T-071: Kill or claim every surviving mutant in `src/gguf/model_files.zig`
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
+before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
+(`8fff92a`), so those operators have never run on them. T-055 did the same for
+`src/quant/dequantize.zig`; follow it.
+
+- Run `fitness/mutate.sh . "$TMPDIR/m" HEAD src/gguf/model_files.zig` with a `timeout` of its own (about 100 s per file).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents. A claim needs a reason a
+  reader can check, not "no test reaches it".
+- Tests and the claims file change; product code does not, unless a survivor shows a real bug.
+  Then fix the bug, and say so first in the report.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/gguf/model_files.zig`. The report quotes the
+  run's summary line and lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/`, the test blocks of the named files, and `tests/equivalent_mutants.jsonl` change
+  (or the product fix the report names).
+
+
+## T-072: Kill or claim every surviving mutant in the float, Q8_0, Q2_0 and K-quant dequantizers
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
+before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
+(`8fff92a`), so those operators have never run on them. T-055 did the same for
+`src/quant/dequantize.zig`; follow it.
+
+- Run `fitness/mutate.sh . "$TMPDIR/m" HEAD src/quant/float.zig src/quant/q8_0.zig src/quant/q2_0.zig src/quant/k_quants.zig` with a `timeout` of its own (about 100 s per file).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents. A claim needs a reason a
+  reader can check, not "no test reaches it".
+- Tests and the claims file change; product code does not, unless a survivor shows a real bug.
+  Then fix the bug, and say so first in the report.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/quant/float.zig`, `src/quant/q8_0.zig`, `src/quant/q2_0.zig`, `src/quant/k_quants.zig`. The report quotes the
+  run's summary line and lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/`, the test blocks of the named files, and `tests/equivalent_mutants.jsonl` change
+  (or the product fix the report names).
+
+
+## T-073: Kill or claim every surviving mutant in the IQ4 and IQ3 dequantizers
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
+before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
+(`8fff92a`), so those operators have never run on them. T-055 did the same for
+`src/quant/dequantize.zig`; follow it.
+
+- Run `fitness/mutate.sh . "$TMPDIR/m" HEAD src/quant/iq4.zig src/quant/iq3_xxs.zig src/quant/iq3_s.zig` with a `timeout` of its own (about 100 s per file).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents. A claim needs a reason a
+  reader can check, not "no test reaches it".
+- Tests and the claims file change; product code does not, unless a survivor shows a real bug.
+  Then fix the bug, and say so first in the report.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/quant/iq4.zig`, `src/quant/iq3_xxs.zig`, `src/quant/iq3_s.zig`. The report quotes the
+  run's summary line and lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/`, the test blocks of the named files, and `tests/equivalent_mutants.jsonl` change
+  (or the product fix the report names).
+
+
+## T-074: Kill or claim every surviving mutant in the IQ2_S dequantizer and the IQ tables
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
+before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
+(`8fff92a`), so those operators have never run on them. T-055 did the same for
+`src/quant/dequantize.zig`; follow it.
+
+- Run `fitness/mutate.sh . "$TMPDIR/m" HEAD src/quant/iq2_s.zig src/quant/iq_tables.zig` with a `timeout` of its own (about 100 s per file).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents. A claim needs a reason a
+  reader can check, not "no test reaches it".
+- Tests and the claims file change; product code does not, unless a survivor shows a real bug.
+  Then fix the bug, and say so first in the report.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/quant/iq2_s.zig`, `src/quant/iq_tables.zig`. The report quotes the
+  run's summary line and lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/`, the test blocks of the named files, and `tests/equivalent_mutants.jsonl` change
+  (or the product fix the report names).
+
+
+## T-075: Kill or claim every surviving mutant in the model configuration and the CLI front
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
+before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
+(`8fff92a`), so those operators have never run on them. T-055 did the same for
+`src/quant/dequantize.zig`; follow it.
+
+- Run `fitness/mutate.sh . "$TMPDIR/m" HEAD src/model/config.zig src/cli/run.zig` with a `timeout` of its own (about 100 s per file).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents. A claim needs a reason a
+  reader can check, not "no test reaches it".
+- Tests and the claims file change; product code does not, unless a survivor shows a real bug.
+  Then fix the bug, and say so first in the report.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/model/config.zig`, `src/cli/run.zig`. The report quotes the
+  run's summary line and lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/`, the test blocks of the named files, and `tests/equivalent_mutants.jsonl` change
+  (or the product fix the report names).
+
+
+## T-076: Kill or claim every surviving mutant in the `inspect` and `dequantize` commands
+status: todo
+
+The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
+before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
+(`8fff92a`), so those operators have never run on them. T-055 did the same for
+`src/quant/dequantize.zig`; follow it.
+
+- Run `fitness/mutate.sh . "$TMPDIR/m" HEAD src/cli/inspect.zig src/cli/dequantize.zig` with a `timeout` of its own (about 100 s per file).
+- Kill each survivor with a test, or claim it in `tests/equivalent_mutants.jsonl` with a reason
+  that names the mechanism, the way `fitness/mutate.sh` documents. A claim needs a reason a
+  reader can check, not "no test reaches it".
+- Tests and the claims file change; product code does not, unless a survivor shows a real bug.
+  Then fix the bug, and say so first in the report.
+
+### Acceptance
+- The same mutation run leaves no unclaimed survivor in `src/cli/inspect.zig`, `src/cli/dequantize.zig`. The report quotes the
+  run's summary line and lists every claim with its reason, and the evaluator checks each one.
+- Only `tests/`, the test blocks of the named files, and `tests/equivalent_mutants.jsonl` change
+  (or the product fix the report names).
