@@ -12,9 +12,12 @@
 //! the GGUF metadata arrives as an argument.
 
 const rms_norm_module = @import("ops/rms_norm.zig");
+const swiglu_module = @import("ops/swiglu.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
+pub const swiglu = swiglu_module.swiglu;
 
 test {
     _ = @import("ops/rms_norm.zig");
+    _ = @import("ops/swiglu.zig");
 }
