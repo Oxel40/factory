@@ -106,6 +106,15 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   `## Notes` recorded that `.f32` → `.f16` at `src/gguf/testing.zig:34` passes 266/266 (and did so at the
   base, 265/265), so the one property of the fixture three areas now share that no test pins — its element
   type, and with it any decoded value — would have been lost with the run.
+- Audit **every** `## Deviations from the plan` item against `plan.md` before weighing any of them:
+  `grep -n` the step or section it cites. A citation to something the plan has no heading or step for
+  (`§5 step A`, `C.0`, `§6 C.2 line 542`) means the implementer deviated from an instruction that does
+  not exist, so the deviation is a fiction and the change it justifies is out of scope: check the diff
+  for the file that phantom named. T-057's Deviation 1 said a step ordered a sentence fixed in
+  `tests/golden/ops/README.md`, a file its §9 puts out of scope, quoting a sentence present in neither
+  file; the implementer's `edit` there failed only because its remembered text did not match, and the
+  false line still went into the approved record while every gate and every real deviation passed. "I
+  checked each deviation" covers only the ones you grepped, so grep all of them and say which you did.
 - Quote `plan.md` from the file, never from memory: re-grep it for the section id and the literal
   before citing either. T-027's evaluation "verified" two plan errors with numbers that appear
   nowhere in the plan it judged — `file_bytes_max = 600_000`, "§4.3's literals are wrong for 10 of

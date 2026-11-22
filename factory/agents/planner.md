@@ -116,7 +116,11 @@ which names the problems.
   passes: whether the tests catch bugs is the evaluator's check, on the real code, and a
   prototype's mutants are thrown away with it. Where the task exempts code from unit tests, a
   signature and prose are enough. T-008's planner spent ~20 of its 40 minutes compiling and
-  mutating an `open()` no test could touch, and produced no plan at all. Nor do §6 Steps assign a
+  mutating an `open()` no test could touch, and produced no plan at all. If you run a pass anyway to
+  fill §8, take each kill's mechanism from the run's own `killed_by=` field: `killed_by=compilation`
+  (an unused capture) is the compiler, not a test, and §8 crediting a test with it is a false claim —
+  T-057's §8 credited the `unwritten` prefill for a statement-delete that never compiled, and its
+  planner spent ~30 of its 80 minutes on three such passes for that one sentence. Nor do §6 Steps assign a
   mutant run to the implementer: T-009's step 7 did, and its implementer ran 32 mutants — the
   slowest implement so far — to find two cases the plan should simply have named in §Tests.
 - Never put a whole-tree mutation run in §6 Steps, and never name a report file for the
@@ -222,6 +226,15 @@ which names the problems.
   assert left the whole suite green (the evaluator's plant, the round's only nit). Name in the comment the two
   quantities and the operator the line holds, and pin a byte map's fit on the writer-built length rather than on
   a bound the constants satisfy by luck.
+- Which code produced a **golden artifact** is a measured claim, not a premise you inherit from the task
+  text: reproduce the artifact's bytes from each candidate in the scratch copy you already have, and paste
+  how many of its words each one matches. T-057's §2, §4.1 and C.3 repeated the task's account that the
+  SwiGLU golden came from the C `expf`, and dictated it into three comments; the 640 output words of
+  `tests/golden/ops/swiglu.bin` are ggml's SSE2 `ggml_v_expf`/`ggml_v_silu` polynomial's — 0 differ, against
+  70 differing (worst 116 ulps) for glibc `expf` — so the task's fallback ("port the polynomial if the bound
+  is exceeded") rests on a false premise and that port would be bit-exact. A probe that already walks those
+  values is one candidate expression away from the number, and a wrong one outlives the round in the
+  comments you dictated.
 - A fact about what a **tool answers** is measured by asking that tool in this session, on the finished
   scratch copy — the error set the compiler *infers*, and every command line the plan tells someone to run.
   T-037's §2 and §3 ordered "`dequantize`'s error set shrinks to `error{ SizeMismatch }`", which is

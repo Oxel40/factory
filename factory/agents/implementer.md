@@ -98,7 +98,11 @@ spent without being measured or evaluated.
   `parse_inspect`, `usage_text`, `file_count_max` — none of which exists in any revision, plus mutant
   counts that contradicted `round-2/fitness.json`. A plan citation is a claim like any other: it counts
   only with the text `sed -n '48,62p' <run>/plan.md` prints in *this* session, because the evaluator
-  greps every one and a fabricated one buries the three items that were real.
+  greps every one and a fabricated one buries the three items that were real. Re-read the plan from disk
+  after your own context is compacted, before you cite a section *or act on one*: T-057's round 1 obeyed a
+  remembered `§5 step A` that no revision of that plan contains and tried to edit
+  `tests/golden/ops/README.md`, a file its §9 puts out of scope, then reported the phantom as a plan error
+  (`C.0` and `§6 C.2 line 542` are the same memory). A step you cannot `grep -n` is not an instruction.
 - A claim that a command *writes* something is pinned only at the sink. A test that captures the bytes in
   an `ArrayList` makes `try out.flush()` a no-op, so deleting that line — or the `defer close` beside it —
   leaves `zig build test` green while the real CLI prints 0 bytes and leaks its mapping (T-040 round 2:
