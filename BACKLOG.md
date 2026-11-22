@@ -1189,7 +1189,7 @@ generator writes, so the two agree bit for bit.
   mismatched `x`.
 
 ## T-059: Golden data for mRoPE, router top-k and causal conv1d
-status: todo
+status: in-progress
 
 The next three M2 ops, the same way T-050 did the first three: extend `tests/golden/gen/ops.c`
 and check in the output under `tests/golden/ops/`, through the same layout, README and framing
