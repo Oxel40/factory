@@ -52,7 +52,10 @@ works instead, plan and state the assumption.
 
 **The orchestrator checks the plan as a document** before anyone implements it: sections 1 to 9
 have numbered headings (`## 1. Goal`), every heading has a body that is more than a placeholder
-(`- draft`, `TBD`), every `§N` or `§N.M` and every `Appendix X` the plan cites has a heading, and
+(`- draft`, `TBD`), every `§N` or `§N.M` the plan cites has a heading of that number, every
+`Appendix X` it cites has a heading whose title *starts* with `Appendix X` (a mention such as
+`### 4.3 Wiring (Appendix C)` does not count), an appendix heading that states `(N lines` over
+one fenced block holds exactly N lines in that block, and
 the `fitness-prediction` block exists and uses only metric names the analyzer measures (the keys
 of `.metrics` in the last line of `fitness/history.jsonl`). A plan that fails gets one retry,
 which names the problems.

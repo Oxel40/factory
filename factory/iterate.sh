@@ -212,6 +212,10 @@ status_plan_incomplete=5
 # A plan cut off at its end is reported as such, with every section it cites but never wrote on
 # one line: T-052's three separate "cites §10.N" lines read as citation typos, and its retry went
 # off to re-measure instead of writing the missing sections.
+# An appendix counts as written only under a heading whose title starts with its name: T-056's
+# attempt 1 passed while three sections cited an Appendix C that only "### 4.3 ... (Appendix C)"
+# mentioned. An appendix heading that states "(N lines" over one fenced block must hold N lines:
+# T-060 stated 61 and pasted 55, and the same mismatch cost T-049 and T-054 a round each.
 plan_problems() {
 	local plan=$1 prediction known unknown first
 	first=$(grep -m 1 -v '^[[:space:]]*$' "$plan" || true)
@@ -221,9 +225,20 @@ plan_problems() {
 		function placeholder_check() {
 			if (section != "" && body > 0 && real == 0) print "placeholder section: `" section "`"
 		}
-		/^[ \t]*```/ { pending = ""; fence = !fence; body++; real++; next }
-		fence { next }
+		function appendix_check() {
+			if (appendix != "" && appendix_stated >= 0 && appendix_fences == 1 &&
+				appendix_lines != appendix_stated)
+				print appendix " states " appendix_stated " lines, but its code block has " \
+					appendix_lines
+			appendix = ""
+		}
+		/^[ \t]*```/ {
+			if (!fence && appendix != "") appendix_fences++
+			pending = ""; fence = !fence; body++; real++; next
+		}
+		fence { if (appendix != "") appendix_lines++; next }
 		/^#+[ \t]/ {
+			appendix_check()
 			level = match($0, /[^#]/) - 1
 			if (pending != "" && level <= pending_level) print "empty section: `" pending "`"
 			placeholder_check()
@@ -238,7 +253,15 @@ plan_problems() {
 			title = $0
 			sub(/^#+[ \t]+(§)?/, "", title)
 			if (match(title, /^[0-9]+(\.[0-9]+)*/)) have[substr(title, 1, RLENGTH)] = 1
-			if (match($0, /Appendix [A-Z0-9]+/)) have_appendix[substr($0, RSTART, RLENGTH)] = 1
+			if (match(title, /^Appendix [A-Z0-9]+/)) {
+				appendix = substr(title, 1, RLENGTH)
+				have_appendix[appendix] = 1
+				appendix_stated = -1
+				appendix_fences = 0
+				appendix_lines = 0
+				if (match(title, /\([0-9]+ lines/))
+					appendix_stated = substr(title, RSTART + 1, RLENGTH - 7) + 0
+			}
 			next
 		}
 		/[^ \t]/ {
@@ -262,6 +285,7 @@ plan_problems() {
 		}
 		END {
 			placeholder_check()
+			appendix_check()
 			if (fence) print "the plan is cut off inside a code block under `" last "`"
 			else if (pending != "") print "the plan is cut off: its last heading `" pending "` has no body"
 			for (number = 1; number <= 9; number++) {
@@ -393,12 +417,15 @@ prompt_implementer() {
 		printf 'Check your work before you report:\n\n```sh\nzig build && zig build test\n'
 		printf 'zig fmt src build.zig\n%s/fitness/run.sh . "$TMPDIR/fitness"\n```\n\n' "$FACTORY_HOME"
 		printf 'Every fitness gate must pass; the table names what fails and where.\n\n'
-		printf 'Once they pass, run it once more with mutation, which plants mutants on every '
-		printf 'line you changed since the task began (a minute or two):\n\n```sh\n'
-		printf 'FITNESS_MUTATION_BASE=%s %s/fitness/run.sh . "$TMPDIR/fitness"\n```\n\n' \
-			"$BASE" "$FACTORY_HOME"
-		printf 'Kill every survivor it lists, or claim a true equivalent as the Mutation '
-		printf 'section says. The round runs the same check after your report.\n\n'
+		# Mutants only: a second whole fitness/run.sh also re-runs the fuzz step and the real-model
+		# check (T-050 proposal 3). Its budget keeps it under STALL_S: the watchdog sees no progress
+		# while one command runs. The round's own run has the full budget.
+		printf 'Once they pass, plant mutants on every line you changed since the task began, '
+		printf 'one `zig build test` each, for at most %s s:\n\n```sh\n' "$((STALL_S * 2 / 3))"
+		printf 'MUTATION_BUDGET_S=%s timeout %s %s/fitness/mutate.sh . "$TMPDIR/mutation" %s\n```\n\n' \
+			"$((STALL_S * 2 / 3))" "$((STALL_S - 60))" "$FACTORY_HOME" "$BASE"
+		printf 'Kill every survivor it lists, or claim a true equivalent as its report says. '
+		printf 'The round runs the same check after your report, with every mutant.\n\n'
 		printf 'Last action: write your report to `%s/round-%s/implementer.md`, ' "$RUN_REL" "$round"
 		printf 'then stop. You are stopped shortly after it appears, so write it only when done.\n'
 	} >"$file"
