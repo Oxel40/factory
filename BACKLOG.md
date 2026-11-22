@@ -1188,35 +1188,132 @@ generator writes, so the two agree bit for bit.
 - Unit tests cover: one row, the last row of a tensor, `first_row` past the end, and a
   mismatched `x`.
 
-## T-059: Golden data for mRoPE, router top-k and causal conv1d
-status: in-progress
+## T-063: Pin the SIMD width of the golden generator
+status: todo
 
-The next three M2 ops, the same way T-050 did the first three: extend `tests/golden/gen/ops.c`
-and check in the output under `tests/golden/ops/`, through the same layout, README and framing
-test. No op is added to `src/`.
+`tests/golden/gen/run.sh` builds ggml with `-mcpu=baseline`, and this toolchain no longer
+accepts that flag (`printf '\n' | zig c++ -mcpu=baseline -E -dM -` fails with `unsupported
+option '-mcpu='`). So the goldens cannot be regenerated, and nothing pins which SIMD path ggml
+takes. That matters: the SwiGLU golden's 640 output words are exactly the SSE2
+`ggml_v_expf`/`ggml_v_silu` polynomial's. A build that defaults to AVX2 or AVX-512 would take
+another polynomial and move every SwiGLU output byte. Do this before any new golden is
+generated.
 
-Find how Strata builds each op for this model before writing the generator: the graph-building
-code for the `qwen4exp` architecture in Strata's llama.cpp (`src/models/` or `src/llama-model.cpp`)
-gives the exact ggml calls, parameters and their order. Cite the file and lines in `ops.c` and
-the README, and use the model's values from the GGUF metadata (`app inspect`).
+- Replace `-mcpu=baseline` with flags that the toolchain accepts and that pin the SIMD width to
+  SSE2 on x86-64 (for example `-mno-avx -mno-avx2 -mno-avx512f -mno-fma`). Check with
+  `zig c++ <flags> -E -dM -` that `__AVX__` and `__FMA__` are not defined.
+- Fix the comments at `run.sh:21` and `:40`: x86-64 always takes the `__SSE2__` branch of
+  `ggml_vec_swiglu_f32`, and say so instead of "no SIMD path".
+- Regenerate. The quant and op goldens must come out byte for byte as checked in. If any byte
+  moves, stop and report which file and why; do not commit changed goldens.
 
-- **mRoPE:** `ggml_rope_multi` as the attention layers call it: 64 rotary dims of a 256-dim head,
-  sections 11/11/10, base 1e7, on a query of 24 heads and a key of 2 heads, at token positions 0,
-  1, 4096 and 131071.
-- **Router top-k:** the router's BF16 matvec of a 2560-element hidden vector over all 512
-  experts, then the gating exactly as Strata applies it (softmax or sigmoid, top 10, any
-  normalization or scale of the weights), recording the logits, the 10 expert ids in order and
-  their weights. Include one case with a tie between two logits and state which one ggml keeps.
-- **Causal conv1d:** `ggml_ssm_conv` with kernel 4 over the DeltaNet's conv channels, for one
-  token after a zero state and for one token after three earlier tokens, recording the state
-  before and after.
+Decided by the humans (T-057 proposal): the SwiGLU op keeps its ULP tolerance. We do not port
+ggml's SSE2 polynomial, because the runtime will have its own SIMD and GPU paths. The bound of
+4 ULP stays as long as the goldens do not change.
 
 ### Acceptance
-- `tests/golden/gen/run.sh` reproduces every file byte for byte, and `tests/golden/` stays under
-  1 MB in total.
-- The README names, for each op, the Strata source lines it follows and every parameter's value
-  and source.
+- `tests/golden/gen/run.sh` runs on the factory host and reproduces every checked-in file under
+  `tests/golden/` byte for byte (`git status --porcelain tests/golden` prints nothing after it).
+- The README and the `run.sh` comments name the flags and the SIMD path they select.
+- Only `tests/golden/gen/` and `tests/golden/ops/README.md` change.
+
+
+## T-059: Golden data for mRoPE
+status: todo
+
+The fourth M2 op golden, the way T-050 did the first three: extend `tests/golden/gen/ops.c` and
+check in `tests/golden/ops/mrope.bin`, with its README section and framing tests. No op is added
+to `src/`. T-059 first asked for three ops in one task. Its two implementer attempts read ggml
+for over two hours and wrote nothing, so it is now three tasks: this one, T-064 (router top-k)
+and T-065 (causal conv1d). Each new task's planner works only from its own task text.
+
+**mRoPE:** `ggml_rope_multi` as the attention layers call it, on a query of 24 heads and a key of
+2 heads, 256 dims per head, at token positions 0, 1, 4096 and 131071. Strata's call is
+`src/models/qwen4exp.cpp:822-831` in Strata's llama.cpp. The earlier attempt's planner resolved
+these values; check each against the source and the GGUF metadata (`app inspect`), and cite the
+file and line of each in `ops.c` and the README:
+
+| parameter | value | source found |
+|---|---|---|
+| `n_rot` | 64 | `qwen4exp.rope.dimension_count` |
+| sections | 11/11/10/0 | `qwen4exp.rope.dimension_sections` |
+| mode | `GGML_ROPE_TYPE_IMROPE` (40) | `ggml.h:254`, `llama-model.cpp:3069-3070` |
+| `freq_base` | 1e7 | `qwen4exp.rope.freq_base` |
+| `n_ctx_orig` | 262144 | `qwen4exp.context_length`, via `llama-context.cpp:136-138` |
+| `freq_scale` | 1.0 | `llama-hparams.h` default; no GGUF key |
+| `ext_factor` | 0.0 | `llama-context.cpp:173`, the scaling type is not YaRN |
+| `attn_factor` | 1.0 | `llama-hparams.h:160` |
+| `beta_fast` / `beta_slow` | 32 / 1 | `llama-hparams.h:161-162` |
+
+The existing case framing gives operand `b` the length of one row of `a`, and RoPE's operands
+(a query of 24 576 values, 4 positions) do not fit it. Add a second, documented framing to
+`tests/golden/sample.zig` next to the first. It keeps the first one's properties: a 16-byte
+header, sections back to back, lengths derived rather than stored as byte counts, a walk that
+ends exactly at the end of the file, and a checksum per case. Its header names the op instead of
+a tensor format. T-064 and T-065 reuse it.
+
+### Acceptance
+- `tests/golden/gen/run.sh` reproduces every file byte for byte.
+- The op goldens together stay under `op_file_bytes_max` (1 MiB, `tests/golden/ops_test.zig`):
+  the budget is per group, not for all of `tests/golden/`.
+- The README names the Strata source lines the op follows and every parameter's value and
+  source.
 - `ops.c` calls ggml for every value it writes; the evaluator checks this by reading it.
+- The new framing has refusal tests like the first one's (short header, unknown op, too many
+  values, the walk ends only at the end of the file).
+
+
+## T-064: Golden data for the MoE router's top-k gating
+status: todo
+
+The fifth M2 op golden, through the framing T-059 added. No op is added to `src/`.
+
+The router is a BF16 matvec of the 2560-element hidden vector over all 512 experts, then the
+gating. T-058 already covers the matvec, and the 512 × 2560 BF16 weight matrix (2.6 MB) fits no
+golden budget, so this golden **starts from the 512 logits**: it records the logits, the 10
+expert ids in order, and their weights. Follow the gating exactly as Strata applies it for
+`qwen4exp`: `src/models/qwen4exp.cpp:989-1003`, and `llama-graph.cpp` around `:2043`
+(`ggml_soft_max`), `:2109` (`ggml_argsort_top_k`), `:2123` (`ggml_get_rows`) and `:2137-2151`
+(`sum_rows`, `clamp`, `div`, the optional scale). Check whether
+`qwen4exp.expert_weights_scale` is present in the GGUF (`app inspect`); if it is absent, the
+scale step does not apply, and the README says so.
+
+- Case 0: the logits of a real token, computed by `ops.c` with ggml from the model's
+  `blk.0.ffn_gate_inp.weight` and a hidden vector from the generator's splitmix64 stream. Record
+  only the logits and the outputs, not the weights.
+- Case 1: crafted logits with an exact tie between two experts at the boundary of the top 10.
+  Record which one ggml keeps, and state it in the README.
+
+### Acceptance
+- `tests/golden/gen/run.sh` reproduces every file byte for byte, and the op goldens stay under
+  `op_file_bytes_max`.
+- The README names the Strata source lines and every parameter's value and source (expert count
+  512, experts used 10, gating function, normalization, scale).
+- `ops.c` calls ggml for every value it writes.
+
+
+## T-065: Golden data for the DeltaNet causal conv1d
+status: todo
+
+The sixth M2 op golden, through the framing T-059 added. No op is added to `src/`.
+
+`ggml_ssm_conv` with kernel 4, as Strata calls it in `src/models/qwen4exp.cpp:910-920` (the
+window it takes is `ggml.c:5666-5673`). The conv runs over 10 240 channels; record the first
+128 (one DeltaNet head, `qwen4exp.ssm.state_size`), with the kernel taken from the model's
+`blk.0.ssm_conv1d.weight`, so the file stays small.
+
+- Case 0: one token after a zero state.
+- Case 1: one token after three earlier tokens, drawn from the generator's splitmix64 stream.
+- Each case records the state before, the input token, the output, and the state after: the
+  last three columns of the window, the way `build_conv_state_at` stores them.
+
+### Acceptance
+- `tests/golden/gen/run.sh` reproduces every file byte for byte, and the op goldens stay under
+  `op_file_bytes_max`.
+- The README names the Strata source lines and every parameter's value and source.
+- `ops.c` calls ggml for every value it writes.
+- A test shows the golden is causal: changing a value after the current token leaves the
+  recorded output unchanged.
 
 
 ## T-061: Fuzz the GGUF writer through the parser
@@ -1272,18 +1369,7 @@ written, and later tasks move them: find each place by its text.
 >   585"). Add `try std.testing.expectEqual(@as(u32, 585), report.worst_index);` beside the
 >   `worst_ulp`/`differing_elements` pins in the SwiGLU walk test: 585 is measured (the bound-lowered
 >   run prints it), and it kills that plant and pins the index the failure print reports.
-> - `tests/golden/gen/run.sh:21` and `:40` — the `-mcpu=baseline` the golden build is recorded with no
->   longer exists in this toolchain (`printf '\n' | zig c++ -mcpu=baseline -E -dM -` → `zig: error:
->   unsupported option '-mcpu=' for target 'x86_64-pc-linux-gnu'`), so line 23's "the baseline CPU"
->   and line 40's "`-mcpu=baseline` asks for no SIMD path in the first place" guarantee nothing, and
->   `tests/golden/ops/README.md:10`'s "Re-running `run.sh` reproduces these bytes" cannot currently be
->   run. Measured at the base: x86-64 defines `__SSE2__` whatever the `-mcpu`, and the golden's 640
->   output words are exactly the SSE2 `ggml_v_silu`/`ggml_v_expf` polynomial's (0 differ), so a
->   regeneration whose compiler defaults to AVX2/AVX512 would take a different polynomial and move
->   every SwiGLU output byte, invalidating this task's 12/3 pins and possibly the bound of 4. Fix in
->   `tests/golden/gen/run.sh`: replace the unsupported `-mcpu=baseline` with flags that actually pin
->   the SIMD width (e.g. `-mno-avx -mno-avx2 -mno-avx512f -mno-fma`), and state in line 40 that
->   x86-64 always takes the `__SSE2__` branch of `ggml_vec_swiglu_f32`.
+> - (The `-mcpu=baseline` nit about `tests/golden/gen/run.sh` moved to its own task, T-063.)
 
 ### Nits from T-058 (Quantized matvec reference op)
 
