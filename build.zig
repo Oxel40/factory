@@ -85,8 +85,11 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    // The CPU op goldens of `tests/golden/ops/`, one file per reference op of milestone M2, read
-    // by the case framing of `tests/golden/sample.zig` and priced by the same size table.
+    // What the CPU op goldens of `tests/golden/ops/` *are*: the case tables' byte ranges, the
+    // refusals of the case reader `tests/golden/sample.zig` implements, and the bit-for-bit pins
+    // of the files and their output sections. `tests/golden/compare.zig` holds the case tables and
+    // the comparison helpers, reached by a relative `@import`, and the name `quant` comes from the
+    // quant area root for the reason the note above `quant_module` gives.
     const ops_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("tests/golden/ops_test.zig"),
@@ -94,12 +97,46 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-    // `src/ops/matvec.zig` imports `src/quant/dequantize.zig` by path, so the `ops` module holds
-    // every file the `quant` module roots, and Zig keeps one file in one module. The name `quant`
-    // still resolves in this module - `tests/golden/sample.zig`, shared with the two test modules
-    // above, imports it - but to the ops root, which re-exports the table names the framing prices
-    // a case with.
-    ops_tests.root_module.addImport("ops", ops_module);
-    ops_tests.root_module.addImport("quant", ops_module);
+    ops_tests.root_module.addImport("quant", quant_module);
     test_step.dependOn(&b.addRunArtifact(ops_tests).step);
+
+    // The comparison tests, one module per op file of `src/ops/`: each hands the operands of its
+    // own golden case to that op and compares what it writes with the bytes ggml wrote, so an op
+    // task changes its own test file and at most `tests/golden/compare.zig`. Each of the three
+    // takes `ops_module` under both names: `src/ops/matvec.zig` imports `src/quant/dequantize.zig`
+    // by path, so the `ops` module already roots every file `quant_module` roots, and Zig keeps one
+    // file in one module - while `compare.zig` and `sample.zig`, which all three reach, import the
+    // name `quant` to price a case's sections with.
+    const rms_norm_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/rms_norm_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    rms_norm_tests.root_module.addImport("ops", ops_module);
+    rms_norm_tests.root_module.addImport("quant", ops_module);
+    test_step.dependOn(&b.addRunArtifact(rms_norm_tests).step);
+
+    const swiglu_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/swiglu_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    swiglu_tests.root_module.addImport("ops", ops_module);
+    swiglu_tests.root_module.addImport("quant", ops_module);
+    test_step.dependOn(&b.addRunArtifact(swiglu_tests).step);
+
+    const matvec_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/matvec_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    matvec_tests.root_module.addImport("ops", ops_module);
+    matvec_tests.root_module.addImport("quant", ops_module);
+    test_step.dependOn(&b.addRunArtifact(matvec_tests).step);
 }

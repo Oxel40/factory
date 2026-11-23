@@ -154,6 +154,12 @@ pub const case_vector_elements_max: u32 = element_count_max;
 /// Most rows of operand `a` one case may declare. Units: rows. The matvec cases were generated
 /// with 16 rows of one model tensor each, and that is the most any case declares.
 pub const case_row_count_max: u32 = 16;
+/// Most f32 values one op case's output section may hold. Units: values. The widest output a
+/// case of these files writes is one value per element of its input vector, which is what the
+/// RMSNorm and the SwiGLU case declare, so this is the element limit under the output's own
+/// name: at the bound the output section costs 4 096 x 4 = 16 384 bytes, and the count is
+/// bounded before it is widened to `u64` and multiplied.
+pub const case_output_values_max: u32 = case_vector_elements_max;
 /// Most cases one op file may hold. Units: cases. `matvec.bin` holds one case for each of the
 /// five formats its goldens start with — q4_K, q6_K, iq3_s, iq4_xs and bf16 — which is more than
 /// the single-case files hold.
@@ -176,7 +182,7 @@ const CaseProgress = struct { case: Case, rest: []const u8 };
 /// The case at the front of `bytes`, and the bytes after it. `expected` is the format the file is
 /// named for, or `null` for a file like `matvec.bin` that holds one case per format and so names
 /// none. Every guard below is the reason the slicing after it stays inside the buffer, and each
-/// answers an error a hand-assembled header can hand this function; the two limits are what keep
+/// answers an error a hand-assembled header can hand this function; the three limits are what keep
 /// the derived lengths inside the integers that hold them before any of them is multiplied.
 fn read_case(bytes: []const u8, expected: ?TensorType) !CaseProgress {
     if (bytes.len < case_header_bytes) return error.TruncatedCase; // bounds the header read
@@ -194,10 +200,12 @@ fn read_case(bytes: []const u8, expected: ?TensorType) !CaseProgress {
     if (vector_elements == 0 or row_count == 0 or output_values == 0) return error.EmptyCase;
     if (vector_elements > case_vector_elements_max) return error.TooManyElements; // before price
     if (row_count > case_row_count_max) return error.TooManyRows;
+    if (output_values > case_output_values_max) return error.TooManyOutputValues;
     // Neither length is the file's: the rows of operand `a` are priced by the size table, so a
     // count that is not a whole number of blocks of the declared format answers
     // `NotBlockAligned` here. The `TooManyElements` that `row_bytes` can answer is unreachable:
-    // the two limits above multiply to 65 536 elements, far under `row_elements_max`.
+    // the element and row limits above multiply to 65 536 elements, far under
+    // `row_elements_max`.
     const row_elements: u64 = @as(u64, vector_elements) * row_count;
     const tensor_bytes: u64 = try quant.row_bytes(kind, row_elements);
     const vector_bytes: u64 = @as(u64, vector_elements) * f32_bytes_per_element;
