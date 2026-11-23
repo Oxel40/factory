@@ -1189,7 +1189,7 @@ generator writes, so the two agree bit for bit.
   mismatched `x`.
 
 ## T-063: Pin the SIMD width of the golden generator
-status: in-progress
+status: done
 
 `tests/golden/gen/run.sh` builds ggml with `-mcpu=baseline`, and this toolchain no longer
 accepts that flag (`printf '\n' | zig c++ -mcpu=baseline -E -dM -` fails with `unsupported
@@ -1375,7 +1375,7 @@ it back with `gguf/file.zig`'s `parse`.
 
 ## T-062: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-056, T-057, T-058
+origin: nits of T-056, T-057, T-058, T-063
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -1415,6 +1415,19 @@ written, and later tasks move them: find each place by its text.
 >   wording: "No other input in the suite reaches that comparison with an `x` longer than one row -
 >   the zero-element row case is refused as `NotWholeRows` first - so this test's crash is what
 >   kills the weakening."
+
+### Nits from T-063 (Pin the SIMD width of the golden generator)
+
+> - `tests/golden/gen/run.sh:137-138` (written out at `tests/golden/ops/README.md:18-19`): "each pair
+>   is a different polynomial" is false for the `__m256` pair — `ggml_v_expf` at `vec.h:1215` and at
+>   `vec.h:1278` use the identical coefficient set and the identical sequence, differing only in that
+>   the `__m256` one fuses (`_mm256_fmadd_ps`) while the `__m128` one expands `MADD128`/`NMADD128` to
+>   `_mm_add_ps(_mm_mul_ps(…))` when `__FMA__` is off (`vec.h:1266-1272`); the pair that really is a
+>   different polynomial is `__m512` (`vec.h:1172`, `_mm512_scalef_ps` instead of the `k`/`s1`/`s2`
+>   scaling). The implementer's own rebuild agrees: 0 of 640 words differ under `-mavx2 -mfma`, 3 of
+>   640 under `-mavx512f -mavx512dq`. Say that instead — the `__m512` pair is another polynomial and
+>   moves words, the `__m256` pair is the same polynomial with fused multiply-add — then regenerate
+>   `tests/golden/ops/README.md` and re-run the hash loop.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
