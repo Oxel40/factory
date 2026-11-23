@@ -240,7 +240,11 @@ run_agent() {
 
 	log "$role: starting ($model, $mode, timeout ${timeout_s}s)"
 	touch "$marker"
-	(cd "$worktree" && exec setsid env -i HOME="$HOME" PATH="$PATH" TERM=dumb LANG=C.UTF-8 \
+	# systemd-run --scope execs its command in place, so $! stays pi's process group leader.
+	(cd "$worktree" && exec systemd-run --user --scope --quiet --collect \
+		-p MemoryMax="$AGENT_MEMORY_MAX" -p MemorySwapMax="$AGENT_SWAP_MAX" \
+		-p OOMPolicy=continue \
+		setsid env -i HOME="$HOME" PATH="$PATH" TERM=dumb LANG=C.UTF-8 \
 		TMPDIR="$tmp" PI_SUBAGENT=1 FACTORY_STATE="$FACTORY_STATE" \
 		ZIG_GLOBAL_CACHE_DIR="$FACTORY_STATE/zig/global" \
 		ZIG_LOCAL_CACHE_DIR="$FACTORY_STATE/zig/local-${FACTORY_TASK:-adhoc}" \

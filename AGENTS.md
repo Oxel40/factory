@@ -104,3 +104,6 @@ covers the model's architecture, the milestones, and how testing works under res
 - You are stopped when your session has been idle for 15 minutes: no command returned and no reply
   ended. Give any command that may run long a `timeout` of its own, and never start one that waits
   for input.
+- Your session has 10 GB of memory. A command that exceeds it is killed with status 137 (`Killed`)
+  and your session goes on. The model files are 83.6 GB: read their headers with the product's
+  parser (`zig build run --prefix "$TMPDIR/zig-out" -- inspect`), not with one you write.

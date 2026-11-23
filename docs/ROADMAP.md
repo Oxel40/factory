@@ -115,7 +115,7 @@ instrument or the orchestrator, or because they are open-ended. In order of need
 
 | # | Item | Needed by | Notes |
 |---|---|---|---|
-| 1 | Golden data generator (ggml dumps of quant blocks, op outputs, per-layer activations) | M1 | Quant blocks done (T-027, factory-built in `tests/golden/`, every value from Strata's ggml). Reviewed 2026-11-19: reproduced byte for byte with `-mcpu=baseline -ffp-contract=off`, so they follow plain C float semantics. Op goldens (M2) and layer goldens (M3) still to do |
+| 1 | Golden data generator (ggml dumps of quant blocks, op outputs, per-layer activations) | M1 | Quant blocks done (T-027, factory-built in `tests/golden/`, every value from Strata's ggml). `tests/golden/gen/run.sh` reproduces them byte for byte with `-O2 -mno-avx -mno-avx2 -mno-avx512f -mno-fma -mno-sse3 -ffp-contract=off` and refuses a target that defines a wider SIMD macro than `__SSE2__`, so ggml takes its SSE2 paths on any x86-64 host (T-063). Op goldens (M2): RMSNorm, matvec and SwiGLU done; layer goldens (M3) still to do |
 | 2 | Zig → amdgcn (gfx1101) feasibility spike, loaded through HIP | M6 design | Done 2026-11-19: feasible with Zig alone (no C, no ROCm toolchain at build time). Code, findings and pitfalls in `docs/spikes/zig-amdgcn/` |
 | 3 | Exclusive window in `factory/run.sh` (unload Strata, run the holistic suite) | M3 | Orchestrator code |
 | 4 | Bench harness: `bench_*` metrics in `fitness/run.sh`, roofline-fraction and noise-tolerant ops, ratchet rules for them | M5 | Measuring instrument |

@@ -9,9 +9,11 @@ set -euo pipefail
 
 preflight() {
 	local cmd
-	for cmd in git jq awk curl zig pi guard setsid sha256sum timeout; do
+	for cmd in git jq awk curl zig pi guard setsid sha256sum timeout systemd-run; do
 		command -v "$cmd" >/dev/null || die "missing command: $cmd"
 	done
+	systemd-run --user --scope --quiet --collect -p MemoryMax="$AGENT_MEMORY_MAX" true ||
+		die "cannot start a memory-capped user scope (systemd-run --user --scope)"
 	if online && [ ! -f "$FACTORY_DEPLOY_KEY" ]; then
 		die "no deploy key at $FACTORY_DEPLOY_KEY (run factory/setup-host.sh)"
 	fi

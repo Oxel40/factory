@@ -33,6 +33,13 @@ DONE_GRACE_S=${DONE_GRACE_S:-45}
 # (~500 s), the longest command a role is asked to run.
 STALL_S=${STALL_S:-900}
 WATCH_INTERVAL_S=${WATCH_INTERVAL_S:-15}
+# Each agent runs in its own systemd scope with this much memory. The host has 61 GB and Strata
+# holds ~47 GB, so one runaway command without a cap is a global OOM: T-059's hand-written GGUF
+# parsers (15 GB and 60 GB) took Strata and the loop's tmux scope down twice. Under the cap the
+# kernel kills only the largest process of the agent's scope (exit 137); OOMPolicy=continue keeps
+# pi alive to read that and go on.
+AGENT_MEMORY_MAX=${AGENT_MEMORY_MAX:-10G}
+AGENT_SWAP_MAX=${AGENT_SWAP_MAX:-2G}
 LESSONS_LINES_MAX=${LESSONS_LINES_MAX:-150}
 # Free space needed on $FACTORY_STATE's disk before each iteration and each agent run. One task's
 # Zig cache and agent scratch reach ~20 GB: mutation testing rebuilds the product many times.

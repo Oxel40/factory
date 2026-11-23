@@ -232,6 +232,7 @@ main() {
 	done <"$work/selected.jsonl"
 
 	jq -s --arg base "$base" --argjson total "$total" --argjson named "$(named_json)" \
+		--argjson zig_changed "$(changed_files | wc -l)" \
 		--argjson seconds "$((SECONDS - started))" --slurpfile claims "$work/equivalents.json" '
 		def norm: gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ");
 		def claim($m): first($claims[0][] | select(.file == $m.file and .operator == $m.operator
@@ -243,6 +244,7 @@ main() {
 		| {
 			base: (if $base == "" then null else $base end),
 			files: (if ($named | length) == 0 then null else $named end),
+			zig_files_changed: $zig_changed,
 			mutants_generated: $total,
 			mutants_truncated: ($total > length),
 			mutants_planted: ($valid | length),
@@ -265,6 +267,8 @@ main() {
 		if .mutants_generated == 0 then
 			"### Mutation: not applicable" +
 				(if .files then " (no mutable line in \(.files | map("`\(.)`") | join(", ")))"
+				elif .base and .zig_files_changed == 0 then
+					" (no `.zig` file under src/ or tests/ changed since `\(.base[0:12])`)"
 				elif .base then " (no src/ or tests/ line changed since `\(.base[0:12])` is " +
 					"mutable: only test blocks, `comptime` blocks, `/// Test helper` bodies, " +
 					"declarations and asserts changed)"

@@ -14,7 +14,7 @@ set -euo pipefail
 
 check_commands() {
 	local cmd missing=0
-	for cmd in git ssh ssh-keygen jq awk curl zig pi guard bwrap setsid flock sha256sum timeout \
+	for cmd in git ssh ssh-keygen jq awk curl zig pi guard bwrap setsid systemd-run flock sha256sum timeout \
 		tmux; do
 		command -v "$cmd" >/dev/null || { echo "missing: $cmd"; missing=1; }
 	done
