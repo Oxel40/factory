@@ -273,6 +273,10 @@ pub const op_header_bytes: u64 = 16;
 /// field is an op id rather than a tensor format: a rope case's rotated operand is always f32, so
 /// the format would name nothing, and its other operand is a length no row of the first has.
 pub const op_id_mrope: u32 = 0;
+
+/// The case id the MoE router golden declares and the id its reader asks for. Units: none. The
+/// second framing holds two case kinds: the rope file declares 0, the router file declares 1.
+pub const op_id_router: u32 = 1;
 /// Most elements one case of this framing may declare for the operand the op reads. Units:
 /// elements. The wider of the two rope cases holds 256 dimensions x 24 heads x 4 tokens, and the
 /// guard fires before the count is widened and multiplied: 24 576 x 4 = 98 304 bytes.

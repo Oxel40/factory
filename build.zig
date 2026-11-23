@@ -155,4 +155,16 @@ pub fn build(b: *std.Build) void {
     });
     mrope_tests.root_module.addImport("quant", quant_module);
     test_step.dependOn(&b.addRunArtifact(mrope_tests).step);
+
+    // The MoE router golden of `tests/golden/ops/router.bin`, also read through the second op
+    // framing of `tests/golden/sample.zig`; it is rooted here and nowhere else.
+    const router_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/router_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    router_tests.root_module.addImport("quant", quant_module);
+    test_step.dependOn(&b.addRunArtifact(router_tests).step);
 }
