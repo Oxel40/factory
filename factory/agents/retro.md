@@ -73,6 +73,12 @@ One sharp lesson beats five vague ones.
   watchdog and per-call-budget problem (Proposals), never a role's diligence — but which call to make *is*
   the role's choice, so name it in the proposal and fix the role's habit too: T-049's 15 minutes went to an
   ad-hoc `zig run --dep … -Mroot=… -Mquant=…` probe of code its own test module already compiled.
+- A gate that fails on a file the role verified minutes earlier is an ordering failure, not a knowledge one: line up
+  the timestamp of the role's last `run.sh` / `zig build test` against the **last** writes in its session. T-059 round
+  1 was green at 15:12:29, edited `mrope_test.zig` five more times (the advisory `usize_count` sweep, 16 → 1) and was
+  killed at the cap at 15:14:53 with no report — `fmt_ok` failed on exactly that file, so the timeout and the gate
+  failure were one event. Then check whether the role's prompt tells it the cap at all (the planner's prints it,
+  `iterate.sh:127`; the implementer's does not) and put *that* under Proposals rather than blaming the role.
 - Read the plan the orchestrator committed before believing any report about it. Four shapes make a plan a
   fiction, not a role's character. Three are cut-off writes: bodies of `- draft` (T-040, 34 lines,
   `plan_prediction: {"tests": 0}`), a 2-line stub of `PLAN` plus the title (T-053), and §1–§9 citing

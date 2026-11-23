@@ -175,6 +175,24 @@ which names the problems.
   `__m128` and `__m256` pairs take the same coefficients and differ only in FMA fusion (0 of 640 SwiGLU words move under
   `-mavx2 -mfma`), and only the `__m512` pair is another polynomial (3 move). A stated duration is the same claim: §6
   said "about 30 s" cold where its own Appendix C measured 10.7 s and 22.9 s.
+- A §Tests list that names each guard once is not coverage when the change has two entry points or a guard on
+  emptiness: three of T-059's seven survivors came from that. Its `cases->count == 0` guard survived because every §7
+  truncation case fed a **non-empty** buffer to the single-case reader, so `OpCases::init`'s guard was never the one
+  that refused, and a framing limit was never reached because §7 drove the whole buffer through `OpCase::read` while
+  only the framing test walks `init` then `next`. When the change adds a reader with two entry points, name each
+  refusal **twice**, once per entry point, and give every `== 0` / empty-input guard the empty input as its own case.
+  Write an over-limit fixture as a **literal**, never `limit + 1`: §7's `op_aux_count_max + 1` survived the mutant
+  `op_aux_count_max = 129` because a limit mutant moves the guard and its input together. Give every header field a
+  non-zero, asymmetric fixture value too: the fixture's `op_id` is `op_id_mrope = 0`, which reads the same `.big` as
+  `.little`, so the `endian` mutant at `sample.zig:325` survived a whole framing test suite.
+- A range lifted from a reference function's *parameter* names is a claim about its **call site**. T-059 §7.3 read
+  `n_dims/2` off `ggml_quants_mrope_impl(..., int n_dims, ...)` and pinned each head's section band to `32..127`, but
+  the caller `ggml-cpu/ops.cpp:6212` passes `n_dims = n_rot = 64`, so the true band is `0..63`: that case asserted what
+  the product must *not* do and could never pass. Paste the call with the arguments its caller passes, and derive
+  every band from the case's own parameter table (`n_rot: 64`). The same holds for a comment that lists a reference's
+  parameters and names their order — grep the prototype, and say whose order it is (the README line "the nine
+  parameters of that call, in its order" lists the generator's fields, not `ggml_rope_multi`'s `n_dims, n_ctx,
+  n_ctx_orig`).
 - Wall clock, not difficulty, is what kills a plan: your prompt gives your time limit. Read
   `date -u +%s` when you start and write a complete `plan.md` by the middle of it, marking the
   checks you have not run yet `not run`; then improve it with further writes. A prototype

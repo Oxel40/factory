@@ -50,9 +50,9 @@
   divide-first cap survives a multiply-first mutant unless some case's true product fits the integer type
   (`{element_count_max/2+1, 2}` clears both caps, `{max, max}` kills it, T-005). In a chain of guards, one both-guards
   input per *condition*, not per pair: T-008's §4 covered `index < 1` against the capacity guard but not the sibling
-  `index > count`, and moving that one line survived all 83 tests — no order is "impossible to pin": every adjacent
-  pair §Tests leaves unpinned is a `guard-swap` mutant the tool plants (T-050 lost a round to three, on an otherwise
-  complete §7 that pinned each limit guard alone).
+  `index > count`, and moving it survived all 83 tests — a chain of n guards costs n−1 inputs tripping **two adjacent**
+  guards and expecting the earlier one's error: every junction §Tests leaves unpinned is a `guard-swap` mutant the tool
+  plants (T-050 lost three; T-059 lost three more to a §7 that pinned each count guard *alone*).
 - Each comparison in §4 needs a test that separates it from the *weakened* guard, not only the missing one: for
   every guard the change adds or makes reachable, §Tests names the input that kills each weakening — direction flipped
   (`!=` to `>`, needing a value on **each** side), the bound moved by one, an extra conjunct, the guard moved one slot
@@ -62,14 +62,16 @@
   two shards `shard_path(buffer, path, number, count)` has `number == count`, so its swap passed 215 tests), and a
   weakened bound at its degenerate value (T-008's `index > count` survived as `index > count and count != 0`; T-048's
   `elements == 0` because its only 0-element fixture also had `byte_count = 0`). An input far past a limit pins
-  nothing about where the limit sits: put cases on **both sides of the bound** (6 samples against a limit of 3 left
-  `== sample_count_max` alive as `>` and as `== max + 1`). A task text's example input only *reaches* its guard; bound
-  it yourself.
+  nothing about where the limit sits: put cases on **both sides of the bound**, the other side *at* the bound and not
+  merely under it (6 samples against a limit of 3 left `== sample_count_max` alive as `>` and as `== max + 1`; T-059's
+  2 drained and 4 refused against `op_case_count_max = 3` left `walked == max - 1` alive), and write the fixture's
+  count as a **literal**, never `limit + 1` — a `limit` mutant moves guard and input together, so that §7 item
+  survived `op_aux_count_max = 129`. A task text's example input only *reaches* its guard; bound it yourself.
 - An assert on a value a caller can hand over turns a documented error into a panic (T-007's `tensor_data`
   asserts an alignment a hand-assembled `File` can violate, and `alignment == 0` divides by zero one line later):
   where a `pub fn` re-checks what `parse` guaranteed, re-check it with an error code and a test.
-- Nothing the plan declares may be inert: a constant no code reads is dead code the implementer copies, like an
-  assert that cannot fire — check the constants table against the §4 code below it. - Never write a number or a grep
+- Nothing the plan declares may be inert: a constant no §4 code reads is dead code the implementer copies — check
+  the constants table against the code below it. - Never write a number or a grep
   result from mental arithmetic — compute it in the scratch copy and state the division next to boundary constants.
   Every literal the plan dictates is *output*: run one command that prints the whole table (offsets, sizes, converted
   bit patterns) and paste its output verbatim, because a retyped paste is a new claim (T-035 retyped a pasted
@@ -123,15 +125,14 @@
   guards (T-058: "both refused before a byte of the tensor is priced" above its own test "the row price before both");
   a **digits** claim against the format string the same fence quotes ("seven significant digits" above `%.6g`); a
   **because**-clause about the case *without* the flag, refuted by the appendix's own no-flag row; and the **converse**
-  of the premise that probe was chosen to stand for — T-063 dictated all three, and a *count* in a fourth disagreed
-  with its own row by one.
+  of the premise a probe was chosen to stand for (T-063 dictated all three, and a *count* in a fourth disagreed with
+  its own row by one).
 ## Implementer
 - Write the tests the plan's §Tests names, including its operand cases, before reporting, and run the mutation
   pass your prompt shows with the task's base — the round runs it again, but a survivor you found is a survivor
   already fixed (T-049's one true equivalent claim came from that run). Never a whole-tree pass: that is the 900 s
-stall. And never a second or third pass backgrounded with `nohup … &` and `sleep` polls: every `fitness/run.sh`
-  re-runs `zig build fuzz` and the 83 GB real-model inspect, and T-050's round 1 ran three and was stopped at the round's
-  4800 s cap inside a `sleep 120`, with the work done and no report.
+stall, and never a pass backgrounded with `nohup … &` and `sleep` polls: T-050's round 1 ran three and was stopped
+  at the 4800 s cap inside a `sleep 120`, the work done and no report.
 - A comment *you* wrote is as checkable as an assert: if it names a boundary or says what code prints, compute the
   value or paste the output first (T-030's report called `0x0100` "bf16's smallest normal, 2⁻¹²⁶"; it is 2⁻¹²⁵). A
   Deviation about a tool's behaviour is the same claim — run the tool and paste it: T-035 blamed a 100-column line on

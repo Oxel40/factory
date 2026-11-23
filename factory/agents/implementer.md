@@ -123,3 +123,20 @@ spent without being measured or evaluated.
   `std.testing.tmpDir` file, read the file back, and assert the fixture's length first. Never drive a
   command's own standard output: `zig build test` runs the artifact with `--listen=-` on that descriptor,
   so a test that lets a command print there hangs the build (T-040 round 3 measured it past 400 s).
+- Your round has a hard wall-clock cap (`TIMEOUT_IMPLEMENTER_S` in `factory/config.sh`) and your prompt does not
+  print it: read `date -u +%s` when you start, and give the last fifth of that budget to verification and the report,
+  not to another case. Nothing may stay unverified after your last `zig fmt` + `zig build test` + `run.sh`: when the
+  three no longer fit, stop editing and write the report. T-059 round 1 was killed at the cap at 15:14:53 with every
+  §7 case already written and its own `run.sh` green at 15:12:29 — five polish edits (the advisory `usize_count`
+  sweep, 16 to 1) landed *after* that green run, and the round lost `fmt_ok` on exactly the file they touched. Round 2
+  spent 44 min on `zig fmt`, one grid typed `u64`, and four tests.
+- Read the mutation rows before calling a table green: `fitness/run.sh` with no `FITNESS_MUTATION_BASE` prints
+  `mutation_runs -`, `mutation_score -`, `surviving_mutants -` and still says `all gates pass` — those gates did not
+  run. Run the `mutate.sh` line your prompt gives you, and run it *before* the last polish, not after it: T-059's
+  round 1 never reached that step and its round then failed `no-surviving-mutants` on 7 survivors the tool names in
+  60 s: three guard-swaps in one chain, a `>` weakened to `>=` at the aux limit, a deleted empty-file guard in `init`,
+  a limit nudged `128 → 129`, and an `op_id` read whose `.little` → `.big` mutant no test could see.
+- Correct a plan citation only with `grep -n` in hand. T-059's implementer "corrected" the plan's
+  `qwen4exp.cpp:824` to `:823` from a `sed -n '4290,4300p'` range counted by eye, and the number was already inside a
+  `printf` in `tests/golden/gen/ops.c`, so the wrong citation shipped as text in the generated
+  `tests/golden/ops/README.md`, which no test reads.
