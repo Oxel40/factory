@@ -1298,7 +1298,7 @@ a tensor format. T-064 and T-065 reuse it.
 
 
 ## T-064: Golden data for the MoE router's top-k gating
-status: in-progress
+status: done
 
 The fifth M2 op golden, through the framing T-059 added. No op is added to `src/`.
 
@@ -1375,7 +1375,7 @@ it back with `gguf/file.zig`'s `parse`.
 
 ## T-062: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-056, T-057, T-058, T-063, T-059
+origin: nits of T-056, T-057, T-058, T-063, T-059, T-064
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -1446,6 +1446,16 @@ written, and later tasks move them: find each place by its text.
 >   `sample.op_case_count_max`, which must drain with `walk.rest.len == 0` and `walk.walked ==
 >   sample.op_case_count_max` — so the limit is pinned from both sides and `op_case_count_max`'s "most
 >   cases one file may hold" means what it says.
+
+### Nits from T-064 (Golden data for the MoE router's top-k gating)
+
+> - `tests/golden/router_test.zig:260` — `assert(is_kept(ids, id));` sits inside `for (ids) |id|`, so
+>   `id` is one of the array `is_kept` scans: the assert cannot ever fire, and its comment ("each id
+>   of the section is one of the ten") reads like a check. `tests/golden/router_test.zig:268` —
+>   `assert(id_at(got.aux, 0) != id_at(got.aux, experts_used - 1)); // not ten of one expert` is
+>   entailed by the pairwise-distinct loop three lines above (`:263`). Delete both: `is_kept` stays
+>   for its two real uses (`:391` and the tie test's `!is_kept(ids, tied_second)`), and the range and
+>   distinctness pins at `:257-258` and `:262-264` carry this test's negative space.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
