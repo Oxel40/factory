@@ -1298,7 +1298,7 @@ a tensor format. T-064 and T-065 reuse it.
 
 
 ## T-064: Golden data for the MoE router's top-k gating
-status: todo
+status: in-progress
 
 The fifth M2 op golden, through the framing T-059 added. No op is added to `src/`.
 
