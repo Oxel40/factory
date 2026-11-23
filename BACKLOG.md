@@ -1219,7 +1219,7 @@ ggml's SSE2 polynomial, because the runtime will have its own SIMD and GPU paths
 
 
 ## T-066: One golden test file per op
-status: todo
+status: in-progress
 
 `tests/golden/ops_test.zig` is the second hotspot of the last 20 tasks (1 073 lines, five tasks),
 because every M2 op task appends its comparison tests to it. Three more op goldens come next
