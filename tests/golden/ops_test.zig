@@ -23,6 +23,7 @@ const compare = @import("compare.zig"); // the case tables and the helpers an op
 const rms_norm_bin = compare.rms_norm_bin; // the three golden files, embedded by `compare.zig`
 const matvec_bin = compare.matvec_bin;
 const swiglu_bin = compare.swiglu_bin;
+const mrope_bin = @embedFile("ops/mrope.bin"); // the rope file, of the second case framing
 const files = compare.files; // one table row per case of each of them
 const rms_norm_cases = compare.rms_norm_cases;
 const matvec_cases = compare.matvec_cases;
@@ -31,10 +32,10 @@ const f32_at = compare.f32_at; // the one helper this file and an op test file b
 
 const ops_readme = @embedFile("ops/README.md");
 
-/// Size budget of the op goldens. Units: bytes, over the three files of `tests/golden/ops/`
-/// together; the thirteen quant files hold a budget of the same width in `framing_test.zig`, and
-/// it is exclusive like that one. The three files measure 268 272 bytes, so a wider case or
-/// another format still fits.
+/// Size budget of the op goldens. Units: bytes, over the files of `tests/golden/ops/` together;
+/// the thirteen quant files hold a budget of the same width in `framing_test.zig`, and it is
+/// exclusive like that one. The three files of the case framing measure 268 272 bytes and the rope
+/// file of the second framing adds 213 152, so a wider case or another format still fits.
 const op_file_bytes_max: u64 = 1_048_576; // one mebibyte, an exclusive bound
 
 comptime {
@@ -43,6 +44,8 @@ comptime {
     assert(rms_norm_bin.len == 30_736);
     assert(matvec_bin.len == 229_840);
     assert(swiglu_bin.len == 7_696);
+    // The rope file: the two cases of one attention layer, measured from the generated file.
+    assert(mrope_bin.len == 213_152);
     // One table row per case of each file, and the matvec file is the one at the case limit.
     assert(rms_norm_cases.len == 1);
     assert(matvec_cases.len == sample.case_count_max);
@@ -143,7 +146,10 @@ test "the op files fit their budget and each holds what its name says" {
         try std.testing.expectEqual(case_count, @as(u32, @intCast(file.cases.len)));
         assert(file.bytes.len > 0); // an empty file would hold no op at all
     }
-    assert(fits_budget(total)); // the three files together, against the budget that holds them
+    // The rope file is not one of the `files` table, which is the case framing's own table; it is
+    // the fourth file of the directory: 268 272 bytes of case framing plus 213 152 of rope bytes.
+    total += mrope_bin.len;
+    assert(fits_budget(total)); // the four files together, against the budget that holds them
     // The budget on both sides of its own bound. 1 MiB is 1024 x 1024 = 1 048 576 bytes and the
     // budget is exclusive, so 1 048 575 bytes of goldens fit and 1 048 576 do not: a budget
     // constant moved by one byte would let through a golden set the limit of the task refuses,
@@ -518,6 +524,16 @@ test "the README names the tensors, the metadata and the ggml build the run reco
         "qwen4exp.embedding_length", // the width the matvec and RMSNorm cases declare
         "qwen4exp.expert_feed_forward_length", // the width the SwiGLU case declares
         "qwen4exp.attention.layer_norm_rms_epsilon", // the key the epsilon comes from
+        "qwen4exp.rope.dimension_count", // the width of the rope rotation
+        "qwen4exp.rope.dimension_sections", // the section widths of the position operand
+        "qwen4exp.attention.head_count_kv", // the head count of the key case
+        "qwen4exp.attention.key_length", // the elements per head of both rope cases
+        "qwen4exp.context_length", // the original context the rope call is given
+        "qwen4exp.rope.freq_base", // the base of the rope frequencies
+        "GGML_ROPE_TYPE_IMROPE", // the rope type this architecture is given
+        "ggml_rope_multi", // the op whose node made the rope bytes
+        "qwen4exp.cpp:822", // the model's own call of that op
+        "mrope.bin", // the rope file the run wrote
         "0x4C6165644F664C65", // the seed of the input generator
         "Strata commit:", // which ggml made these bytes
     };

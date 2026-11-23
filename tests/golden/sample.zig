@@ -3,11 +3,15 @@
 //! a whole file. A sample declares its format, its element count and the width of its block
 //! section, and only the first two are taken at face value: the block section is priced by
 //! `row_bytes` of `src/gguf/tensor_type.zig`, and the file's own count only has to agree with that
-//! price. The other framing is a case of `tests/golden/ops/`: a 16-byte header of four `u32` that
-//! declares a format, a vector width, a row count and an output length, and every section length
-//! follows from those four, so an op file stores no length the reader has to trust either. Both
-//! walks end only when what they read covers the file exactly, so a cut tail or trailing junk is a
-//! refusal rather than a short read. The bytes come from `@embedFile`: nothing here opens a file.
+//! price. The first framing for op files is a case of `tests/golden/ops/`: a 16-byte header of
+//! four `u32` that declares a format, a vector width, a row count and an output length, and every
+//! section length follows from those four, so an op file stores no length the reader has to trust
+//! either. The second framing for op files covers the rope case of `tests/golden/ops/mrope.bin`:
+//! the second operand RoPE reads is a block of positions whose length no row of its first operand
+//! has, and what the op writes is one value per element of that operand rather than one per row, so
+//! its header declares the three section counts of its own. Every walk ends only when what it reads
+//! covers the file exactly, so a cut tail or trailing junk is a refusal rather than a short read.
+//! The bytes come from `@embedFile`: nothing here opens a file.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -256,6 +260,139 @@ pub const Cases = struct {
         assert(progress.rest.len < self.rest.len);
         self.walked += 1;
         assert(self.walked <= case_count_max); // Postcondition: the walk keeps its own limit.
+        self.rest = progress.rest;
+        return progress.case;
+    }
+};
+
+/// Bytes of one case header of the second op framing: `u32 op_id`, `u32 element_count`, `u32
+/// aux_count` and `u32 output_count`. As in the framing above, the three section lengths follow
+/// from the four counts, so no case stores a byte count a reader could disagree with.
+pub const op_header_bytes: u64 = 16;
+/// The case id the rope golden declares and its reader asks for. Units: none. Its first header
+/// field is an op id rather than a tensor format: a rope case's rotated operand is always f32, so
+/// the format would name nothing, and its other operand is a length no row of the first has.
+pub const op_id_mrope: u32 = 0;
+/// Most elements one case of this framing may declare for the operand the op reads. Units:
+/// elements. The wider of the two rope cases holds 256 dimensions x 24 heads x 4 tokens, and the
+/// guard fires before the count is widened and multiplied: 24 576 x 4 = 98 304 bytes.
+pub const op_element_count_max: u32 = 24_576;
+/// Most `i32` values one case of this framing may declare for the operand the op reads second.
+/// Units: values. The rope cases hold 16, four positions for each of four tokens; the limit is
+/// room for 32 tokens, priced before any slice: 128 x 4 = 512 bytes.
+pub const op_aux_count_max: u32 = 128;
+/// Bytes of one value of the second operand's section. Units: bytes. That section holds `int32_t`
+/// values, not the f32 of the other two - the rope node insists its second operand is an `i32`
+/// tensor (`ggml/src/ggml.c:4285`) - and the width is the same 4 as the f32 sections.
+const i32_bytes_per_value: u64 = 4;
+/// Most f32 values one case of this framing may write. Units: values. At the bound the output
+/// section costs 24 576 x 4 = 98 304 bytes. The two cases of the rope golden do declare the same
+/// element and output count, because the rope op writes its first operand's shape, but a top-k op
+/// writes a different count from the one it reads, so that equality is pinned in the test of that
+/// file and not here.
+pub const op_output_count_max: u32 = op_element_count_max;
+/// Cases one file of this framing holds. Units: cases. The rope file holds the query and the key
+/// of one attention layer.
+pub const op_case_count: u32 = 2;
+/// Most cases one file of this framing may hold. Units: cases. One above what the rope file holds,
+/// which is what makes a doubled rope file an input the walk refuses instead of reads.
+pub const op_case_count_max: u32 = op_case_count + 1;
+
+/// One case of the second framing: the four counts its header declares, the three section lengths
+/// derived from them, and the three sections themselves. Every slice borrows the buffer the walk
+/// was handed.
+pub const OpCase = struct {
+    op_id: u32, // which op's inputs these are
+    element_count: u32, // f32 values of the operand the op reads
+    aux_count: u32, // i32 values of the operand the op reads second
+    output_count: u32, // f32 values the op wrote
+    input_bytes: u64,
+    aux_bytes: u64,
+    output_bytes: u64,
+    input: []const u8,
+    aux: []const u8,
+    output: []const u8,
+};
+
+const OpCaseProgress = struct { case: OpCase, rest: []const u8 };
+
+/// The case at the front of `bytes`, and the bytes after it. `expected` is the op id the file is
+/// named for, so a case that declares another is corrupt, not a surprise. The three limits come
+/// before any length is derived from a count, which is what keeps each derived length inside the
+/// integer that holds it and the slicing after them inside the buffer.
+pub fn read_op_case(bytes: []const u8, expected: u32) !OpCaseProgress {
+    if (bytes.len < op_header_bytes) return error.TruncatedOpCase; // bounds the header read
+    const op_id = std.mem.readInt(u32, bytes[0..4], .little);
+    const element_count = std.mem.readInt(u32, bytes[4..8], .little);
+    const aux_count = std.mem.readInt(u32, bytes[8..12], .little);
+    const output_count = std.mem.readInt(u32, bytes[12..16], .little);
+    // This framing defines one case kind, so there is no table of known ids to look the id up in:
+    // anything but the one the file is named for is a corrupt header, and it is refused before a
+    // byte of any section is measured.
+    if (op_id != expected) return error.UnknownOp;
+    // A case with an empty section is refused before its counts are measured against the limits:
+    // a header with no positions and an over-large element count is an empty case, not an
+    // over-large one.
+    if (element_count == 0 or aux_count == 0 or output_count == 0) return error.EmptyOpCase;
+    if (element_count > op_element_count_max) return error.TooManyOpElements; // before any price
+    if (aux_count > op_aux_count_max) return error.TooManyOpAuxValues;
+    if (output_count > op_output_count_max) return error.TooManyOpOutputValues;
+    // Each count is at most its limit above, so no product wraps and no sum of the three sections
+    // can exceed 3 x 98 304 + 512 bytes. The whole case has to be in hand before anything is
+    // sliced, which is why this guard, and not a bounds check on a slice, answers for a file that
+    // is cut inside a case.
+    const input_bytes: u64 = @as(u64, element_count) * f32_bytes_per_element;
+    const aux_bytes: u64 = @as(u64, aux_count) * i32_bytes_per_value;
+    const output_bytes: u64 = @as(u64, output_count) * f32_bytes_per_element;
+    const consumed: u64 = op_header_bytes + input_bytes + aux_bytes + output_bytes;
+    if (consumed > bytes.len) return error.TruncatedOpCase;
+    const case: OpCase = .{
+        .op_id = op_id,
+        .element_count = element_count,
+        .aux_count = aux_count,
+        .output_count = output_count,
+        .input_bytes = input_bytes,
+        .aux_bytes = aux_bytes,
+        .output_bytes = output_bytes,
+        .input = bytes[op_header_bytes..][0..input_bytes],
+        .aux = bytes[op_header_bytes + input_bytes ..][0..aux_bytes],
+        .output = bytes[op_header_bytes + input_bytes + aux_bytes ..][0..output_bytes],
+    };
+    // The three sections tile the case: no gap and no overlap between them. It fires when a section
+    // is sliced at a length the header did not price - a length used twice would leave the three
+    // sections short of the case that `consumed` prices.
+    assert(consumed == op_header_bytes + case.input.len + case.aux.len + case.output.len);
+    return .{ .case = case, .rest = bytes[@intCast(consumed)..] };
+}
+
+/// The cases of a file of the second framing, in order: the walk ends only when the cases cover
+/// the file exactly, so a cut tail or trailing junk is a refusal and never a short read. Every
+/// slice it hands out borrows `all`, which the caller owns for the whole walk.
+pub const OpCases = struct {
+    rest: []const u8, // the bytes not yet walked; empty when the file is covered
+    expected: u32, // the op id the file names
+    walked: u32, // cases handed out so far; never above `op_case_count_max`
+
+    /// A file of cases of `expected` and no other op. An empty file holds no case at all, which is
+    /// a refusal, not an empty walk. A buffer shorter than one header starts a walk: the refusal
+    /// comes from the read of the first case, which is what keeps that refusal reachable for a
+    /// buffer of any length.
+    pub fn init(all: []const u8, expected: u32) !OpCases {
+        if (all.len == 0) return error.TruncatedOpCase; // an empty file holds no case
+        return .{ .rest = all, .expected = expected, .walked = 0 };
+    }
+
+    /// The next case, or `null` once the file is covered. The case limit fires before the next
+    /// header is read, so junk after the last whole case answers `OpCaseCountTooLarge` and not the
+    /// short read that walking off the end would give.
+    pub fn next(self: *OpCases) !?OpCase {
+        if (self.rest.len == 0) return null; // the cases cover the file
+        if (self.walked == op_case_count_max) return error.OpCaseCountTooLarge; // bounds the walk
+        const progress = try read_op_case(self.rest, self.expected);
+        // Every case takes at least its header, so each call moves the walk forward.
+        assert(progress.rest.len < self.rest.len);
+        self.walked += 1;
+        assert(self.walked <= op_case_count_max); // Postcondition: the walk keeps its own limit.
         self.rest = progress.rest;
         return progress.case;
     }

@@ -139,4 +139,20 @@ pub fn build(b: *std.Build) void {
     matvec_tests.root_module.addImport("ops", ops_module);
     matvec_tests.root_module.addImport("quant", ops_module);
     test_step.dependOn(&b.addRunArtifact(matvec_tests).step);
+
+    // The rope golden of `tests/golden/ops/mrope.bin`, read through the second op framing of
+    // `sample.zig`: what each case declares, the byte ranges the generated file gives its three
+    // sections, the refusals of that framing's reader, and the checksum pins of the file and of one
+    // case's three sections. `sample.zig` is reached by a relative `@import` as it is in the
+    // modules above, and the name `quant` comes from the quant area root because `sample.zig`
+    // imports it.
+    const mrope_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/mrope_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    mrope_tests.root_module.addImport("quant", quant_module);
+    test_step.dependOn(&b.addRunArtifact(mrope_tests).step);
 }
