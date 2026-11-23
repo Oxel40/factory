@@ -1251,7 +1251,7 @@ file plus, at most, one shared helper.
 
 
 ## T-059: Golden data for mRoPE
-status: in-progress
+status: done
 
 The fourth M2 op golden, the way T-050 did the first three: extend `tests/golden/gen/ops.c` and
 check in `tests/golden/ops/mrope.bin`, with its README section and framing tests. No op is added
@@ -1375,7 +1375,7 @@ it back with `gguf/file.zig`'s `parse`.
 
 ## T-062: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-056, T-057, T-058, T-063
+origin: nits of T-056, T-057, T-058, T-063, T-059
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -1428,6 +1428,24 @@ written, and later tasks move them: find each place by its text.
 >   640 under `-mavx512f -mavx512dq`. Say that instead — the `__m512` pair is another polynomial and
 >   moves words, the `__m256` pair is the same polynomial with fused multiply-add — then regenerate
 >   `tests/golden/ops/README.md` and re-run the hash loop.
+
+### Nits from T-059 (Golden data for mRoPE)
+
+> - `tests/golden/gen/ops.c:466` prints, and `tests/golden/ops/README.md:118` therefore records,
+>   `n_rot: … passed at src/models/qwen4exp.cpp:823`. That is one line off: `grep -n "n_rot, sections,
+>   rope_type" src/models/qwen4exp.cpp` prints `824` (and `830` for the key call), and `plan.md:24`,
+>   `:393` and `:791` all say `824`. Line 823 is `ctx0, Qcur, inp_pos, nullptr,`. Put `:824` in the
+>   literal (or cite the whole call, `822-826`) and regenerate `tests/golden/ops/README.md` with
+>   `tests/golden/gen/run.sh` rather than editing the README by hand, since the README is that
+>   generator's stdout.
+> - `tests/golden/sample.zig:390` bounds the walk with `if (self.walked == op_case_count_max)`, and
+>   `tests/golden/mrope_test.zig:510-520` tries only 2 cases (must drain) and 4 cases (must refuse);
+>   `op_case_count_max` is 3, so nothing pins that a file of exactly 3 cases is accepted. Measured this
+>   session: planting `if (self.walked == op_case_count_max - 1)` leaves `zig build test` at exit 0,
+>   294/294. Add to that test a drain of `mrope_bin ++ mrope_bin[0..196_688]` — three cases, exactly
+>   `sample.op_case_count_max`, which must drain with `walk.rest.len == 0` and `walk.walked ==
+>   sample.op_case_count_max` — so the limit is pinned from both sides and `op_case_count_max`'s "most
+>   cases one file may hold" means what it says.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
