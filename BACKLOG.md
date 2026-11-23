@@ -1251,7 +1251,7 @@ file plus, at most, one shared helper.
 
 
 ## T-059: Golden data for mRoPE
-status: in-progress
+status: todo
 
 The fourth M2 op golden, the way T-050 did the first three: extend `tests/golden/gen/ops.c` and
 check in `tests/golden/ops/mrope.bin`, with its README section and framing tests. No op is added
