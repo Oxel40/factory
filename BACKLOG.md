@@ -1327,7 +1327,7 @@ scale step does not apply, and the README says so.
 
 
 ## T-065: Golden data for the DeltaNet causal conv1d
-status: todo
+status: in-progress
 
 The sixth M2 op golden, through the framing T-059 added. No op is added to `src/`.
 
