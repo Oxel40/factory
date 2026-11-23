@@ -235,7 +235,18 @@ which names the problems.
   first feedback item. A **digits** claim must agree with the format string it cites, which the same fenced block
   often quotes a little lower: T-058's "written to the seven significant digits the README prints" sits above a
   line quoting `%.6g`, in a file that already said "six" elsewhere. Before pasting, grep the plan for the noun
-  inside the comment (`price`, `significant`, `before`) and read every hit.
+  inside the comment (`price`, `significant`, `before`) and read every hit. A split or move task adds a fifth, the
+  **self-reference**: an appendix that creates a *new* file out of moved text carries a header the plan wrote, and what
+  it claims about *that file* goes false in the copy. T-066 pasted "The bytes come from `@embedFile`" into three files
+  with no `@embedFile` (their bytes arrive as `compare.files[…].bytes`) and one alias comment "the helpers an op test
+  file besides this one needs" where the only other caller is the framing file. Grep the noun the sentence names in the
+  appendix that *is* that file, and word each copy for the file it sits in. Hand-edited prose inside an appendix is the
+  same hazard: T-066's re-wrapped `//!` header lost the word `model.` and shipped "reads the" before a new sentence —
+  make the prose edit in the scratch copy, then paste the file whole.
+- A table's *rows* come from a command too, not from what the plan remembered: T-066's §4.3 measured a call count for
+  every helper it thought of and omitted `within_ulp_bound`, so one moved helper had no recorded decision and the
+  implementer grepped the base to place it. Build the name list from the base file (`grep -nE '^(fn|const) ' <base>`,
+  or its own declaration sweep) and paste a row for every name the command prints.
 - Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
   fixture-shape claims in tests. The scratch-copy `fitness/run.sh` you already run now measures them
   (`no-vacuous-asserts`, gate, `no_increase` off 0 since T-023 cleared the tree: any new one fails
