@@ -83,7 +83,11 @@ spent without being measured or evaluated.
   `assert(split_third_data_bytes < split_third_data_start_bytes); // its tensor fits its file`, a line comparing
   68 < 128 — which came back as a nit and queued another nits task. The check is the same one the plan failed: do
   the two quantities the comment names appear on that line? A comment *you* write to replace a plan-false one is a
-  new claim, judged the same way: plant the change it describes and paste what the build prints. T-058 round 1
+  new claim, judged the same way: plant the change it describes and paste what the build prints, and re-read every
+  clause you keep from the plan against the numbers that made you rewrite it: T-063 dropped a plan clause its own
+  rebuild had refuted (0 of 640 SwiGLU words move under `-mavx2 -mfma`) and kept the one next to it, "each pair is a
+  different polynomial" — the `__m128` and `__m256` overloads take the same coefficients, and that kept clause was the
+  round's only nit. T-058 round 1
   rewrote a plan comment as "a guard that refused only the short side would answer the long vector with row 0's
   dot, 36.0, and both the second refusal below and the untouched buffer would catch that it was taken" — the
   weakened guard produces no value at all (`panic: for loop over objects with non-equal lengths`, lengths 8 and 9),

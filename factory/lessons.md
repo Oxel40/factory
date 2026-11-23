@@ -118,11 +118,13 @@
   dictates by widening the smaller case: T-051's "the three files differ only in how much padding they carry", where
   the three data starts are 160, 160 and 128. A guarantee stronger than the mechanism names what it detects: a 64-bit
   checksum moves when a byte changes or two samples trade places, not "bit for bit" (T-027, nitted again in T-028). No
-  gate catches a wrong fact, so grep the plan for the noun inside each dictated comment; two shapes are refuted by the
-  plan's own text, no scratch copy: an **order** claim against the appendix's line order and the §7 test names citing
-  those guards (T-058: "both refused before a byte of the tensor is priced" above its own test "the row price before
-  both"), and a **digits** claim against the format string the same fence quotes ("seven significant digits" above
-  `%.6g`) — T-058 lost a round to three dictated comments.
+  gate catches a wrong fact, so grep the plan for the noun inside each dictated comment; four shapes are refuted by the
+  plan's own appendix, no scratch copy: an **order** claim against its line order and the §7 test names citing those
+  guards (T-058: "both refused before a byte of the tensor is priced" above its own test "the row price before both");
+  a **digits** claim against the format string the same fence quotes ("seven significant digits" above `%.6g`); a
+  **because**-clause about the case *without* the flag, refuted by the appendix's own no-flag row; and the **converse**
+  of the premise that probe was chosen to stand for — T-063 dictated all three, and a *count* in a fourth disagreed
+  with its own row by one.
 ## Implementer
 - Write the tests the plan's §Tests names, including its operand cases, before reporting, and run the mutation
   pass your prompt shows with the task's base — the round runs it again, but a survivor you found is a survivor

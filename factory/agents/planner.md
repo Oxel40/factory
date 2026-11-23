@@ -162,6 +162,19 @@ which names the problems.
   added)" from GNU `diff`'s changed-line *pairs* while `git diff --numstat` reports 64/64 for the
   same edit; the implementer spent a Deviations paragraph and the evaluator a conformance paragraph
   on the artifact, and a §6 step calling any other count "a mistake" read as a real deviation.
+- A dictated comment that explains *why* a flag or guard is needed states a fact about the case where it is
+  absent, so write it from the appendix row that measured that absent case and never extend a probe's chosen
+  premise to its converse. T-063 measured nine rows of compiler macros and still dictated three false reasons for its
+  own flags: "zig cc otherwise targets the machine that runs it" (its row 1: the default target defines no wider macro
+  at all), "a compiler that defines `__AMX*__` was told to target a CPU by name" (row F *picked* `-march=sapphirerapids`
+  to stand for that case; `-mamx-tile` alone defines it), and "`-mno-sse3` drops `__SSE3__` and with it `__SSSE3__`,
+  `__SSE4_1__` and `__SSE4_2__"` — four names for the five its own row 3 lists. Each is one grep over a block the plan
+  already pasted. A claim that two things *differ* is that claim one level up: diff the two bodies or paste the measured
+  delta, never just their names. "each pair is a different polynomial, and each moves every output word" went out
+  because the plan cited `vec.h` line numbers for three `ggml_v_expf` overloads and never compared their bodies — the
+  `__m128` and `__m256` pairs take the same coefficients and differ only in FMA fusion (0 of 640 SwiGLU words move under
+  `-mavx2 -mfma`), and only the `__m512` pair is another polynomial (3 move). A stated duration is the same claim: §6
+  said "about 30 s" cold where its own Appendix C measured 10.7 s and 22.9 s.
 - Wall clock, not difficulty, is what kills a plan: your prompt gives your time limit. Read
   `date -u +%s` when you start and write a complete `plan.md` by the middle of it, marking the
   checks you have not run yet `not run`; then improve it with further writes. A prototype
