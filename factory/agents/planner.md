@@ -336,3 +336,14 @@ which names the problems.
   (T-055 §7.2, the round's only plan defect, found by the evaluator's plant). The reachable edit is the
   *write* that produces the byte — there, the `@memset` range at `src/quant/dequantize.zig:461`, which is
   what the pin really catches. Right pin, wrong argument: only a plant tells them apart.
+- A whole-file appendix must *parse*: `awk` its fenced block out of `plan.md` into `$TMPDIR` and run
+  `zig ast-check` on it before you stop. T-064's Appendix B, headed "the whole file as the scratch tree holds it",
+  carried one unclosed paren in its tie test, so the implementer rewrote that file from §7's prose instead of pasting
+  it, dropped the four value-bearing README needles §7.9 dictates, and its Deviation then claimed every §7 case was
+  present — two rounds spent on one paste that never compiled, and the checker that counts the fence saw nothing.
+- A dictated `expectError` is a claim about the callee: cite that callee's own `return error.X` line, grepped in the
+  file at the task base. T-064's §7.12 and Appendix B both dictate `expectError(error.UnknownOp,
+  sample.OpCases.init(bytes, other_id))`, and `OpCases.init` (`tests/golden/sample.zig:383-385`) returns only
+  `TruncatedOpCase`, for an empty buffer — the dictated test can never pass, and the implementer had to invent the
+  form that does (`read_op_case(header, other_id)`, then `walk.next()`). An error no `return` produces is an
+  unfalsifiable test, the same defect as an assert that cannot fire.

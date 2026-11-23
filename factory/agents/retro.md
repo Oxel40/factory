@@ -114,3 +114,12 @@ One sharp lesson beats five vague ones.
   (`Coverage: 166/13919`, 1.19%) was already in the planner's own scratch log and quoted nowhere. Fix the
   plan's measurement rule, not the implementer that followed it; propose a fitness function only once the
   analyzer can measure the number (`Coverage:` lives in the `zig build fuzz` log, not in `summary.json`).
+- A whole-file appendix that exists but does not *parse* is the plan's fifth fiction, invisible to every checker: `awk`
+  its fenced block into `$TMPDIR` and run `zig ast-check` on it. T-064's Appendix B had one unclosed paren, and the run
+  that followed was three rounds and two revisions whose every cause traced back to that paste — the implementer
+  rewrote the test file from §7's prose, dropped the value-bearing needles §7.9 dictated, and reported them present.
+  Do not blame the role for the rewrite when the appendix it was told to copy is broken.
+- "exited on its own" in an orchestrator note is not a diligence finding: read the session's last entry. T-064's round 1
+  implementer ended with no report because it wrote `<tool_call>` as *text* after inventing a rule that it "must call
+  `update_plan` before ending my turn" — minutes after `zig build test` had named its one bad line. A session-formatting
+  event on top of a real compile error; the compile error's cause belongs in a lesson, the exit belongs nowhere.

@@ -7,36 +7,40 @@
   wrapping — a comment saying the product "wraps to 92" is false (T-038's nit) — and a range whose start exceeds its
   end panics the same way, so `for (1..n)` dies at `n <= 1`: bound such a loop with a `while` over an explicitly-sized
   index (T-010's sort, pinned by its zero/one-type test); `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a
-  slice: `raw[0..N]`); at container scope write `comptime { assert(x); }`, not `comptime assert(x);`; a `for (a..b)
+  slice: `raw[0..N]`); `std.BoundedArray` is gone (no match under `std_dir`) — build a line with `std.fmt.bufPrint(&buf,
+  …)`, which returns the slice (T-064 guessed `line.const()` and lost a round: one file out of compile takes `tests`,
+  `format` and `parse-errors` with it); at container scope write
+  `comptime { assert(x); }`, not `comptime assert(x);`; a `for (a..b)
   |x|` variable is `usize`, so `for (2..(count + 1)) |n|` cannot reach a `u16` parameter without `@intCast` (T-018's
-  §4 shipped that as a hard compile error). `zig fmt` wraps nothing — not a long call, a trailing comment or `//!`
-  prose — so every line is as long as you typed it: keep them ≤ 98 columns by hand (T-035 shipped 99-column grids and
-  100-column prose, exactly on the gate), and give a long call's arguments named locals. A test binary writing to
+  §4 shipped that as a hard compile error). `zig fmt` wraps nothing (not a long call, a trailing comment or `//!`
+  prose), so every line is as long as you typed it: keep them ≤ 98 columns by hand and give a long call's arguments
+  named locals (T-035 shipped 99-column grids and 100-column prose, exactly on the gate). A test binary writing to
   stderr makes `zig build test` print `failed command: … --listen=-` **while still exiting 0**: read the exit code,
   not that line (T-030).
 - Zig analyzes only what it references, so a `pub fn` nothing in the tree calls is never compiled (T-018's 148
   lines of `open`/`close` left every metric green with `mapped.destroy()` planted in them). Code whose caller comes
-  later is anchored in the same change — `_ = &open; _ = &close;` in the file's existing `comptime` block, the reason
-  commented, deleted when the caller lands; an anchor is not a test, and never write one *as* a test: `test { _ = &f;
-  }` is a counted declaration that asserts nothing (T-035's `iq_tables.zig` one, deleted to no effect).
+  later is anchored in the same change — `_ = &open; _ = &close;` in that file's existing `comptime` block, the reason
+  commented, deleted when the caller lands; never write the anchor *as* a test: `test { _ = &f; }` asserts nothing and
+  is counted as a declaration (T-035's `iq_tables.zig` one, deleted to no effect).
 - An assert must pin something independent. Before writing one, name the edit to the lines above it that would
   make it fire; if you cannot, delete it. A postcondition loop over the slots the loop just guarded is the same
   restatement whatever justification the plan appends — the independent range is the one the writes cannot reach (`for
   (dimensions[count..]) assert(dim == 1)`, T-005). Round-trips that re-decode with the primitives they just encoded
-  check the std pair, not your layout; assert the literal bytes (`target[0] == 'G'`). Plans author these into §Design
-  and the implementer copies them verbatim, so fix them in the plan. In a test the independent thing is the *fixture*:
+  check the std pair, not your layout; assert the literal bytes (`target[0] == 'G'`). Plans author these into §Design,
+  so fix them in the plan. In a test the independent thing is the *fixture*:
   assert its shape (`assert(fits_size == 102)`, `assert(fits_size > capacity)` — T-007 round 2, the reason its
-  boundary case was checkable at all), and prefill the buffer an "every element of `out` is written" claim judges with
-  a value the code cannot produce — `const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));`, a NaN no quant can
-  make, marked `/// Test helper:` (T-031); under `@splat(0)` or `undefined` an unwritten slot agrees with the expected
-  zero by luck. `assertion-density` is TigerStyle's 2.0 and fixed, so never write a restatement to reach it, and
-  delete the vacuous ones you find. The `no-vacuous-asserts` gate (`fitness/analyzer/src/vacuous.zig`) fails the round
-  on any new one it can see; six shapes it cannot see stay a judgment: a guard restated across a boundary a few lines
-  above; a fact the enclosing loop's length gives above it already; an argument precondition no fixture in the suite
-  can reach (its justification named a *hypothetical* input); an assert on the length of a `*const [N]T` parameter,
-  whose type already fixes it (T-037's `signs.len == group_indices` was copied into three files, so fix the family):
-  assert a length only on a dynamic slice. Byte arithmetic belongs on the bytes the writer built (`position`, a
-  returned slice's `len`), never on the constants that define it. And a fixture's keys are literal strings, not the
+  boundary case was checkable at all), and prefill a buffer that claim judges with a value the code cannot produce —
+  `const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));`, a NaN no quant can make, marked `/// Test helper:`
+  (T-031); under `@splat(0)` or `undefined` an unwritten slot matches the expected zero by luck. `assertion-density`
+  is TigerStyle's 2.0 and fixed: never write a restatement to reach it, and delete the vacuous ones you find. The
+  `no-vacuous-asserts` gate (`fitness/analyzer/src/vacuous.zig`) fails the round on any new one it can see; these
+  shapes it cannot see stay a judgment: a guard restated a few lines above; a fact the enclosing loop's length gives
+  above it; an assert that a `for (ids) |id|` variable lies in the array its predicate scans (T-064's `is_kept(ids, id)`);
+  an argument precondition no fixture in the suite can reach (its justification named a *hypothetical* input); an
+  assert on a `*const [N]T` parameter's length, whose type already fixes it (T-037's `signs.len == group_indices` went
+  into three files, so fix the family): assert a length only on a dynamic slice. Byte arithmetic belongs on the bytes
+  the writer built (`position`, a returned slice's `len`), never on the constants that define it. And a fixture's keys
+  are literal strings, not the
   `key_*` constants the code reads: shared constants make a typo agree on both sides (T-009); and a fixture
   *parameter* the output is blind to — perturb it in scratch, and where nothing changes (T-056's `rms_norm_epsilon`,
   100×), pin it to the artifact's own record (its README's `Epsilon:` line).
@@ -71,7 +75,7 @@
   asserts an alignment a hand-assembled `File` can violate, and `alignment == 0` divides by zero one line later):
   where a `pub fn` re-checks what `parse` guaranteed, re-check it with an error code and a test.
 - Nothing the plan declares may be inert: a constant no §4 code reads is dead code the implementer copies — check
-  the constants table against the code below it. - Never write a number or a grep
+  the constants table against the code below it. Never write a number or a grep
   result from mental arithmetic — compute it in the scratch copy and state the division next to boundary constants.
   Every literal the plan dictates is *output*: run one command that prints the whole table (offsets, sizes, converted
   bit patterns) and paste its output verbatim, because a retyped paste is a new claim (T-035 retyped a pasted
@@ -89,9 +93,8 @@
   `alignment_max == 4_096` while §7 required that grep to return nothing). Where the plan gives a number two owners,
   only one is measured: T-031's §4.7 prose said `0x4000 at 19..20` while its test wrote 18 and 19 — dictate such an
   index as arithmetic (`block * block_bytes + scale_bytes`) so the clash shows.
-- A sweep task is defined by its *class*: run the *gate's own* grep (its `history_refs` patterns see a paraphrase
-  where `grep -rnE 'T-[0-9]{3}'` does not) over the tree before §3 and rule every hit (T-023 listed a hit's own file
-  as off-limits, so 11 veiled lines stayed).
+- A sweep task is defined by its *class*: run the *gate's own* grep (its `history_refs` patterns catch a paraphrase
+  `grep -rnE 'T-[0-9]{3}'` misses) over the tree before §3 and rule every hit (T-023 exempted the hit's own file).
 - No harness proves anything until an input is shown *reaching* what it guards, and every gate stays green when
   none does. Copying an existing harness copies its guards, and one no input reaches is dead code mutation finds: when
   §5 says "copy its whole shape, do not import it", §7 must carry the template's *refusal tests* too, each with the
@@ -128,24 +131,21 @@
   of the premise a probe was chosen to stand for (T-063 dictated all three, and a *count* in a fourth disagreed with
   its own row by one).
 ## Implementer
-- Write the tests the plan's §Tests names, including its operand cases, before reporting, and run the mutation
-  pass your prompt shows with the task's base — the round runs it again, but a survivor you found is a survivor
-  already fixed (T-049's one true equivalent claim came from that run). Never a whole-tree pass: that is the 900 s
-stall, and never a pass backgrounded with `nohup … &` and `sleep` polls: T-050's round 1 ran three and was stopped
-  at the 4800 s cap inside a `sleep 120`, the work done and no report.
-- A comment *you* wrote is as checkable as an assert: if it names a boundary or says what code prints, compute the
-  value or paste the output first (T-030's report called `0x0100` "bf16's smallest normal, 2⁻¹²⁶"; it is 2⁻¹²⁵). A
-  Deviation about a tool's behaviour is the same claim — run the tool and paste it: T-035 blamed a 100-column line on
-  `zig fmt` re-wrapping `//!` prose, which `zig fmt` does not do.
+- Write every test §Tests names, with its operand cases, before reporting, and run the mutation pass your prompt shows
+  with the task's base (the round runs it again; a survivor you found is one already fixed, T-049). Never a whole-tree
+  pass (the 900 s stall) nor one backgrounded with `nohup … &` and `sleep` polls: T-050 hit the 4800 s cap inside a
+  `sleep 120`, the work done and no report.
+- A comment *you* wrote is as checkable as an assert: state a boundary or what code prints only with the computed
+  value or the pasted output (T-030's "bf16's smallest normal, 2⁻¹²⁶" is 2⁻¹²⁵; T-035 blamed a 100-column line on
+  `zig fmt` re-wrapping `//!` prose, which `zig fmt` does not do).
 ## Evaluator
-- Read the tool's Mutation section in `round-N/fitness.json` before judging: `run_fitness` runs a pass every
-  round on the task base, and hand-planting only covers the lines you thought of (T-010 reported "12 killed" while the
-  tool's 13th survived). It plants on the changed `src/` and `tests/` lines *outside* test blocks, `comptime` blocks
-  and `/// Test helper` bodies, plus `golden-byte` mutants on every changed golden file — so a diff that is all test
-  code yields 0 planted and `no-surviving-mutants` passes by construction (T-054): the judgment is then yours alone,
-  and what you plant is what the tool cannot reach — a corpus entry that never parses as its unit, a deleted `defer`
-  no test pays for, one flipped byte of a golden `.bin` (T-028). Every survivor needs a verdict: a missing test (name
-  the input that kills it) or an equivalent mutant (say why no test can tell — a mutant of a test's own comparison,
-  e.g. `expectEqual(x, x)`).
+- Read the tool's Mutation section in `round-N/fitness.json` before judging: `run_fitness` runs a pass every round on
+  the task base, and hand-planting only covers the lines you thought of (T-010 reported "12 killed" while the tool's
+  13th survived). It plants on changed `src/` and `tests/` lines *outside* test blocks, `comptime` blocks and
+  `/// Test helper` bodies, plus `golden-byte` mutants on every changed golden file — so an all-test diff plants 0 and
+  `no-surviving-mutants` passes by construction (T-054): the judgment is then yours alone, and what you plant is what
+  the tool cannot reach — a corpus entry that never parses as its unit, a deleted `defer` no test pays for, one flipped
+  byte of a golden `.bin` (T-028). Every survivor needs a verdict: a missing test (name the input that kills it) or an
+  equivalent mutant (say why no test can tell — a mutant of a test's own comparison, e.g. `expectEqual(x, x)`).
 - A figure copied *out* of the plan is a claim about the tree: re-measure it before repeating it — T-058's
   round-1 feedback carried the plan's hand-computed §4.3 difference (`4.84e-10`; the helper prints `4.84e-9`).

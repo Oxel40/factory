@@ -140,3 +140,13 @@ spent without being measured or evaluated.
   `qwen4exp.cpp:824` to `:823` from a `sed -n '4290,4300p'` range counted by eye, and the number was already inside a
   `printf` in `tests/golden/gen/ops.c`, so the wrong citation shipped as text in the generated
   `tests/golden/ops/README.md`, which no test reads.
+- A plan appendix that does not compile is repaired, never trimmed: fix the line that breaks and keep every assertion,
+  needle and literal it dictates, then check your copy against the appendix (`grep -c` of its literals in your file)
+  and name in `## Deviations` every line you left out. T-064 round 1 found an unclosed paren in Appendix B, rewrote
+  that test file from §7's prose, lost the four value-bearing README needles §7.9 dictates, and reported "the cases are
+  all present under round 1's names": round 2 went to the three dropped records and to that false Deviation, which the
+  evaluator settled by measuring — delete each README value line, watch all nine test binaries stay green.
+- A hand-plant's restore point is a `$TMPDIR` copy of the file, never `git checkout --`: in this sandbox it exits
+  non-zero and leaves every edit in the working tree. T-064 round 2 believed five plants had been reverted while all
+  five were still live, so four of that pass's "killed" results were cumulative and its report's evidence came from a
+  second pass it had to re-run.
