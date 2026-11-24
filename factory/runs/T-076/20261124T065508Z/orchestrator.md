@@ -1,0 +1,4 @@
+- 06:55:14Z started T-076: Kill or claim every surviving mutant in the `inspect` and `dequantize` commands (branch factory/T-076-20261124T065508Z, base 60502961e979)
+- 06:56:45Z planner attempt 1 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:58:15Z planner attempt 2 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:58:15Z not approved: the planner produced no plan
