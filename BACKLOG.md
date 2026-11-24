@@ -1572,7 +1572,7 @@ the layer.
   copies the matching column.
 
 ## T-077: One golden generator file and one golden test file per op
-status: in-progress
+status: done
 
 The CPU op goldens are the tree's top hotspots: `tests/golden/gen/ops.c` (1975 lines, about 430
 new lines per op golden), `tests/golden/ops_test.zig` (9 of the last 20 tasks),
@@ -2010,7 +2010,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080
+origin: nits of T-079, T-080, T-077
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2062,6 +2062,28 @@ written, and later tasks move them: find each place by its text.
 >   all 357 tests: the loop silently degrades to comparing against the *strongest* kept logit.
 >   `try std.testing.expect(tenth < logit_at(case.input, ids[0])); // `tenth` is the weakest kept`
 >   added after :170 keeps the copy green (measured) and kills that plant (measured).
+
+### Nits from T-077 (One golden generator file and one golden test file per op)
+
+> - `tests/golden/gen/ops_common.h:617` — `run_first_framing` opens `<op>.bin` with `"wb"` (which
+>   truncates) *before* the tensor-ref loop that can `return 1` at `:633` and `:641`. Base opened each
+>   stem's file at the first case it was about to write (`ops.c:1772`), so a refused run left every
+>   `.bin` byte-identical; now a run that cannot resolve a tensor name leaves `rms_norm.bin`,
+>   `matvec.bin` or `swiglu.bin` at zero bytes in the repo, and the two `return 1`s also skip
+>   `fclose(out)`. Move the `snprintf`/`fopen` block below the ref loop and close `out` on those two
+>   returns; the check is that a run whose shard list cannot answer a `case_spec.tensor` still leaves
+>   `git status --porcelain tests/golden/ops/` empty.
+> - Same function, `ops_common.h:617` — the `--accuracy` run truncates and rewrites `matvec.bin`,
+>   which the first matvec run already wrote correctly, so a ggml failure in that second run leaves a
+>   partial golden behind the good one. `plan.md:246` asks for this explicitly ("opens its output file
+>   only when `!accuracy`"); implement it (open the file and take the write path only for a run that
+>   writes rows), then re-run `run.sh` and show the six `.bin` sha256s unchanged.
+> - `src/ops/router.zig:16`, `src/ops/router.zig:36`, `src/ops/matvec.zig:5`,
+>   `src/ops/matvec.zig:6`, `src/ops/rms_norm.zig:72` — five product doc comments now cite
+>   `tests/golden/gen/ops.c`, which this change deletes, so a reader cannot resolve any of them.
+>   Repoint them: `router_sum_minimum` at `tests/golden/gen/router.c:39`, `exact_dots` at
+>   `tests/golden/gen/ops_common.h:523`, `hidden_size` at `tests/golden/gen/ops_common.h:72`. (The
+>   same sentence's *numbers* must be read off the new files, not shifted by hand.)
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
