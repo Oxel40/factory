@@ -63,13 +63,22 @@ spent without being measured or evaluated.
   `null` made T-029's report say the field was null "in both the `summary` and the per-file record", and it
   was wrong: `files[0].history_refs_first_line` carried `1`. Print `jq .` (or the unpiped output) before
   writing "absent", especially in `## Deviations from the plan`, where the deviation is a claim that the
-  plan's instruction does not work.
+  plan's instruction does not work. A paste is a claim about the tree *at report time*: re-run it after your
+  last edit. T-079's Summary pasted `A identical` from a `diff` against Appendix A run before the three tests
+  it later added, and the same block prints `410 src/ops/rope.zig` beside it, so the evaluator measured
+  `264a265,384` and called the paste stale (Deviation 1 had the fact right). And an acceptance clause written
+  *to the report* is met in the report's prose, not in a code comment: T-079's "the report names the call" was
+  satisfied only by the test file's header, so the report said nothing about which math call drifts.
 - Write every case the plan's §Tests names — including each comparison's wrong-operand case — before
   reporting. Run mutation only the way your prompt shows, with the task's base: new files count
   now, so the pass is no longer `not applicable` (T-037's was, before untracked files were included).
   Never a whole-tree pass: T-022's step 9 ordered one, ~500 s with the worktree diff unchanged, and
   the watchdog read that as a stall (900 s), so the round ended with no report at all. If a named
-  case cannot kill what it claims, add the missing input as a test-only diff and say so.
+  case cannot kill what it claims, add the missing input as a test-only diff and say so. In
+  `tests/equivalent_mutants.jsonl`, keep the reason to the equivalence: a closing sentence claiming the strict
+  guard is pinned anyway is a second claim, and it goes false when no fixture makes that guard *false* —
+  T-079's arm-2 claim named a fixture where the conjunct was true, and the evaluator's plant dropping that
+  conjunct outright survived (`boundary` `<` → `<=` is all the tool plants there).
 - When the task moves a case from refused to supported — a new switch arm, a new table entry — the
   *prose* that used its refusal as an example goes false too, wherever it sits: grep the case's name
   through `src/ tests/` and re-read every comment that calls it unsupported, not just the code beside

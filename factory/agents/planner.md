@@ -190,6 +190,19 @@ which names the problems.
   `op_aux_count_max = 129` because a limit mutant moves the guard and its input together. Give every header field a
   non-zero, asymmetric fixture value too: the fixture's `op_id` is `op_id_mrope = 0`, which reads the same `.big` as
   `.little`, so the `endian` mutant at `sample.zig:325` survived a whole framing test suite.
+- One guard written once and read at four indices is **four** guards: `sector % 3 == k and sector <
+  3 * claims[k]` over `k = 0..3` (an IMROPE interleave) needs a fixture that leaves *that* index's own claim
+  empty, so §7's `sections` literals differ in **which** entry is zero, not only in how many are. T-079 pinned
+  `k = 0` and `k = 1` and its §8 claimed the caps' weakenings are "reached by §7.2's four distinct fixture
+  positions" without checking which index each literal zeroes: the evaluator's plant — delete
+  `and sector < 3 * claims[2]` outright — left `zig build test` at 23/23 and exit 0, while the same deletion at
+  the other arms failed 2 and 1 tests. The tool hides this: it plants `boundary` `<` → `<=` per arm, and two of
+  those three were provably equivalent by a residue argument, so an equivalence claim about the *bound* says
+  nothing about the *conjunct* beside it. Dead code inside a fence is the same shape: a diagnostic block is
+  unreachable when the walk above it already refuses on that condition — T-079's
+  `if (report.worst_ulp > mrope_ulp_max) print …` sits below `try_report`'s `assert(within_ulp_bound(…))`, so it
+  can never run and §8's promise about it is false. Trace each dictated block's guard from the bytes the same
+  fence holds; move the check after the print or drop the block.
 - A range lifted from a reference function's *parameter* names is a claim about its **call site**. T-059 §7.3 read
   `n_dims/2` off `ggml_quants_mrope_impl(..., int n_dims, ...)` and pinned each head's section band to `32..127`, but
   the caller `ggml-cpu/ops.cpp:6212` passes `n_dims = n_rot = 64`, so the true band is `0..63`: that case asserted what
