@@ -467,6 +467,11 @@ prompt_implementer() {
 		printf -- '- `AGENTS.md` and `docs/TIGER_STYLE.md`\n\n'
 		printf 'You may change only `src/`, `tests/`, `bench/`, `build.zig`, `build.zig.zon`. '
 		printf 'Anything else is reverted automatically before fitness runs.\n\n'
+		# T-059 proposal 1: three rounds in ten ran into the cap mid-edit, with a green run.sh behind
+		# them and no report.
+		printf 'You have %s s. Stop editing by %s s at the latest: the checks below and the report ' \
+			"$TIMEOUT_IMPLEMENTER_S" "$((TIMEOUT_IMPLEMENTER_S * 3 / 4))"
+		printf 'need the rest, and at the cap you are stopped without a report.\n\n'
 		printf 'Check your work before you report:\n\n```sh\nzig build && zig build test\n'
 		printf 'zig fmt src build.zig\n%s/fitness/run.sh . "$TMPDIR/fitness"\n```\n\n' "$FACTORY_HOME"
 		printf 'Every fitness gate must pass; the table names what fails and where.\n\n'
