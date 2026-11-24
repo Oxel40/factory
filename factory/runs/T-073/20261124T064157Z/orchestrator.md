@@ -1,0 +1,4 @@
+- 06:42:03Z started T-073: Kill or claim every surviving mutant in the IQ4 and IQ3 dequantizers (branch factory/T-073-20261124T064157Z, base cd104ec519e5)
+- 06:43:33Z planner attempt 1 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:45:03Z planner attempt 2 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:45:03Z not approved: the planner produced no plan
