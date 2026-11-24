@@ -1698,7 +1698,7 @@ before the statement-delete, limit, guard-swap, shift, mask and endian operators
 
 
 ## T-075: Kill or claim every surviving mutant in the model configuration and the CLI front
-status: blocked
+status: todo
 
 The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
 before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
