@@ -135,12 +135,17 @@ Those bytes are what ggml's SSE2 paths made. `run.sh` compiles ggml with `-mno-a
 -mno-avx512f -mno-fma -mno-sse3`, requires `__SSE2__` - the SIMD macro every x86-64 target
 defines - and refuses to write anything when the compiler also defines a wider SIMD macro that
 ggml branches on. So `ggml_vec_swiglu_f32` of `ggml-cpu/vec.cpp` takes its `__SSE2__` branch, and
-all 640 words of `swiglu.bin` come from the `__m128` `ggml_v_expf` and `ggml_v_silu` of
-`ggml-cpu/vec.h`. Had `__AVX512F__` and `__AVX512DQ__` been defined it would take the `__m512`
-pair of those overloads, and with `__AVX2__` and `__FMA__` defined the `__m256` pair; each pair is a
-different polynomial, so the words depend on the target the compiler was given. `GGML_SIMD` of
-`ggml-cpu/simd-mappings.h` is defined only in its x86-64 `__AVX512F__`, `__AVX__` and `__SSE3__`
-branches, none of which is defined here, so it is off.
+all 640 words of `swiglu.bin` come from the `__m128` `ggml_v_expf` (ggml-cpu/vec.h:1278-1306) and
+the `__m128` `ggml_v_silu` (:1309-1316) that calls it - the overload `vec.h` compiles when
+`__SSE2__` is the widest SIMD macro it defines, and there `MADD128` and `NMADD128` expand to
+`_mm_add_ps(_mm_mul_ps(x, y), z)` and `_mm_sub_ps(z, _mm_mul_ps(x, y))` (:1270-1271) rather than
+to the fused pair of the `__FMA__` branch (:1267-1268). Define `__AVX2__` and `__FMA__` and the
+`__m256` pair is compiled instead (:1215-1252 and :1255-1262): the same eight hex coefficients in
+the same order, fused. Define `__AVX512F__` and `__AVX512DQ__` and the `__m512` pair is (:1172 and
+:1200), and that one is another polynomial: `_mm512_scalef_ps` (:1190) where the `__m128` one
+scales by `k`, `s1` and `s2`. `GGML_SIMD` of `ggml-cpu/simd-mappings.h` is defined only in its
+x86-64 `__AVX512F__`, `__AVX__` and `__SSE3__` branches, none of which is defined here, so it is
+off.
 
 The one value not made by ggml is the second output array of a matvec case: each of its rows is
 dequantized with ggml's `ggml_get_type_traits(type)->to_float` and then dotted with the input

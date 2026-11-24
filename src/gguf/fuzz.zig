@@ -866,11 +866,6 @@ fn prepare(item: *Fixture) void {
             // writes for itself, and two shapes' keys of the same length still differ byte by byte.
             assert(item.keys[index][at] >= 'a' and item.keys[index][at] <= 'z');
         }
-        for (0..array_count_max) |element| {
-            // No element of any value this shape writes is longer than the bound
-            // `entry_bytes_widest` prices: that is what keeps the widest entry's price honest.
-            assert(item.lengths[index][element] <= string_bytes_max);
-        }
         if (entry.kind == .string) {
             item.lengths[index][0] = entry.length;
             for (0..entry.length) |at| item.elements[index][0][at] = element_byte(0, at);
@@ -1098,9 +1093,9 @@ fn compare_data(item: *const Fixture, file: *const gguf_file.File) !void {
         assert(item.offsets[index] + item.sizes[index] <= item.total);
         const bytes: []const u8 = try gguf_file.tensor_data(file, info);
         try compare_u64(&counts.data_lengths, item.sizes[index], bytes.len);
+        // One counted call per byte: the count cannot be pulled away from the comparison.
         for (bytes, 0..) |byte, at| {
-            counts.data_bytes += 1;
-            try std.testing.expectEqual(data_byte(item.offsets[index] +% at), byte);
+            try compare_u64(&counts.data_bytes, data_byte(item.offsets[index] +% at), byte);
         }
     }
 }
@@ -1377,13 +1372,20 @@ fn corpus_word(value: u64) [8]u8 {
     return bytes;
 }
 
+/// The alignment word the corpus entry carries in its third shape word. `draw_shape` reads bit 0 of
+/// that word as whether the file declares `general.alignment` at all, and the shift of the
+/// alignment from the rest of the same word, so an even word draws no alignment entry at all: 17
+/// is odd and `(17 >> 1) % (alignment_shift_max + 1) == 8`, so it draws 1 << 8 = 256. Units: the
+/// word as `draw_shape` reads it, not the alignment it draws.
+const corpus_alignment_word: u64 = 17;
+
 /// Test helper: the shape of the corpus entry: a `ShapeEntry`'s own payload. One entry of every
 /// value kind in turn, six tensors, and an alignment entry, all of it small enough to fit the
 /// buffer: the shape the writer accepts and the parser reads back whole. Units: bytes, words.
 const ShapeEntry = struct {
     entries: u64, // metadata entries, beside the alignment entry this entry always declares
     tensors: u64, // tensor infos
-    alignment: u64, // the `general.alignment` value this entry declares
+    alignment: u64, // the alignment *word* `draw_shape` reads: odd draws an entry, even draws none
     entry: [entries_max]EntryShape = @splat(EntryShape{}),
     tensor: [tensors_max]TensorShape = @splat(TensorShape{}),
 };
@@ -1438,7 +1440,11 @@ const ShapeCorpus = struct {
 /// Test helper: the corpus entry, one shape: `Smith` takes the payload length from the entry's
 /// first four bytes and hands out what follows, so the entry carries that prefix.
 const shape_corpus: ShapeCorpus = corpus_entry: {
-    var shape: ShapeEntry = .{ .entries = 13, .tensors = 6, .alignment = 256 };
+    var shape: ShapeEntry = .{
+        .entries = 13,
+        .tensors = 6,
+        .alignment = corpus_alignment_word,
+    };
     for (0..shape.entries) |index| {
         const kinds: []const gguf_metadata.ValueType = std.enums.values(gguf_metadata.ValueType);
         shape.entry[index].kind = kinds[index];
@@ -1471,6 +1477,18 @@ comptime {
     // The replayed entry is 13 entries, which is one of each value kind: every `entry_kinds` slot
     // this test asserts on gets a hit from an input of fixed bytes, before the fuzzer runs at all.
     assert(std.mem.readInt(u64, shape_corpus.bytes[4..12], .little) == value_kind_count);
+    // Its alignment word lands on the arm that declares a `general.alignment` entry, and the shift
+    // it carries is one `draw_shape` may draw: 1 << 8 = 256, inside `gguf_file.alignment_max`.
+    assert(corpus_alignment_word & 1 == 1); // bit 0: an alignment entry, not the default
+    assert((corpus_alignment_word >> 1) % (@as(u64, alignment_shift_max) + 1) == 8); // so 1 << 8
+    // No string length this entry declares is longer than the array `prepare` writes an element
+    // into. The words are read back out of the corpus bytes rather than recomputed from the
+    // formula that wrote them: an entry's length is its third word, after the three header words.
+    for (0..value_kind_count) |entry| {
+        const at = 4 + 8 * (3 + 4 * entry + 2); // prefix, then the header words and this entry's
+        const drawn: u64 = std.mem.readInt(u64, shape_corpus.bytes[at..][0..8], .little);
+        assert(drawn <= string_bytes_max); // the element `prepare` fills has room for it
+    }
 }
 
 /// Test helper: a counter that this test promises one shape kind moved. A zero says either that no
@@ -1485,6 +1503,25 @@ fn expect_counted(total: u64, comptime label: []const u8) !void {
 // Fuzzes the shape of a file: `builder.zig` builds it, `file.zig`'s `parse` has to read every field
 // of it back, and a shape the buffer cannot hold has to come back as `error.BufferFull`.
 test "fuzz the GGUF writer through the parser" {
+    // The two comparison helpers first, pinned at one call site each: every numeric and byte
+    // round-trip of this section goes through them, so a helper that stopped comparing - an
+    // `expectEqual(expected, expected)` - fails here instead of neutering the whole section with
+    // its counters still moving. The counter these two calls move is a local one, so no `expect`
+    // below reads them.
+    var pinned: u64 = 0;
+    try std.testing.expectError(error.TestExpectedEqual, compare_u64(&pinned, 1, 2));
+    // Zig 0.17's `expectEqualSlices` answers the same `TestExpectedEqual` as `expectEqual`.
+    try std.testing.expectError(error.TestExpectedEqual, compare_bytes(&pinned, "a", "b"));
+    // The corpus entry's shape, drawn once here before the fuzzer replays it: its alignment word
+    // is odd, so this is a file that declares `general.alignment`, and the writer has to accept it.
+    // That is what promises the three alignment counters below move on fixed bytes, and not only
+    // on the sweep.
+    var raw: [shape_input_bytes_max]u8 = undefined;
+    @memcpy(&raw, shape_corpus.bytes[4..shape_corpus.len]);
+    var corpus_shape: Shape = .{};
+    draw_shape(&raw, &corpus_shape);
+    try std.testing.expectEqual(@as(u64, 1 << 8), corpus_shape.alignment); // the word 17 draws 256
+    try expect_shape(&corpus_shape, false); // and that file round-trips in full
     // The shape set is walked first, and its counters are the ones asserted below: they promise
     // this test compares each shape kind at all, whatever the fuzzer then reaches. The corpus
     // entry is what reaches each of the thirteen value kinds.

@@ -150,6 +150,10 @@ test "the SwiGLU op reproduces the output of its golden case within the pinned u
         assert(within_ulp_bound(report.worst_ulp));
         try std.testing.expectEqual(@as(u32, 3), report.worst_ulp);
         try std.testing.expectEqual(@as(u32, 12), report.differing_elements);
+        // The element the two comments above name, and the element whose index the failure print
+        // of `worst_ulp_difference` reports. The pin says the report points at that element and
+        // not at whichever element its scan last looked at.
+        try std.testing.expectEqual(@as(u32, 585), report.worst_index);
         const consumed: u64 = sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
             one.output_bytes;
         position += consumed;
@@ -159,4 +163,22 @@ test "the SwiGLU op reproduces the output of its golden case within the pinned u
     // ends, and it handed out one case per table row.
     try std.testing.expectEqual(@as(u32, swiglu_cases.len), walked);
     try std.testing.expectEqual(@as(u64, file.file_bytes), position);
+}
+
+test "the worst-ulp report names the first element of a tie at the worst difference" {
+    // The one case of `swiglu.bin` has exactly one element 3 ulps from ggml's value, so its scan
+    // order is invisible there: `>` and `>=` both answer 585. Here two elements sit 3 ulps out, the
+    // first at index 0, and the report must name that one - the element the failure print of
+    // `worst_ulp_difference` names, and the one a porting fix would go and look at.
+    const unit: u32 = @bitCast(@as(f32, 1.0));
+    const off: u32 = unit + 3; // 3 ulps from 1.0, the same sign and exponent
+    var golden: [12]u8 = undefined;
+    std.mem.writeInt(u32, golden[0..4], off, .little); // 1.0 is 3 ulps from it
+    std.mem.writeInt(u32, golden[4..8], unit, .little); // and the value 3 ulps away is 3 from it
+    std.mem.writeInt(u32, golden[8..12], unit, .little); // the third element agrees with the golden
+    const made = [_]f32{ @bitCast(unit), @bitCast(off), @bitCast(unit) };
+    const report = worst_ulp_difference(&made, &golden);
+    try std.testing.expectEqual(@as(u32, 3), report.worst_ulp);
+    try std.testing.expectEqual(@as(u32, 2), report.differing_elements);
+    try std.testing.expectEqual(@as(u32, 0), report.worst_index);
 }

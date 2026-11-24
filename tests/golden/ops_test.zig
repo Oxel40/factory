@@ -549,6 +549,10 @@ test "the README names the tensors, the metadata and the ggml build the run reco
         "GGML_ROPE_TYPE_IMROPE", // the rope type this architecture is given
         "ggml_rope_multi", // the op whose node made the rope bytes
         "qwen4exp.cpp:822", // the model's own call of that op
+        "src/models/qwen4exp.cpp:824)", // the line that passes `n_rot` to it
+        "ggml_v_expf` (ggml-cpu/vec.h:1278-1306)", // the overload that made these words
+        "_mm_sub_ps(z, _mm_mul_ps(x, y))", // how its MADD128/NMADD128 expand with no `__FMA__`
+        "another polynomial: `_mm512_scalef_ps` (:1190)", // the `__m512` pair scales
         "mrope.bin", // the rope file the run wrote
         "conv1d.bin", // the conv file the run wrote
         "qwen4exp.ssm.conv_kernel", // the width the conv cases declare

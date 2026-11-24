@@ -463,7 +463,7 @@ static void print_mrope_readme(const struct rope_parameters * rope, const char *
            "the two\n`ggml_rope_multi` calls of the model's own graph builder. The nine parameters "
            "of that call, in\nits order, as this run read them:\n\n", architecture);
     printf("n_rot: `%" PRIu32 "`, `%s.rope.dimension_count` (src/llama-model.cpp:1380, passed at "
-           "src/models/qwen4exp.cpp:823)\n", rope->n_rot, architecture);
+           "src/models/qwen4exp.cpp:824)\n", rope->n_rot, architecture);
     printf("sections: `%" PRId32 ", %" PRId32 ", %" PRId32 ", %" PRId32 "`, "
            "`%s.rope.dimension_sections` (src/models/qwen4exp.cpp:31)\n", rope->sections[0],
            rope->sections[1], rope->sections[2], rope->sections[3], architecture);

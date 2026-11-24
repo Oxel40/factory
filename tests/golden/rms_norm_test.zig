@@ -6,9 +6,12 @@
 //! file embeds the bytes, so nothing here opens a file or reads the model.
 
 const std = @import("std");
+const assert = std.debug.assert;
 const sample = @import("sample.zig"); // the case reader, and the limits the buffers are sized by
 const compare = @import("compare.zig"); // the case tables and the shared comparison helpers
 const rms_norm = @import("ops").rms_norm; // `build.zig` points this at `src/ops.zig`
+
+const ops_readme: []const u8 = @embedFile("ops/README.md"); // the record of the run that wrote it
 
 const files = compare.files; // this golden is the first file of the table
 const rms_norm_cases = compare.rms_norm_cases;
@@ -19,8 +22,37 @@ const unwritten = compare.unwritten;
 // The epsilon the RMSNorm golden was computed with: `README.md` records it as the f32 the model's
 // metadata holds under `qwen4exp.attention.layer_norm_rms_epsilon`, written 9.99999997e-07, which
 // is the f32 0x3586_37bd. An op case's header carries no epsilon of its own, so the op is handed
-// the value `ops.c` handed ggml, and the golden's output is what that value produced.
+// the value `ops.c` handed ggml, and the golden's output is what that value produced. The test
+// below reads that recorded value back out of the README and compares bits, because nothing else
+// in this file can say whether the constant moved.
 const rms_norm_epsilon: f32 = 9.99999997e-07;
+
+/// Test helper: the epsilon the generated record states for this case, as the f32 its decimal
+/// spelling parses to. The record is `ops/README.md`, the stdout of the run that wrote
+/// `ops/rms_norm.bin`; its one `Epsilon: ` line is under `## Model metadata and inputs`, the
+/// section that lists what the run read out of the shard, and it holds the `%.9g` the generator
+/// printed for the f32 the model's metadata carries.
+fn recorded_epsilon() !f32 {
+    const open: []const u8 = "Epsilon: `";
+    const heading: []const u8 = "## Model metadata and inputs";
+    assert(std.mem.count(u8, ops_readme, open) == 1); // one epsilon in the whole record
+    const found = std.mem.indexOf(u8, ops_readme, open); // the one line, or null
+    assert(found != null); // precondition: the record states an epsilon at all
+    assert(std.mem.indexOf(u8, ops_readme[0..found.?], heading) != null); // stated in that section
+    const value: []const u8 = ops_readme[found.? + open.len ..];
+    const close = std.mem.indexOfScalar(u8, value, '`');
+    assert(close != null); // the spelled value is closed by its own backquote
+    return try std.fmt.parseFloat(f32, value[0..close.?]);
+}
+
+test "the epsilon handed to the op is the one the generated record states" {
+    // The golden's output is insensitive to this parameter for this row - `epsilon / mean` is
+    // around 3e-12 against values around a thousand, four variants of it measured in the plan - so
+    // no comparison of the op's output with the output section can fail for a changed epsilon.
+    // Bits, not values, so that a different f32 with the same shortest spelling is refused.
+    const recorded: f32 = try recorded_epsilon();
+    try std.testing.expectEqual(@as(u32, @bitCast(rms_norm_epsilon)), @as(u32, @bitCast(recorded)));
+}
 
 test "the RMSNorm op reproduces the output of its golden case bit for bit" {
     // `rms_norm.bin`, the first of the three: its one case names f32, so `Cases.init` refuses the

@@ -253,8 +253,10 @@ test "`x` one element short and one element long are both refused" {
     // One row is eight elements, so seven and nine sit on either side of the comparison. Weaken
     // it to `<` and the long vector is no longer refused: it reaches `for (one_row, x)` with
     // lengths 8 and 9 and dies with `panic: for loop over objects with non-equal lengths`, so no
-    // value is produced for the untouched buffer to report. No other input in the suite hands
-    // `matvec` an `x` longer than one row, so this test's crash is what kills the weakening.
+    // value is produced for the untouched buffer to report. No other input in the suite reaches
+    // that comparison with an `x` longer than one row - the 7-element `x` of the zero-element row
+    // case below is answered `NotWholeRows` by the `row_elements == 0` guard, which runs before
+    // the length comparison - so this test's crash is what kills the weakening.
     const short: [7]f32 = @splat(1.0);
     const long: [9]f32 = @splat(1.0);
     try std.testing.expectError(

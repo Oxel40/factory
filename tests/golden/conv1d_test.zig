@@ -509,10 +509,24 @@ test "the README names the sources and every parameter the case is built from" {
         // names the whole 4-column window, not one head's column.
         "element_count, aux_count, output_count} = {2, 512, 512, 128}",
     };
-    for (needles) |needle| {
-        if (std.mem.indexOf(u8, readme, needle) == null) {
-            std.debug.print("the README does not name {s}\n", .{needle});
-            return error.TestUnexpectedResult;
+    // The rest of the paragraph's generated numbers: the three section counts the sentence above
+    // goes on to state, the window's channel and column counts from the paragraph before it, the
+    // state's own columns, and the per-case table row both cases are written with. Each is a
+    // separate argument of a generator `printf`, so no tuple of counts ties it to the header.
+    const numbers = [_][]const u8{
+        "section holds the 512 values of the window ggml read",
+        "the second the 512 kernel values of",
+        "the third the 128 values ggml wrote",
+        "four columns of `128` channels,",
+        "the state's `3` columns",
+        "| conv1d.bin | ssm_conv | `128` | `4` | `512` | `512` | `f32` |",
+    };
+    inline for (.{ needles, numbers }) |list| {
+        for (list) |needle| {
+            if (std.mem.indexOf(u8, readme, needle) == null) {
+                std.debug.print("the README does not name {s}\n", .{needle});
+                return error.TestUnexpectedResult;
+            }
         }
     }
 }

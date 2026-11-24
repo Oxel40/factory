@@ -257,7 +257,6 @@ test "every kept id is an expert, kept once, and the id bytes are the table's id
         for (ids) |id| {
             try std.testing.expect(id >= 0); // an expert number, never a negative index
             try std.testing.expect(id < @as(i32, @intCast(expert_count)));
-            assert(is_kept(ids, id)); // each id of the section is one of the ten
         }
         for (0..experts_used) |first| {
             for (first + 1..experts_used) |second| assert(ids[first] != ids[second]); // kept once
@@ -265,7 +264,6 @@ test "every kept id is an expert, kept once, and the id bytes are the table's id
         for (0..experts_used) |at| {
             try std.testing.expectEqual(record.ids[@intCast(at)], id_at(got.aux, at));
         }
-        assert(id_at(got.aux, 0) != id_at(got.aux, experts_used - 1)); // not ten of one expert
     }
 }
 

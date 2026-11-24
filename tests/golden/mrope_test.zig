@@ -518,6 +518,21 @@ test "a case after the last one is refused, not walked" {
     // On the other side of that limit: the file as it is drains, twice in a row.
     try drain(mrope_bin, sample.op_id_mrope);
     try drain(mrope_bin, sample.op_id_mrope);
+    // The limit itself, from the accepted side: three cases, exactly `op_case_count_max`, and the
+    // walk hands out all three. The file plus a copy of its first case, 213 152 + 196 688 bytes.
+    // A guard of `walked == op_case_count_max - 1` refuses this input on its third case, which is
+    // what the two lines below say, and one of `walked == op_case_count_max + 1` walks the four
+    // cases above instead.
+    var three: [mrope_bin.len + cases[0].last_byte]u8 = undefined;
+    @memcpy(three[0..mrope_bin.len], mrope_bin);
+    @memcpy(three[mrope_bin.len..], mrope_bin[0..cases[0].last_byte]);
+    assert(three.len == 409_840); // 213 152 + 196 688: both cases of the file, then the first again
+    var at_limit = try sample.OpCases.init(&three, sample.op_id_mrope);
+    var handed: u32 = 0;
+    while (try at_limit.next()) |_| handed += 1;
+    try std.testing.expectEqual(@as(u32, sample.op_case_count_max), handed);
+    try std.testing.expectEqual(@as(u32, sample.op_case_count_max), at_limit.walked);
+    try std.testing.expectEqual(@as(u64, 0), at_limit.rest.len); // covered: no tail left to refuse
 }
 
 test "the mRoPE case sections are pinned by their checksums" {
