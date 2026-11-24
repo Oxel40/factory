@@ -271,6 +271,22 @@ agent_last_line() {
 	grep -v '^[[:space:]]*$' "$AGENT_LOG" | tail -n 1 | cut -c1-200
 }
 
+# engine_fault: whether the last agent ended because Strata failed, not the agent: its last line
+# is Strata's own engine error, or Strata cannot answer a one-line request.
+engine_fault() {
+	agent_last_line | grep -q -E "$ENGINE_FAULT_PATTERN" && return 0
+	! engine_probe
+}
+
+# engine_probe: Strata answers a one-line request with some text. It may load the model first.
+engine_probe() {
+	curl -fsS -m "$ENGINE_PROBE_TIMEOUT_S" "$STRATA_URL/chat/completions" \
+		-H 'Content-Type: application/json' \
+		-d '{"model":"strata","max_tokens":256,"messages":[{"role":"user","content":"Reply with OK."}]}' |
+		jq -e '.choices[0].message | ((.content // "") + (.reasoning_content // "")) | length > 0' \
+			>/dev/null 2>&1
+}
+
 # agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID SESSIONS MARKER [COMPLETE_FN]: the watchdog
 # behind run_agent.
 #

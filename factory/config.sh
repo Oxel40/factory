@@ -50,6 +50,15 @@ IDLE_SLEEP_S=${IDLE_SLEEP_S:-300}
 RETRY_SLEEP_S=${RETRY_SLEEP_S:-120}
 ERRORS_CONSECUTIVE_MAX=${ERRORS_CONSECUTIVE_MAX:-3}
 
+# Strata engine faults. A fault is not the task's: the task is requeued and the loop waits
+# ENGINE_SLEEP_S, longer than Strata's 600 s idle unload, so the next request loads the model
+# fresh (2026-11-24: one non-finite state blocked T-062 to T-076 in an hour). The same task
+# hitting a fault ENGINE_ABORTS_MAX times in a row stops the loop for a human.
+ENGINE_FAULT_PATTERN=${ENGINE_FAULT_PATTERN:-'\(#879\)'}
+ENGINE_PROBE_TIMEOUT_S=${ENGINE_PROBE_TIMEOUT_S:-300}
+ENGINE_SLEEP_S=${ENGINE_SLEEP_S:-900}
+ENGINE_ABORTS_MAX=${ENGINE_ABORTS_MAX:-3}
+
 # Notifications: the factory's only push channel. setup-host.sh generates a random NTFY_TOPIC in
 # ~/.config/factory/env (ntfy.sh topics are public to anyone who knows the name). Empty disables.
 NTFY_SERVER=${NTFY_SERVER:-https://ntfy.sh}

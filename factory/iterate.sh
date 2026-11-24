@@ -23,6 +23,10 @@ preflight() {
 		log "Strata is not reachable at $STRATA_URL"
 		return 75
 	fi
+	if [ -f "$FACTORY_STATE/engine-down" ] && ! engine_probe; then
+		log "Strata still fails a one-line request; waiting ${ENGINE_SLEEP_S}s"
+		return 76
+	fi
 	build_analyzer || die "the fitness analyzer does not build"
 }
 
@@ -145,7 +149,7 @@ plan_phase() {
 		started=$SECONDS
 		status=0
 		PLANNER_ATTEMPTS=$attempt
-		run_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" \
+		task_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" \
 			plan_complete || status=$?
 		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started))
 		[ "$status" -eq 0 ] && ! plan_names_task "$plan" && status=$status_wrong_task
@@ -382,6 +386,53 @@ planner_retry_reason() {
 	printf 'there, so reuse them instead of measuring again.'
 }
 
+# task_agent ARGS...: run_agent for a role that works on the task (not the retro, which runs after
+# the outcome is recorded). An engine fault says nothing about the task, so it must not use up the
+# task's retries and rounds: see engine_abort.
+task_agent() {
+	local status=0
+	run_agent "$@" || status=$?
+	if [ "$status" -eq 0 ]; then
+		engine_recovered
+	elif engine_fault; then
+		engine_abort "$1"
+	fi
+	return "$status"
+}
+
+# engine_abort ROLE: Strata failed under ROLE. Requeue the task with no journal, metrics row,
+# question or retro, and exit 76 so run.sh waits ENGINE_SLEEP_S. The work so far stays on the
+# pushed branch, as for any unmerged attempt.
+engine_abort() {
+	local marker=$FACTORY_STATE/engine-down task='' count=0 cause
+	cause=$(agent_last_line)
+	[ -f "$marker" ] && read -r task count <"$marker"
+	[ "$task" = "$ID" ] || count=0
+	count=$((count + 1))
+	printf '%s %s\n' "$ID" "$count" >"$marker"
+	log "$1: Strata engine fault ($cause); requeueing $ID (fault $count in a row)"
+	worktree_remove "$WT"
+	if online; then
+		g -C "$FACTORY_HOME" branch -D "$BRANCH" >/dev/null 2>&1 || true
+	fi
+	backlog_set_status "$ID" todo
+	main_commit "factory: $ID requeued (Strata engine fault under the $1)" BACKLOG.md
+	status_update "Waiting for Strata: engine fault $count in a row under the $1 of $ID ($cause)."
+	[ "$count" -lt "$ENGINE_ABORTS_MAX" ] ||
+		die "Strata failed under $ID $count times in a row: $cause (log: $AGENT_LOG)"
+	[ "$count" -eq 1 ] && notify "Strata engine fault" \
+		"Under the $1 of $ID: $cause. $ID is requeued; retrying in ${ENGINE_SLEEP_S}s." high
+	exit 76
+}
+
+# engine_recovered: a task agent succeeded, so a recorded engine fault is over.
+engine_recovered() {
+	[ -f "$FACTORY_STATE/engine-down" ] || return 0
+	rm -f "$FACTORY_STATE/engine-down"
+	log "Strata works again"
+	notify "Strata works again" "$ID is under way." low
+}
+
 # status_words STATUS: what a run_agent status means, for the journal.
 status_words() {
 	case $1 in
@@ -467,7 +518,7 @@ implement_step() {
 	for attempt in 1 2; do
 		started=$SECONDS
 		status=0
-		run_agent implementer "$WT" "$WT/$dir/implementer.md" "$TIMEOUT_IMPLEMENTER_S" write \
+		task_agent implementer "$WT" "$WT/$dir/implementer.md" "$TIMEOUT_IMPLEMENTER_S" write \
 			"$(prompt_implementer "$round" "$retry")" || status=$?
 		spent=$((SECONDS - started))
 		SECONDS_IMPLEMENTER=$((SECONDS_IMPLEMENTER + spent))
@@ -558,7 +609,7 @@ evaluate_step() {
 	for attempt in 1 2; do
 		started=$SECONDS
 		status=0
-		run_agent evaluator "$WT" "$dir/evaluation.md" "$TIMEOUT_EVALUATOR_S" readonly \
+		task_agent evaluator "$WT" "$dir/evaluation.md" "$TIMEOUT_EVALUATOR_S" readonly \
 			"$(prompt_evaluator "$round" "$retry")" || status=$?
 		SECONDS_EVALUATOR=$((SECONDS_EVALUATOR + SECONDS - started))
 		[ "$status" -eq 2 ] && TIMEOUTS=$((TIMEOUTS + 1))

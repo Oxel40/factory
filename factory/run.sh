@@ -29,6 +29,7 @@ main() {
 		0) errors=0 ;;
 		3) errors=0 && [ "$once" -eq 0 ] && sleep_unless_stopped "$IDLE_SLEEP_S" ;;
 		75) [ "$once" -eq 0 ] && sleep_unless_stopped "$RETRY_SLEEP_S" ;;
+		76) [ "$once" -eq 0 ] && sleep_unless_stopped "$ENGINE_SLEEP_S" ;;
 		*)
 			errors=$((errors + 1))
 			log "iteration failed with status $status ($errors in a row)"
