@@ -1,0 +1,4 @@
+- 06:33:20Z started T-071: Kill or claim every surviving mutant in `src/gguf/model_files.zig` (branch factory/T-071-20261124T063314Z, base 339f5499f2ff)
+- 06:34:50Z planner attempt 1 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:36:20Z planner attempt 2 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:36:20Z not approved: the planner produced no plan
