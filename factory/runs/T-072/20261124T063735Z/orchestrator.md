@@ -1,0 +1,4 @@
+- 06:37:40Z started T-072: Kill or claim every surviving mutant in the float, Q8_0, Q2_0 and K-quant dequantizers (branch factory/T-072-20261124T063735Z, base 318d30f80288)
+- 06:39:11Z planner attempt 1 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:40:41Z planner attempt 2 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:40:41Z not approved: the planner produced no plan
