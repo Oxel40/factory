@@ -16,3 +16,5 @@
 - 06:10:06Z round 3: implementer exited without a report (exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
 - 06:10:06Z round 3: implementer attempt 2 changed nothing (status 1, 60 s)
 - 06:10:06Z round 3: nothing implemented; skipped fitness and evaluation
+- 06:11:10Z round 4: implementer exited without a report (exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:11:10Z round 4: implementer attempt 1 changed nothing (status 1, 60 s)
