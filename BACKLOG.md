@@ -1507,6 +1507,259 @@ written, and later tasks move them: find each place by its text.
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
 
+## T-079: mRoPE reference op
+status: todo
+
+The fourth M2 op. Its golden is `tests/golden/ops/mrope.bin` (T-059). The README section "mRoPE"
+lists all nine parameters with their sources. Port the rotation of `ggml_rope_multi` in
+`GGML_ROPE_TYPE_IMROPE` mode, as the attention layers call it (Strata's
+`src/models/qwen4exp.cpp:822-831`). The CPU kernel is the mrope/imrope path of
+`ggml_compute_forward_rope_f32` in `ggml-cpu/ops.cpp`, with its cache of `theta` values.
+
+- `src/ops/rope.zig`: rotate `heads × 256` values of one token in place, or out of place if the
+  plan prefers. The parameters come in a struct (`n_rot`, `sections`, `freq_base`, `freq_scale`,
+  `ext_factor`, `attn_factor`, `beta_fast`, `beta_slow`, `n_ctx_orig`), and each token has 4
+  positions. `ops` may not import `model`, so the caller passes the values in.
+- Assert the shapes, and assert that the sections sum to at most `n_rot / 2`. Only the first
+  `n_rot` dims of a head rotate: test that the other 192 pass through unchanged.
+
+### Acceptance
+- Both cases of `mrope.bin` (24 query heads, 2 key heads, positions 0, 1, 4096 and 131071) match
+  bit for bit. If Zig's `sin`, `cos` or `pow` differ from the C library's, the report names the
+  call, and the test uses the smallest ULP bound that covers it, as T-057 did for SwiGLU.
+- Unit tests cover: position 0 is the identity, and the sections pick the positions the way IMROPE
+  interleaves them.
+
+## T-080: MoE router top-k reference op
+status: todo
+
+The fifth M2 op. Its golden is `tests/golden/ops/router.bin` (T-064). From 512 expert logits,
+keep the top 10 by softmax probability and normalize their weights. The steps follow
+`build_moe_ffn` (Strata's `src/llama-graph.cpp:2043-2149`), which the README section "MoE router
+gating" lists step by step: softmax over all 512 logits, `ggml_argsort_top_k`, then get rows of
+the kept experts, sum, clamp the sum to at least `6.10351562e-05`, and divide. There is no scale
+step and no group path.
+
+- `src/ops/router.zig`: `pub fn route(ids: []u32, weights: []f32, logits: []const f32,
+  scratch: []f32) void`, or what fits. No allocation. `k` is `ids.len`.
+- Ties: the second golden case has two equal logits, experts 9 and 10. The order must be the order
+  `ggml_argsort_top_k` gives (`ggml-cpu/ops.cpp`). Read that order there and test it, don't assume
+  it.
+
+### Acceptance
+- Both cases of `router.bin` match: the ids exactly, the weights bit for bit (or with a ULP bound
+  for `exp`, as in T-079).
+- Unit tests cover: `k` equal to the expert count, all logits equal, and one dominant logit.
+
+## T-081: DeltaNet causal conv1d reference op
+status: todo
+
+The sixth M2 op. Its golden is `tests/golden/ops/conv1d.bin` (T-065). For one token, each channel
+dots its 4-column window with its 4 kernel taps. The README section "DeltaNet causal conv1d" gives
+the exact layout: channel `j` at `4 * j`, oldest column first, and an `f32` sum in tap order 0 to
+3, as `ggml-cpu/ops.cpp:9741-9750` does it (not `f64`). No activation: `silu` is applied later in
+the layer.
+
+- `src/ops/conv1d.zig`: a step function that takes the state (3 columns per channel), the new
+  token's column, and the kernel. It writes one output per channel and the state the next token
+  reads (columns 1 to 3).
+- Assert that the state, token, kernel and output lengths agree. The kernel width comes from the
+  caller (4 for this model) and is checked against a named maximum.
+
+### Acceptance
+- Both cases of `conv1d.bin` match bit for bit, including the first case's all-zero starting state.
+- Unit tests cover: the state after two steps equals the last three inputs, and a one-hot kernel
+  copies the matching column.
+
+## T-077: One golden generator file and one golden test file per op
+status: todo
+
+The CPU op goldens are the tree's top hotspots: `tests/golden/gen/ops.c` (1975 lines, about 430
+new lines per op golden), `tests/golden/ops_test.zig` (9 of the last 20 tasks),
+`tests/golden/sample.zig` (8), and `build.zig`, which changed together with each of them in 4 to 7
+tasks (`factory/hotspots.sh report . 20`). Every new op golden edits all four. Split them so the
+next op golden adds its own files and one `build.zig` entry. This is a pure refactor: no golden
+byte changes.
+
+- `tests/golden/gen/ops.c` becomes one C file per op (`rms_norm.c`, `swiglu.c`, `matvec.c`,
+  `mrope.c`, `router.c`, `conv1d.c`) over one shared helper file for gguf reading and README
+  writing. `tests/golden/gen/run.sh` builds and runs each of them.
+- Each op's sections of `tests/golden/ops_test.zig`, and the framing code of
+  `tests/golden/sample.zig` that only that op uses, move into that op's own `*_test.zig`. Only
+  what two or more ops share stays in `sample.zig` and `compare.zig`.
+- `build.zig` declares the golden test modules from one list (name, root file, imports) and
+  loops over it, instead of one near-identical block each (T-066 proposal 3).
+
+### Acceptance
+- `tests/golden/gen/run.sh` regenerates every `.bin` under `tests/golden/ops/` byte for byte
+  (`git status --porcelain tests/golden/ops/` is empty after a run), and the README's numbers
+  are unchanged.
+- `zig build test` runs the same number of golden tests as before, or more. The report gives
+  both counts.
+- No `tests/golden/gen/*.c` file is over 600 lines, and `tests/golden/ops_test.zig` holds only
+  tests that cover more than one op (or is gone).
+- `src/` does not change.
+
+## T-082: Golden data for the DeltaNet recurrent step
+status: todo
+
+The first M2 golden with no op behind it yet. Like T-059, T-064 and T-065, it adds a generator
+and a golden file, with no op in `src/`. The op is the one-token gated delta rule of the 36
+recurrent layers: `build_delta_net_autoregressive` in Strata's
+`src/models/delta-net-base.cpp:289-372`. Build exactly that graph of plain ggml ops (scale, exp,
+mul, sum_rows, sub, transpose, repeat, add, permute), not Strata's fused GDN op. That graph is the
+reference. The step's inputs come from `build_layer_attn_linear` (`src/models/qwen4exp.cpp:861-986`):
+`q` and `k` after the L2 norm, `v`, the gate `g` (`softplus(alpha + dt) * a`, a log decay) and
+`beta` after the sigmoid. Record those inputs as drawn values, not computed from weights.
+
+- Shapes: head size 128 (`ssm.state_size`), 16 key heads (`ssm.group_count`), 48 value heads
+  (`ssm.time_step_rank`). One state is 128 × 128 f32 per value head. Record fewer heads than the
+  model has, enough to pin which key head each value head reads: at least 2 key heads and 3 value
+  heads per key head. The repeat at `qwen4exp.cpp:948-952` tiles the key heads. The README must say
+  which key head value head `h` reads, and why.
+- Record at least two cases: a zero starting state (the first token of a sequence) and a drawn
+  one. Each case holds the inputs, the starting state, the output `o` and the state after.
+- The state is large. The op goldens share `op_file_bytes_max` in `tests/golden/ops_test.zig`,
+  and this task may raise it from 1 MiB to 4 MiB. The README notes the new total.
+- If T-077 has merged, the generator for this op is its own C file. Otherwise it is a new section
+  of `tests/golden/gen/ops.c`.
+
+### Acceptance
+- `tests/golden/gen/run.sh` reproduces every file byte for byte.
+- The README cites the source lines of every step and every shape, and names the head mapping.
+- The tests read the file and check its framing, in their own test file under `tests/golden/`.
+
+## T-083: DeltaNet recurrent step reference op
+status: todo
+
+The op behind T-082's golden. `src/ops/delta_net.zig` does one token of the gated delta rule for
+each value head: scale `q` by `1/sqrt(128)`, decay the state by `exp(g)`, compute
+`d = beta * (v - state·k)`, add `k ⊗ d` to the state, and output `state·q`. The order of
+operations follows `build_delta_net_autoregressive` (Strata's `delta-net-base.cpp:289-372`), and
+the head mapping follows T-082's README. The state is updated in place, in a buffer the caller
+owns. No allocation.
+
+### Acceptance
+- Every case of T-082's golden matches, the output and the state after. It is bit for bit if the
+  order of operations allows it. Otherwise the test uses a ULP bound that the report justifies
+  (`exp`, or a different summation order in `sum_rows`).
+- Unit tests cover: `beta = 0` leaves the state only decayed, `g = 0` with `beta = 0` leaves it
+  unchanged, and a zero state outputs zero.
+
+## T-084: Golden data for gated dense attention, one query token
+status: todo
+
+The 12 full-attention layers attend densely in Strata whenever its sparse attention (QSA) would
+select every cached token anyway. `build_qsa_top_k` keeps `min(n_kv, indexer_top_k + ratio - 1)`
+tokens (`src/models/qwen4exp.cpp:682`), and `build_layer_attn` falls back to dense attention when
+there is no indexer cache (`:786`). So M2 and M3 need only the dense path, and the indexer is M7
+work. Record the core of that path for one query token: given Q (24 heads × 256) after its norm
+and rope, and K and V (2 heads × 256 × `n_kv` tokens), compute the masked softmax of
+`Q·Kᵀ × kq_scale`, multiply by V, then apply the output gate: multiply by `sigmoid(gate)`
+(`qwen4exp.cpp:830-856`). `kq_scale` is `1/sqrt(256)` unless the metadata sets
+`attention.scale`. Use the non-flash path of `build_attn_mha` (`src/llama-graph.cpp`) on f32 K
+and V.
+
+- Record which query head reads which KV head (24 over 2: the broadcast of `ggml_mul_mat`), and
+  cite where that is decided.
+- Cases: `n_kv` of 1 (the first token), a small `n_kv` such as 7 with the query at the last
+  position, and one case where a mask hides the later tokens.
+- The README also records, for M3, what Strata's serve profile uses: the K/V cache type and
+  whether flash attention is on. M3's parity tolerance depends on both. Find them in
+  `/home/erik/Documents/gits/Strata/strata-iq3_s.json` and Strata's defaults, and cite them.
+- Generator and test placement as in T-082.
+
+### Acceptance
+- `tests/golden/gen/run.sh` reproduces every file byte for byte.
+- The README cites the source lines of every step, the head mapping, and the profile's cache type
+  and attention path.
+
+## T-085: Gated dense attention reference op
+status: todo
+
+The op behind T-084's golden. `src/ops/attention.zig` computes one query token over `n_kv`
+cached tokens: scores `Q·Kᵀ × scale` with the KV head mapping of T-084's README, a masked
+softmax (with the max subtracted, as ggml's `soft_max` does), the weighted sum of V, and the
+`sigmoid(gate)` multiply. The caller passes scratch for the scores. No allocation.
+
+### Acceptance
+- Every case of T-084's golden matches, bit for bit or within a ULP bound that the report
+  justifies.
+- Unit tests cover: `n_kv = 1` returns V times the gate, a masked token has no effect, and equal
+  scores average V.
+
+## T-086: Golden data for the hyper-connection mix and combine
+status: todo
+
+Every block wraps its mixer and its FFN in hyper-connections. The residual is 4 streams of 2560
+(`hyper_connection.count`, low rank 320). Record `build_hc_mix` (the non-fused path,
+`src/models/qwen4exp.cpp:267-321`) and `build_hc_combine` (the non-fused path, `:323-350`) for
+one token, with the real weights of `blk.0.hc_attn_*`. The mix does a grouped RMSNorm per stream
+times `hc_attn_norm`, then a down projection, `silu(x / 4)`, an up projection, then gates each
+stream with `sigmoid(gate)` and averages the 4 streams. It also outputs the `inject` projection.
+The combine adds the block output to each stream, scaled by `2 × sigmoid(inject / 4)`.
+
+- The projection weights are megabytes, too large for a golden. Record the values at the stage
+  boundaries instead: the normed streams, the result of each `ggml_mul_mat`, the mixed vector,
+  `inject`, and the combine's output. The op is tested on the elementwise steps between the
+  matvecs, and T-058 already covers the matvecs.
+- Also record the final mixer (`:448-452`), which has no inject and acts as the model's output
+  norm.
+- Generator and test placement as in T-082.
+
+### Acceptance
+- `tests/golden/gen/run.sh` reproduces every file byte for byte.
+- The README cites each step, and the order in which the 4 streams are summed.
+
+## T-087: Hyper-connection reference ops
+status: todo
+
+The ops behind T-086's golden. `src/ops/hyper.zig` provides the grouped norm, the gate and mean
+step of the mix, and the combine. Each is a separate function that the model layer will call
+around the matvecs. They match T-086's stage boundaries, so each can be tested alone.
+
+### Acceptance
+- Every stage of T-086's golden matches, bit for bit or within a ULP bound that the report
+  justifies (`exp` in `sigmoid` and `silu`).
+- Unit tests cover: an all-zero inject makes the combine a plain residual add (the comment at
+  `qwen4exp.cpp:331` says so), and 4 equal streams mix to that stream gated.
+
+## T-088: Golden data for the PLE n-gram row lookup
+status: todo
+
+The model's per-layer embedding (PLE) gathers 16 rows per token from the 28.8 GB second shard.
+Which rows it gathers is pure integer arithmetic over the token ids: n-grams of the previous
+tokens, multiplied by the layer multipliers, combined with xor, taken modulo each head's vocab
+size, plus the head's offset. Sequence starts are padded with the EOS token. See
+`src/models/qwen4exp.cpp:1038-1130` and the metadata read at `:65-126`. Record token sequences
+and the row indices Strata computes for them. No weights are needed.
+
+- Cases: a sequence shorter than the n-gram size (padding), a long one, and token ids near the
+  vocabulary's top.
+- Every metadata value used (n-gram size, heads per n-gram, the multipliers, head offsets and vocab
+  sizes, the EOS id) is read from the GGUF and cited. The multipliers and per-head arrays are
+  recorded in the golden itself, so the test does not read the model.
+- Generator and test placement as in T-082. If this is simpler in C without ggml, call Strata's
+  function or port it into the generator, and say which.
+
+### Acceptance
+- `tests/golden/gen/run.sh` reproduces every file byte for byte.
+- The README cites the source lines and every metadata value.
+
+## T-089: PLE n-gram row lookup reference op
+status: todo
+
+The op behind T-088's golden. `src/ops/ple_rows.zig` computes the 16 row indices of one token
+from that token and the tokens before it, given the PLE parameters as a struct that the model
+area fills from the metadata. It uses integer arithmetic only, with the overflow behaviour of
+Strata's `uint64_t` (wrapping multiply, xor, modulo), written explicitly with Zig's wrapping
+operators.
+
+### Acceptance
+- Every case of T-088's golden matches exactly.
+- Unit tests cover: the first token of a sequence (padding), every index stays inside its head's
+  range, and the largest token id.
+
 ## T-067: Move the quant test fixture out of `src/quant/dequantize.zig`
 status: todo
 
@@ -1739,35 +1992,6 @@ before the statement-delete, limit, guard-swap, shift, mask and endian operators
   run's summary line and lists every claim with its reason, and the evaluator checks each one.
 - Only `tests/`, the test blocks of the named files, and `tests/equivalent_mutants.jsonl` change
   (or the product fix the report names).
-
-## T-077: One golden generator file and one golden test file per op
-status: todo
-
-The CPU op goldens are the tree's top hotspots: `tests/golden/gen/ops.c` (1975 lines, about 430
-new lines per op golden), `tests/golden/ops_test.zig` (9 of the last 20 tasks),
-`tests/golden/sample.zig` (8), and `build.zig`, which changed together with each of them in 4 to 7
-tasks (`factory/hotspots.sh report . 20`). Every new op golden edits all four. Split them so the
-next op golden adds its own files and one `build.zig` entry. This is a pure refactor: no golden
-byte changes.
-
-- `tests/golden/gen/ops.c` becomes one C file per op (`rms_norm.c`, `swiglu.c`, `matvec.c`,
-  `mrope.c`, `router.c`, `conv1d.c`) over one shared helper file for gguf reading and README
-  writing. `tests/golden/gen/run.sh` builds and runs each of them.
-- Each op's sections of `tests/golden/ops_test.zig`, and the framing code of
-  `tests/golden/sample.zig` that only that op uses, move into that op's own `*_test.zig`. Only
-  what two or more ops share stays in `sample.zig` and `compare.zig`.
-- `build.zig` declares the golden test modules from one list (name, root file, imports) and
-  loops over it, instead of one near-identical block each (T-066 proposal 3).
-
-### Acceptance
-- `tests/golden/gen/run.sh` regenerates every `.bin` under `tests/golden/ops/` byte for byte
-  (`git status --porcelain tests/golden/ops/` is empty after a run), and the README's numbers
-  are unchanged.
-- `zig build test` runs the same number of golden tests as before, or more. The report gives
-  both counts.
-- No `tests/golden/gen/*.c` file is over 600 lines, and `tests/golden/ops_test.zig` holds only
-  tests that cover more than one op (or is gone).
-- `src/` does not change.
 
 ## T-078: Move the GGUF shape fuzz harness into its own file
 status: todo
