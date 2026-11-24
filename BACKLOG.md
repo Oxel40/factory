@@ -1508,7 +1508,7 @@ written, and later tasks move them: find each place by its text.
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-079: mRoPE reference op
-status: todo
+status: in-progress
 
 The fourth M2 op. Its golden is `tests/golden/ops/mrope.bin` (T-059). The README section "mRoPE"
 lists all nine parameters with their sources. Port the rotation of `ggml_rope_multi` in
