@@ -1327,7 +1327,7 @@ scale step does not apply, and the README says so.
 
 
 ## T-065: Golden data for the DeltaNet causal conv1d
-status: in-progress
+status: done
 
 The sixth M2 op golden, through the framing T-059 added. No op is added to `src/`.
 
@@ -1375,7 +1375,7 @@ it back with `gguf/file.zig`'s `parse`.
 
 ## T-062: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-056, T-057, T-058, T-063, T-059, T-064
+origin: nits of T-056, T-057, T-058, T-063, T-059, T-064, T-065
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -1456,6 +1456,22 @@ written, and later tasks move them: find each place by its text.
 >   entailed by the pairwise-distinct loop three lines above (`:263`). Delete both: `is_kept` stays
 >   for its two real uses (`:391` and the tie test's `!is_kept(ids, tied_second)`), and the range and
 >   distinctness pins at `:257-258` and `:262-264` carry this test's negative space.
+
+### Nits from T-065 (Golden data for the DeltaNet causal conv1d)
+
+> - `tests/golden/conv1d_test.zig:500-512`: the needle list pins the tuple of that generated sentence
+>   but not the three section counts it goes on to state, so the same `printf` can still contradict
+>   itself. Measured: `tests/golden/gen/ops.c:1487`'s fifth argument
+>   (`conv_window_elements`, "the first section holds the %u values") → `conv_head_channels` makes
+>   `README.md:233` read "section holds the 128 values of the window ggml read" while line 232 still
+>   says `{2, 512, 512, 128}`, and a fully cold `zig build test` (fresh `.zig-cache`, fresh
+>   `ZIG_LOCAL_CACHE_DIR`/`ZIG_GLOBAL_CACHE_DIR`) passes 72/72 and exits 0; the control plant above
+>   shows the same tree does fail for a removed needle. Add two more needles taken verbatim from
+>   `README.md:233-234` — `"section holds the 512 values of the window ggml read"` and
+>   `"the third the 128 values ggml wrote"`. The same class covers the rest of the paragraph's
+>   generated numbers: `ops.c:1481` (the paragraph's `%u channels`, `%u columns`) and the per-case
+>   table row `ops.c:1557-1560` (`README.md:250-251`, `` `128` | `4` | `512` | `512` ``) are numbers
+>   no needle reads; one needle for the row text covers both cases.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
