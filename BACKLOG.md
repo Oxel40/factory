@@ -1531,7 +1531,7 @@ lists all nine parameters with their sources. Port the rotation of `ggml_rope_mu
   interleaves them.
 
 ## T-080: MoE router top-k reference op
-status: todo
+status: in-progress
 
 The fifth M2 op. Its golden is `tests/golden/ops/router.bin` (T-064). From 512 expert logits,
 keep the top 10 by softmax probability and normalize their weights. The steps follow
