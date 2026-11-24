@@ -1,0 +1,3 @@
+- 15:25:11Z started T-080: MoE router top-k reference op (branch factory/T-080-20261124T152505Z, base 6048587fa471)
+- 17:08:56Z round 1: fitness gates pass
+- 17:40:58Z round 1: evaluator verdict APPROVE

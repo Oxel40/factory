@@ -24,6 +24,7 @@ const rms_norm_module = @import("ops/rms_norm.zig");
 const swiglu_module = @import("ops/swiglu.zig");
 const matvec_module = @import("ops/matvec.zig");
 const rope_module = @import("ops/rope.zig");
+const router_module = @import("ops/router.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
@@ -31,10 +32,12 @@ pub const swiglu = swiglu_module.swiglu;
 pub const matvec = matvec_module.matvec;
 pub const mrope = rope_module.mrope;
 pub const MropeParameters = rope_module.Parameters;
+pub const route = router_module.route;
 
 test {
     _ = @import("ops/rms_norm.zig");
     _ = @import("ops/swiglu.zig");
     _ = @import("ops/matvec.zig");
     _ = @import("ops/rope.zig");
+    _ = @import("ops/router.zig");
 }

@@ -183,6 +183,21 @@ pub fn build(b: *std.Build) void {
     rope_tests.root_module.addImport("quant", ops_module);
     test_step.dependOn(&b.addRunArtifact(rope_tests).step);
 
+    // The MoE router golden of `tests/golden/ops/router.bin` handed to `src/ops/router.zig`: the
+    // ids and the weights of both cases compared with what the op writes. It is rooted here and
+    // nowhere else, and it takes the name `quant` from the ops area root because `sample.zig`
+    // imports it and the ops module already roots every file the quant module roots.
+    const router_gate_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/moe_router_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    router_gate_tests.root_module.addImport("ops", ops_module);
+    router_gate_tests.root_module.addImport("quant", ops_module);
+    test_step.dependOn(&b.addRunArtifact(router_gate_tests).step);
+
     const conv1d_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("tests/golden/conv1d_test.zig"),
