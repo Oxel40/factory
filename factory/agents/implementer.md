@@ -82,8 +82,10 @@ spent without being measured or evaluated.
   plan-dictated false facts with greps and copied a third verbatim —
   `assert(split_third_data_bytes < split_third_data_start_bytes); // its tensor fits its file`, a line comparing
   68 < 128 — which came back as a nit and queued another nits task. The check is the same one the plan failed: do
-  the two quantities the comment names appear on that line? A comment *you* write to replace a plan-false one is a
-  new claim, judged the same way: plant the change it describes and paste what the build prints, and re-read every
+  the two quantities the comment names appear on that line? A comment *you* write — your own or one replacing a
+  plan-false one — is a new claim, judged the same way: state a boundary or what code prints only from the computed value
+  or the pasted output (T-030's "bf16's smallest normal, 2⁻¹²⁶" is 2⁻¹²⁵; T-035 blamed a 100-column line on `zig fmt`),
+  plant the change it describes and paste what the build prints, and re-read every
   clause you keep from the plan against the numbers that made you rewrite it: T-063 dropped a plan clause its own
   rebuild had refuted (0 of 640 SwiGLU words move under `-mavx2 -mfma`) and kept the one next to it, "each pair is a
   different polynomial" — the `__m128` and `__m256` overloads take the same coefficients, and that kept clause was the
@@ -114,7 +116,12 @@ spent without being measured or evaluated.
   after your own context is compacted, before you cite a section *or act on one*: T-057's round 1 obeyed a
   remembered `§5 step A` that no revision of that plan contains and tried to edit
   `tests/golden/ops/README.md`, a file its §9 puts out of scope, then reported the phantom as a plan error
-  (`C.0` and `§6 C.2 line 542` are the same memory). A step you cannot `grep -n` is not an instruction.
+  (`C.0` and `§6 C.2 line 542` are the same memory). A step you cannot `grep -n` is not an instruction. The same binds a
+  `## Deviations from the plan` entry that says the plan *dictated* X: quote the plan line holding X. Words from `task.md`
+  are not the plan, and where the plan already corrected the task there is no deviation — T-062's report called two of
+  its five deviations plan errors when the plan was right twice (`error.TestExpectedEqual`, the `sample.zig` guard cited
+  by expression not by line), and its `+/-` column was off in three rows because it was typed: paste
+  `git diff --numstat`.
 - A claim that a command *writes* something is pinned only at the sink. A test that captures the bytes in
   an `ArrayList` makes `try out.flush()` a no-op, so deleting that line — or the `defer close` beside it —
   leaves `zig build test` green while the real CLI prints 0 bytes and leaks its mapping (T-040 round 2:

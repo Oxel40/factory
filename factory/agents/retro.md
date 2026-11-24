@@ -52,7 +52,9 @@ One sharp lesson beats five vague ones.
   `## Notes` and the implementer's `Deviations` hold what is left: T-066's four deviations were four false sentences
   its appendices dictated, all caught by grepping the words in the finished tree, so a flawless one-round approval
   still had a whole planner lesson in it — and its Notes named two mutation-pass blind spots only the analyzer can
-  close, which go under Proposals, never in a role's prompt.
+  close, which go under Proposals, never in a role's prompt. T-062 was that shape twice over: its one nit was Appendix A's
+  dictated `// four variants of it measured in the plan` (a provenance clause naming a document no reader has), and its
+  Notes' two false `Deviations` were the report crediting the plan with words only `task.md` holds.
 - When a gate fails on a file the plan never lists, open with the diff, not the report: `git diff
   --name-only <base>` against §3's file table. T-049's round 1 failed `fmt_ok`, `line-length` (117 columns)
   and `usize_count` on one file, a 38-line scratch probe the implementer wrote *in the worktree* — one
@@ -69,7 +71,11 @@ One sharp lesson beats five vague ones.
   "produced no plan (status 2: timed out)" (T-040, T-058, T-061) there is no `plan-attempt-1.md` to diff, so count the
   retry's work from the sessions: T-061's attempt 2 resumed the same `$TMPDIR` tree and spent 50 minutes *writing* what
   already existed, which is a plan-hits-disk lesson, not an effort one — and a `compaction` as the last entry is context
-  exhaustion, reported as a plain timeout today.
+  exhaustion, reported as a plain timeout today. Before anything is written about a failed attempt, read
+  `factory/questions/<task>.md`: a human `## Answer` may already close it. T-068–T-076 burned nine tasks in a row on the
+  same `status 1: exited on its own` whose text was `the model's output became non-finite (NaN) twice in a row (#879)`,
+  ~90 s per attempt — the answer names Strata's engine, says retry unchanged, and takes nothing from those journals. An
+  engine fault is infrastructure: change no prompt for it.
 - `timeouts` and `stalls` are not a slow model: open the session under `$FACTORY_STATE/sessions/<id>/` and
   read its **last** entry. T-040's four status-2 runs were sessions killed in the middle of one long bash
   call — a batched plant loop doing full rebuilds from a cold cache, a `python3` patch that never returned
