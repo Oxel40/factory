@@ -1,0 +1,4 @@
+- 06:46:27Z started T-074: Kill or claim every surviving mutant in the IQ2_S dequantizer and the IQ tables (branch factory/T-074-20261124T064622Z, base 4eaf5bd2ed15)
+- 06:47:58Z planner attempt 1 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:49:28Z planner attempt 2 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:49:28Z not approved: the planner produced no plan
