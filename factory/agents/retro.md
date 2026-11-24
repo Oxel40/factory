@@ -65,7 +65,11 @@ One sharp lesson beats five vague ones.
   complete 733-line plan — a lesson about a planner inventing tasks would have been wrong, and the real
   fix (put that line on disk with `head -n 1 task.md`) costs one sentence. Also `diff plan-attempt-1.md
   plan.md`: the `>` count is what the retry actually cost (T-056: 192 added, 6 changed — one missing
-  appendix, not a bad plan), and it shows whether a retry re-measured or just kept writing.
+  appendix, not a bad plan), and it shows whether a retry re-measured or just kept writing. When the note says
+  "produced no plan (status 2: timed out)" (T-040, T-058, T-061) there is no `plan-attempt-1.md` to diff, so count the
+  retry's work from the sessions: T-061's attempt 2 resumed the same `$TMPDIR` tree and spent 50 minutes *writing* what
+  already existed, which is a plan-hits-disk lesson, not an effort one — and a `compaction` as the last entry is context
+  exhaustion, reported as a plain timeout today.
 - `timeouts` and `stalls` are not a slow model: open the session under `$FACTORY_STATE/sessions/<id>/` and
   read its **last** entry. T-040's four status-2 runs were sessions killed in the middle of one long bash
   call — a batched plant loop doing full rebuilds from a cold cache, a `python3` patch that never returned
@@ -114,6 +118,11 @@ One sharp lesson beats five vague ones.
   (`Coverage: 166/13919`, 1.19%) was already in the planner's own scratch log and quoted nowhere. Fix the
   plan's measurement rule, not the implementer that followed it; propose a fitness function only once the
   analyzer can measure the number (`Coverage:` lives in the `zig build fuzz` log, not in `summary.json`).
+- When that round is **all-test** and the evaluator diffs each plan fence against the file and reports every diff empty,
+  every nit line was authored by the plan, so fix the planner's appendix rules and not the implementer that copied them.
+  Read the Mutation section for what no mutant could reach: T-061 planted 6, all on container-scope bound constants, and
+  both surviving hand plants were inside test bodies — a counter incremented beside its comparison and a comparison
+  helper neutered to `expectEqual(x, x)`.
 - A whole-file appendix that exists but does not *parse* is the plan's fifth fiction, invisible to every checker: `awk`
   its fenced block into `$TMPDIR` and run `zig ast-check` on it. T-064's Appendix B had one unclosed paren, and the run
   that followed was three rounds and two revisions whose every cause traced back to that paste — the implementer

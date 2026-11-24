@@ -135,17 +135,17 @@
   with the task's base (the round runs it again; a survivor you found is one already fixed, T-049). Never a whole-tree
   pass (the 900 s stall) nor one backgrounded with `nohup … &` and `sleep` polls: T-050 hit the 4800 s cap inside a
   `sleep 120`, the work done and no report.
-- A comment *you* wrote is as checkable as an assert: state a boundary or what code prints only with the computed
-  value or the pasted output (T-030's "bf16's smallest normal, 2⁻¹²⁶" is 2⁻¹²⁵; T-035 blamed a 100-column line on
-  `zig fmt` re-wrapping `//!` prose, which `zig fmt` does not do).
+- A comment *you* wrote is as checkable as an assert: state a boundary or what code prints only from the computed
+  value or pasted output (T-030's "bf16's smallest normal, 2⁻¹²⁶" is 2⁻¹²⁵; T-035 blamed a 100-column line on `zig fmt`).
 ## Evaluator
 - Read the tool's Mutation section in `round-N/fitness.json` before judging: `run_fitness` runs a pass every round on
-  the task base, and hand-planting only covers the lines you thought of (T-010 reported "12 killed" while the tool's
-  13th survived). It plants on changed `src/` and `tests/` lines *outside* test blocks, `comptime` blocks and
-  `/// Test helper` bodies, plus `golden-byte` mutants on every changed golden file — so an all-test diff plants 0 and
-  `no-surviving-mutants` passes by construction (T-054): the judgment is then yours alone, and what you plant is what
-  the tool cannot reach — a corpus entry that never parses as its unit, a deleted `defer` no test pays for, one flipped
-  byte of a golden `.bin` (T-028). Every survivor needs a verdict: a missing test (name the input that kills it) or an
-  equivalent mutant (say why no test can tell — a mutant of a test's own comparison, e.g. `expectEqual(x, x)`).
+  the task base, and hand-planting only covers the lines you thought of (T-010: "12 killed" while its 13th survived).
+  It plants on changed `src/`/`tests/` lines *outside* test blocks, `comptime` blocks and `/// Test helper` bodies, plus
+  `golden-byte` mutants on every changed golden file — so an all-test diff plants only on its container-scope constants
+  (T-054: none; T-061: 6, all bound limits) and the rest is your judgment alone. Plant what the tool cannot reach: a
+  corpus entry that never parses as its unit, a flipped byte of a golden `.bin` (T-028), a deleted comparison call
+  inside a test body, or a comparison *helper* neutered to `expectEqual(x, x)`, which takes every check routing through
+  it down (T-061). Every survivor needs a verdict: a missing test (name the input that kills it) or an equivalent
+  mutant (say why no test can tell, e.g. a mutant of a test's own comparison).
 - A figure copied *out* of the plan is a claim about the tree: re-measure it before repeating it — T-058's
   round-1 feedback carried the plan's hand-computed §4.3 difference (`4.84e-10`; the helper prints `4.84e-9`).

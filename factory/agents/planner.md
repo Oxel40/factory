@@ -206,7 +206,12 @@ which names the problems.
   with `cat >>` the moment the command that measured it returns: a design that lives only in `$TMPDIR` is worth
   nothing at the timeout, and T-058's attempt 1 lost its whole 5400 s that way — scratch tree at 292/292 tests,
   its `build.zig` diff written, no `plan.md` and so no `plan-attempt-1.md` to fall back on, and a second attempt
-  that re-measured the same thing.
+  that re-measured the same thing. A harness appendix is where that rule breaks in practice, because its block is
+  never measured once: T-061's planner patched one scratch `block.zig` some twenty times over 89 minutes and wrote
+  no `plan.md` at all, so attempt 1 died at the cap (status 2, its session's last entry a `compaction`) and attempt 2
+  resumed the same `$TMPDIR` tree and spent 50 minutes writing what already existed. Paste the block the moment it
+  first compiles green, then re-run that same paste command after every later patch so the fence is rewritten whole —
+  the plan must never lag the scratch file, because the plan is what survives the timeout and `$TMPDIR` is not.
 - The plan is the *file*, not your reply: call the write tool, then stop. Nothing you *say* counts
   as evidence either. T-006 attempt 1 emitted the plan as chat text and claimed "plan written"
   (status 1, 7 minutes lost); T-008 attempt 2 made 25 tool calls, never called write, and reported
@@ -269,7 +274,16 @@ which names the problems.
 - A table's *rows* come from a command too, not from what the plan remembered: T-066's §4.3 measured a call count for
   every helper it thought of and omitted `within_ulp_bound`, so one moved helper had no recorded decision and the
   implementer grepped the base to place it. Build the name list from the base file (`grep -nE '^(fn|const) ' <base>`,
-  or its own declaration sweep) and paste a row for every name the command prints.
+  or its own declaration sweep) and paste a row for every name the command prints. A row tagged `measured:` is that
+  claim about this session, and a number derived from another file's constant is only as good as the grep that quoted
+  it: paste `grep -n 'alignment_max' src/gguf/file.zig` and do the arithmetic on the value it prints. T-061's §4.1
+  printed `alignment_shift_max = std.math.log2_int(u64, gguf_file.alignment_max) = 5` with `alignment_max = 1048576`
+  while `src/gguf/file.zig:60` says `4_096` (so 12 — and its own sweep row drew 13 alignments), and `widest_type` as
+  "measured: `ggml_type_traits` gives Q5_K 176 bytes/256 elements" where `tensor_type.zig:43` prices 210. §2 of the
+  same plan cited the fuzz step at `build.zig:156-176` (it is 27-40), the registration at `src/gguf.zig:44` (it is 21),
+  and "`finish`'s two `catch unreachable` sites" in a file where `grep -c 'catch unreachable'` prints 0. The appendix
+  derived all of it correctly, so only the prose was false — which is also why *how many sites a pattern has* is a
+  `grep -c`, never a recollection.
 - Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
   fixture-shape claims in tests. The scratch-copy `fitness/run.sh` you already run now measures them
   (`no-vacuous-asserts`, gate, `no_increase` off 0 since T-023 cleared the tree: any new one fails
@@ -346,6 +360,26 @@ which names the problems.
   carried one unclosed paren in its tie test, so the implementer rewrote that file from §7's prose instead of pasting
   it, dropped the four value-bearing README needles §7.9 dictates, and its Deviation then claimed every §7 case was
   present — two rounds spent on one paste that never compiled, and the checker that counts the fence saw nothing.
+- A harness appendix is judged by what a plant can delete from it, and for an all-test diff the mutation pass reaches
+  only container-scope constants: nothing inside a `test`, `comptime` or `/// Test helper` body is ever planted. Four
+  shapes shipped in T-061's 1132-line appendix with every gate green, and the evaluator's hand plants killed or exposed
+  each: a counter incremented *beside* its comparison instead of inside the same call (`counts.data_bytes += 1` at
+  `src/gguf/fuzz.zig:1102` — deleting the byte-for-byte data comparison left `zig build fuzz` at exit 0, and the
+  `Counts` doc comment "Every counter moves inside the same call as the comparison it belongs to" false); a comparison
+  *helper* that every check in the section routes through, pinned nowhere (`expectEqual(expected, actual)` →
+  `expectEqual(expected, expected)` in `compare_u64` neuters all 1132 lines and 112 tests — so the appendix pins each
+  helper once, `try std.testing.expectError(error.TestExpectedEqual, compare_u64(&counts.built, 1, 2));` plus the
+  `TestExpectedEqualSlices` twin); a pinned corpus entry whose comment claims an arm the word never reaches (its
+  `.alignment = 256` is even and `draw_shape` takes the declared arm only on an odd word, so the entry declared no
+  alignment at all — compute the arm index from the word before writing the comment: `(17 >> 1) % 13 == 8`); and an
+  assert placed *above* the writes it validates (the `assert(item.lengths[index][element] <= string_bytes_max)` loop
+  at :872 judged the previous entry's lengths and never the last entry's). Two things to keep the plan and the fence
+  saying one thing: prose that counts what the appendix does is a claim about the pasted bytes, so grep the fence —
+  §7 dictated `corpus = &.{"a", "", shape_corpus.bytes}` and "14 pinned entries" while the Appendix D it ordered
+  pasted verbatim passes `&.{input}`, one entry (the 73-row sweep does that work, and the implementer spent the
+  deviation noticing); and an all-test diff that adds container-scope bound constants *does* get `limit` mutants — 9
+  generated, 6 planted, 3 non-compiling — so §Tests names the literal that pins each bound, or the implementer invents
+  that test and `tests` lands above the prediction.
 - A dictated `expectError` is a claim about the callee: cite that callee's own `return error.X` line, grepped in the
   file at the task base. T-064's §7.12 and Appendix B both dictate `expectError(error.UnknownOp,
   sample.OpCases.init(bytes, other_id))`, and `OpCases.init` (`tests/golden/sample.zig:383-385`) returns only
