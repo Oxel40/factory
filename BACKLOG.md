@@ -1566,7 +1566,7 @@ before the statement-delete, limit, guard-swap, shift, mask and endian operators
 
 
 ## T-069: Kill or claim every surviving mutant in the GGUF metadata and tensor infos
-status: in-progress
+status: blocked
 
 The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
 before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
