@@ -99,7 +99,12 @@ which names the problems.
   is `base+1..end`, never a line number remembered from the scratch tree. T-058's Appendix D is "lines 837–1069
   of the measured file" over an 833-line base: 233 fenced lines against a §3 row of `+236`, and the three lost
   lines are the blank and the two `@import("ops")` consts the block needs to compile — the implementer invented
-  their wording, and §6.5's `wc -l 1069` was only reachable once they existed.
+  their wording, and §6.5's `wc -l 1069` was only reachable once they existed. The same count goes stale the other
+  way, when the appendix grows after §3/§6/§8 were written from a shorter draft: T-065's Appendix B.1 heading and fence
+  hold 508 lines while §3's row, §6's `wc -l` Check and §8's arithmetic all kept the draft's `320`, so that Check was
+  unreachable and every `fitness-prediction` number that depends on the file's size was off (`loc` 16174 predicted,
+  16366 measured; `fn_lines_max` 51 against 48). After the last appendix lands, re-derive those three numbers from the
+  fence.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are
@@ -347,3 +352,16 @@ which names the problems.
   `TruncatedOpCase`, for an empty buffer — the dictated test can never pass, and the implementer had to invent the
   form that does (`read_op_case(header, other_id)`, then `walk.next()`). An error no `return` produces is an
   unfalsifiable test, the same defect as an assert that cannot fire.
+- A document the program *prints* is judged on its printed bytes, and nothing measures them: `tests/golden/ops/README.md`
+  is `tests/golden/gen/ops.c`'s stdout, the mutation tool plants no C, and a needle list of paths and call names pins no
+  number. So each `%u` in a dictated `printf` must be the same constant the writer of the matching field passes (check
+  it against the `write_*_case` call in the same fence), and §Tests must carry one needle per number-bearing sentence,
+  quoted **verbatim from the regenerated file** — the header tuple, each section count, the per-case table row.
+  T-065's README stated `{2, 128, 512, 128}` for a header its own generator wrote `(2, 512, 512, 128)`: every gate was
+  green, the plan's 14 needles all matched, and the round went to that one argument; the APPROVE's nit is the class
+  unfinished, three counts and the table row still unpin.
+- A step that moves a limit rewrites every place the *old* value is stated: grep the digits it replaces
+  (`grep -rn '\b128\b'`) over each file its appendices touch, and make every hit a `+` line. A number left as diff
+  context survives the hunk that makes it false — T-065's Appendix C.3 renamed the test to "prices 512 values", moved
+  the fixture to `[2_072]u8` and `expectEqual(@as(u32, 512), …)`, and kept the untouched line "128 positions at 4 bytes
+  each" beside it. That false comment was one of the round's three REVISE items.

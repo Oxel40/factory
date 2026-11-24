@@ -140,6 +140,12 @@ spent without being measured or evaluated.
   `qwen4exp.cpp:824` to `:823` from a `sed -n '4290,4300p'` range counted by eye, and the number was already inside a
   `printf` in `tests/golden/gen/ops.c`, so the wrong citation shipped as text in the generated
   `tests/golden/ops/README.md`, which no test reads.
+- Prose you add to that generator beyond its appendix is yours, and a generated document is judged on the bytes it
+  prints: pass each `printf` the same constant the writer puts in the field that sentence describes, then add the
+  needle that quotes the printed sentence. T-065 added a README paragraph whose second `%u` took `conv_head_channels`
+  (128) where `write_conv_case` had written `conv_window_elements` (512) into the header, so `README.md` stated
+  `{2, 128, 512, 128}` for a file whose bytes read `(2, 512, 512, 128)`. The mutation tool plants no C, the plan's 14
+  needles were paths and call names, every gate was green, and it cost the round.
 - A plan appendix that does not compile is repaired, never trimmed: fix the line that breaks and keep every assertion,
   needle and literal it dictates, then check your copy against the appendix (`grep -c` of its literals in your file)
   and name in `## Deviations` every line you left out. T-064 round 1 found an unclosed paren in Appendix B, rewrote

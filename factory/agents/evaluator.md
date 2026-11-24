@@ -78,6 +78,11 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   `run test cached` and exits 0 having run nothing — verified in a copy. Measure in a copy of
   `src tests build.zig build.zig.zon` under `$TMPDIR`: T-039's APPROVE rests on the nine hand plants that
   run made possible, including the `errdefer close` deletion that fails on "leaked 4 allocations".
+- The same trap in a *writable* copy: a test that reads an `@embedFile`d non-Zig file (a generated golden README) is
+  not rebuilt when only that file changes. T-065 round 2: in a copy whose only edit was `tests/golden/ops/README.md`,
+  `zig build test` printed `run test cached` for every step and exited 0 with the needle gone from the README. Judge
+  any embedded-text needle, and any needle test you plant against generated prose, from a copy with no `.zig-cache`
+  and fresh `ZIG_LOCAL_CACHE_DIR`/`ZIG_GLOBAL_CACHE_DIR`, then control-plant in that same tree to show the copy can fail.
 - A rename-only diff (comments, fixture names, test names) leaves the mutation tool with nothing to
   plant: it plants only in product code, outside `test` blocks and outside test helpers, so "0
   planted, 0 survived" is the tool working, not a miss. The evidence for "no behaviour changed" is

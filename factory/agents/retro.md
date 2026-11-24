@@ -123,3 +123,10 @@ One sharp lesson beats five vague ones.
   implementer ended with no report because it wrote `<tool_call>` as *text* after inventing a rule that it "must call
   `update_plan` before ending my turn" — minutes after `zig build test` had named its one bad line. A session-formatting
   event on top of a real compile error; the compile error's cause belongs in a lesson, the exit belongs nowhere.
+- A golden-data round (`tests/golden/…`, every gate green) has a mutation section that carries nothing: the tool plants
+  no C and nothing inside `test` blocks, and the diff is a test file, a generator and a `.bin` (T-065: 18 generated, 12
+  planted, 6 rejected by the build — and the round still went to REVISE). Read the evaluator's hand plants, then ask
+  where the round actually *went*. In T-059, T-064 and T-065 it went to text: a citation, a dropped needle, a number in
+  the `ops/README.md` the C generator prints. No gate and no mutant sees that, and the fix is small — one needle quoted
+  verbatim from the regenerated file per number-bearing sentence, and one grep of a moved limit's old digits — so it
+  goes in the planner's and implementer's Guidance, never under Proposals.
