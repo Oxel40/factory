@@ -1,0 +1,4 @@
+- 06:20:11Z started T-068: Kill or claim every surviving mutant in the GGUF cursor, header and tensor types (branch factory/T-068-20261124T062005Z, base 4981f2adb448)
+- 06:21:42Z planner attempt 1 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:23:12Z planner attempt 2 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:23:12Z not approved: the planner produced no plan
