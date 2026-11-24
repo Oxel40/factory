@@ -1,0 +1,4 @@
+- 06:15:46Z started T-067: Move the quant test fixture out of `src/quant/dequantize.zig` (branch factory/T-067-20261124T061537Z, base dc93ae430c36)
+- 06:17:17Z planner attempt 1 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:18:47Z planner attempt 2 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:18:47Z not approved: the planner produced no plan
