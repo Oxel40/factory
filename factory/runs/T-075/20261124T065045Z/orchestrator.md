@@ -1,0 +1,4 @@
+- 06:50:51Z started T-075: Kill or claim every surviving mutant in the model configuration and the CLI front (branch factory/T-075-20261124T065045Z, base 9bb72da56190)
+- 06:52:22Z planner attempt 1 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:53:52Z planner attempt 2 produced no plan (status 1: exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:53:52Z not approved: the planner produced no plan
