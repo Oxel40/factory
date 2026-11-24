@@ -1610,7 +1610,7 @@ before the statement-delete, limit, guard-swap, shift, mask and endian operators
 
 
 ## T-071: Kill or claim every surviving mutant in `src/gguf/model_files.zig`
-status: todo
+status: in-progress
 
 The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
 before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
