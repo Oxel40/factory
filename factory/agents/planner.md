@@ -148,7 +148,8 @@ which names the problems.
   the role's contract, which orders that run and names that file for a survivor it cannot kill.
 - `fitness-prediction` keys are analyzer metric names, and a key it does not measure is recorded as
   `null` and buys nothing: take them from `jq -r '.metrics | keys[]' <any round-N/fitness.json>` (the
-  `metric` fields of `fitness/manifest.json` are a safe subset; `loc`, never `loc_src`). T-035 wrote
+  `metric` fields of `fitness/manifest.json` are a safe subset; `loc`, never `loc_src`; `asserts`, never `assert_count`,
+  which cost T-077's attempt 1 a rejected document). T-035 wrote
   `alloc_sites` and `todo` for `allocation_sites` and `todo_count` and lost 2 of its 9 keys; T-022
   lost four. Mutant counts are not analyzer metrics, so they go in §Tests, not the block. And `tests`
   counts `test` declarations over all of `src/` and `tests/`, not what one `zig build test` step
@@ -215,6 +216,18 @@ which names the problems.
   fenced blocks, and fix the prose or the fence. Where §Tests promises an assert the fence omits, put it *in* the fence:
   it is a fixture-shape assert, the kind the house lesson requires, and a fence that loses it ships a fixture nothing
   checks.
+  A **behavior** rule your §4 prose states is the same drift, and the kind no byte-for-byte check can see. T-077's §4.3
+  says "a program opens its own `<op>.bin` at its first case and closes it at its last" and "a run that carries
+  `--accuracy` writes no `.bin` at all: `run_first_framing` opens its output file only when `!accuracy`", while Appendix A
+  opens `<op>.bin` with `fopen(…, "wb")` *before* the tensor-ref loop that can `return 1` at two points. So the split moved
+  the open: a run that cannot resolve a tensor name now truncates `rms_norm.bin`, `matvec.bin` or `swiglu.bin` in the repo
+  and skips `fclose`, and the `--accuracy` re-run truncates a golden the first matvec run wrote correctly — that run's two
+  nits, on a task whose acceptance was "no golden byte moves". Regenerating a green run measures the success path only, and
+  the mutation pass plants nothing in `.c`, `.h` or `run.sh`. For every file the change splits or moves, `diff` the fence
+  against the base text it replaces (`diff <(sed -n 'a,bp' <base>) <(awk the fence out of plan.md)`) and read every hunk
+  that is not a move: a changed open mode, a check now sitting *after* the write it used to precede, a dropped `fclose`.
+  Where the prose's rule is the right one, put the code that implements it in the fence — the implementer copies the fence
+  and reports the clash (T-077's first Deviation), which leaves the intent for a later nits task.
 - An index *inside* a dictated test assertion is load-bearing, and the mutation tool plants nothing inside a test body:
   T-080's outranking loop compares every dropped logit against `logit_at(case.input, ids[experts_used - 1])`, so planting
   that index to `ids[0]` — the *strongest* kept logit — survived all 357 tests. Where an assert's threshold is computed
@@ -434,7 +447,13 @@ which names the problems.
   quoted **verbatim from the regenerated file** — the header tuple, each section count, the per-case table row.
   T-065's README stated `{2, 128, 512, 128}` for a header its own generator wrote `(2, 512, 512, 128)`: every gate was
   green, the plan's 14 needles all matched, and the round went to that one argument; the APPROVE's nit is the class
-  unfinished, three counts and the table row still unpin.
+  unfinished, three counts and the table row still unpin. And a needle pins *presence*, not **order**, so a §7 claim that
+  reordering the generator runs breaks a test needs a step whose bytes the reorder changes. T-077's §7 item 7 claimed the
+  per-file FNV-1a tests catch "a second `matvec` run in the wrong place in `run.sh`'s order" and item 8 that the README
+  test "fails if `--accuracy` runs before the SwiGLU row": that re-run writes byte-identical `.bin` bytes and every README
+  needle survives the move, so the implementer measured `zig build test` exit 0 with the README differing at byte 6148, and
+  pinned the order itself with one assert over three heading offsets it added to Appendix L. Dictate that assert in the
+  fence — an order in printed text is pinned by comparing the offsets of its headings.
 - A step that moves a limit rewrites every place the *old* value is stated: grep the digits it replaces
   (`grep -rn '\b128\b'`) over each file its appendices touch, and make every hit a `+` line. A number left as diff
   context survives the hunk that makes it false — T-065's Appendix C.3 renamed the test to "prices 512 values", moved
