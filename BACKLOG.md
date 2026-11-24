@@ -1632,7 +1632,7 @@ before the statement-delete, limit, guard-swap, shift, mask and endian operators
 
 
 ## T-072: Kill or claim every surviving mutant in the float, Q8_0, Q2_0 and K-quant dequantizers
-status: blocked
+status: todo
 
 The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
 before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
