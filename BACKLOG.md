@@ -1572,7 +1572,7 @@ the layer.
   copies the matching column.
 
 ## T-077: One golden generator file and one golden test file per op
-status: todo
+status: in-progress
 
 The CPU op goldens are the tree's top hotspots: `tests/golden/gen/ops.c` (1975 lines, about 430
 new lines per op golden), `tests/golden/ops_test.zig` (9 of the last 20 tasks),
