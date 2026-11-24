@@ -1,0 +1,3 @@
+- 04:48:08Z started T-062: Fix the evaluator nits of recent tasks (branch factory/T-062-20261124T044802Z, base 3495965e2786)
+- 06:02:24Z planner attempt 1 wrote an incomplete plan: cites Appendix A, but no heading has it; cites Appendix B, but no heading has it; cites Appendix C, but no heading has it; sections that have no heading: §4.7.3, §4.7.4, §7.6
+- 06:03:55Z planner attempt 2 failed (status 1); kept the plan of attempt 1
