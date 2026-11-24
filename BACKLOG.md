@@ -1508,7 +1508,7 @@ written, and later tasks move them: find each place by its text.
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-079: mRoPE reference op
-status: in-progress
+status: done
 
 The fourth M2 op. Its golden is `tests/golden/ops/mrope.bin` (T-059). The README section "mRoPE"
 lists all nine parameters with their sources. Port the rotation of `ggml_rope_multi` in
@@ -2007,3 +2007,33 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
   report quotes both test counts and the `Coverage:` line.
 - Neither file is over 1000 lines, and `fuzz.zig` holds no shape-harness declaration.
 - Only `src/gguf/fuzz.zig`, `src/gguf/fuzz_shape.zig`, `src/gguf.zig` and `build.zig` change.
+
+## T-090: Fix the evaluator nits of recent tasks
+status: todo
+origin: nits of T-079
+
+The evaluator approved each task below with non-blocking nits. Fix the ones that
+still hold; drop the others with a reason. Line numbers are from when each nit was
+written, and later tasks move them: find each place by its text.
+
+### Nits from T-079 (mRoPE reference op)
+
+> - `src/ops/rope.zig:103` — the cap on the section-2 arm is never false for any input the suite
+>   tries: dropping the whole conjunct `and sector < 3 * claims[2]` leaves `zig build test` at 23/23
+>   steps and exit 0 (plant 4 above), while the same drop on `:101` and `:105` fails 2 and 1 tests
+>   (plants 5, 6). Add a unit test in the §7.3/§7.4 style with `sections .{1, 1, 0, 1}`, `n_rot 8`,
+>   `head_elements 16`, `positions .{0, 3, 7, 11}` and the `1..16` input: the cycle is three places, so
+>   pair 2 sits at `sector 2`, is refused by section 2's empty claim, and must come out as
+>   `x[2]*@cos(11*s*s) - x[10]*@sin(11*s*s)` with `s = std.math.pow(f32, 10_000_000.0, -2.0/8.0)` —
+>   under the dropped conjunct it is `7*s*s` instead, which fails. That test also makes the closing
+>   sentence of the second claim in `tests/equivalent_mutants.jsonl:8` ("so a dropped conjunct fails a
+>   test") true; as written it is false for arm 2, though the equivalence verdict itself stands.
+> - `tests/golden/rope_test.zig:134-139` — dead diagnostic: every walked element passes
+>   `try_report`, which asserts `within_ulp_bound(apart)` at `:148`, so the guard
+>   `if (report.worst_ulp > mrope_ulp_max)` below the loop can never be true. Measured: with a bit
+>   flipped in the golden output the test dies at `:152` and the `print` never runs. Delete the block,
+>   or move the bound check after the `print` so the diagnostic actually names the drifting element the
+>   way §8 promises.
+
+### Acceptance
+- Every nit above is fixed, or dropped with a reason in the report.
