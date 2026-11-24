@@ -11,8 +11,17 @@
 const std = @import("std");
 const assert = std.debug.assert;
 const sample = @import("sample.zig");
+// The merged file also hands these two cases to `src/ops/router.zig`, so `build.zig` gives it the
+// names `ops` and `quant`; `compare.zig` gives the value no op here can produce.
+const compare = @import("compare.zig");
+const ops = @import("ops");
 
 const router_bin = @embedFile("ops/router.bin");
+
+/// The second framing's id of a router case. `sample.zig` compares it with the header word it
+/// reads; `sample.op_id_mrope` and `conv1d_test.zig`'s `op_id_conv1d` are the other two ids.
+/// Units: none.
+const op_id_router: u32 = 1;
 
 /// Experts the router scores, and how many of them the gating keeps. Units: experts. The counts
 /// the metadata gives (`qwen4exp.expert_count`, `qwen4exp.expert_used_count`) and the three counts
@@ -165,7 +174,7 @@ comptime {
     assert(router_bin.len == cases.len * case_bytes);
     for (cases, 0..) |record, index| {
         const header = router_bin[index * case_bytes ..][0..sample.op_header_bytes];
-        assert(std.mem.readInt(u32, header[0..4], .little) == sample.op_id_router);
+        assert(std.mem.readInt(u32, header[0..4], .little) == op_id_router);
         assert(std.mem.readInt(u32, header[4..8], .little) == expert_count);
         assert(std.mem.readInt(u32, header[8..12], .little) == experts_used);
         assert(std.mem.readInt(u32, header[12..16], .little) == experts_used);
@@ -185,7 +194,7 @@ comptime {
 }
 
 test "the file walks as two cases and each section is where the byte map says" {
-    var walk = try sample.OpCases.init(router_bin, sample.op_id_router);
+    var walk = try sample.OpCases.init(router_bin, op_id_router);
     var covered: u64 = 0;
     for (cases) |record| {
         const got = try walk.next() orelse return error.TestUnexpectedResult;
@@ -204,7 +213,7 @@ test "the file walks as two cases and each section is where the byte map says" {
 }
 
 test "the two cases hold different logits and the same expert count, each finite" {
-    var walk = try sample.OpCases.init(router_bin, sample.op_id_router);
+    var walk = try sample.OpCases.init(router_bin, op_id_router);
     const first = try walk.next() orelse return error.TestUnexpectedResult;
     const second = try walk.next() orelse return error.TestUnexpectedResult;
     assert(!std.mem.eql(u8, first.input, second.input)); // model logits, then the crafted ladder
@@ -241,7 +250,7 @@ fn is_kept(ids: [experts_used]i32, id: i32) bool {
 fn header_bytes(id: u32, elements: u32, aux: u32, output: u32) [16]u8 {
     var bytes: [16]u8 = undefined;
     assert(bytes.len == sample.op_header_bytes);
-    assert(id == sample.op_id_mrope or id == sample.op_id_router); // one of the framing's two ids
+    assert(id == sample.op_id_mrope or id == op_id_router); // one of the framing's two ids
     std.mem.writeInt(u32, bytes[0..4], id, .little);
     std.mem.writeInt(u32, bytes[4..8], elements, .little);
     std.mem.writeInt(u32, bytes[8..12], aux, .little);
@@ -250,7 +259,7 @@ fn header_bytes(id: u32, elements: u32, aux: u32, output: u32) [16]u8 {
 }
 
 test "every kept id is an expert, kept once, and the id bytes are the table's ids" {
-    var walk = try sample.OpCases.init(router_bin, sample.op_id_router);
+    var walk = try sample.OpCases.init(router_bin, op_id_router);
     for (cases) |record| {
         const got = try walk.next() orelse return error.TestUnexpectedResult;
         const ids = ids_of(got.aux);
@@ -268,7 +277,7 @@ test "every kept id is an expert, kept once, and the id bytes are the table's id
 }
 
 test "the weight bytes are the table's weights, in the order the gating puts them" {
-    var walk = try sample.OpCases.init(router_bin, sample.op_id_router);
+    var walk = try sample.OpCases.init(router_bin, op_id_router);
     for (cases) |record| {
         const got = try walk.next() orelse return error.TestUnexpectedResult;
         for (0..experts_used) |at| {
@@ -339,7 +348,7 @@ test "the model case's ids are not the ladder's and its logits are not either" {
 }
 
 test "each case's weights follow from that case's own logits and ids" {
-    var walk = try sample.OpCases.init(router_bin, sample.op_id_router);
+    var walk = try sample.OpCases.init(router_bin, op_id_router);
     for (cases) |record| {
         const got = try walk.next() orelse return error.TestUnexpectedResult;
         for (0..experts_used) |at| {
@@ -353,7 +362,7 @@ test "each case's weights follow from that case's own logits and ids" {
 
 test "keeping the other tied expert of the crafted case would give the same last weight" {
     const crafted_start: u64 = cases[1].input_from - sample.op_header_bytes;
-    const got = try sample.read_op_case(router_bin[crafted_start..], sample.op_id_router);
+    const got = try sample.read_op_case(router_bin[crafted_start..], op_id_router);
     var swapped: [experts_used * id_bytes]u8 = undefined;
     for (0..experts_used) |at| {
         const id: i32 = if (at == experts_used - 1) tied_second else @intCast(at);
@@ -367,7 +376,7 @@ test "keeping the other tied expert of the crafted case would give the same last
 }
 
 test "the sum of each case's weights is the sum its README prints" {
-    var walk = try sample.OpCases.init(router_bin, sample.op_id_router);
+    var walk = try sample.OpCases.init(router_bin, op_id_router);
     for (readme_weight_sums) |printed| {
         const got = try walk.next() orelse return error.TestUnexpectedResult;
         const total = recorded_weight_sum(got.output);
@@ -378,7 +387,7 @@ test "the sum of each case's weights is the sum its README prints" {
 }
 
 test "the kept experts are the ten highest logits of their own case" {
-    var walk = try sample.OpCases.init(router_bin, sample.op_id_router);
+    var walk = try sample.OpCases.init(router_bin, op_id_router);
     for (cases) |_| {
         const got = try walk.next() orelse return error.TestUnexpectedResult;
         const ids = ids_of(got.aux);
@@ -404,26 +413,26 @@ test "a cut router file is refused before any section is sliced" {
     for ([_]u64{ 8, 16, 200, 2064, 2104 }) |end| {
         try std.testing.expectError(
             error.TruncatedOpCase,
-            sample.read_op_case(router_bin[0..end], sample.op_id_router),
+            sample.read_op_case(router_bin[0..end], op_id_router),
         );
     }
     // A whole case without its last weight: the header prices 40 bytes of output, the buffer
     // holds 39, and the walk refuses instead of slicing past the end.
     try std.testing.expectError(
         error.TruncatedOpCase,
-        sample.read_op_case(router_bin[0..2_143], sample.op_id_router),
+        sample.read_op_case(router_bin[0..2_143], op_id_router),
     ); // the first case without its last weight
     try std.testing.expectError(
         error.TruncatedOpCase,
-        sample.read_op_case(router_bin[2_144..3_000], sample.op_id_router),
+        sample.read_op_case(router_bin[2_144..3_000], op_id_router),
     ); // the second case, cut inside its logits
-    const whole = try sample.read_op_case(router_bin, sample.op_id_router);
+    const whole = try sample.read_op_case(router_bin, op_id_router);
     assert(whole.case.input.len == @as(u64, expert_count) * sample.f32_bytes_per_element);
     assert(whole.rest.len == case_bytes); // the walk stops at the second case's header
     // No bytes at all: the walk's own entry point refuses, so no walk hands out zero cases.
     try std.testing.expectError(
         error.TruncatedOpCase,
-        sample.OpCases.init("", sample.op_id_router),
+        sample.OpCases.init("", op_id_router),
     );
 }
 
@@ -431,7 +440,7 @@ test "a header that is not a router case is refused before its counts are measur
     const as_mrope = header_bytes(sample.op_id_mrope, expert_count, 10, 10);
     try std.testing.expectError(
         error.UnknownOp,
-        sample.read_op_case(&as_mrope, sample.op_id_router),
+        sample.read_op_case(&as_mrope, op_id_router),
     );
     // The file itself, asked for by the rope id, its header only: had a count guard come first, the
     // 16-byte buffer would answer `TruncatedOpCase`, so `UnknownOp` pins the id guard above them.
@@ -442,7 +451,7 @@ test "a header that is not a router case is refused before its counts are measur
     // The same refusal through the walk, whose own entry point only refuses an empty buffer.
     var as_rope_file = try sample.OpCases.init(router_bin, sample.op_id_mrope);
     try std.testing.expectError(error.UnknownOp, as_rope_file.next());
-    const as_router = header_bytes(sample.op_id_router, expert_count, 10, 10);
+    const as_router = header_bytes(op_id_router, expert_count, 10, 10);
     // The same id field read with the other byte order: the router's `1` is the little-endian bytes
     // `01 00 00 00`, and a header holding `0x01000000` is those four bytes reversed. A reader that
     // read the id field big-endian would take this header for a router case, so it is refused too.
@@ -452,12 +461,12 @@ test "a header that is not a router case is refused before its counts are measur
     assert(id_reversed[3] == 1); // and at the far end here, which reads as `0x01000000`
     try std.testing.expectError(
         error.UnknownOp,
-        sample.read_op_case(&id_reversed, sample.op_id_router),
+        sample.read_op_case(&id_reversed, op_id_router),
     );
     var room: [2 * case_bytes]u8 = undefined;
     room[0..16].* = as_router;
     room[16..32].* = as_router;
-    const got = try sample.read_op_case(&room, sample.op_id_router);
+    const got = try sample.read_op_case(&room, op_id_router);
     assert(got.case.element_count == expert_count);
     assert(got.case.aux_count == 10);
     assert(got.case.output_count == 10);
@@ -477,47 +486,47 @@ test "a router case with an empty section is refused" {
         std.mem.writeInt(u32, head[at..][0..4], 0, .little);
         try std.testing.expectError(
             error.EmptyOpCase,
-            sample.read_op_case(&head, sample.op_id_router),
+            sample.read_op_case(&head, op_id_router),
         );
     }
 }
 
 test "a router header trips the guard that comes first when it trips two" {
     // Empty and over-large at once: the empty case is the one that is refused.
-    const empty = header_bytes(sample.op_id_router, 0, 200, 200);
+    const empty = header_bytes(op_id_router, 0, 200, 200);
     try std.testing.expectError(
         error.EmptyOpCase,
-        sample.read_op_case(&empty, sample.op_id_router),
+        sample.read_op_case(&empty, op_id_router),
     );
     // Over the element limit and over the aux limit at once: elements are priced first.
-    const both_elements = header_bytes(sample.op_id_router, 24_577, 200, 200);
+    const both_elements = header_bytes(op_id_router, 24_577, 200, 200);
     try std.testing.expectError(
         error.TooManyOpElements,
-        sample.read_op_case(&both_elements, sample.op_id_router),
+        sample.read_op_case(&both_elements, op_id_router),
     );
     // Over the aux limit and over the output limit at once: aux comes before output.
-    const both_aux = header_bytes(sample.op_id_router, 512, 513, 24_577);
+    const both_aux = header_bytes(op_id_router, 512, 513, 24_577);
     try std.testing.expectError(
         error.TooManyOpAuxValues,
-        sample.read_op_case(&both_aux, sample.op_id_router),
+        sample.read_op_case(&both_aux, op_id_router),
     );
-    const over_output = header_bytes(sample.op_id_router, 512, 10, 24_577);
+    const over_output = header_bytes(op_id_router, 512, 10, 24_577);
     try std.testing.expectError(
         error.TooManyOpOutputValues,
-        sample.read_op_case(&over_output, sample.op_id_router),
+        sample.read_op_case(&over_output, op_id_router),
     );
     // At the two count limits the counts pass and the case is priced, so what is left to refuse is
     // the buffer's length; and with the length in hand the sections come out at their bound.
     const elements_at_max = sample.op_element_count_max;
     const aux_at_max = sample.op_aux_count_max;
-    const at_the_limits = header_bytes(sample.op_id_router, elements_at_max, aux_at_max, 10);
+    const at_the_limits = header_bytes(op_id_router, elements_at_max, aux_at_max, 10);
     try std.testing.expectError(
         error.TruncatedOpCase,
-        sample.read_op_case(&at_the_limits, sample.op_id_router),
+        sample.read_op_case(&at_the_limits, op_id_router),
     );
     var room: [100_408]u8 = undefined;
     room[0..16].* = at_the_limits;
-    const wide = try sample.read_op_case(&room, sample.op_id_router);
+    const wide = try sample.read_op_case(&room, op_id_router);
     // 24 576 f32 logits are 98 304 bytes and 512 aux values are 2 048 bytes.
     assert(wide.case.input.len == @as(u64, elements_at_max) * sample.f32_bytes_per_element);
     assert(wide.case.aux.len == @as(u64, aux_at_max) * id_bytes);
@@ -602,7 +611,7 @@ test "a router file with a case after the last one is refused" {
     var twice: [2 * router_bin.len]u8 = undefined;
     @memcpy(twice[0..router_bin.len], router_bin);
     @memcpy(twice[router_bin.len..], router_bin);
-    var walk = try sample.OpCases.init(&twice, sample.op_id_router);
+    var walk = try sample.OpCases.init(&twice, op_id_router);
     // The framing's own case limit is `op_case_count_max`, and it fires before the next header is
     // read, so the junk after the last allowed case answers the limit and not a short read.
     for (0..sample.op_case_count_max) |_| _ = try walk.next();
@@ -611,9 +620,262 @@ test "a router file with a case after the last one is refused" {
     var extra: [2 * case_bytes + 16]u8 = undefined;
     @memcpy(extra[0..router_bin.len], router_bin);
     @memcpy(extra[router_bin.len..], router_bin[0..sample.op_header_bytes]);
-    var short_walk = try sample.OpCases.init(&extra, sample.op_id_router);
+    var short_walk = try sample.OpCases.init(&extra, op_id_router);
     _ = try short_walk.next();
     _ = try short_walk.next();
     try std.testing.expectError(error.TruncatedOpCase, short_walk.next());
     assert(short_walk.rest.len == sample.op_header_bytes);
+}
+
+// The same two cases handed to `src/ops/router.zig`: the ids it keeps and the weights it
+// writes, compared with the bytes ggml's softmax polynomial made.
+
+/// The largest difference this op is allowed against its golden cases, in f32 ulps per
+/// weight. It is
+/// the measured worst of the two cases, not a round number: the model case reaches 1 ulp at slot 1
+/// (expert 35, whose probability ggml's polynomial put 1 ulp above `@exp`'s) and the crafted case 2
+/// ulps at slot 1 (expert 1). Eleven of the 20 recorded weights differ at all, and the mask below
+/// names the slots they sit in; the other nine match bit for bit.
+const router_ulp_max: u32 = 2;
+
+/// The slots of a case whose weight the two exponentials disagree about, as a bit mask over slot
+/// numbers: the model case disagrees at slots 1, 3, 4, 7 and 9, the crafted case at slots 0, 1, 3,
+/// 4, 7 and 9. Every one of them is a weight `@exp` and `ggml_v_expf` put a step apart before the
+/// division; no slot of either case is further than `router_ulp_max`.
+const model_moved_slots: u16 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 7) | (1 << 9);
+const crafted_moved_slots: u16 = model_moved_slots | (1 << 0);
+
+const unwritten = compare.unwritten;
+
+/// What one comparison of an op's weights against a golden output section reports.
+const Report = struct {
+    differing_weights: u32,
+    worst_ulp: u32,
+    worst_slot: u32,
+    moved_slots: u16,
+    total_made: f64,
+};
+
+fn ulp_order(bits: u32) i32 {
+    const flipped: u32 = if (bits & 0x8000_0000 != 0) bits ^ 0x7FFF_FFFF else bits;
+    return @bitCast(flipped);
+}
+
+/// Test helper: how many f32 steps two values sit apart on the bit line. A NaN - an output slot the
+/// op left unwritten - sits four billion steps from any finite value, so it is never inside a bound
+/// of two.
+fn ulp_difference(made: f32, golden: f32) u32 {
+    const apart: i64 = @as(i64, ulp_order(@bitCast(made))) -
+        @as(i64, ulp_order(@bitCast(golden)));
+    return @intCast(if (apart < 0) -apart else apart);
+}
+
+/// Test helper: whether one weight's ulp difference sits inside the bound above.
+fn within_ulp_bound(difference: u32) bool {
+    return difference <= router_ulp_max;
+}
+
+/// Test helper: what one weight adds to a report: its share of the sum, the count and mask of the
+/// weights that differ, and the worst distance so far. Every comparison of this file routes through
+/// `ulp_difference` and this function, so a bound no weight reaches is caught by the mask and the
+/// count, not only by the worst value.
+fn add_weight(report: *Report, slot: u32, apart: u32, made: f32) void {
+    assert(within_ulp_bound(apart)); // a weight outside the bound is reported, not absorbed
+    report.total_made += @as(f64, made);
+    if (apart == 0) return;
+    report.differing_weights += 1;
+    report.moved_slots |= @as(u16, 1) << @as(u4, @intCast(slot));
+    if (apart > report.worst_ulp) {
+        report.worst_ulp = apart;
+        report.worst_slot = slot;
+    }
+}
+
+/// Test helper: the worst ulp difference between the `made.len` weights `made` holds and the f32
+/// values `output` holds, slot by slot.
+fn compare_weights(made: []const f32, output: []const u8) Report {
+    assert(made.len * sample.f32_bytes_per_element == output.len); // the section the header priced
+    var report: Report = .{
+        .differing_weights = 0,
+        .worst_ulp = 0,
+        .worst_slot = 0,
+        .moved_slots = 0,
+        .total_made = 0.0,
+    };
+    for (made, 0..) |value, index| {
+        const at = index * sample.f32_bytes_per_element;
+        const golden_bits = std.mem.readInt(u32, output[at..][0..4], .little);
+        add_weight(&report, @intCast(index), ulp_difference(value, @bitCast(golden_bits)), value);
+    }
+    if (report.worst_ulp > router_ulp_max) {
+        std.debug.print("router weight[{d}] is {x:0>8}, {d} ulps from the golden\n", .{
+            report.worst_slot,
+            @as(u32, @bitCast(made[@intCast(report.worst_slot)])),
+            report.worst_ulp,
+        });
+    }
+    return report;
+}
+
+/// Test helper: the `experts_used` expert ids of a case's second section, as the `u32` the op
+/// writes them in. Each is read as the `i32` the file holds, and the assert below is what makes the
+/// narrowing total: a negative id would come back as a huge `u32` and agree with nothing.
+fn golden_ids(aux: []const u8) [experts_used]u32 {
+    assert(aux.len == experts_used * 4); // one i32 per kept expert, as the header prices it
+    var ids: [experts_used]u32 = undefined;
+    for (0..experts_used) |slot| {
+        const signed = std.mem.readInt(i32, aux[@intCast(slot * 4)..][0..4], .little);
+        assert(signed >= 0); // an expert number, never a negative index
+        ids[slot] = @intCast(signed);
+    }
+    return ids;
+}
+
+/// Test helper: the `slot`th logit of a case's operand section.
+fn logit_at_slot(input: []const u8, slot: u32) f32 {
+    assert(slot < expert_count); // an expert of this case
+    const at = slot * sample.f32_bytes_per_element;
+    return @bitCast(std.mem.readInt(u32, input[at..][0..4], .little));
+}
+
+/// Test helper: the gating of one case, its logits read out of the file and its two outputs
+/// compared with the two sections ggml wrote.
+fn gate_case(case: sample.OpCase) !Report {
+    try std.testing.expectEqual(expert_count, case.element_count); // the README's expert count
+    try std.testing.expectEqual(experts_used, case.aux_count); // and the experts it keeps
+    try std.testing.expectEqual(experts_used, case.output_count); // one weight per kept expert
+    // A top-k op writes a different count from the one it reads: 10 weights out of 512 logits. That
+    // inequality is what the second framing of `sample.zig` leaves to this file to pin.
+    try std.testing.expect(case.output_count < case.element_count);
+    try std.testing.expectEqual(@as(u64, expert_count) * 4, case.input.len);
+    try std.testing.expectEqual(@as(u64, experts_used) * 4, case.aux.len);
+    try std.testing.expectEqual(@as(u64, experts_used) * 4, case.output.len);
+
+    var logits: [expert_count]f32 = undefined;
+    var scratch: [expert_count]f32 = @splat(unwritten);
+    var ids: [experts_used]u32 = @splat(0xFFFF_FFFF); // an id no expert of this case can hold
+    var weights: [experts_used]f32 = @splat(unwritten); // a weight the op forgot to write stays
+    compare.f32_values(case.input, logits[0..]);
+    ops.route(ids[0..], weights[0..], logits[0..], scratch[0..]);
+
+    const want = golden_ids(case.aux);
+    for (ids, 0..) |id, slot| try std.testing.expectEqual(want[slot], id); // the ids, exactly
+    // The ids are distinct experts of this case, which is what makes the two comparisons above
+    // about ten different experts and not ten readings of one.
+    for (0..experts_used) |first| {
+        for (first + 1..experts_used) |second| try std.testing.expect(ids[first] != ids[second]);
+        try std.testing.expect(ids[first] < expert_count);
+    }
+    // The op kept the experts of the largest logits and dropped the rest: every kept expert
+    // outranks every dropped one, read off the operand section and not off the ids.
+    const tenth = logit_at_slot(case.input, ids[experts_used - 1]);
+    for (0..expert_count) |expert| {
+        var kept: bool = false;
+        for (ids) |id| kept = kept or id == @as(u32, @intCast(expert));
+        if (!kept) try std.testing.expect(logit_at_slot(case.input, @intCast(expert)) <= tenth);
+    }
+    // Every weight was written: an unwritten slot keeps `unwritten`, a NaN, whose bit pattern no
+    // weight of either case holds.
+    for (weights) |weight| try std.testing.expect(std.math.isFinite(weight));
+    return compare_weights(weights[0..], case.output);
+}
+
+test "both cases of router.bin gate to the ids ggml chose and within 2 ulps of its weights" {
+    const moved = [_]u16{ model_moved_slots, crafted_moved_slots };
+    const differing = [_]u32{ 5, 6 };
+    const worst_ulp = [_]u32{ 1, 2 };
+    const worst_slot = [_]u32{ 1, 1 };
+    // The sum of the weights the op wrote, in the order the gating puts them: 1, because the gating
+    // divides the kept weights by their own sum, and the two printed values are the measured sums.
+    const sums = [_]f64{ 1.000000015, 0.999999961 };
+    var walk = try sample.OpCases.init(router_bin, op_id_router);
+    var walked: u32 = 0;
+    var worst_of_both: u32 = 0;
+    while (try walk.next()) |case| : (walked += 1) {
+        const report = try gate_case(case);
+        try std.testing.expectEqual(moved[walked], report.moved_slots);
+        try std.testing.expectEqual(differing[walked], report.differing_weights);
+        try std.testing.expectEqual(worst_ulp[walked], report.worst_ulp);
+        try std.testing.expectEqual(worst_slot[walked], report.worst_slot);
+        try std.testing.expectApproxEqAbs(sums[walked], report.total_made, 1e-9);
+        // The bound is the worst of the two cases exactly, so it is neither looser than the
+        // measurement nor tighter than the worst weight.
+        if (report.worst_ulp > worst_of_both) worst_of_both = report.worst_ulp;
+    }
+    try std.testing.expectEqual(@as(u32, sample.op_case_count), walked); // both cases of the file
+    try std.testing.expectEqual(@as(u64, 0), walk.rest.len); // and the walk ended at its end
+    try std.testing.expectEqual(router_ulp_max, worst_of_both);
+}
+
+test "the crafted case's tie is decided by the op the way the file records it" {
+    var walk = try sample.OpCases.init(router_bin, op_id_router);
+    _ = try walk.next(); // the model case, whose 512 probabilities all differ from each other
+    const crafted = try walk.next() orelse return error.TestUnexpectedResult;
+    var logits: [expert_count]f32 = undefined;
+    var scratch: [expert_count]f32 = undefined;
+    var ids: [experts_used]u32 = undefined;
+    var weights: [experts_used]f32 = undefined;
+    compare.f32_values(crafted.input, logits[0..]);
+    ops.route(ids[0..], weights[0..], logits[0..], scratch[0..]);
+    // Experts 9 and 10 hold the same logit (`router_test.zig` pins those bytes), so the op's own
+    // probabilities for them are equal, and the tenth slot went to the lower index of the pair.
+    const ninth = logits[9];
+    try std.testing.expectEqual(ninth, logits[10]);
+    try std.testing.expectEqual(@as(u32, 9), ids[experts_used - 1]);
+    var kept_tied: u32 = 0;
+    for (ids) |id| kept_tied += @intFromBool(id == 9 or id == 10);
+    try std.testing.expectEqual(@as(u32, 1), kept_tied); // one of the pair kept, the other dropped
+    try std.testing.expectEqual(@as(u32, 9), golden_ids(crafted.aux)[experts_used - 1]);
+}
+
+test "the op's ids are the same ten experts whichever order its slots are asked in" {
+    // The two cases agree on nothing but their counts, so a case's ten ids are a fact about that
+    // case's logits: asking for more slots than ten keeps going down the same list, and asking for
+    // fewer takes its front.
+    var logits: [expert_count]f32 = undefined;
+    compare.f32_values(router_bin[16..2064], logits[0..]); // the model case's operand section
+    var scratch: [expert_count]f32 = undefined;
+    var ten_ids: [experts_used]u32 = undefined;
+    var ten_weights: [experts_used]f32 = undefined;
+    ops.route(ten_ids[0..], ten_weights[0..], logits[0..], scratch[0..]);
+    var scratch_more: [expert_count]f32 = undefined;
+    var more_ids: [14]u32 = undefined;
+    var more_weights: [14]f32 = undefined;
+    ops.route(more_ids[0..14], more_weights[0..14], logits[0..], scratch_more[0..]);
+    for (0..experts_used) |slot| try std.testing.expectEqual(ten_ids[slot], more_ids[slot]);
+    // The eleventh to fourteenth experts are new ones, and each is below the tenth.
+    for (experts_used..14) |slot| {
+        try std.testing.expect(more_ids[slot] < expert_count);
+        try std.testing.expect(more_weights[slot] <= more_weights[slot - 1]);
+    }
+    var scratch_one: [expert_count]f32 = undefined;
+    var one_id: [1]u32 = undefined;
+    var one_weight: [1]f32 = undefined;
+    ops.route(one_id[0..1], one_weight[0..1], logits[0..], scratch_one[0..]);
+    try std.testing.expectEqual(ten_ids[0], one_id[0]);
+    try std.testing.expectEqual(@as(f32, 1.0), one_weight[0]); // one expert divided by itself
+}
+
+test "the ulp distance counts f32 steps, and the bound sits between 2 and 3 of them" {
+    const one: f32 = 1.0; // bits 0x3f80_0000, the ulp of this binade is 2^-23
+    try std.testing.expectEqual(@as(u32, 0), ulp_difference(one, one));
+    try std.testing.expectEqual(@as(u32, 1), ulp_difference(one, @bitCast(@as(u32, 0x3F80_0001))));
+    const up_2: f32 = @bitCast(@as(u32, 0x3F80_0002));
+    const up_3: f32 = @bitCast(@as(u32, 0x3F80_0003));
+    try std.testing.expectEqual(@as(u32, 2), ulp_difference(one, up_2));
+    try std.testing.expectEqual(@as(u32, 3), ulp_difference(one, up_3));
+    try std.testing.expect(within_ulp_bound(2));
+    try std.testing.expect(!within_ulp_bound(3));
+    // A weight at the scale of the golden's - 0.16, the largest of the model case - is 2 ulps from
+    // the golden when its bits move by two steps of its own binade, which is what makes the bound a
+    // statement about every slot and not about the largest one alone.
+    const weight: f32 = 0.164161116; // the model case's first weight, bits 0x3E28_5107
+    const weight_2: f32 = @bitCast(@as(u32, @bitCast(weight)) + 2);
+    try std.testing.expectEqual(@as(u32, 2), ulp_difference(weight_2, weight));
+    try std.testing.expect(within_ulp_bound(ulp_difference(weight_2, weight)));
+    // The two orders of 1.0 sit 1 apart across zero, and an unwritten slot (a NaN) is billions of
+    // steps away, so a weight the op never wrote is never inside the bound.
+    try std.testing.expectEqual(@as(u32, 1), ulp_difference(0.0, -0.0));
+    const nan: f32 = @bitCast(@as(u32, 0xFFFF_FFFF)); // what an unwritten slot holds
+    try std.testing.expect(!within_ulp_bound(ulp_difference(nan, one)));
 }

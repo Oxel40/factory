@@ -272,16 +272,11 @@ pub const Cases = struct {
 pub const op_header_bytes: u64 = 16;
 /// The case id the rope golden declares and its reader asks for. Units: none. Its first header
 /// field is an op id rather than a tensor format: a rope case's rotated operand is always f32, so
-/// the format would name nothing, and its other operand is a length no row of the first has.
+/// the format would name nothing, and its other operand is a length no row of the first has. The
+/// second framing holds three case kinds: the rope file declares 0, the MoE router golden of
+/// `router_test.zig` declares 1 and the causal conv1d golden of `conv1d_test.zig` declares 2, and
+/// those two ids are constants of those two test files, not of this one.
 pub const op_id_mrope: u32 = 0;
-
-/// The case id the MoE router golden declares and the id its reader asks for. Units: none. The
-/// second framing holds three case kinds: the rope file declares 0, the router file 1 and the
-/// causal conv1d file 2.
-pub const op_id_router: u32 = 1;
-
-/// The causal conv1d of the DeltaNet recurrent path: `ggml_ssm_conv` with a kernel of 4 taps.
-pub const op_id_conv1d: u32 = 2;
 /// Most elements one case of this framing may declare for the operand the op reads. Units:
 /// elements. The wider of the two rope cases holds 256 dimensions x 24 heads x 4 tokens, and the
 /// guard fires before the count is widened and multiplied: 24 576 x 4 = 98 304 bytes.

@@ -22,7 +22,7 @@ const unwritten = compare.unwritten;
 // The epsilon the RMSNorm golden was computed with: `README.md` records it as the f32 the model's
 // metadata holds under `qwen4exp.attention.layer_norm_rms_epsilon`, written 9.99999997e-07, which
 // is the f32 0x3586_37bd. An op case's header carries no epsilon of its own, so the op is handed
-// the value `ops.c` handed ggml, and the golden's output is what that value produced. The test
+// the value `rms_norm.c` handed ggml, and the golden's output is what that value produced. The test
 // below reads that recorded value back out of the README and compares bits, because nothing else
 // in this file can say whether the constant moved.
 const rms_norm_epsilon: f32 = 9.99999997e-07;
@@ -66,8 +66,9 @@ test "the RMSNorm op reproduces the output of its golden case bit for bit" {
     var walked: u32 = 0;
     var walk = try sample.Cases.init(file.bytes, file.kind);
     while (try walk.next()) |one| {
-        // The weight vector is operand `a` and the vector being normalized operand `b`, the order
-        // `ops.c` writes them in. All three sections are f32, so each costs 4 bytes per element.
+        // The weight vector is operand `a` and the vector being normalized operand
+        // `b`, the order `rms_norm.c` writes them in. All three sections are f32, so
+        // each costs 4 bytes per element.
         const weight_start: u64 = position + sample.case_header_bytes;
         const vector_start: u64 = weight_start + one.tensor_bytes;
         const output_start: u64 = vector_start + one.vector_bytes;

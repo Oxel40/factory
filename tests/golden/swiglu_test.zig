@@ -128,7 +128,7 @@ test "the SwiGLU op reproduces the output of its golden case within the pinned u
     var walked: u32 = 0;
     var walk = try sample.Cases.init(file.bytes, file.kind);
     while (try walk.next()) |one| {
-        // The gate vector is operand `a` and the up vector operand `b`, the order `ops.c` writes
+        // The gate vector is operand `a` and the up vector operand `b`, the order `swiglu.c` writes
         // the two halves in, and both are `one.vector_elements` long.
         const gate_start: u64 = position + sample.case_header_bytes;
         const up_start: u64 = gate_start + one.tensor_bytes;

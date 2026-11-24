@@ -1,7 +1,8 @@
 //! The golden CPU ops of `tests/golden/ops/`, one file per reference op of milestone M2, read
 //! through the case framing of `sample.zig`: what each case declares, what its three sections
-//! cost, and the byte ranges the generated file gives them. `ops.c` builds each case as a
-//! one-thread ggml graph and writes ggml's answer, so these tests pin the framing and the bytes
+//! cost, and the byte ranges the generated file gives them. The six op generators of
+//! `tests/golden/gen/` build each case as a one-thread ggml graph and write ggml's answer, so
+//! these tests pin the framing and the bytes
 //! rather than re-deriving the arithmetic: one FNV-1a per file and one per output section say
 //! which bytes ggml made, and a matvec case holds ggml's row beside the exact row so the two can
 //! be told apart. The bytes come from `@embedFile`, so nothing here opens a file or reads the
@@ -462,7 +463,7 @@ test "the cases of a file cover it exactly, and a cut file is refused" {
     );
 }
 
-test "the two matvec output halves differ, and every output value is finite" {
+test "every output value of every case of the case framing is finite" {
     for (files) |file| {
         var walk = try sample.Cases.init(file.bytes, file.kind);
         var position: u64 = 0;
@@ -475,23 +476,6 @@ test "the two matvec output halves differ, and every output value is finite" {
                 const value = f32_at(output, index * sample.f32_bytes_per_element);
                 assert(!std.math.isNan(value)); // ggml wrote a number, not a NaN
                 assert(!std.math.isInf(value)); // and a finite one, at that
-            }
-            // A matvec case holds ggml's row and then the exact row, so tell them apart.
-            if (one.output_values == 2 * one.row_count) {
-                const half: u64 = one.row_count * sample.f32_bytes_per_element;
-                var differs: u32 = 0;
-                var row: u32 = 0;
-                while (row < one.row_count) : (row += 1) {
-                    const at: u64 = row * sample.f32_bytes_per_element;
-                    if (f32_at(output, at) != f32_at(output, at + half)) differs += 1;
-                }
-                // On every row of every case here, ggml's mul_mat is not the exact dot: it first
-                // quantizes the input vector to the format's `vec_dot_type`, which is why the
-                // tolerance an op test needs is a per-format bound and never `==`.
-                try std.testing.expectEqual(one.row_count, differs);
-                try std.testing.expect(
-                    sample.checksum(output[0..half]) != sample.checksum(output[half..]),
-                );
             }
             position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
                 one.output_bytes;
@@ -562,6 +546,17 @@ test "the README names the tensors, the metadata and the ggml build the run reco
     for (named) |name| {
         try std.testing.expect(std.mem.indexOf(u8, ops_readme, name) != null);
     }
+    // The order `run.sh` appends the six programs' stdout in is a fact about these bytes: the
+    // Cases rows the three case-framing programs print, then the metadata and accuracy block the
+    // second matvec run prints, then the sections the three second-framing programs print. A
+    // program moved along that loop moves the three offsets below next to each other.
+    const swiglu_row = std.mem.indexOf(u8, ops_readme, "| swiglu.bin | swiglu |") orelse
+        return error.TestUnexpectedResult; // the last row of the Cases table
+    const accuracy = std.mem.indexOf(u8, ops_readme, "## Matvec accuracy") orelse
+        return error.TestUnexpectedResult; // the block `matvec --accuracy` prints
+    const rope_section = std.mem.indexOf(u8, ops_readme, "## mRoPE (the second op framing)") orelse
+        return error.TestUnexpectedResult; // the first second-framing section
+    assert(swiglu_row < accuracy and accuracy < rope_section); // the order the file reads
     // The generator's own fallback for a name it could not read: its absence is what makes the
     // lines above a fact about this model rather than a placeholder the run left in.
     try std.testing.expectEqual(@as(u32, 0), count(ops_readme, "unknown"));

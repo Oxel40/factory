@@ -49,9 +49,10 @@ zig c++ "${cflags[@]}" -c "$ggml/src/ggml-threading.cpp" -o "$build/ggml-threadi
 zig cc "${cflags[@]}" "$root/tests/golden/gen/dequant.c" "$build"/*.o \
 	-o "$build/dequant" -lm -lc++ -Wl,--gc-sections
 
-# The objects of ggml's CPU backend. `ops.c` runs ggml's own op implementations through
-# `ggml_graph_compute`, which lives in ggml-cpu/ggml-cpu.c, where `dequant.c` needs only the
-# dequantizers of ggml-quants.c. `-D_GNU_SOURCE` for the thread-affinity calls of ggml-cpu.c, and
+# The objects of ggml's CPU backend. The six generators of tests/golden/gen/ run ggml's own op
+# implementations through `ggml_graph_compute`, which lives in ggml-cpu/ggml-cpu.c, where
+# `dequant.c` needs only the dequantizers of ggml-quants.c. `-D_GNU_SOURCE` for the
+# thread-affinity calls of ggml-cpu.c, and
 # `-DGGML_CPU_GENERIC` so the reference dot products of ggml-cpu/quants.c keep their plain names
 # (`ggml-cpu/arch-fallback.h` renames the `_generic` ones). The flags of `cflags` are the same
 # here: x86-64 always defines `__SSE2__`, and with no `__AVX512F__`, `__AVX2__` or `__FMA__` the
@@ -67,10 +68,18 @@ for source in ggml-cpu/ggml-cpu.cpp ggml-cpu/repack.cpp ggml-cpu/iqp.cpp ggml-cp
 	ggml-cpu/ops.cpp ggml-cpu/amx/amx.cpp ggml-cpu/amx/mmq.cpp ggml-backend.cpp ggml-opt.cpp; do
 	zig c++ "${cpu_cflags[@]}" -c "$ggml/src/$source" -o "$build/cpu/${source//[\/.]/_}.o"
 done
-# -UNDEBUG: the generator's assertions are checks on the values it writes, so they have to be live
-# when it runs.
-zig cc "${cpu_cflags[@]}" -UNDEBUG "$root/tests/golden/gen/ops.c" "$build"/*.o "$build/cpu"/*.o \
-	-o "$build/ops" -lm -lc++ -Wl,--gc-sections
+# One generator per op of tests/golden/, six programs. They share `ops_common.h` - the shards, the
+# metadata, the rng, the ggml run and the README block - and each is one translation unit of it, so
+# the flags and the objects above are the only thing that decides the bytes it writes. The six are
+# built with the same command; only the source name and the output name change.
+# -UNDEBUG: the generators' assertions are checks on the values they write, so they have to be live
+# when they run.
+ops_gen=( rms_norm matvec swiglu mrope router conv1d )
+for op in "${ops_gen[@]}"; do
+	zig cc "${cpu_cflags[@]}" -UNDEBUG "$root/tests/golden/gen/$op.c" "$build"/*.o "$build/cpu"/*.o \
+		-o "$build/$op" -lm -lc++ -Wl,--gc-sections
+done
+model_shards=( "$model_dir"/*-00001-of-00002.gguf "$model_dir"/*-00002-of-00002.gguf )
 
 {
 	cat << 'README'
@@ -195,7 +204,17 @@ README
 	printf '| file | op | operand a | element range | vector elements | rows | operand a type | ggml call |\n'
 	printf '| --- | --- | --- | --- | --- | --- | --- | --- |\n'
 } > "$out_ops/README.md"
-"$build/ops" "$out_ops" "$model_dir"/*-00001-of-00002.gguf "$model_dir"/*-00002-of-00002.gguf \
-	>> "$out_ops/README.md"
+# The generators run in the order the README reads: the three case-framing programs write the rows
+# of its Cases table, the matvec program run a second time with `--accuracy` writes the metadata
+# block and the Matvec accuracy table that its own five formats are about, and the three second-
+# framing programs write their own sections. Each program writes its own .bin; the second matvec run
+# recomputes its five cases from the same streams and writes the same bytes again.
+for op in rms_norm matvec swiglu; do
+	"$build/$op" "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
+done
+"$build/matvec" --accuracy "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
+for op in mrope router conv1d; do
+	"$build/$op" "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
+done
 
 printf '\nStrata commit: `%s`\n' "$(git -C "$strata" rev-parse HEAD)" >> "$out_ops/README.md"

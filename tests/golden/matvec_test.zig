@@ -29,11 +29,12 @@ const matvec = @import("ops").matvec; // the third op of the area: `src/ops/matv
 // entry in the README's "Matvec accuracy" table records: what that format's `vec_dot_type`
 // quantization of the input vector costs, measured over that case's 16 rows. The bound is
 // written to the six significant digits the README prints; the test below measures the same
-// quantity the generator measures, `largest_relative_difference` of `tests/golden/gen/ops.c:380`,
-// and prints what it finds beside these constants when the two disagree.
+// quantity the generator measures, `largest_relative_difference` of
+// `tests/golden/gen/ops_common.h`, and prints what it finds beside these constants when
+// the two disagree.
 const MatvecBound = struct {
     kind: TensorType,
-    relative_max: f64, // the README's figure, printed `%.6g` by `tests/golden/gen/ops.c:699`
+    relative_max: f64, // the README's figure, printed `%.6g` by `tests/golden/gen/matvec.c`
     rounding: f64, // half the width of the place that `%.6g` rounds to, in relative units
 };
 const matvec_bounds = [_]MatvecBound{
@@ -57,7 +58,7 @@ comptime {
 
 /// Test helper: the operand `a` of a matvec case as the `model_files` pair `matvec` is handed:
 /// the case's block bytes, and the shape its header declares, two dimensions of
-/// `vector_elements` by `row_count`, which is what `ops.c` wrote the tensor with.
+/// `vector_elements` by `row_count`, which is what `matvec.c` wrote the tensor with.
 fn matvec_operand_a(
     case: sample.Case,
     bytes: []const u8,
@@ -100,7 +101,7 @@ fn matvec_sections(file: []const u8, position: u64, case: sample.Case) MatvecSec
 
 /// Test helper: the largest relative difference between `got` and `exact` over the values whose
 /// exact value is not zero - the quantity `largest_relative_difference` of
-/// `tests/golden/gen/ops.c:380` measures, and the one the README reports per format. The second
+/// `ops_common.h` measures, and the one the README reports per format. The second
 /// field counts the values the zero skip left, and the caller checks it is every row.
 fn largest_relative_difference(got: []const f32, exact: []const f32) struct { f64, u32 } {
     assert(got.len == exact.len and got.len > 0); // Precondition: one value per row
@@ -259,4 +260,34 @@ test "matvec refuses a short vector, a short scratch and a row past a golden cas
         position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
             one.output_bytes;
     }
+}
+
+// The two halves of a case's output section, told apart here because the generator wrote both: the
+// first is ggml's `row_count` rows of `ggml_mul_mat`, the second is C's `exact_dots` over the same
+// operands. They are equal nowhere in this file, which is why the op test above pins ggml's half to
+// a per-format bound and the exact half bit for bit.
+test "the two output halves of every matvec case differ byte for byte" {
+    const file = files[1]; // `matvec.bin`, the second of the three case-framing files
+    var position: u64 = 0;
+    var walked: u32 = 0;
+    var walk = try sample.Cases.init(file.bytes, file.kind);
+    while (try walk.next()) |one| {
+        const at = matvec_sections(file.bytes, position, one);
+        var differs: u32 = 0;
+        var row: u32 = 0;
+        while (row < one.row_count) : (row += 1) {
+            const offset: u64 = row * sample.f32_bytes_per_element;
+            if (f32_at(at.ggml, offset) != f32_at(at.exact, offset)) differs += 1;
+        }
+        // On every row of every case here, ggml's mul_mat is not the exact dot: it first quantizes
+        // the input vector to the format's `vec_dot_type`, which is why the tolerance an op test
+        // needs is a per-format bound and never `==`.
+        try std.testing.expectEqual(one.row_count, differs);
+        try std.testing.expect(sample.checksum(at.ggml) != sample.checksum(at.exact));
+        position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
+            one.output_bytes;
+        walked += 1;
+    }
+    try std.testing.expectEqual(@as(u32, matvec_cases.len), walked);
+    try std.testing.expectEqual(@as(u64, file.file_bytes), position);
 }

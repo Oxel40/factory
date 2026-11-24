@@ -15,6 +15,11 @@ const ops = @import("ops"); // `build.zig` points this at `src/ops.zig`
 const assert = std.debug.assert;
 
 const conv1d_bin: []const u8 = @embedFile("ops/conv1d.bin");
+
+/// The second framing's id of a conv1d case. `sample.zig` compares it with the header word it
+/// reads; `sample.op_id_mrope` and `router_test.zig`'s `op_id_router` are the other two ids.
+/// Units: none.
+const op_id_conv1d: u32 = 2;
 const readme: []const u8 = @embedFile("ops/README.md");
 
 const case_bytes: u64 = 4_624; // one case: 16 + 512 * 4 + 512 * 4 + 128 * 4
@@ -104,7 +109,7 @@ fn case_header(op_id: u32, elements: u32, aux: u32, outputs: u32) [16]u8 {
 
 /// Test helper: walk `bytes` to the end, refusing what the framing refuses.
 fn drain(bytes: []const u8) !void {
-    var walk = try sample.OpCases.init(bytes, sample.op_id_conv1d);
+    var walk = try sample.OpCases.init(bytes, op_id_conv1d);
     while (try walk.next()) |_| {}
 }
 
@@ -138,10 +143,10 @@ const kernel_checksum: u64 = 6_803_928_865_741_964_098;
 const output_checksum = [2]u64{ 5_708_269_636_534_343_588, 9_263_239_116_064_635_126 };
 
 test "the two conv cases are framed as their header says and sit where the byte map says" {
-    var walk = try sample.OpCases.init(conv1d_bin, sample.op_id_conv1d);
+    var walk = try sample.OpCases.init(conv1d_bin, op_id_conv1d);
     for (0..2) |number| {
         const got = (try walk.next()) orelse return error.TestUnexpectedResult;
-        try std.testing.expectEqual(sample.op_id_conv1d, got.op_id);
+        try std.testing.expectEqual(op_id_conv1d, got.op_id);
         try std.testing.expectEqual(@as(u32, 512), got.element_count);
         try std.testing.expectEqual(@as(u32, 512), got.aux_count);
         try std.testing.expectEqual(@as(u32, 128), got.output_count);
@@ -490,7 +495,7 @@ test "a case header shorter than its 16 bytes is refused" {
     for ([_]u64{ 1, 15 }) |length| {
         try std.testing.expectError(
             error.TruncatedOpCase,
-            sample.read_op_case(conv1d_bin[0..length], sample.op_id_conv1d),
+            sample.read_op_case(conv1d_bin[0..length], op_id_conv1d),
         );
         try std.testing.expectError(error.TruncatedOpCase, drain(conv1d_bin[0..length]));
     }
@@ -501,12 +506,12 @@ test "a case that names an op this framing does not define is refused" {
     const foreign = case_header(sample.op_id_mrope, 512, 512, 128);
     try std.testing.expectError(
         error.UnknownOp,
-        sample.read_op_case(&foreign, sample.op_id_conv1d),
+        sample.read_op_case(&foreign, op_id_conv1d),
     );
-    const outside = case_header(sample.op_id_conv1d + 1, 512, 512, 128);
+    const outside = case_header(op_id_conv1d + 1, 512, 512, 128);
     try std.testing.expectError(
         error.UnknownOp,
-        sample.read_op_case(&outside, sample.op_id_conv1d),
+        sample.read_op_case(&outside, op_id_conv1d),
     );
     // Through the walk, which names the kind in `init`. Each buffer here holds the whole 4 624
     // bytes its header prices, so the id guard answers and not the length guard that follows it.
@@ -524,7 +529,7 @@ test "a case that names an op this framing does not define is refused" {
     assert(reversed[3] == 2); // and at the far end here, which reads as 0x0200_0000
     try std.testing.expectError(
         error.UnknownOp,
-        sample.read_op_case(&reversed, sample.op_id_conv1d),
+        sample.read_op_case(&reversed, op_id_conv1d),
     );
     try std.testing.expectError(error.UnknownOp, drain(&reversed));
     // The real file, walked as the other op this framing defines: it refuses at its first case.
@@ -533,22 +538,23 @@ test "a case that names an op this framing does not define is refused" {
 }
 
 test "the conv id is read as the little-endian number it is" {
-    try std.testing.expectEqual(@as(u32, 2), sample.op_id_conv1d);
+    // The constant is the first word of the file, read little-endian as the reader reads it.
+    try std.testing.expectEqual(op_id_conv1d, std.mem.readInt(u32, conv1d_bin[0..4], .little));
     const magic = [4]u8{ 0x02, 0x00, 0x00, 0x00 };
     try std.testing.expectEqualSlices(u8, &magic, conv1d_bin[0..4]);
     var head: [16]u8 = undefined;
     @memcpy(&head, conv1d_bin[0..16]);
     std.mem.writeInt(u32, head[0..4], 33_554_432, .little); // the same bytes read big-endian
-    try std.testing.expectError(error.UnknownOp, sample.read_op_case(&head, sample.op_id_conv1d));
+    try std.testing.expectError(error.UnknownOp, sample.read_op_case(&head, op_id_conv1d));
 }
 
 test "a case with an empty section is refused" {
     const blanks = [3][3]u32{ .{ 0, 512, 128 }, .{ 512, 0, 128 }, .{ 512, 512, 0 } };
     for (blanks) |counts| {
-        const head = case_header(sample.op_id_conv1d, counts[0], counts[1], counts[2]);
+        const head = case_header(op_id_conv1d, counts[0], counts[1], counts[2]);
         try std.testing.expectError(
             error.EmptyOpCase,
-            sample.read_op_case(&head, sample.op_id_conv1d),
+            sample.read_op_case(&head, op_id_conv1d),
         );
         try std.testing.expectError(error.EmptyOpCase, drain(&head));
     }
@@ -563,10 +569,10 @@ test "a count over its named maximum is refused before it sizes anything" {
         error.TooManyOpOutputValues,
     };
     for (over, 0..) |counts, i| {
-        const head = case_header(sample.op_id_conv1d, counts[0], counts[1], counts[2]);
+        const head = case_header(op_id_conv1d, counts[0], counts[1], counts[2]);
         try std.testing.expectError(
             errors[i],
-            sample.read_op_case(&head, sample.op_id_conv1d),
+            sample.read_op_case(&head, op_id_conv1d),
         );
         try std.testing.expectError(errors[i], drain(&head));
     }
@@ -574,9 +580,9 @@ test "a count over its named maximum is refused before it sizes anything" {
 
 test "a header that trips two guards answers the guard that comes first" {
     const pairs = [3][4]u32{
-        .{ sample.op_id_conv1d, 24_577, 513, 128 },
-        .{ sample.op_id_conv1d, 512, 513, 24_577 },
-        .{ sample.op_id_conv1d, 24_577, 0, 128 },
+        .{ op_id_conv1d, 24_577, 513, 128 },
+        .{ op_id_conv1d, 512, 513, 24_577 },
+        .{ op_id_conv1d, 24_577, 0, 128 },
     };
     const refused = error{ TooManyOpElements, TooManyOpAuxValues, EmptyOpCase };
     const errors = [_]refused{
@@ -588,7 +594,7 @@ test "a header that trips two guards answers the guard that comes first" {
         const head = case_header(fields[0], fields[1], fields[2], fields[3]);
         try std.testing.expectError(
             errors[i],
-            sample.read_op_case(&head, sample.op_id_conv1d),
+            sample.read_op_case(&head, op_id_conv1d),
         );
         try std.testing.expectError(errors[i], drain(&head));
     }
@@ -596,18 +602,18 @@ test "a header that trips two guards answers the guard that comes first" {
 
 test "the aux limit prices 512 values and refuses the 513th" {
     var at_limit: [case_bytes]u8 = undefined;
-    @memcpy(at_limit[0..16], &case_header(sample.op_id_conv1d, 512, 512, 128));
+    @memcpy(at_limit[0..16], &case_header(op_id_conv1d, 512, 512, 128));
     @memset(at_limit[16..], 0x5c); // three sections; no guard reads their bytes
-    var walk = try sample.OpCases.init(&at_limit, sample.op_id_conv1d);
+    var walk = try sample.OpCases.init(&at_limit, op_id_conv1d);
     const got = (try walk.next()) orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(u64, 2_048), got.aux.len); // 512 values priced before a slice
     try std.testing.expectEqual(@as(u64, 0), walk.rest.len); // the one case covers the buffer
     // The 513th value, in a 16-byte header: 2 052 bytes this buffer does not hold, so a limit guard
     // below the total length guard would answer `TruncatedOpCase`, and a limit of 513 reads it.
-    const one_past = case_header(sample.op_id_conv1d, 512, 513, 128);
+    const one_past = case_header(op_id_conv1d, 512, 513, 128);
     try std.testing.expectError(
         error.TooManyOpAuxValues,
-        sample.read_op_case(&one_past, sample.op_id_conv1d),
+        sample.read_op_case(&one_past, op_id_conv1d),
     );
 }
 
@@ -616,13 +622,13 @@ test "a file cut inside a case is refused" {
     for ([_]u64{ 16, 20, 4_623 }) |length| {
         try std.testing.expectError(
             error.TruncatedOpCase,
-            sample.read_op_case(conv1d_bin[0..length], sample.op_id_conv1d),
+            sample.read_op_case(conv1d_bin[0..length], op_id_conv1d),
         );
         try std.testing.expectError(error.TruncatedOpCase, drain(conv1d_bin[0..length]));
     }
     // A whole case followed by a cut one: the single reader answers the case it has and hands back
     // the tail, so it is the walk that refuses the file.
-    const got = try sample.read_op_case(conv1d_bin[0..6_000], sample.op_id_conv1d);
+    const got = try sample.read_op_case(conv1d_bin[0..6_000], op_id_conv1d);
     try std.testing.expectEqual(@as(u64, 6_000 - case_bytes), got.rest.len);
     try std.testing.expectError(error.TruncatedOpCase, drain(conv1d_bin[0..6_000]));
     var padded: [conv1d_bin.len + 1]u8 = undefined;
@@ -635,7 +641,7 @@ test "the file holds two cases and a third is refused, not walked" {
     var three: [3 * case_bytes]u8 = undefined;
     @memcpy(three[0..conv1d_bin.len], conv1d_bin);
     @memcpy(three[conv1d_bin.len..], section(0, 0, case_bytes));
-    var walk = try sample.OpCases.init(&three, sample.op_id_conv1d);
+    var walk = try sample.OpCases.init(&three, op_id_conv1d);
     var walked: u32 = 0;
     while (try walk.next()) |_| walked += 1;
     try std.testing.expectEqual(@as(u32, 3), walked); // `op_case_count_max` values, and it reads

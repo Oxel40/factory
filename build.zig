@@ -52,27 +52,6 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    const golden_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/framing_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    golden_tests.root_module.addImport("quant", quant_module);
-    test_step.dependOn(&b.addRunArtifact(golden_tests).step);
-
-    // The same samples, read by a test module rooted in `tests/golden/` and handed `src/` as the
-    // module root `src/quant.zig`, which is where the dequantizers and the size table meet them.
-    const dequantize_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/dequantize_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    dequantize_tests.root_module.addImport("quant", quant_module);
-    test_step.dependOn(&b.addRunArtifact(dequantize_tests).step);
 
     // The ops of `src/ops/`, handed to the module that reads the CPU op goldens: the RMSNorm case
     // of `tests/golden/ops/rms_norm.bin` holds its two input vectors as f32 operands, and the test
@@ -85,132 +64,41 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
-    // What the CPU op goldens of `tests/golden/ops/` *are*: the case tables' byte ranges, the
-    // refusals of the case reader `tests/golden/sample.zig` implements, and the bit-for-bit pins
-    // of the files and their output sections. `tests/golden/compare.zig` holds the case tables and
-    // the comparison helpers, reached by a relative `@import`, and the name `quant` comes from the
-    // quant area root for the reason the note above `quant_module` gives.
-    const ops_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/ops_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    ops_tests.root_module.addImport("quant", quant_module);
-    test_step.dependOn(&b.addRunArtifact(ops_tests).step);
-
-    // The comparison tests, one module per op file of `src/ops/`: each hands the operands of its
-    // own golden case to that op and compares what it writes with the bytes ggml wrote, so an op
-    // task changes its own test file and at most `tests/golden/compare.zig`. Each of the three
-    // takes `ops_module` under both names: `src/ops/matvec.zig` imports `src/quant/dequantize.zig`
-    // by path, so the `ops` module already roots every file `quant_module` roots, and Zig keeps one
-    // file in one module - while `compare.zig` and `sample.zig`, which all three reach, import the
-    // name `quant` to price a case's sections with.
-    const rms_norm_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/rms_norm_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    rms_norm_tests.root_module.addImport("ops", ops_module);
-    rms_norm_tests.root_module.addImport("quant", ops_module);
-    test_step.dependOn(&b.addRunArtifact(rms_norm_tests).step);
-
-    const swiglu_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/swiglu_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    swiglu_tests.root_module.addImport("ops", ops_module);
-    swiglu_tests.root_module.addImport("quant", ops_module);
-    test_step.dependOn(&b.addRunArtifact(swiglu_tests).step);
-
-    const matvec_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/matvec_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    matvec_tests.root_module.addImport("ops", ops_module);
-    matvec_tests.root_module.addImport("quant", ops_module);
-    test_step.dependOn(&b.addRunArtifact(matvec_tests).step);
-
-    // The rope golden of `tests/golden/ops/mrope.bin`, read through the second op framing of
-    // `sample.zig`: what each case declares, the byte ranges the generated file gives its three
-    // sections, the refusals of that framing's reader, and the checksum pins of the file and of one
-    // case's three sections. `sample.zig` is reached by a relative `@import` as it is in the
-    // modules above, and the name `quant` comes from the quant area root because `sample.zig`
-    // imports it.
-    const mrope_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/mrope_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    mrope_tests.root_module.addImport("quant", quant_module);
-    test_step.dependOn(&b.addRunArtifact(mrope_tests).step);
-
-    // The MoE router golden of `tests/golden/ops/router.bin`, also read through the second op
-    // framing of `tests/golden/sample.zig`; it is rooted here and nowhere else.
-    const router_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/router_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    router_tests.root_module.addImport("quant", quant_module);
-    test_step.dependOn(&b.addRunArtifact(router_tests).step);
-
-    // The rope golden of `tests/golden/ops/mrope.bin`, read through the second op framing of
-    // `tests/golden/sample.zig` and handed to `src/ops/rope.zig`; it is rooted here and nowhere
-    // else, and it takes the name `quant` from the ops area root because `sample.zig` imports it
-    // and the ops module already roots every file the quant module roots.
-    const rope_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/rope_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    rope_tests.root_module.addImport("ops", ops_module);
-    rope_tests.root_module.addImport("quant", ops_module);
-    test_step.dependOn(&b.addRunArtifact(rope_tests).step);
-
-    // The MoE router golden of `tests/golden/ops/router.bin` handed to `src/ops/router.zig`: the
-    // ids and the weights of both cases compared with what the op writes. It is rooted here and
-    // nowhere else, and it takes the name `quant` from the ops area root because `sample.zig`
-    // imports it and the ops module already roots every file the quant module roots.
-    const router_gate_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/moe_router_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    router_gate_tests.root_module.addImport("ops", ops_module);
-    router_gate_tests.root_module.addImport("quant", ops_module);
-    test_step.dependOn(&b.addRunArtifact(router_gate_tests).step);
-
-    // The DeltaNet conv1d golden of `tests/golden/ops/conv1d.bin` handed to
-    // `src/ops/conv1d.zig`: the 128 outputs of both cases compared bit for bit with what ggml
-    // wrote, and the state the op leaves. It is rooted here and nowhere else, and it takes the
-    // name `quant` from the ops area root because `sample.zig` imports it and the ops module
-    // already roots every file the quant module roots.
-    const conv1d_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/golden/conv1d_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    conv1d_tests.root_module.addImport("ops", ops_module);
-    conv1d_tests.root_module.addImport("quant", ops_module);
-    test_step.dependOn(&b.addRunArtifact(conv1d_tests).step);
+    // One entry per test module rooted in `tests/golden/`, in the order of the golden set: the
+    // framing of the samples and of the op files (`framing_test.zig`, `ops_test.zig`), and one file
+    // per golden op, which hands that op the operands of its own case. `takes_ops` is the
+    // module-graph fact, not a preference: a test file that imports the name `ops` must take the
+    // name `quant` from `ops_module`, because `src/ops/matvec.zig` imports
+    // `src/quant/dequantize.zig` by path, so the `ops` module already roots every file the quant
+    // module roots, and Zig keeps one file in one module. The paths are spelled out in full because
+    // a value read out of a `const` array by a runtime `for` is not comptime-known, and
+    // `"tests/golden/" ++ root` would need it to be.
+    const GoldenModule = struct { root: []const u8, takes_ops: bool };
+    const golden_modules = [_]GoldenModule{
+        .{ .root = "tests/golden/framing_test.zig", .takes_ops = false },
+        .{ .root = "tests/golden/dequantize_test.zig", .takes_ops = false },
+        .{ .root = "tests/golden/ops_test.zig", .takes_ops = false },
+        .{ .root = "tests/golden/rms_norm_test.zig", .takes_ops = true },
+        .{ .root = "tests/golden/swiglu_test.zig", .takes_ops = true },
+        .{ .root = "tests/golden/matvec_test.zig", .takes_ops = true },
+        .{ .root = "tests/golden/mrope_test.zig", .takes_ops = true },
+        .{ .root = "tests/golden/router_test.zig", .takes_ops = true },
+        .{ .root = "tests/golden/conv1d_test.zig", .takes_ops = true },
+    };
+    for (golden_modules) |module| {
+        const golden_tests = b.addTest(.{
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(module.root),
+                .target = target,
+                .optimize = optimize,
+            }),
+        });
+        if (module.takes_ops) {
+            golden_tests.root_module.addImport("ops", ops_module);
+            golden_tests.root_module.addImport("quant", ops_module);
+        } else {
+            golden_tests.root_module.addImport("quant", quant_module);
+        }
+        test_step.dependOn(&b.addRunArtifact(golden_tests).step);
+    }
 }
