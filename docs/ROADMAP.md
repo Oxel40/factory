@@ -29,8 +29,10 @@ design problem: hot weights in VRAM, all experts in RAM, the n-gram table on dis
   4th (`full_attention_interval = 4`).
   - DeltaNet: conv kernel 4, state 128, 16 groups, 48 heads (`time_step_rank`), inner size 6144.
   - Attention: 24 query heads and 2 KV heads of dim 256, q/k RMSNorm, an output gate, partial
-    mRoPE (64 rotary dims, sections 11/11/10, base 1e7), a sparse-attention **indexer** (4 heads
-    of dim 128, top 2048), and KV compressed 4x on the attention layers.
+    mRoPE (64 rotary dims, sections 11/11/10, base 1e7), and sparse attention (QSA): an
+    **indexer** (4 heads of dim 128) scores blocks of 4 tokens (`compress_ratios`) and keeps the
+    top 2048 tokens. The KV cache is not compressed. QSA keeps `min(n_kv, top_k + ratio - 1)`
+    tokens (Strata's `qwen4exp.cpp:682`), so below about 2050 tokens it equals dense attention.
 - **MoE in every block:** 512 experts, 10 used, expert size 640, a shared expert of 640, and a
   BF16 router.
 - **Hyper-connections:** 4 residual streams, low rank 320, around both the mixer and the FFN.
@@ -67,12 +69,12 @@ Each milestone ends with a holistic fitness function that shows it is done.
 |---|---|---|---|
 | M0 | **GGUF loading**: cursor, header, metadata, tensor infos, file, shards and mmap, model config, `inspect` CLI | `app inspect` on the real model matches this page | - |
 | M1 | **Quant formats**: dequantize each of the 13 formats to f32 | every format bit-exact against golden blocks | golden generator |
-| M2 | **CPU reference ops**: RMSNorm, quantized matvec, SwiGLU, mRoPE, router top-k, causal conv1d, DeltaNet step, gated attention, hyper-connections, PLE lookup, indexer | every op matches its golden output | per-op goldens |
+| M2 | **CPU reference ops**: RMSNorm, quantized matvec, SwiGLU, mRoPE, router top-k, causal conv1d, DeltaNet step, gated dense attention, hyper-connections, PLE row lookup | every op matches its golden output | per-op goldens |
 | M3 | **First token**: each layer type assembled, a full forward pass for one token on the CPU | logits match Strata within tolerance | per-layer goldens, exclusive window |
 | M4 | **Generation**: KV and DeltaNet state, greedy sampling, BPE tokenizer, chat template, CLI chat | the same greedy continuation as Strata | - |
 | M5 | **CPU speed**: AVX-512/VNNI matvec per format, static thread pool, parallel experts, batched prefill | CPU decode tok/s trend; kernels near the DDR5 roofline | bench harness, roofline measurement |
 | M6 | **GPU**: HIP bring-up from Zig, kernels per format, attention and DeltaNet on the GPU, VRAM expert cache with CPU experts in parallel | decode tok/s versus Strata | Zig→amdgcn feasibility spike, VRAM budget |
-| M7 | **Long context**: int8 KV, efficient indexer, chunked prefill, context reuse | decode and prefill at 120k | - |
+| M7 | **Long context**: the QSA indexer and block selection (exact dense attention covers contexts below ~2050 tokens until then), int8 KV, chunked prefill, context reuse | decode and prefill at 120k | - |
 | M8 | **Speculation**: MTP draft, verifying several tokens in one pass, prompt lookup | tokens per pass versus Strata | - |
 | M9 | **Serve and dogfood**: OpenAI-compatible server, then the factory runs on it | the factory's own metrics hold on its own runtime | promotion and rollback |
 
@@ -115,7 +117,7 @@ instrument or the orchestrator, or because they are open-ended. In order of need
 
 | # | Item | Needed by | Notes |
 |---|---|---|---|
-| 1 | Golden data generator (ggml dumps of quant blocks, op outputs, per-layer activations) | M1 | Quant blocks done (T-027, factory-built in `tests/golden/`, every value from Strata's ggml). `tests/golden/gen/run.sh` reproduces them byte for byte with `-O2 -mno-avx -mno-avx2 -mno-avx512f -mno-fma -mno-sse3 -ffp-contract=off` and refuses a target that defines a wider SIMD macro than `__SSE2__`, so ggml takes its SSE2 paths on any x86-64 host (T-063). Op goldens (M2): RMSNorm, matvec and SwiGLU done; layer goldens (M3) still to do |
+| 1 | Golden data generator (ggml dumps of quant blocks, op outputs, per-layer activations) | M1 | Quant blocks done (T-027, factory-built in `tests/golden/`, every value from Strata's ggml). `tests/golden/gen/run.sh` reproduces them byte for byte with `-O2 -mno-avx -mno-avx2 -mno-avx512f -mno-fma -mno-sse3 -ffp-contract=off` and refuses a target that defines a wider SIMD macro than `__SSE2__`, so ggml takes its SSE2 paths on any x86-64 host (T-063). Op goldens (M2): RMSNorm, matvec, SwiGLU, mRoPE, router top-k and conv1d done; DeltaNet step, attention, hyper-connections and PLE rows queued (T-082 to T-089). Layer goldens (M3) still to do. They will need activations dumped from the real model, and PLE injection (`build_ple`, `qwen4exp.cpp:1206`) and the glue ops of the layers (L2 norm, gated RMSNorm, softplus) are tested there |
 | 2 | Zig → amdgcn (gfx1101) feasibility spike, loaded through HIP | M6 design | Done 2026-11-19: feasible with Zig alone (no C, no ROCm toolchain at build time). Code, findings and pitfalls in `docs/spikes/zig-amdgcn/` |
 | 3 | Exclusive window in `factory/run.sh` (unload Strata, run the holistic suite) | M3 | Orchestrator code |
 | 4 | Bench harness: `bench_*` metrics in `fitness/run.sh`, roofline-fraction and noise-tolerant ops, ratchet rules for them | M5 | Measuring instrument |
