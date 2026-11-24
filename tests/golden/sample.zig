@@ -6,10 +6,11 @@
 //! price. The first framing for op files is a case of `tests/golden/ops/`: a 16-byte header of
 //! four `u32` that declares a format, a vector width, a row count and an output length, and every
 //! section length follows from those four, so an op file stores no length the reader has to trust
-//! either. The second framing for op files covers the rope case of `tests/golden/ops/mrope.bin`:
-//! the second operand RoPE reads is a block of positions whose length no row of its first operand
-//! has, and what the op writes is one value per element of that operand rather than one per row, so
-//! its header declares the three section counts of its own. Every walk ends only when what it reads
+//! either. The second framing for op files covers the three case kinds of `tests/golden/ops/`: the
+//! rope case of `mrope.bin`, the MoE router case of `router.bin` and the causal conv1d case of
+//! `conv1d.bin`. Its header declares the three section counts of its own, because the length of
+//! the second operand follows from no row of the first, and what the op writes follows from the op
+//! rather than from a row count. Every walk ends only when what it reads
 //! covers the file exactly, so a cut tail or trailing junk is a refusal rather than a short read.
 //! The bytes come from `@embedFile`: nothing here opens a file.
 
@@ -275,20 +276,26 @@ pub const op_header_bytes: u64 = 16;
 pub const op_id_mrope: u32 = 0;
 
 /// The case id the MoE router golden declares and the id its reader asks for. Units: none. The
-/// second framing holds two case kinds: the rope file declares 0, the router file declares 1.
+/// second framing holds three case kinds: the rope file declares 0, the router file 1 and the
+/// causal conv1d file 2.
 pub const op_id_router: u32 = 1;
+
+/// The causal conv1d of the DeltaNet recurrent path: `ggml_ssm_conv` with a kernel of 4 taps.
+pub const op_id_conv1d: u32 = 2;
 /// Most elements one case of this framing may declare for the operand the op reads. Units:
 /// elements. The wider of the two rope cases holds 256 dimensions x 24 heads x 4 tokens, and the
 /// guard fires before the count is widened and multiplied: 24 576 x 4 = 98 304 bytes.
 pub const op_element_count_max: u32 = 24_576;
-/// Most `i32` values one case of this framing may declare for the operand the op reads second.
-/// Units: values. The rope cases hold 16, four positions for each of four tokens; the limit is
-/// room for 32 tokens, priced before any slice: 128 x 4 = 512 bytes.
-pub const op_aux_count_max: u32 = 128;
+/// Most values one case of this framing may declare for the operand the op reads second. Units:
+/// values. The rope cases hold 16 positions, four for each of four tokens, and the conv cases 512
+/// kernel values, four taps of each of 128 channels; the limit is that conv count exactly, priced
+/// before any slice: 512 x 4 = 2 048 bytes.
+pub const op_aux_count_max: u32 = 512;
 /// Bytes of one value of the second operand's section. Units: bytes. That section holds `int32_t`
-/// values, not the f32 of the other two - the rope node insists its second operand is an `i32`
-/// tensor (`ggml/src/ggml.c:4285`) - and the width is the same 4 as the f32 sections.
-const i32_bytes_per_value: u64 = 4;
+/// values for the rope and router kinds - the rope node insists its second operand is an `i32`
+/// tensor (`ggml/src/ggml.c:4285`) - and the f32 kernel rows of the conv kind; the width is the
+/// same 4 for both, which is why one constant prices every kind's section.
+const aux_bytes_per_value: u64 = 4;
 /// Most f32 values one case of this framing may write. Units: values. At the bound the output
 /// section costs 24 576 x 4 = 98 304 bytes. The two cases of the rope golden do declare the same
 /// element and output count, because the rope op writes its first operand's shape, but a top-k op
@@ -308,7 +315,7 @@ pub const op_case_count_max: u32 = op_case_count + 1;
 pub const OpCase = struct {
     op_id: u32, // which op's inputs these are
     element_count: u32, // f32 values of the operand the op reads
-    aux_count: u32, // i32 values of the operand the op reads second
+    aux_count: u32, // i32 positions, or the f32 kernel rows of a conv case
     output_count: u32, // f32 values the op wrote
     input_bytes: u64,
     aux_bytes: u64,
@@ -330,9 +337,9 @@ pub fn read_op_case(bytes: []const u8, expected: u32) !OpCaseProgress {
     const element_count = std.mem.readInt(u32, bytes[4..8], .little);
     const aux_count = std.mem.readInt(u32, bytes[8..12], .little);
     const output_count = std.mem.readInt(u32, bytes[12..16], .little);
-    // This framing defines one case kind, so there is no table of known ids to look the id up in:
-    // anything but the one the file is named for is a corrupt header, and it is refused before a
-    // byte of any section is measured.
+    // A file of this framing holds one case kind, so there is no table of known ids to look the
+    // id up in: anything but the one the file is named for is a corrupt header, and it is refused
+    // before a byte of any section is measured.
     if (op_id != expected) return error.UnknownOp;
     // A case with an empty section is refused before its counts are measured against the limits:
     // a header with no positions and an over-large element count is an empty case, not an
@@ -346,7 +353,7 @@ pub fn read_op_case(bytes: []const u8, expected: u32) !OpCaseProgress {
     // sliced, which is why this guard, and not a bounds check on a slice, answers for a file that
     // is cut inside a case.
     const input_bytes: u64 = @as(u64, element_count) * f32_bytes_per_element;
-    const aux_bytes: u64 = @as(u64, aux_count) * i32_bytes_per_value;
+    const aux_bytes: u64 = @as(u64, aux_count) * aux_bytes_per_value;
     const output_bytes: u64 = @as(u64, output_count) * f32_bytes_per_element;
     const consumed: u64 = op_header_bytes + input_bytes + aux_bytes + output_bytes;
     if (consumed > bytes.len) return error.TruncatedOpCase;

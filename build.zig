@@ -167,4 +167,14 @@ pub fn build(b: *std.Build) void {
     });
     router_tests.root_module.addImport("quant", quant_module);
     test_step.dependOn(&b.addRunArtifact(router_tests).step);
+
+    const conv1d_tests = b.addTest(.{
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tests/golden/conv1d_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    conv1d_tests.root_module.addImport("quant", quant_module);
+    test_step.dependOn(&b.addRunArtifact(conv1d_tests).step);
 }

@@ -498,7 +498,7 @@ test "a router header trips the guard that comes first when it trips two" {
         sample.read_op_case(&both_elements, sample.op_id_router),
     );
     // Over the aux limit and over the output limit at once: aux comes before output.
-    const both_aux = header_bytes(sample.op_id_router, 512, 129, 24_577);
+    const both_aux = header_bytes(sample.op_id_router, 512, 513, 24_577);
     try std.testing.expectError(
         error.TooManyOpAuxValues,
         sample.read_op_case(&both_aux, sample.op_id_router),
@@ -517,13 +517,13 @@ test "a router header trips the guard that comes first when it trips two" {
         error.TruncatedOpCase,
         sample.read_op_case(&at_the_limits, sample.op_id_router),
     );
-    var room: [99_000]u8 = undefined;
+    var room: [100_408]u8 = undefined;
     room[0..16].* = at_the_limits;
     const wide = try sample.read_op_case(&room, sample.op_id_router);
-    // 24 576 f32 logits are 98 304 bytes and 128 i32 expert ids are 512 bytes.
+    // 24 576 f32 logits are 98 304 bytes and 512 aux values are 2 048 bytes.
     assert(wide.case.input.len == @as(u64, elements_at_max) * sample.f32_bytes_per_element);
     assert(wide.case.aux.len == @as(u64, aux_at_max) * id_bytes);
-    assert(wide.rest.len == 99_000 - 16 - 98_304 - 512 - 40);
+    assert(wide.rest.len == 100_408 - 16 - 98_304 - 2_048 - 40);
 }
 
 test "the file and each case's three sections carry the checksums they were measured from" {

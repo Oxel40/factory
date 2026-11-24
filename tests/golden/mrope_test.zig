@@ -421,31 +421,31 @@ test "a count over its named maximum is refused before it sizes anything" {
     );
     // On the other side of each bound: the file's first case declares exactly
     // `op_element_count_max` elements and exactly `op_output_count_max` outputs, and 16 positions
-    // against a limit of 128, and it reads. A guard written `>=` would refuse the golden file.
+    // against a limit of 512, and it reads. A guard written `>=` would refuse the golden file.
     try first_op_case(mrope_bin, sample.op_id_mrope);
 }
 
-test "the position limit prices 128 values and refuses the 129th" {
+test "the position limit prices 512 values and refuses the 513th" {
     // The named limit on the second operand, written as a literal here so that a limit that moved
     // changes what these inputs declare instead of what they ask about. The buffer is a whole case
-    // at the limit: 16 bytes of header, one f32 of the rotated operand, 128 positions at 4 bytes
-    // each and one f32 written, which is 536 bytes. That case reads, so the limit is not lower than
-    // 128 and the guard is not written `>=`.
-    var at_limit: [536]u8 = undefined;
-    @memcpy(at_limit[0..16], &op_header(sample.op_id_mrope, 1, 128, 1));
+    // at the limit: 16 bytes of header, one f32 of the rotated operand, 512 positions at 4 bytes
+    // each and one f32 written, which is 2 072 bytes. That case reads, so the limit is not lower
+    // than 512 and the guard is not written `>=`.
+    var at_limit: [2_072]u8 = undefined;
+    @memcpy(at_limit[0..16], &op_header(sample.op_id_mrope, 1, 512, 1));
     @memset(at_limit[16..], 0x5c); // the three sections; no guard reads their bytes
     var walk = try sample.OpCases.init(&at_limit, sample.op_id_mrope);
     const got = try walk.next();
     assert(got != null);
-    try std.testing.expectEqual(@as(u32, 128), got.?.aux_count);
+    try std.testing.expectEqual(@as(u32, 512), got.?.aux_count);
     try std.testing.expectEqual(@as(u64, 4), got.?.input.len);
-    try std.testing.expectEqual(@as(u64, 512), got.?.aux.len); // 128 values priced before a slice
+    try std.testing.expectEqual(@as(u64, 2_048), got.?.aux.len); // 512 values priced before a slice
     try std.testing.expectEqual(@as(u64, 4), got.?.output.len);
     try std.testing.expectEqual(@as(u64, 0), walk.rest.len); // the one case covers the buffer
-    // The 129th position, in a 16-byte header whose two f32 sections cost 4 bytes each: those 129
-    // values price 516 bytes this buffer does not hold, so a limit guard sitting below the total
-    // length guard would answer `TruncatedOpCase` for it, and a limit of 129 would read the case.
-    const one_past = op_header(sample.op_id_mrope, 1, 129, 1);
+    // The 513th position, in a 16-byte header whose two f32 sections cost 4 bytes each: those 513
+    // values price 2 052 bytes this buffer does not hold, so a limit guard sitting below the total
+    // length guard would answer `TruncatedOpCase` for it, and a limit of 513 would read the case.
+    const one_past = op_header(sample.op_id_mrope, 1, 513, 1);
     try std.testing.expectError(
         error.TooManyOpAuxValues,
         first_op_case(&one_past, sample.op_id_mrope),
@@ -462,16 +462,16 @@ test "a header that trips two guards answers the guard that comes first" {
         error.EmptyOpCase,
         first_op_case(&empty_and_past_elements, sample.op_id_mrope),
     );
-    // 24 577 elements *and* 129 positions, each past its own bound: of the three limits the element
+    // 24 577 elements *and* 513 positions, each past its own bound: of the three limits the element
     // one is read first, so it answers and the position limit never runs.
-    const past_elements_and_aux = op_header(sample.op_id_mrope, 24_577, 129, 1);
+    const past_elements_and_aux = op_header(sample.op_id_mrope, 24_577, 513, 1);
     try std.testing.expectError(
         error.TooManyOpElements,
         first_op_case(&past_elements_and_aux, sample.op_id_mrope),
     );
-    // 129 positions *and* 24 577 written values: the position limit comes first, so it answers and
+    // 513 positions *and* 24 577 written values: the position limit comes first, so it answers and
     // the output limit never runs.
-    const past_aux_and_output = op_header(sample.op_id_mrope, 1, 129, 24_577);
+    const past_aux_and_output = op_header(sample.op_id_mrope, 1, 513, 24_577);
     try std.testing.expectError(
         error.TooManyOpAuxValues,
         first_op_case(&past_aux_and_output, sample.op_id_mrope),

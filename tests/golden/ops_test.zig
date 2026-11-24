@@ -28,6 +28,11 @@ const mrope_bin = @embedFile("ops/mrope.bin"); // the rope file, of the second c
 /// The MoE router golden of `tests/golden/router_test.zig`, the fifth op file, also in the
 /// second framing; it enters the byte budget below and nowhere else in this module.
 const router_bin: []const u8 = @embedFile("ops/router.bin");
+
+/// The DeltaNet causal conv1d golden of `tests/golden/conv1d_test.zig`, the sixth op file and the
+/// third case kind of the second framing; it enters the byte budget below and nowhere else in this
+/// module.
+const conv1d_bin: []const u8 = @embedFile("ops/conv1d.bin");
 const files = compare.files; // one table row per case of each of them
 const rms_norm_cases = compare.rms_norm_cases;
 const matvec_cases = compare.matvec_cases;
@@ -38,9 +43,9 @@ const ops_readme = @embedFile("ops/README.md");
 
 /// Size budget of the op goldens. Units: bytes, over the files of `tests/golden/ops/` together;
 /// the thirteen quant files hold a budget of the same width in `framing_test.zig`, and it is
-/// exclusive like that one. The three files of the case framing measure 268 272 bytes and the rope
-/// file of the second framing adds 213 152 and the router file adds 4 288, so a wider case
-/// or another format still fits.
+/// exclusive like that one. The three files of the case framing measure 268 272 bytes, the rope
+/// file of the second framing adds 213 152, the router file 4 288 and the conv file 9 248, so a
+/// wider case or another format still fits.
 const op_file_bytes_max: u64 = 1_048_576; // one mebibyte, an exclusive bound
 
 comptime {
@@ -52,6 +57,8 @@ comptime {
     // The rope file: the two cases of one attention layer, measured from the generated file.
     assert(mrope_bin.len == 213_152);
     assert(router_bin.len == 4_288);
+    // The conv file: the two cases of one DeltaNet head, measured from the generated file.
+    assert(conv1d_bin.len == 9_248);
     // One table row per case of each file, and the matvec file is the one at the case limit.
     assert(rms_norm_cases.len == 1);
     assert(matvec_cases.len == sample.case_count_max);
@@ -152,12 +159,13 @@ test "the op files fit their budget and each holds what its name says" {
         try std.testing.expectEqual(case_count, @as(u32, @intCast(file.cases.len)));
         assert(file.bytes.len > 0); // an empty file would hold no op at all
     }
-    // The rope file is not one of the `files` table, which is the case framing's own table; it is
-    // the fourth and fifth files of the directory: 268 272 bytes of case framing, 213 152
-    // of rope bytes and 4 288 of router bytes, 485 712 in all.
+    // The rope file is not one of the `files` table, which is the case framing's own table; the
+    // fourth, fifth and sixth files of the directory add 213 152 of rope bytes, 4 288 of router
+    // bytes and 9 248 of conv bytes to the 268 272 of case framing, 494 960 in all.
     total += mrope_bin.len;
     total += router_bin.len;
-    assert(fits_budget(total)); // the five files together, against the budget that holds them
+    total += conv1d_bin.len;
+    assert(fits_budget(total)); // the six files together, against the budget that holds them
     // The budget on both sides of its own bound. 1 MiB is 1024 x 1024 = 1 048 576 bytes and the
     // budget is exclusive, so 1 048 575 bytes of goldens fit and 1 048 576 do not: a budget
     // constant moved by one byte would let through a golden set the limit of the task refuses,
@@ -542,6 +550,8 @@ test "the README names the tensors, the metadata and the ggml build the run reco
         "ggml_rope_multi", // the op whose node made the rope bytes
         "qwen4exp.cpp:822", // the model's own call of that op
         "mrope.bin", // the rope file the run wrote
+        "conv1d.bin", // the conv file the run wrote
+        "qwen4exp.ssm.conv_kernel", // the width the conv cases declare
         "0x4C6165644F664C65", // the seed of the input generator
         "Strata commit:", // which ggml made these bytes
     };
