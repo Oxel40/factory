@@ -1,3 +1,5 @@
 - 04:48:08Z started T-062: Fix the evaluator nits of recent tasks (branch factory/T-062-20261124T044802Z, base 3495965e2786)
 - 06:02:24Z planner attempt 1 wrote an incomplete plan: cites Appendix A, but no heading has it; cites Appendix B, but no heading has it; cites Appendix C, but no heading has it; sections that have no heading: §4.7.3, §4.7.4, §7.6
 - 06:03:55Z planner attempt 2 failed (status 1); kept the plan of attempt 1
+- 06:04:58Z round 1: implementer exited without a report (exited on its own: the model's output became non-finite (NaN) twice in a row (#879); the engine has dropped its cached state - send the request again)
+- 06:04:58Z round 1: implementer attempt 1 changed nothing (status 1, 60 s)
