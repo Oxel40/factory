@@ -1552,7 +1552,7 @@ step and no group path.
 - Unit tests cover: `k` equal to the expert count, all logits equal, and one dominant logit.
 
 ## T-081: DeltaNet causal conv1d reference op
-status: todo
+status: in-progress
 
 The sixth M2 op. Its golden is `tests/golden/ops/conv1d.bin` (T-065). For one token, each channel
 dots its 4-column window with its 4 kernel taps. The README section "DeltaNet causal conv1d" gives
