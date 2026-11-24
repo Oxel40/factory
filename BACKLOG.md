@@ -1508,7 +1508,7 @@ written, and later tasks move them: find each place by its text.
 - Every nit above is fixed, or dropped with a reason in the report.
 
 ## T-067: Move the quant test fixture out of `src/quant/dequantize.zig`
-status: todo
+status: in-progress
 
 `src/quant/dequantize.zig` is the top hotspot of the last 20 tasks (8 tasks, 841 lines now). It
 changes together with `src/main.zig` and `tests/golden/dequantize_test.zig` in five tasks each. About
