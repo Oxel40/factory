@@ -1351,7 +1351,7 @@ window it takes is `ggml.c:5666-5673`). The conv runs over 10 240 channels; reco
 
 
 ## T-061: Fuzz the GGUF writer through the parser
-status: todo
+status: in-progress
 
 `src/gguf/fuzz.zig` fuzzes the parsers with bytes. The writer, `src/gguf/builder.zig`, is
 checked only by the examples its tests chose. Fuzz it the other way round: let
