@@ -141,7 +141,17 @@ One sharp lesson beats five vague ones.
 - A golden-data round (`tests/golden/…`, every gate green) has a mutation section that carries nothing: the tool plants
   no C and nothing inside `test` blocks, and the diff is a test file, a generator and a `.bin` (T-065: 18 generated, 12
   planted, 6 rejected by the build — and the round still went to REVISE). Read the evaluator's hand plants, then ask
-  where the round actually *went*. In T-059, T-064 and T-065 it went to text: a citation, a dropped needle, a number in
-  the `ops/README.md` the C generator prints. No gate and no mutant sees that, and the fix is small — one needle quoted
-  verbatim from the regenerated file per number-bearing sentence, and one grep of a moved limit's old digits — so it
-  goes in the planner's and implementer's Guidance, never under Proposals.
+  where the round actually *went*. In T-059, T-064, T-065, T-079 and T-080 it went to text: a citation, a dropped
+  needle, a number in the `ops/README.md` the C generator prints. No gate and no mutant sees that, and the fix is small
+  — one needle quoted verbatim from the regenerated file per number-bearing sentence, and one grep of a moved limit's
+  old digits — so it goes in the planner's and implementer's Guidance, never under Proposals.
+- A named nit stays live in the tree until a human runs the nits task, so the next task that copies a sibling template
+  re-imports it: T-079's unreachable `if (report.worst_ulp > …ulp_max) print` was dictated again, in another file, by
+  T-080's Appendix B, and the ulp-comparison scaffolding it travels in is now copied through four golden test files.
+  When a second run's nits repeat a named one, stop adding prose and propose putting that code in one place
+  (`tests/golden/compare.zig` already exports the rest of that harness).
+- A plan can also contradict *itself*, and no checker sees it: §Design and §Tests prose that restates code the plan's
+  own appendix fence holds drifts from it (T-080: a `top_k` signature and algorithm, two asserts, a fixture-shape
+  assert §7.5 promises and the fence never writes, and a "three guards" caption over four — `plan_problems` 0, the
+  implementation right, two of the four undisclosed). Grep each expression the prose quotes against the fenced blocks
+  before you write that the plan was followed.

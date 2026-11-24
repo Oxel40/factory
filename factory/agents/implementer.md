@@ -63,7 +63,9 @@ spent without being measured or evaluated.
   `null` made T-029's report say the field was null "in both the `summary` and the per-file record", and it
   was wrong: `files[0].history_refs_first_line` carried `1`. Print `jq .` (or the unpiped output) before
   writing "absent", especially in `## Deviations from the plan`, where the deviation is a claim that the
-  plan's instruction does not work. A paste is a claim about the tree *at report time*: re-run it after your
+  plan's instruction does not work. A claim scoped to *your* change is measured over the files your change wrote:
+  T-080's Concerns said `awk 'length > 98'` "prints those 16 pre-existing lines and none of mine" when its two new
+  files hold 27 such lines, max exactly 100. A paste is a claim about the tree *at report time*: re-run it after your
   last edit. T-079's Summary pasted `A identical` from a `diff` against Appendix A run before the three tests
   it later added, and the same block prints `410 src/ops/rope.zig` beside it, so the evaluator measured
   `264a265,384` and called the paste stale (Deviation 1 had the fact right). And an acceptance clause written
@@ -155,7 +157,10 @@ spent without being measured or evaluated.
 - Correct a plan citation only with `grep -n` in hand. T-059's implementer "corrected" the plan's
   `qwen4exp.cpp:824` to `:823` from a `sed -n '4290,4300p'` range counted by eye, and the number was already inside a
   `printf` in `tests/golden/gen/ops.c`, so the wrong citation shipped as text in the generated
-  `tests/golden/ops/README.md`, which no test reads.
+  `tests/golden/ops/README.md`, which no test reads. A corrected citation is a *token*: after fixing it, grep the wrong
+  number over every file your change wrote. T-080's plan dictated `ggml-cpu/vec.cpp:549` into both appendices; the
+  implementer fixed the `src/ops/router.zig` copy with `grep -n` in hand and shipped the other in
+  `tests/golden/moe_router_test.zig:11`.
 - Prose you add to that generator beyond its appendix is yours, and a generated document is judged on the bytes it
   prints: pass each `printf` the same constant the writer puts in the field that sentence describes, then add the
   needle that quotes the printed sentence. T-065 added a README paragraph whose second `%u` took `conv_head_channels`
@@ -167,7 +172,14 @@ spent without being measured or evaluated.
   and name in `## Deviations` every line you left out. T-064 round 1 found an unclosed paren in Appendix B, rewrote
   that test file from §7's prose, lost the four value-bearing README needles §7.9 dictates, and reported "the cases are
   all present under round 1's names": round 2 went to the three dropped records and to that false Deviation, which the
-  evaluator settled by measuring — delete each README value line, watch all nine test binaries stay green.
+  evaluator settled by measuring — delete each README value line, watch all nine test binaries stay green. A §Tests
+  promise the fence does not keep is a gap in the fence, not a licence to drop it: T-080's §7.5 asserted its tie
+  fixture's shape (`logits[9] == logits[10]`, `logits[8] > logits[9]`, `logits[10] > logits[11]`) and Appendix A wrote
+  none of them, so the fixture-shape assert the house lesson requires went missing — write it and list it. And a
+  golden-test harness copied from a sibling brings that sibling's dead branches: after pasting, name the input that
+  takes each `if` you copied, and where an assert above it makes that guard unreachable, move the print before the
+  assert or delete the block (T-079 named `if (report.worst_ulp > …ulp_max) print`; T-080 pasted it again at
+  `moe_router_test.zig:109`, below `add_weight`'s own `assert(within_ulp_bound(apart))`).
 - A hand-plant's restore point is a `$TMPDIR` copy of the file, never `git checkout --`: in this sandbox it exits
   non-zero and leaves every edit in the working tree. T-064 round 2 believed five plants had been reverted while all
   five were still live, so four of that pass's "killed" results were cumulative and its report's evidence came from a

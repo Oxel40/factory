@@ -202,7 +202,23 @@ which names the problems.
   unreachable when the walk above it already refuses on that condition — T-079's
   `if (report.worst_ulp > mrope_ulp_max) print …` sits below `try_report`'s `assert(within_ulp_bound(…))`, so it
   can never run and §8's promise about it is false. Trace each dictated block's guard from the bytes the same
-  fence holds; move the check after the print or drop the block.
+  fence holds; move the check after the print or drop the block. A *copied sibling* re-imports the defect the last
+  retro named: T-080's Appendix B dictated that same unreachable print into `tests/golden/moe_router_test.zig:109`
+  because `rope_test.zig:134` and `swiglu_test.zig:81` still hold it — when §Tests says "copy that golden test's shape",
+  trace every `if` the copy brings, and grep the tree for the block before copying it.
+- The appendix fence is the single owner of the code it holds; §Design and §Tests prose that *restates* that code drifts
+  from it. T-080's plan contradicted its own fences in four places and `plan_problems` said 0: §4.2's `top_k` signature,
+  front-swap algorithm and pre/postconditions are not what Appendix A ships; §4.3's two asserts are not Appendix A's;
+  §7.5 promised "the fixture's own shape is asserted: `logits[9] == logits[10]` …" which neither the fence nor the file
+  writes; §4.4's prose said three guards above a listing of four. Before you stop, `grep -F` every expression your prose
+  quotes — a signature with its argument order, an `assert(...)`, a comparison §Tests says a fixture makes — against the
+  fenced blocks, and fix the prose or the fence. Where §Tests promises an assert the fence omits, put it *in* the fence:
+  it is a fixture-shape assert, the kind the house lesson requires, and a fence that loses it ships a fixture nothing
+  checks.
+- An index *inside* a dictated test assertion is load-bearing, and the mutation tool plants nothing inside a test body:
+  T-080's outranking loop compares every dropped logit against `logit_at(case.input, ids[experts_used - 1])`, so planting
+  that index to `ids[0]` — the *strongest* kept logit — survived all 357 tests. Where an assert's threshold is computed
+  from the code's own output, pin that value's role with a second literal assert (`tenth < logit_at(case.input, ids[0])`).
 - A range lifted from a reference function's *parameter* names is a claim about its **call site**. T-059 §7.3 read
   `n_dims/2` off `ggml_quants_mrope_impl(..., int n_dims, ...)` and pinned each head's section band to `32..127`, but
   the caller `ggml-cpu/ops.cpp:6212` passes `n_dims = n_rot = 64`, so the true band is `0..63`: that case asserted what
