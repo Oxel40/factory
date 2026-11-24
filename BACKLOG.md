@@ -1601,7 +1601,7 @@ byte changes.
 - `src/` does not change.
 
 ## T-082: Golden data for the DeltaNet recurrent step
-status: todo
+status: in-progress
 
 The first M2 golden with no op behind it yet. Like T-059, T-064 and T-065, it adds a generator
 and a golden file, with no op in `src/`. The op is the one-token gated delta rule of the 36
