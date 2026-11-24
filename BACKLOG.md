@@ -1374,7 +1374,7 @@ it back with `gguf/file.zig`'s `parse`.
 - Only `src/gguf/` and `build.zig` change.
 
 ## T-062: Fix the evaluator nits of recent tasks
-status: blocked
+status: todo
 origin: nits of T-056, T-057, T-058, T-063, T-059, T-064, T-065, T-061
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
