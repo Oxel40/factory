@@ -1,0 +1,3 @@
+- 17:57:47Z started T-081: DeltaNet causal conv1d reference op (branch factory/T-081-20261124T175742Z, base b4739ebe2b69)
+- 19:07:29Z round 1: fitness gates pass
+- 19:23:29Z round 1: evaluator verdict APPROVE

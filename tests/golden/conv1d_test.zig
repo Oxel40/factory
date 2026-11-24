@@ -5,9 +5,13 @@
 //! `blk.0.ssm_conv1d.weight`. A case's input section holds the state before and the new token
 //! column, its output section what the conv wrote, and the state after is the window's last three
 //! columns of every channel. The dot re-derived here is ggml's f32 loop
-//! (ggml/src/ggml-cpu/ops.cpp:9741-9750), so a byte that moved in the generator moves here too.
+//! (ggml/src/ggml-cpu/ops.cpp:9741-9750), so a byte that moved in the generator moves
+//! here too, and four of its tests hand the same two cases to `src/ops/conv1d.zig` and
+//! compare its 128 outputs and the state it leaves with that record.
 const std = @import("std");
 const sample = @import("sample.zig");
+const compare = @import("compare.zig"); // the unwritten-slot pattern an op output starts at
+const ops = @import("ops"); // `build.zig` points this at `src/ops.zig`
 const assert = std.debug.assert;
 
 const conv1d_bin: []const u8 = @embedFile("ops/conv1d.bin");
@@ -21,6 +25,7 @@ const window_values: u64 = 512;
 const channel_count: u64 = 128;
 const taps: u64 = 4;
 const state_columns: u64 = 3;
+const state_values: u64 = 384; // state_columns columns of every one of 128 channels
 
 comptime {
     assert(conv1d_bin.len == 9_248);
@@ -30,6 +35,10 @@ comptime {
     assert(window_bytes == window_values * sample.f32_bytes_per_element);
     assert(kernel_bytes == window_values * sample.f32_bytes_per_element);
     assert(output_bytes == channel_count * sample.f32_bytes_per_element);
+    assert(state_values == channel_count * state_columns); // the state the op is handed
+    // The taps the op is handed are the ones the case's own counts price: 512 kernel values
+    // over 128 channels is 4 per channel, the model's `ssm_d_conv`.
+    assert(taps == sample.op_aux_count_max / channel_count);
 }
 
 /// Test helper: the little-endian `u32` bits of f32 word `index` of `bytes`.
@@ -98,6 +107,30 @@ fn drain(bytes: []const u8) !void {
     var walk = try sample.OpCases.init(bytes, sample.op_id_conv1d);
     while (try walk.next()) |_| {}
 }
+
+/// Test helper: the split of a case's window that `src/ops/conv1d.zig` takes: channel `j`'s four
+/// words at `4 * j .. 4 * j + 3` go to `state` as its three oldest columns, at `3 * j .. 3 * j + 2`
+/// oldest first, and to `token[j]` as its newest.
+fn split(window: []const f32, state: []f32, token: []f32) void {
+    assert(window.len == window_values); // the record's window: four columns of 128 channels
+    assert(@as(u64, state.len) == state_values); // three columns per channel, oldest first
+    assert(@as(u64, token.len) == channel_count); // and one new token value per channel
+    for (0..channel_count) |channel| {
+        for (0..state_columns) |column| {
+            state[channel * state_columns + column] = window[channel * taps + column];
+        }
+        token[channel] = window[channel * taps + state_columns]; // the new token is column 3
+    }
+}
+
+/// Test helper: the word the output section of case `number` holds for `channel`.
+fn recorded(number: u64, channel: u64) u32 {
+    return word(section(number, 16 + window_bytes + kernel_bytes, output_bytes), channel);
+}
+
+/// An f32 that no sum of these cases can produce: every window, kernel and output value of both
+/// cases is a small finite number, so a slot of an op's output still holding it was never written.
+const unwritten = compare.unwritten;
 
 const file_checksum: u64 = 13_650_197_201_117_584_110;
 const window_checksum = [2]u64{ 16_782_419_956_829_631_402, 8_218_953_438_121_201_527 };
@@ -335,6 +368,122 @@ test "the state after is the window's last three columns and not its first three
     }
     try std.testing.expectEqual(@as(u64, channel_count), tail_moves);
     try std.testing.expectEqual(@as(u64, channel_count), tail_bytes);
+}
+
+test "the op writes every output the two cases record, bit for bit" {
+    var window: [window_values]f32 = undefined;
+    var kernel_values: [window_values]f32 = undefined;
+    var state: [state_values]f32 = undefined;
+    var token: [channel_count]f32 = undefined;
+    for (0..2) |number| {
+        fill(section(number, 16, window_bytes), &window);
+        fill(section(number, 16 + window_bytes, kernel_bytes), &kernel_values);
+        split(&window, &state, &token);
+        var made: [channel_count]f32 = @splat(unwritten);
+        try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps));
+        // Every one of the 128 slots written: the record holds no word with the unwritten bits, so
+        // a slot the op left alone would show up in the count below instead of matching by luck.
+        var moved: u64 = 0;
+        for (0..channel_count) |channel| {
+            if (recorded(number, channel) != @as(u32, @bitCast(made[channel]))) moved += 1;
+        }
+        try std.testing.expectEqual(@as(u64, 0), moved); // 128 channels, every bit equal
+    }
+}
+
+test "the state the op leaves is every channel's window without its oldest column" {
+    var window: [window_values]f32 = undefined;
+    var kernel_values: [window_values]f32 = undefined;
+    var state: [state_values]f32 = undefined;
+    var token: [channel_count]f32 = undefined;
+    var head_zero: u64 = 0; // case 0 only: its state came in as all-zero words
+    var tail_is_token: u64 = 0;
+    for (0..2) |number| {
+        const window_here = section(number, 16, window_bytes);
+        fill(window_here, &window);
+        fill(section(number, 16 + window_bytes, kernel_bytes), &kernel_values);
+        split(&window, &state, &token);
+        var made: [channel_count]f32 = @splat(unwritten);
+        try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps));
+        // Channel j's three columns hold the words at 4 * j + 1, 4 * j + 2 and 4 * j + 3: each one
+        // moved a slot towards the past, and the token took the newest slot.
+        var kept: u64 = 0;
+        for (0..channel_count) |channel| {
+            for (0..state_columns) |column| {
+                const left = @as(u32, @bitCast(state[channel * state_columns + column]));
+                if (left == word(window_here, channel * taps + 1 + column)) kept += 1;
+            }
+        }
+        try std.testing.expectEqual(@as(u64, state_values), kept); // 384 columns, all of them
+        // Case 0 came from the zero state, so the same comparison says which end of the state the
+        // token entered: its two oldest columns keep the zero bits they came with and its newest
+        // holds the token's own word, which is never zero. A state left where it was, or shifted
+        // the other way, fails here.
+        if (number == 0) {
+            for (0..channel_count) |channel| {
+                const oldest = @as(u32, @bitCast(state[channel * state_columns]));
+                const middle = @as(u32, @bitCast(state[channel * state_columns + 1]));
+                const newest = @as(u32, @bitCast(state[channel * state_columns + 2]));
+                if (oldest == 0 and middle == 0) head_zero += 1;
+                if (newest == word(window_here, channel * taps + 3) and newest != 0) {
+                    tail_is_token += 1;
+                }
+            }
+        }
+    }
+    try std.testing.expectEqual(@as(u64, channel_count), head_zero);
+    try std.testing.expectEqual(@as(u64, channel_count), tail_is_token);
+}
+
+test "a state read one column late answers nothing the record holds" {
+    // The other reading of the same input section: channel j's state taken as columns 1 to 3, the
+    // token's own column included and the oldest column dropped, and the token handed to the op as
+    // it is. Every channel then answers a different sum.
+    var window: [window_values]f32 = undefined;
+    var kernel_values: [window_values]f32 = undefined;
+    fill(section(1, 16, window_bytes), &window);
+    fill(section(1, 16 + window_bytes, kernel_bytes), &kernel_values);
+    var state: [state_values]f32 = undefined;
+    var token: [channel_count]f32 = undefined;
+    for (0..channel_count) |channel| {
+        for (0..state_columns) |column| {
+            state[channel * state_columns + column] = window[channel * taps + 1 + column];
+        }
+        token[channel] = window[channel * taps + 3];
+    }
+    var made: [channel_count]f32 = @splat(unwritten);
+    try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps));
+    var agreed: u64 = 0;
+    for (0..channel_count) |channel| {
+        if (recorded(1, channel) == @as(u32, @bitCast(made[channel]))) agreed += 1;
+    }
+    try std.testing.expectEqual(@as(u64, 0), agreed);
+}
+
+test "a kernel row read in the other tap order answers nothing the record holds" {
+    // Both cases with every channel's four taps reversed: the window keeps its order, so the oldest
+    // column is multiplied by what was tap 3 and the token by tap 0.
+    var window: [window_values]f32 = undefined;
+    var state: [state_values]f32 = undefined;
+    var token: [channel_count]f32 = undefined;
+    var kernel_values: [window_values]f32 = undefined;
+    for (0..2) |number| {
+        fill(section(number, 16, window_bytes), &window);
+        split(&window, &state, &token);
+        const rows = section(number, 16 + window_bytes, kernel_bytes);
+        for (0..window_values) |element| {
+            const channel: u64 = element / taps;
+            const tap: u64 = element % taps;
+            kernel_values[channel * taps + tap] = value(rows, channel * taps + (taps - 1 - tap));
+        }
+        var made: [channel_count]f32 = @splat(unwritten);
+        try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps));
+        var agreed: u64 = 0;
+        for (0..channel_count) |channel| {
+            if (recorded(number, channel) == @as(u32, @bitCast(made[channel]))) agreed += 1;
+        }
+        try std.testing.expectEqual(@as(u64, 0), agreed);
+    }
 }
 
 test "a case header shorter than its 16 bytes is refused" {
