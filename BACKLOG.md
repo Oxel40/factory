@@ -1531,7 +1531,7 @@ lists all nine parameters with their sources. Port the rotation of `ggml_rope_mu
   interleaves them.
 
 ## T-080: MoE router top-k reference op
-status: in-progress
+status: done
 
 The fifth M2 op. Its golden is `tests/golden/ops/router.bin` (T-064). From 512 expert logits,
 keep the top 10 by softmax probability and normalize their weights. The steps follow
@@ -2010,7 +2010,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079
+origin: nits of T-079, T-080
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2034,6 +2034,34 @@ written, and later tasks move them: find each place by its text.
 >   flipped in the golden output the test dies at `:152` and the `print` never runs. Delete the block,
 >   or move the bound check after the `print` so the diagnostic actually names the drifting element the
 >   way §8 promises.
+
+### Nits from T-080 (MoE router top-k reference op)
+
+> - `src/ops/router.zig:15-16` — "and its `expert_groups` is 1 (`tests/golden/gen/ops.c:820`)" is
+>   false: `tests/golden/gen/ops.c:809` sets `router->expert_groups = 0;` and :820 asserts `<= 1u`, and
+>   `tests/golden/ops/README.md:162` records `expert_group_count: 0` (no metadata key, read as 0). Write
+>   0 as the value and keep :820 as the `<= 1` bound that keeps `build_moe_ffn`'s group path out of
+>   these bytes.
+> - `tests/golden/moe_router_test.zig:11` — "`ggml_v_expf` (`ggml-cpu/vec.cpp:549`, the `__SSE2__`
+>   branch of `ggml_vec_soft_max_f32`)" points at the wrong branch: `vec.cpp:549` sits inside
+>   `#elif defined(__AVX2__) && defined(__FMA__)` (541-550), which `tests/golden/gen/run.sh:26` refuses
+>   outright; the SSE2 branch starts at 552 and `ggml_v_expf`'s `__m128` definition is `vec.h:1278` —
+>   the two numbers already used at `src/ops/router.zig:20` and `:25`. Fix both copies in one edit
+>   (`src/` was corrected, this one was not).
+> - `tests/golden/moe_router_test.zig:109-115` — dead code: `add_weight` asserts
+>   `within_ulp_bound(apart)` at :82, so `report.worst_ulp > router_ulp_max` is never true and this
+>   `std.debug.print` never runs. Measured: flipping the golden's read to `.little` → `.big` at :98
+>   fails as `panic: reached unreachable code` from `add_weight`, and the diagnostic the block exists to
+>   print is silent. Either delete the block, or move the print into `add_weight` before its assert (or
+>   report and then assert) so an out-of-bound weight names its slot and bits.
+> - `tests/golden/moe_router_test.zig:271` — the comment claims "the model case's first weight, bits
+>   0x3E28_5107"; that pattern is `0.16437160`, a different f32. Case 0 slot 0 is `0.164161116` = bits
+>   `0x3E28_19DA` (read from `router.bin`). Put the real bits, or drop the hex.
+> - `tests/golden/moe_router_test.zig:170` — the pin that the kept set outranks every dropped expert
+>   reads `logit_at(case.input, ids[experts_used - 1])`, and planting that index to `ids[0]` survived
+>   all 357 tests: the loop silently degrades to comparing against the *strongest* kept logit.
+>   `try std.testing.expect(tenth < logit_at(case.input, ids[0])); // `tenth` is the weakest kept`
+>   added after :170 keeps the copy green (measured) and kills that plant (measured).
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
