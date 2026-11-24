@@ -1,0 +1,4 @@
+- 12:29:36Z started T-079: mRoPE reference op (branch factory/T-079-20261124T122931Z, base 0be18f0b21ab)
+- 13:59:39Z planner attempt 1 wrote an incomplete plan: cites Appendix C, but no heading has it; sections that have no heading: §7.2, §7.4, §7.5, §7.7; fitness-prediction keys that the analyzer does not measure: assertions (it measures: alloc_untested_files, allocation_sites, assert_density, asserts, build_ok, density_functions, dependencies, files, fmt_ok, fn_lines_max, functions, fuzz_edges, fuzz_ok, fuzz_tests, history_refs, import_cycles, inspect_real_ok, layer_violations, line_length_max, loc, mutants_equivalent, mutants_killed, mutants_planted, mutants_survived, mutation_ok, parse_errors, recursive_fns, swallowed_errors, test_ok, tests, todo_count, unbounded_loops, unlisted_areas, unreferenced_files, unregistered_files, usize_count, vacuous_asserts)
+- 14:43:25Z round 1: fitness gates pass
+- 15:15:11Z round 1: evaluator verdict APPROVE
