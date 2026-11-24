@@ -299,7 +299,14 @@ which names the problems.
   file besides this one needs" where the only other caller is the framing file. Grep the noun the sentence names in the
   appendix that *is* that file, and word each copy for the file it sits in. Hand-edited prose inside an appendix is the
   same hazard: T-066's re-wrapped `//!` header lost the word `model.` and shipped "reads the" before a new sentence —
-  make the prose edit in the scratch copy, then paste the file whole.
+  make the prose edit in the scratch copy, then paste the file whole. A **positional** word in a dictated comment is that
+  claim about an order the plan already prints, and T-081's only two deviations were both one: "the line above that loop
+  says why the kernel does not use `ggml_vec_dot_f32` (:9743)" is false because the loop it names starts at :9747 and :9743
+  sits one line above the `float sumf` at :9744, and "the last four tests hand the same two cases to `src/ops/conv1d.zig`"
+  is refuted by that plan's own Appendix B heading, which puts those four tests at lines 373-487 of a 681-line file with ten
+  more after them. Write the pair of numbers the sentence rests on ("the comment at :9743, one line above the sum at :9744";
+  "four of its tests"), got from `grep -n` over the reference file and over the **finished** file, never from where the block
+  was meant to go.
 - A table's *rows* come from a command too, not from what the plan remembered: T-066's §4.3 measured a call count for
   every helper it thought of and omitted `within_ulp_bound`, so one moved helper had no recorded decision and the
   implementer grepped the base to place it. Build the name list from the base file (`grep -nE '^(fn|const) ' <base>`,
@@ -383,7 +390,12 @@ which names the problems.
   cannot move, so "a fixture whose padding were 19 or 21 bytes moves this byte" is not a reachable input
   (T-055 §7.2, the round's only plan defect, found by the evaluator's plant). The reachable edit is the
   *write* that produces the byte — there, the `@memset` range at `src/quant/dequantize.zig:461`, which is
-  what the pin really catches. Right pin, wrong argument: only a plant tells them apart.
+  what the pin really catches. Right pin, wrong argument: only a plant tells them apart. A §7 **kill claim** about such a
+  constant fails the same way: a limit mutant of a value the test file's own `comptime` block pins never compiles, so it
+  lands in the tool's `did not compile` count and no test kills it. T-081's §4 named that `comptime` pin and its §7 then
+  claimed a `state_values` mutant "makes `conv1d`'s own `state.len == channels * state_columns` fire" — the comptime assert
+  trips first, and the evaluator had to rule that argument unusable. Write "the build rejects it", or name the literal a
+  test does move.
 - A whole-file appendix must *parse*: `awk` its fenced block out of `plan.md` into `$TMPDIR` and run
   `zig ast-check` on it before you stop. T-064's Appendix B, headed "the whole file as the scratch tree holds it",
   carried one unclosed paren in its tie test, so the implementer rewrote that file from §7's prose instead of pasting
