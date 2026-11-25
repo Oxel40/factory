@@ -77,7 +77,7 @@ ID='' TITLE='' STAMP='' RUN_REL='' WT='' BRANCH='' BASE=''
 OUTCOME='' REASON='' ROUNDS=0 QUESTION_FILE='' VERDICT=''
 SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0 PLANNER_ATTEMPTS=0 PLAN_PROBLEMS=null
 FITNESS_FAIL_ROUNDS=0 REVISE_ROUNDS=0 VIOLATIONS=0 STALLS=0 TIMEOUTS=0 FIRST_ROUND_PASS=false
-IMPLEMENTED=true IMPLEMENTER_RETRIES=0 EMPTY_ROUNDS=0
+IMPLEMENTED=true IMPLEMENTER_RETRIES=0 EMPTY_ROUNDS=0 APPLIED='' SKIPPED=''
 
 # note MESSAGE: log it and keep it in the run journal, which the retro reads.
 note() {
@@ -128,6 +128,12 @@ prompt_planner() {
 		[ -n "$earlier" ] && printf 'Earlier attempts at this task:\n%s\n\n' "$earlier"
 		[ -n "$retry" ] && printf '**This is a retry.** %s\n\n' "$retry"
 		printf 'Write the plan to `%s/plan.md`. It is the only file you may create.\n' "$RUN_REL"
+		if [ "$APPLY_PLAN" = 1 ]; then
+			printf 'Before the implementer starts, the orchestrator writes into the tree every '
+			printf 'appendix whose heading names a new file, or names a file and says "whole file", '
+			printf 'and applies every ```diff fence under an appendix heading with `git apply`; '
+			printf 'only if the plan passes its document checks. Paste exactly what you built.\n'
+		fi
 		printf 'Write a complete plan by the middle of your %s s, then improve it if you like. ' \
 			"$TIMEOUT_PLANNER_S"
 		printf 'Once the plan passes the document checks of your contract, you are stopped %s s ' \
@@ -340,71 +346,7 @@ appendix_problems() {
 	local plan=$1 scratch index name path language lines output kind first second
 	local -A stated=()
 	scratch=$(mktemp -d)
-	LC_ALL=C awk -v dir="$scratch" '
-		function close_appendix() {
-			if (name != "" && fences > 0) {
-				print n "\t" name "\t" path "\t" \
-					(fences == 1 && language != "" ? language : "-") "\t" lines
-				for (line in seen)
-					if (seen[line] > 1) print "dup\t" name "\t" path "\t" seen[line] "\t" line
-			}
-			name = ""
-			delete seen
-		}
-		/^[ \t]*```/ {
-			if (!fence && name != "") {
-				fences++
-				if (fences == 1) {
-					n++
-					language = ""
-					if ($0 ~ /^[ \t]*```zig[ \t]*$/) language = "zig"
-					if ($0 ~ /^[ \t]*```(c|h)[ \t]*$/) language = "c"
-					extension = path
-					sub(/.*\./, "", extension)
-					out = dir "/" n "." extension
-				}
-			}
-			fence = !fence
-			next
-		}
-		fence {
-			if (name != "") lines++
-			if (name != "" && fences == 1 && language != "") {
-				print > out
-				trimmed = $0
-				sub(/^[ \t]+/, "", trimmed)
-				sub(/[ \t]+$/, "", trimmed)
-				if (trimmed ~ /^\/\/![ \t]*[A-Za-z`]/) seen[trimmed]++
-			}
-			next
-		}
-		/^#+[ \t]/ {
-			close_appendix()
-			title = $0
-			sub(/^#+[ \t]+/, "", title)
-			if (match(title, /^Appendix [A-Z0-9.]+[ \t]*(:|—|-)[ \t]*`?[A-Za-z0-9_.\/-]+\.(zig|c|h)`?([ \t(]|$)/)) {
-				path = title
-				sub(/^Appendix [A-Z0-9.]+[ \t]*(:|—|-)[ \t]*`?/, "", path)
-				sub(/[` \t(].*/, "", path)
-				match(title, /^Appendix [A-Z0-9.]+/)
-				name = substr(title, 1, RLENGTH)
-				fences = 0
-				language = ""
-				lines = 0
-			}
-			next
-		}
-		/^\|[ \t]*`[^`]+`[ \t]*\|[ \t]*new, ~[0-9]+ lines/ {
-			row_path = $0
-			sub(/^\|[ \t]*`/, "", row_path)
-			sub(/`.*/, "", row_path)
-			row_lines = $0
-			sub(/^[^|]*\|[^|]*\|[ \t]*new, ~/, "", row_lines)
-			sub(/[^0-9].*/, "", row_lines)
-			print "new\t" row_path "\t" row_lines
-		}
-		tolower($0) ~ /not compiled in this session/ { print "said\t" NR }
-		END { close_appendix() }' "$plan" >"$scratch/index"
+	appendix_extract "$plan" "$scratch"
 	while IFS=$'\t' read -r kind first second _; do
 		[ "$kind" = new ] && stated[$first]=$second
 	done <"$scratch/index"
@@ -426,6 +368,8 @@ appendix_problems() {
 			printf '§3 says `%s` is new, ~%s lines, but %s holds %s fenced lines\n' \
 				"$path" "${stated[$path]}" "$name" "$lines"
 		fi
+		# An excerpt of an existing file need not parse on its own.
+		appendix_whole "$scratch" "$index" "$path" || continue
 		if [ "$language" = zig ]; then
 			output=$(cd "$scratch" && timeout 30 zig ast-check "$index.zig" 2>&1) ||
 				printf '%s (`%s`) does not parse: %s\n' "$name" "$path" \
@@ -442,6 +386,150 @@ appendix_problems() {
 		fi
 	done <"$scratch/index"
 	rm -rf "$scratch"
+}
+
+# appendix_extract PLAN DIR: parse the plan's appendices into DIR, for appendix_problems and
+# plan_apply. DIR/index has one line per appendix that names a code file in its heading and holds
+# a fence: "N<TAB>name<TAB>path<TAB>language<TAB>fenced lines", language "-" unless the appendix
+# is one zig or c fence, whose text is then DIR/N.<extension>. DIR/whole lists the N whose heading
+# says "whole file". DIR/diff-K.patch is the text of the Kth ```diff fence under an appendix heading.
+# The index also carries "dup", "new" and "said" lines for appendix_problems.
+appendix_extract() {
+	local plan=$1 dir=$2
+	: >"$dir/whole"
+	LC_ALL=C awk -v dir="$dir" '
+		function close_appendix() {
+			if (name != "" && fences > 0) {
+				print n "\t" name "\t" path "\t" \
+					(fences == 1 && language != "" ? language : "-") "\t" lines
+				if (whole && fences == 1) print n > (dir "/whole")
+				for (line in seen)
+					if (seen[line] > 1) print "dup\t" name "\t" path "\t" seen[line] "\t" line
+			}
+			name = ""
+			delete seen
+		}
+		/^[ \t]*```diff[ \t]*$/ && !fence && appendices {
+			patches++
+			patch = dir "/diff-" patches ".patch"
+			in_patch = 1
+		}
+		in_patch && /^[ \t]*```[ \t]*$/ && fence {
+			in_patch = 0
+			close(patch)
+		}
+		/^[ \t]*```/ {
+			if (!fence && name != "") {
+				fences++
+				if (fences == 1) {
+					n++
+					language = ""
+					if ($0 ~ /^[ \t]*```zig[ \t]*$/) language = "zig"
+					if ($0 ~ /^[ \t]*```(c|h)[ \t]*$/) language = "c"
+					extension = path
+					sub(/.*\./, "", extension)
+					out = dir "/" n "." extension
+				}
+			}
+			fence = !fence
+			next
+		}
+		fence {
+			if (in_patch) print > patch
+			if (name != "") lines++
+			if (name != "" && fences == 1 && language != "") {
+				print > out
+				trimmed = $0
+				sub(/^[ \t]+/, "", trimmed)
+				sub(/[ \t]+$/, "", trimmed)
+				if (trimmed ~ /^\/\/![ \t]*[A-Za-z`]/) seen[trimmed]++
+			}
+			next
+		}
+		/^#+[ \t]/ {
+			close_appendix()
+			title = $0
+			sub(/^#+[ \t]+/, "", title)
+			if (title ~ /^Appendix /) appendices = 1
+			else if ($0 ~ /^##[ \t]/) appendices = 0
+			if (match(title, /^Appendix [A-Z0-9.]+[ \t]*(:|—|-)[ \t]*`?[A-Za-z0-9_.\/-]+\.(zig|c|h)`?([ \t(,;:]|$)/)) {
+				path = title
+				sub(/^Appendix [A-Z0-9.]+[ \t]*(:|—|-)[ \t]*`?/, "", path)
+				sub(/[` \t(,;:].*/, "", path)
+				match(title, /^Appendix [A-Z0-9.]+/)
+				name = substr(title, 1, RLENGTH)
+				whole = tolower(title) ~ /whole file/
+				fences = 0
+				language = ""
+				lines = 0
+			}
+			next
+		}
+		/^\|[ \t]*`[^`]+`[ \t]*\|[ \t]*new, ~[0-9]+ lines/ {
+			row_path = $0
+			sub(/^\|[ \t]*`/, "", row_path)
+			sub(/`.*/, "", row_path)
+			row_lines = $0
+			sub(/^[^|]*\|[^|]*\|[ \t]*new, ~/, "", row_lines)
+			sub(/[^0-9].*/, "", row_lines)
+			print "new\t" row_path "\t" row_lines
+		}
+		tolower($0) ~ /not compiled in this session/ { print "said\t" NR }
+		END { close_appendix() }' "$plan" >"$dir/index"
+}
+
+# appendix_whole DIR N PATH: whether appendix N of appendix_extract's DIR is a whole file: its path
+# is new, or its heading says "whole file". Anything else is an excerpt for the implementer.
+appendix_whole() { grep -qx "$2" "$1/whole" || [ ! -e "$WT/$3" ]; }
+
+# plan_apply: write the plan's code into the worktree before round 1, so the implementer reads it
+# instead of typing it out again: T-087's implementer spent 2,792 s turning a 420-line appendix
+# that compiled into the same file with five comment edits, and decode is ~80% of Strata's time.
+# Only a plan with no plan_problems is applied. A one-fence appendix is written when its path is
+# new or its heading says "whole file"; an appendix ```diff is applied when `git apply` accepts it.
+# Both only in the implementer's paths; the rest stays the implementer's. Sets APPLIED and SKIPPED
+# to one "- `path`: ..." line each, and commits what was applied so the round's diff shows the
+# implementer's own changes on top of it.
+plan_apply() {
+	local plan=$WT/$RUN_REL/plan.md scratch index name path language lines patch paths bad
+	APPLIED='' SKIPPED=''
+	[ "$APPLY_PLAN" = 1 ] || return 0
+	if [ -n "$(plan_problems "$plan")" ]; then
+		note "plan not applied: it has document problems, so the implementer writes every file"
+		return 0
+	fi
+	scratch=$(mktemp -d)
+	appendix_extract "$plan" "$scratch"
+	while IFS=$'\t' read -r index name path language lines; do
+		[[ $index =~ ^[0-9]+$ ]] && [ "$language" != - ] || continue
+		appendix_whole "$scratch" "$index" "$path" || continue
+		if ! role_allows implementer "$path" '' || [[ $path == /* || $path == *..* ]]; then
+			SKIPPED+="- \`$path\`: $name, outside the implementer's paths"$'\n'
+			continue
+		fi
+		mkdir -p "$(dirname "$WT/$path")"
+		cp "$scratch/$index.${path##*.}" "$WT/$path"
+		APPLIED+="- \`$path\`: the whole file, $name ($lines lines)"$'\n'
+	done <"$scratch/index"
+	for patch in "$scratch"/diff-*.patch; do
+		[ -e "$patch" ] || continue
+		paths=$(g -C "$WT" apply --recount --numstat "$patch" 2>/dev/null | cut -f3) || paths=''
+		bad=''
+		while IFS= read -r path; do
+			[ -n "$path" ] && ! role_allows implementer "$path" '' && bad+=" $path"
+		done <<<"$paths"
+		if [ -n "$paths" ] && [ -z "$bad" ] &&
+			g -C "$WT" apply --recount --whitespace=nowarn "$patch" 2>/dev/null; then
+			APPLIED+="- $(sed 's/.*/`&`/' <<<"$paths" | paste -sd, - | sed 's/,/, /g'): a diff"$'\n'
+		else
+			SKIPPED+="- ${paths:+$(sed 's/.*/`&`/' <<<"$paths" | paste -sd, - | sed 's/,/, /g'): }"
+			SKIPPED+="a diff that does not apply to the tree${bad:+ (outside your paths:$bad)}"$'\n'
+		fi
+	done
+	rm -rf "$scratch"
+	[ -n "$APPLIED$SKIPPED" ] || return 0
+	note "applied the plan's code: $(grep -c . <<<"$APPLIED" || true) applied, $(grep -c . <<<"$SKIPPED" || true) not"
+	worktree_commit "$WT" "$ID: the plan's code, applied by the orchestrator"
 }
 
 # plan_named_line PLAN: the plan's second non-blank line, where it copies task.md's first line.
@@ -584,6 +672,16 @@ prompt_implementer() {
 			printf 'Address every item. Your earlier work is already in the tree.\n'
 		fi
 		printf -- '- `AGENTS.md` and `docs/TIGER_STYLE.md`\n\n'
+		if [ "$round" -eq 1 ] && [ -n "$APPLIED" ]; then
+			printf 'The plan'"'"'s code is already in the tree: before you started, the orchestrator '
+			printf 'wrote it from the plan and committed it (`git show --stat HEAD`):\n\n%s\n' "$APPLIED"
+			printf 'Do not write these again. Build and test first; change them only where they are '
+			printf 'wrong or where the plan'"'"'s other steps need it, with small edits. The rest of the '
+			printf 'plan is yours: every edit it describes that is not listed here'
+			[ -n "$SKIPPED" ] && printf ', including these, which were not applied:\n\n%s\n' \
+				"$SKIPPED"
+			[ -z "$SKIPPED" ] && printf '.\n\n'
+		fi
 		printf 'You may change only `src/`, `tests/`, `bench/`, `build.zig`, `build.zig.zon`. '
 		printf 'Anything else is reverted automatically before fitness runs.\n\n'
 		# T-059 proposal 1: three rounds in ten ran into the cap mid-edit, with a green run.sh behind
@@ -790,6 +888,7 @@ branch_url() { printf '%s/tree/%s\n' "$GITHUB_URL" "$BRANCH"; }
 
 rounds_phase() {
 	local round verdict
+	plan_apply
 	for round in $(seq 1 "$ROUNDS_MAX"); do
 		ROUNDS=$round
 		status_update "$ID round $round/$ROUNDS_MAX: implementing"
@@ -977,16 +1076,17 @@ change_locality() {
 }
 
 record_metrics() {
-	local file=$1 predicted actual mutation diff_lines locality claimed
+	local file=$1 predicted actual mutation diff_lines locality claimed applied
 	predicted=$(plan_prediction)
 	actual=$(plan_actual "$predicted")
 	mutation=$(last_mutation)
 	diff_lines=$(product_diff_lines)
 	locality=$(change_locality)
 	claimed=$(claims_added | grep -c . || true)
+	applied=$(grep -c . <<<"$APPLIED" || true)
 	jq -nc --argjson predicted "$predicted" --argjson actual "$actual" --arg task "$ID" --arg attempt "$STAMP" --arg title "$TITLE" --arg outcome "$OUTCOME" \
 		--argjson mutation "$mutation" --argjson diff_lines "$diff_lines" \
-		--argjson locality "$locality" --argjson claimed "$claimed" \
+		--argjson locality "$locality" --argjson claimed "$claimed" --argjson applied "$applied" \
 		--arg reason "$REASON" --argjson rounds "$ROUNDS" --arg date "$(date -u +%FT%TZ)" \
 		--argjson planner "$SECONDS_PLANNER" --argjson implementer "$SECONDS_IMPLEMENTER" \
 		--argjson evaluator "$SECONDS_EVALUATOR" --argjson first "$FIRST_ROUND_PASS" \
@@ -1005,7 +1105,7 @@ record_metrics() {
 			timeouts: $timeouts, planner_attempts: $planner_attempts, plan_problems: $plan_problems,
 			implementer_retries: $implementer_retries, empty_rounds: $empty,
 			product_diff_lines: $diff_lines, change_locality: $locality,
-			equivalents_claimed: $claimed,
+			equivalents_claimed: $claimed, plan_files_applied: $applied,
 			plan_prediction: $predicted, plan_actual: $actual, mutation: $mutation,
 			models: {planner: $mp, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"

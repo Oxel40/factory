@@ -18,6 +18,11 @@ STRATA_URL=${STRATA_URL:-http://127.0.0.1:8080/v1}
 # check. Absent, C appendices are not checked.
 GGML_DIR=${GGML_DIR:-/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml}
 
+# 1: before round 1, the orchestrator writes the plan's whole-file appendices and applies its
+# appendix diffs (plan_apply), so the implementer edits them instead of typing them out again.
+# metrics.jsonl's plan_files_applied and seconds.implementer measure it; 0 turns it off.
+APPLY_PLAN=${APPLY_PLAN:-1}
+
 # Limits on everything. The model does not always stop on its own, so every role has a hard
 # timeout, and is stopped when its session has been idle for STALL_S: no reply ended and no tool
 # call returned, which is one command that never returns. A role whose result file is whole is
