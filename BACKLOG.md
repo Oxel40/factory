@@ -1675,7 +1675,7 @@ and V.
   and attention path.
 
 ## T-085: Gated dense attention reference op
-status: in-progress
+status: done
 
 The op behind T-084's golden. `src/ops/attention.zig` computes one query token over `n_kv`
 cached tokens: scores `Q·Kᵀ × scale` with the KV head mapping of T-084's README, a masked
