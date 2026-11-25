@@ -61,7 +61,13 @@ One sharp lesson beats five vague ones.
   2 179 618 277 measured stack residue while the base file's own `mirrored_worst_ulp` 16 996 132 297 is real, so
   magnitude proved nothing and the lesson had to be structural. T-086 reversed the direction of one deviation: its plan
   comment was *right* and the implementer's rewrite of it was the round's only shipped false line, so read each
-  deviation against the plan's own tables and asserts before blaming the plan for the sentence in the tree.
+  deviation against the plan's own tables and asserts before blaming the plan for the sentence in the tree. T-087 was
+  that shape again and sharper: its plan comment was *wrong* and shipped verbatim (a ratio inverted against the two
+  numbers printed three lines below it in the same fence, which the implementer's ten-comment correction pass read past),
+  while the run's other comment nit — a `qwen4exp.cpp:284` on a blank line — was a citation the *correction pass itself*
+  wrote. So a deviation that rewrites a sentence authors a new claim: attribute each nit to the hand that typed the final
+  tokens, and count recurrences across runs before writing yet another role paragraph for a shape the humans have
+  already accepted a checker for (`citations_bad`, accepted in T-079, T-080 and T-083, still unbuilt).
 - When a gate fails on a file the plan never lists, open with the diff, not the report: `git diff
   --name-only <base>` against §3's file table. T-049's round 1 failed `fmt_ok`, `line-length` (117 columns)
   and `usize_count` on one file, a 38-line scratch probe the implementer wrote *in the worktree* — one
