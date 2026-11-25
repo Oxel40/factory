@@ -6,10 +6,10 @@
 //! price. The first framing for op files is a case of `tests/golden/ops/`: a 16-byte header of
 //! four `u32` that declares a format, a vector width, a row count and an output length, and every
 //! section length follows from those four, so an op file stores no length the reader has to trust
-//! either. The second framing for op files covers the five case kinds of `tests/golden/ops/`: the
+//! either. The second framing for op files covers the six case kinds of `tests/golden/ops/`: the
 //! rope case of `mrope.bin`, the MoE router case of `router.bin`, the causal conv1d case of
-//! `conv1d.bin`, the recurrent-step case of `gdn_step.bin` and the dense gated attention case of
-//! `dense_attn.bin`. Its header declares the three
+//! `conv1d.bin`, the recurrent-step case of `gdn_step.bin`, the dense gated attention case of
+//! `dense_attn.bin` and the hyper-connection case of `hc_mix.bin`. Its header declares the three
 //! section counts of its own, because the length of
 //! the second operand follows from no row of the first, and what the op writes follows from the op
 //! rather than from a row count. Every walk ends only when what it reads
@@ -275,17 +275,24 @@ pub const op_header_bytes: u64 = 16;
 /// The case id the rope golden declares and its reader asks for. Units: none. Its first header
 /// field is an op id rather than a tensor format: a rope case's rotated operand is always f32, so
 /// the format would name nothing, and its other operand is a length no row of the first has. The
-/// second framing holds five case kinds: the rope file declares 0, the MoE router golden of
+/// second framing holds six case kinds: the rope file declares 0, the MoE router golden of
 /// `router_test.zig` declares 1, the causal conv1d golden of `conv1d_test.zig` declares 2, the
 /// recurrent-step golden of `gdn_step_test.zig` declares 3 and the dense gated attention golden of
-/// `dense_attn_test.zig` declares 4. The first four of those ids are constants of those test files;
-/// the fifth is `op_id_dense_attn` below, the one id this file names.
+/// `dense_attn_test.zig` declares 4 and the hyper-connection golden of `hc_mix_test.zig` declares
+/// 5. The ids of the rope case and of the dense-attention case are constants of this file, 0 and 4
+/// below; `op_id_router`, `op_id_conv1d` and `gdn_op_id` are constants of `router_test.zig`,
+/// `conv1d_test.zig` and `gdn_step_test.zig`; and `op_id_hc_mix` below is the sixth of them.
 pub const op_id_mrope: u32 = 0;
 /// The fifth kind of case this framing holds: the dense gated attention of the qwen4exp model for
 /// one query token, whose three cases are `tests/golden/ops/dense_attn.bin`. Units: none. Its
 /// second operand is the four counts and the mask row of one query token, a length no row of its
 /// first operand has -- every row there is one head of 256 values.
 pub const op_id_dense_attn: u32 = 4;
+/// The sixth kind of case this framing holds: the hyper-connection mix and combine of the qwen4exp
+/// model for one token, whose two cases are `tests/golden/ops/hc_mix.bin`. Units: none. Its input
+/// section holds the four streams, the gamma row and the block output, and for the mix case the
+/// residual streams the combine adds to -- lengths no row of any earlier case has.
+pub const op_id_hc_mix: u32 = 5;
 /// Most elements one case of this framing may declare for the operand the op reads. Units:
 /// elements. The recurrent-step case of `gdn_step.bin` sits exactly at the bound and prices
 /// itself: 2 key heads x 128 of `q` and as many of `k`, 6 value heads x 128 of `v` and 6 states
