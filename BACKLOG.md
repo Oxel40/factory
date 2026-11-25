@@ -1630,7 +1630,7 @@ reference. The step's inputs come from `build_layer_attn_linear` (`src/models/qw
 - The tests read the file and check its framing, in their own test file under `tests/golden/`.
 
 ## T-083: DeltaNet recurrent step reference op
-status: in-progress
+status: done
 
 The op behind T-082's golden. `src/ops/delta_net.zig` does one token of the gated delta rule for
 each value head: scale `q` by `1/sqrt(128)`, decay the state by `exp(g)`, compute
@@ -2010,7 +2010,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077
+origin: nits of T-079, T-080, T-077, T-083
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2084,6 +2084,30 @@ written, and later tasks move them: find each place by its text.
 >   Repoint them: `router_sum_minimum` at `tests/golden/gen/router.c:39`, `exact_dots` at
 >   `tests/golden/gen/ops_common.h:523`, `hidden_size` at `tests/golden/gen/ops_common.h:72`. (The
 >   same sentence's *numbers* must be read off the new files, not shifted by hand.)
+
+### Nits from T-083 (DeltaNet recurrent step reference op)
+
+> - `src/ops/delta_net.zig:40` — the doc comment puts the state block layout at
+>   "`src/models/qwen4exp.cpp:916`". The 4-D reshape that lays the block out is **:917**
+>   (`state = ggml_reshape_4d(ctx0, state, head_v_dim, head_v_dim, num_v_heads, n_seqs);`); :916 is
+>   `build_rs`, which hands over the flat tensor and fixes no layout. The tree's own owners of this
+>   fact agree on :917 — `tests/golden/gen/gdn_step.c:201,357,366` and `tests/golden/ops/README.md:302,312`
+>   all say "the reshape at :917". Change `:916` to `:917`. (Implementer report, Deviation 7's
+>   defence "`:917` is the `cb(...)` line" is also off by one: :918 is `cb`.)
+> - `src/ops/delta_net.zig:25-27` — "the f32 exponential Zig lowers `@exp` to differs from that
+>   `expf` on **100** of the 1024 values, while the f64 `exp` narrowed to f32 agrees with it on every
+>   one of them" is false as written in the build the tests run in. Enumerating the generator's whole
+>   gate set (`g = -(k/256)`, `k = 0..1023`, `zig 0.17.0`, C `-O2` against glibc `expf`) gives **102**
+>   for `@exp(g)` in Debug — the mode `zig build test` and the fitness harness use — and `std.math.exp`
+>   gives 102 in Debug *and* ReleaseSafe. The plan is split on this number: plan.md:331 (Appendix A, the
+>   text being pasted) says 102, plan.md:104 (§4 prose) says 100; Deviation 1 picked 100 and its claimed
+>   re-measurement is not reproducible by any route I tried. Restore 102. And qualify the second
+>   clause by build mode: in Debug the f64 route agrees on all 1024, but in ReleaseSafe/ReleaseFast/
+>   ReleaseSmall `@exp(@as(f64, g))` narrowed disagrees with `expf` on **1** of them, the gate
+>   `g = -0.0` (`k = 0`). That gate is drawn by neither recorded case (case 0 `k` = 998, 5, 688, 800,
+>   297, 876; case 1 `k` = 636, 75, 301, 602, 581, 555), so the golden test does not break there, but
+>   "agrees on every one of them" is a Debug-only fact stated unconditionally — say "in the Debug
+>   build the tests run in", or drop both counts.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
