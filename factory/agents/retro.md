@@ -155,3 +155,14 @@ One sharp lesson beats five vague ones.
   assert §7.5 promises and the fence never writes, and a "three guards" caption over four — `plan_problems` 0, the
   implementation right, two of the four undisclosed). Grep each expression the prose quotes against the fenced blocks
   before you write that the plan was followed.
+- The evaluator is an author of false lines too, and its `## Nits` is the one thing in an approved run a human will
+  ship. Measure a number-bearing nit yourself before you file it: re-run the plan's own measurement command (Appendix D
+  prints it) across every build mode and backend the claim spans. T-083's second nit ordered "restore 102" for Zig
+  `@exp` against glibc `expf`, overruling the plan's printed `zig_f32_exp_vs_glibc_expf=100` and the implementer's
+  re-measurement; measured here, the plan's whole table reproduced in Debug, ReleaseSafe, ReleaseFast and ReleaseSmall,
+  with LLVM and the self-hosted backend, and C at `-O0`, `-O2` and `-O3`. So the merged file was right and the nit was
+  the false line — put the commands under Proposals, because `nits_followup` otherwise hands a human a task whose whole
+  job is to insert a wrong sentence. Which side is wrong is not guessable from the report: T-083's first nit (an
+  off-by-one `qwen4exp.cpp:916` the implementer introduced in its own rewrite) reproduced exactly, one nit true and one
+  false in the same section. And a citation lesson written three times (T-059, T-080, T-083) is the checker proposal,
+  not a fourth paragraph.

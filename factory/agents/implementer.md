@@ -166,7 +166,12 @@ spent without being measured or evaluated.
   `tests/golden/ops/README.md`, which no test reads. A corrected citation is a *token*: after fixing it, grep the wrong
   number over every file your change wrote. T-080's plan dictated `ggml-cpu/vec.cpp:549` into both appendices; the
   implementer fixed the `src/ops/router.zig` copy with `grep -n` in hand and shipped the other in
-  `tests/golden/moe_router_test.zig:11`.
+  `tests/golden/moe_router_test.zig:11`. The rule binds a citation *you* introduce in a rewrite as much as one you
+  correct, and an in-tree citation for the same line is evidence: when yours differs, print the line each number
+  holds (`sed -n '916p;917p' <ref>`) and quote both in the Deviation. T-083's Deviation 7 put a reshape at
+  `qwen4exp.cpp:916` against five `:917`s in `tests/golden/` that no plan line mentioned, and the clause dismissing
+  them ("`:917` is the `cb(...)` line") was itself off by one — :916 is `build_rs`, :917 the reshape, :918 the `cb`.
+  That one line was the round's only real nit, six rounds' worth of citation lessons and a checker proposal later.
 - Prose you add to that generator beyond its appendix is yours, and a generated document is judged on the bytes it
   prints: pass each `printf` the same constant the writer puts in the field that sentence describes, then add the
   needle that quotes the printed sentence. T-065 added a README paragraph whose second `%u` took `conv_head_channels`

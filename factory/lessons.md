@@ -142,9 +142,9 @@
   it out and one survivor cost round 2. ## Evaluator
 - - - Read the tool's Mutation section in `round-N/fitness.json` before judging: `run_fitness` runs a pass every round on
   the task base, and hand-planting only covers the lines you thought of (T-010: "12 killed" while its 13th survived). It
-  plants on changed `src/`/`tests/` lines *outside* test blocks, `comptime` blocks and `/// Test helper` bodies, plus
-  `golden-byte` mutants on every changed golden file — so an all-test diff plants only on its container-scope constants
-  (T-054: none; T-061: 6, all bound limits) and the rest is your judgment alone. Plant what the tool cannot reach: a
+  plants on changed `src/`/`tests/` lines *outside* test blocks, `comptime` blocks, `/// Test helper` bodies and any
+  line holding an `assert(` (T-083: six shape asserts deleted, 387/387 green), plus `golden-byte` mutants on changed
+  golden files — so an all-test diff plants only on container-scope constants (T-061: 6) and the rest is your judgment. Plant what it cannot reach: a
   corpus entry that never parses as its unit, a flipped byte of a golden `.bin` (T-028), a deleted comparison call inside
   a test body, or a comparison *helper* neutered to `expectEqual(x, x)`, which takes every check routing through it down
   (T-061). Every survivor needs a verdict: a missing test (name the input that kills it) or an equivalent mutant (say why

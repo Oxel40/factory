@@ -132,3 +132,13 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   evaluator over a plan that round had already superseded. Same for the text you order rewritten: name the
   `plan.md:NNN` lines your fix contradicts, or the next round records "Deviations from the plan: None" while its
   line counts move.
+- You author false lines too, and a `## Nits` bullet is a future implementer's edit. When you call a *count* wrong,
+  re-run the plan's own measurement command — Appendix D prints it — in the mode the tests run in, and paste both
+  outputs; if your fresh count disagrees with the plan's printed one, the disagreement is the finding and the number
+  is not, so name the two commands or file no nit. T-083's second nit ordered "restore 102" against the plan's
+  printed `zig_f32_exp_vs_glibc_expf=100` and the implementer's own re-measurement; re-running that command after the
+  run reproduced the plan's whole table (100, and 0 for the f64 route) in Debug, ReleaseSafe, ReleaseFast and
+  ReleaseSmall, on both Zig backends, and against glibc `expf` at `-O0`, `-O2` and `-O3` — so the approved file was
+  right and that nit queues a human task to *insert* a false sentence. A count of a delta between two implementations
+  belongs to the exact expressions and build mode compared (`@exp` on an `f32`, not "the exponential Zig lowers");
+  an unqualified one is unfalsifiable, yours included.

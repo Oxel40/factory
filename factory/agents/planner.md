@@ -172,7 +172,13 @@ which names the problems.
   T-026's §3 promised "126 changed lines (63 removed, 63
   added)" from GNU `diff`'s changed-line *pairs* while `git diff --numstat` reports 64/64 for the
   same edit; the implementer spent a Deviations paragraph and the evaluator a conformance paragraph
-  on the artifact, and a §6 step calling any other count "a mistake" read as a real deviation.
+  on the artifact, and a §6 step calling any other count "a mistake" read as a real deviation. One measured count can
+  still leave the plan twice with **two** values, and the copy inside an appendix fence is the one pasted verbatim:
+  T-083's Appendix D printed `zig_f32_exp_vs_glibc_expf=100`, §4 said 100, its Appendix A comment said 102, and that
+  split turned the round's one nit into a three-way dispute no role could settle from the plan. After the last
+  appendix, `grep -n` each measured count over the plan and let the fence copy Appendix D's digits. And a count of a
+  *delta between two implementations* belongs to the exact expressions compared (`@exp` on an `f32` against glibc
+  `expf`), not to the topic: name them in the sentence, or the number can be neither re-derived nor refuted.
 - A dictated comment that explains *why* a flag or guard is needed states a fact about the case where it is
   absent, so write it from the appendix row that measured that absent case and never extend a probe's chosen
   premise to its converse. T-063 measured nine rows of compiler macros and still dictated three false reasons for its
