@@ -27,6 +27,7 @@ const rope_module = @import("ops/rope.zig");
 const router_module = @import("ops/router.zig");
 const conv1d_module = @import("ops/conv1d.zig");
 const delta_net_module = @import("ops/delta_net.zig");
+const attention_module = @import("ops/attention.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
@@ -37,6 +38,7 @@ pub const MropeParameters = rope_module.Parameters;
 pub const route = router_module.route;
 pub const conv1d = conv1d_module.conv1d;
 pub const recurrent_step = delta_net_module.recurrent_step;
+pub const attention = attention_module.attention; // one query token, gated
 
 test {
     _ = @import("ops/rms_norm.zig");
@@ -46,4 +48,5 @@ test {
     _ = @import("ops/router.zig");
     _ = @import("ops/conv1d.zig");
     _ = @import("ops/delta_net.zig");
+    _ = @import("ops/attention.zig");
 }

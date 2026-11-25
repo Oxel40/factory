@@ -24,6 +24,7 @@ const expectError = std.testing.expectError;
 const expectEqual = std.testing.expectEqual;
 const expectEqualSlices = std.testing.expectEqualSlices;
 const sample = @import("sample.zig");
+const attention = @import("ops").attention; // `build.zig` points this at `src/ops.zig`
 
 const attn_bin: []const u8 = @embedFile("ops/dense_attn.bin");
 const ops_readme: []const u8 = @embedFile("ops/README.md");
@@ -118,6 +119,14 @@ const case_worst_index = [_]usize{ 240, 4_814, 3_179 };
 /// each equal to what it measures, so a golden byte that moves one value while leaving every
 /// recorded worst ulp where it is fails a test and not only the printed line.
 const case_exact_values = [_]u32{ 5_910, 3_653, 4_115 };
+/// Output values of case 0 that move when a reader hands the op all seven recorded rows instead of
+/// the one row the case declares, and the worst distance that answer has from the recorded output
+/// section and the element it sits at, as this file measures them. The padding test keeps all three
+/// equal to what it measures. Units: values, ulps and elements. The zeros of the padding rows enter
+/// the row maximum and the sum of the exponentials, which is why 5 127 of the 6 144 values move.
+const padded_differing_values: u32 = 5_127;
+const padded_worst_ulp: u32 = 628_424_783;
+const padded_worst_index: usize = 6_010;
 /// The worst difference the generator's own plain-f32 reference reports against ggml, as the
 /// generated README records it. Units: ulps. The README test below makes the document keep naming
 /// this number, which is how a regenerated file that moved the arithmetic is caught here rather
@@ -184,6 +193,7 @@ comptime {
     assert(output_values == 6_144); // the gated core, one vector per query head
     assert(mirrored_worst_ulp > dense_attn_ulp_max); // a wrong mapping stays outside the bound
     assert(shifted_gate_worst_ulp > dense_attn_gate_ulp_max); // and a shifted gate stays outside it
+    assert(padded_worst_ulp > dense_attn_ulp_max); // and reading the padding stays outside it
     assert(readme_worst_ulp > 0); // the number the generated document names is a measurement
 }
 
@@ -740,6 +750,255 @@ test "the file's three cases disagree with each other" {
             try expect(!std.mem.eql(u8, output_section(a), output_section(b)));
         }
     }
+}
+
+/// Test helper: what no gated core of these cases can be: every recorded output value is a small
+/// finite number, so a slot of `out` still carrying this pattern (a quiet NaN) was never written.
+const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));
+
+/// Test helper: the operands of the `case_index`th case, in the shape `src/ops/attention.zig` is
+/// handed. `q` and `gate` are the whole sections; `k` and `v` hold only the `n_kv` rows the case
+/// declares, in the order the op reads them, KV head `kv` at `kv * n_kv + row` -- which is not the
+/// file's order, where every KV head holds all `rows` recorded rows. `mask` holds one value per row
+/// the case reads. The return is that row count, read from the case's own aux section. Units: rows.
+fn case_operands(case_index: usize, q: []f32, gate: []f32, k: []f32, v: []f32, mask: []f32) usize {
+    assert(q.len == q_values and gate.len == gate_values); // the two full sections of the case
+    assert(k.len == kv_values and v.len == kv_values); // a buffer for every recorded row
+    assert(mask.len == rows); // one mask value per recorded row, as the file holds them
+    const n_kv = case_n_kv(case_index);
+    assert(kv_head_count * n_kv * head_elements <= k.len); // the rows the op reads fit the buffer
+    for (0..q_values) |element| q[element] = input_at(case_index, q_at + element);
+    for (0..gate_values) |element| gate[element] = input_at(case_index, gate_at + element);
+    for (0..kv_head_count) |kv| {
+        for (0..n_kv) |row| {
+            const from = (kv * rows + row) * head_elements; // the file's row of this KV head
+            const to = (kv * n_kv + row) * head_elements; // and the op's row of that KV head
+            for (0..head_elements) |element| {
+                k[to + element] = input_at(case_index, k_at + from + element);
+                v[to + element] = input_at(case_index, v_at + from + element);
+            }
+        }
+    }
+    for (0..n_kv) |row| mask[row] = aux_at(case_index, mask_at + row);
+    return n_kv;
+}
+
+/// Test helper: how many output values of `a` and `b` are not the same bits. Units: values.
+fn bits_apart(a: []const f32, b: []const f32) u32 {
+    assert(a.len == b.len); // two buffers of one shape, of the case's whole output
+    assert(a.len % head_elements == 0); // whole head vectors, as every output section here is
+    var apart: u32 = 0;
+    for (a, b) |one, other| {
+        if (@as(u32, @bitCast(one)) != @as(u32, @bitCast(other))) apart += 1;
+    }
+    return apart;
+}
+
+test "the area's attention answers each case at the worst that case measures" {
+    // The op of `src/ops/attention.zig` on the recorded operands of all three cases: its output is
+    // bit for bit the re-derivation this file already validates, so the ulp report it gets against
+    // the recorded output section is the same one, at the same element, in both directions.
+    var q: [q_values]f32 = undefined;
+    var gate: [gate_values]f32 = undefined;
+    var k: [kv_values]f32 = undefined;
+    var v: [kv_values]f32 = undefined;
+    var mask: [rows]f32 = undefined;
+    var scores: [rows]f32 = undefined; // the caller's scratch, wider than any case needs
+    var out: [output_values]f32 = undefined;
+    var made: [output_values]f32 = undefined;
+    for (0..case_count) |index| {
+        @memset(&out, unwritten); // a slot the op leaves unwritten stays a NaN no core value is
+        const n_kv = case_operands(index, &q, &gate, &k, &v, &mask);
+        const held = kv_head_count * n_kv * head_elements; // K and V values the case declares
+        try attention(
+            out[0..],
+            q[0..],
+            gate[0..],
+            k[0..held],
+            v[0..held],
+            mask[0..n_kv],
+            scores[0..rows],
+            kq_scale,
+            @intCast(head_elements),
+        );
+        for (out) |value| try expect(std.math.isFinite(value)); // every output slot was written
+        rederive_case(index, kv_of_head, &made); // the arithmetic this file already validates
+        try expectEqual(@as(u32, 0), bits_apart(&out, &made)); // and the op agrees, bit for bit
+        const report = worst_ulp_difference(&out, output_section(index));
+        std.debug.print(
+            "dense attention op case {d}: {d} of {d} values exact, worst {d} ulps at element {d}\n",
+            .{ index, report.exact_values, output_values, report.worst_ulp, report.worst_index },
+        );
+        try expectEqual(case_worst_ulp[index], report.worst_ulp); // this case's own measured worst
+        try expectEqual(case_worst_index[index], report.worst_index); // and where it was measured
+        try expectEqual(case_exact_values[index], report.exact_values); // and how many still match
+        try expect(report.worst_ulp <= dense_attn_ulp_max); // inside the bound the file names
+    }
+}
+
+test "the op reads its group's KV head and nothing behind a mask of minus infinity" {
+    // Case 1, the case that reads all seven rows of both KV heads: its two KV heads of operands
+    // exchanged, so the op's own `h / 12` lands on the other group. That is the mirrored mapping
+    // this file already measured, so its worst distance and the element it sits at are pinned to
+    // those numbers, and both sit far outside the bound a right answer is inside.
+    var q: [q_values]f32 = undefined;
+    var gate: [gate_values]f32 = undefined;
+    var k: [kv_values]f32 = undefined;
+    var v: [kv_values]f32 = undefined;
+    var mask: [rows]f32 = undefined;
+    var scores: [rows]f32 = undefined; // the caller's scratch, wider than any case needs
+    var out: [output_values]f32 = undefined;
+    var full: [output_values]f32 = undefined;
+    var dropped: [output_values]f32 = undefined;
+    var kept: [kv_values]f32 = undefined; // one KV head's worth, to exchange the two with
+    const n_kv = case_operands(1, &q, &gate, &k, &v, &mask);
+    const held = kv_head_count * n_kv * head_elements; // 3 584 values: this case reads every row
+    try expectEqual(@as(usize, kv_values), held); // so the exchange below moves whole KV heads
+    @memcpy(&kept, &k);
+    for (0..head_elements) |element| {
+        for (0..n_kv) |row| {
+            const zero: usize = (0 * n_kv + row) * head_elements + element; // KV head 0's cell
+            const one: usize = (1 * n_kv + row) * head_elements + element; // and KV head 1's
+            k[one] = kept[zero];
+            k[zero] = kept[one];
+        }
+    }
+    @memcpy(&kept, &v);
+    for (0..head_elements) |element| {
+        for (0..n_kv) |row| {
+            const zero: usize = (0 * n_kv + row) * head_elements + element;
+            const one: usize = (1 * n_kv + row) * head_elements + element;
+            v[one] = kept[zero];
+            v[zero] = kept[one];
+        }
+    }
+    try attention(
+        out[0..],
+        q[0..],
+        gate[0..],
+        k[0..held],
+        v[0..held],
+        mask[0..n_kv],
+        scores[0..rows],
+        kq_scale,
+        @intCast(head_elements),
+    );
+    const swapped = worst_ulp_difference(&out, output_section(1));
+    try expectEqual(mirrored_worst_ulp, swapped.worst_ulp); // the mirror this file measures
+    try expectEqual(mirrored_worst_index, swapped.worst_index); // and where that worst sits
+    try expect(swapped.differing_values > 6_000); // over half the 6 144, so both groups move
+    try expect(swapped.worst_ulp > dense_attn_ulp_max); // and it is outside the bound
+
+    // Case 2 hides rows 4..6 of its seven. The same case with those rows left out of its operands
+    // altogether -- four K rows, four V rows, four mask values -- answers the same bits as the
+    // seven-row call: a hidden row carries no weight, and it moves neither the row maximum nor the
+    // sum of the exponentials. Its V rows hold drawn values, so leaving them out changes operands.
+    var k_short: [kv_values]f32 = undefined; // four rows of each of the two KV heads
+    var v_short: [kv_values]f32 = undefined;
+    var mask_short: [rows]f32 = undefined;
+    const n_kv2 = case_operands(2, &q, &gate, &k, &v, &mask);
+    try expectEqual(@as(usize, 7), n_kv2);
+    var visible: usize = 0; // the rows of case 2 that no mask hides
+    for (0..n_kv2) |row| {
+        if (mask[row] != 0) continue;
+        for (0..kv_head_count) |kv| {
+            const from = (kv * n_kv2 + row) * head_elements; // the row the case reads
+            const to = (kv * 4 + visible) * head_elements; // and where the short operand holds it
+            for (0..head_elements) |element| {
+                k_short[to + element] = k[from + element];
+                v_short[to + element] = v[from + element];
+            }
+        }
+        mask_short[visible] = mask[row];
+        visible += 1;
+    }
+    try expectEqual(@as(usize, 4), visible); // the file hides three of this case's seven
+    for (0..kv_head_count) |kv| for (4..n_kv2) |row| {
+        try expect(v[(kv * n_kv2 + row) * head_elements] != 0); // drawn values, not empty rows
+    };
+    try attention(
+        out[0..],
+        q[0..],
+        gate[0..],
+        k[0..held],
+        v[0..held],
+        mask[0..n_kv2],
+        scores[0..rows],
+        kq_scale,
+        @intCast(head_elements),
+    );
+    @memcpy(&full, &out); // the seven-row answer, the case as recorded
+    try attention(
+        dropped[0..],
+        q[0..],
+        gate[0..],
+        k_short[0 .. kv_head_count * visible * head_elements],
+        v_short[0 .. kv_head_count * visible * head_elements],
+        mask_short[0..visible],
+        scores[0..rows],
+        kq_scale,
+        @intCast(head_elements),
+    );
+    try expectEqual(@as(u32, 0), bits_apart(&full, &dropped)); // the hidden rows moved no bit
+    const hidden = worst_ulp_difference(&dropped, output_section(2));
+    try expectEqual(case_worst_ulp[2], hidden.worst_ulp); // still this case's own measured worst
+    try expectEqual(case_worst_index[2], hidden.worst_index); // at the element it sits at
+}
+
+test "the op reads the rows a case declares and not the padding the file records" {
+    // Case 0 declares one key row and the file records seven, rows 1..6 of both KV heads all zeros.
+    // Read as seven keys with that case's own mask row (seven zeros, nothing hidden), it answers
+    // something else: the padding rows enter the row maximum and the sum, so the answer leaves the
+    // bound the recorded case is inside. What selects the rows is the `n_kv` of the case's aux
+    // section, and a reader that took the file's width for that count answers this instead.
+    var q: [q_values]f32 = undefined;
+    var gate: [gate_values]f32 = undefined;
+    var k: [kv_values]f32 = undefined;
+    var v: [kv_values]f32 = undefined;
+    var mask: [rows]f32 = undefined;
+    var scores: [rows]f32 = undefined;
+    var out: [output_values]f32 = undefined;
+    const n_kv = case_operands(0, &q, &gate, &k, &v, &mask);
+    try expectEqual(@as(usize, 1), n_kv); // the count the case declares for itself
+    const held = kv_head_count * n_kv * head_elements; // 512 values: one row of each KV head
+    try attention(
+        out[0..],
+        q[0..],
+        gate[0..],
+        k[0..held],
+        v[0..held],
+        mask[0..n_kv],
+        scores[0..rows],
+        kq_scale,
+        @intCast(head_elements),
+    );
+    const declared = worst_ulp_difference(&out, output_section(0));
+    try expectEqual(case_worst_ulp[0], declared.worst_ulp); // the declared count reproduces case 0
+    try expectEqual(case_exact_values[0], declared.exact_values); // at the count this file measured
+    for (0..rows) |row| mask[row] = 0; // the case's mask row has no hidden key to hold it back
+    // The operands of a reader that takes the file's width for the case's count: with `rows` keys,
+    // the file's own kv-head-major row order is already the order the op reads, so the seven
+    // recorded rows -- rows 1..6 of both KV heads, the zeros this case pads with -- copy straight
+    // into the buffers `case_operands` filled with the one row the case declares.
+    for (0..kv_values) |element| {
+        k[element] = input_at(0, k_at + element);
+        v[element] = input_at(0, v_at + element);
+    }
+    try attention(
+        out[0..],
+        q[0..],
+        gate[0..],
+        k[0..kv_values],
+        v[0..kv_values],
+        mask[0..rows],
+        scores[0..rows],
+        kq_scale,
+        @intCast(head_elements),
+    );
+    const padded = worst_ulp_difference(&out, output_section(0));
+    try expectEqual(padded_differing_values, padded.differing_values); // pinned to this measurement
+    try expectEqual(padded_worst_ulp, padded.worst_ulp); // and to how far off it is
+    try expectEqual(padded_worst_index, padded.worst_index); // and to where that worst sits
 }
 
 test "the README records the graph, the head map, the mask and the serve profile" {

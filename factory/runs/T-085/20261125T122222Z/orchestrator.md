@@ -1,0 +1,3 @@
+- 12:22:29Z started T-085: Gated dense attention reference op (branch factory/T-085-20261125T122222Z, base fc86e675f77f)
+- 14:22:13Z round 1: fitness gates pass
+- 14:43:00Z round 1: evaluator verdict APPROVE
