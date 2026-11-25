@@ -1630,7 +1630,7 @@ reference. The step's inputs come from `build_layer_attn_linear` (`src/models/qw
 - The tests read the file and check its framing, in their own test file under `tests/golden/`.
 
 ## T-083: DeltaNet recurrent step reference op
-status: todo
+status: in-progress
 
 The op behind T-082's golden. `src/ops/delta_net.zig` does one token of the gated delta rule for
 each value head: scale `q` by `1/sqrt(128)`, decay the state by `exp(g)`, compute
