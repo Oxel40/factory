@@ -1647,7 +1647,7 @@ owns. No allocation.
   unchanged, and a zero state outputs zero.
 
 ## T-084: Golden data for gated dense attention, one query token
-status: in-progress
+status: done
 
 The 12 full-attention layers attend densely in Strata whenever its sparse attention (QSA) would
 select every cached token anyway. `build_qsa_top_k` keeps `min(n_kv, indexer_top_k + ratio - 1)`
@@ -2010,7 +2010,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083
+origin: nits of T-079, T-080, T-077, T-083, T-084
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2108,6 +2108,17 @@ written, and later tasks move them: find each place by its text.
 >   297, 876; case 1 `k` = 636, 75, 301, 602, 581, 555), so the golden test does not break there, but
 >   "agrees on every one of them" is a Debug-only fact stated unconditionally — say "in the Debug
 >   build the tests run in", or drop both counts.
+
+### Nits from T-084 (Golden data for gated dense attention, one query token)
+
+> - `tests/golden/gen/gdn_step.c:394` prints "the eight .bin files this run writes cost
+>   2 391 716 bytes in all", and the generated `tests/golden/ops/README.md` repeats it. That is
+>   false about the set: `tests/golden/gen/run.sh` writes 21 `.bin` files, thirteen of them under
+>   `tests/golden/quant/` (measured: 13 there, 8 in `ops/`). The base sentence was true ("the
+>   seven files of this directory cost …"). Print "the eight .bin files of this directory cost
+>   %s in all" instead, regenerate with `bash tests/golden/gen/run.sh`, and leave
+>   `tests/golden/ops_test.zig:195`'s needle (`"cost 2 391 716 bytes in all"`) matching — it
+>   pins the number, not the set, so it survives the wording fix untouched.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
