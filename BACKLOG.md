@@ -1711,6 +1711,120 @@ The combine adds the block output to each stream, scaled by `2 × sigmoid(inject
 - `tests/golden/gen/run.sh` reproduces every file byte for byte.
 - The README cites each step, and the order in which the 4 streams are summed.
 
+## T-091: One ULP comparison harness for every golden op test
+status: todo
+
+Refactoring (hotspots and four retros: T-080, T-082, T-083, T-085). Six golden test files each
+define their own copy of the same harness: `ulp_order`, `ulp_difference`, `within_ulp_bound`,
+a `Report`/`UlpReport` struct and `worst_ulp_difference` (`swiglu_test.zig`, `mrope_test.zig`,
+`router_test.zig`, `gdn_step_test.zig`, `dense_attn_test.zig`, `hc_mix_test.zig`). Each new op
+copies it again, and with it the same defects: a `print` behind `if (report.worst_ulp >
+<op>_ulp_max)` that can never run because an assert or `expect` fires first (T-079, T-080 nits),
+and `Report` fields nobody reads (T-086 nit).
+
+Move one copy into `tests/golden/compare.zig`, which already holds `f32_at`, `f32_values`,
+`unwritten` and `count_differences` for the whole area:
+
+- `pub fn ulp_difference(made: f32, golden: f32) u32` (with `ulp_order` private or public, as
+  the tests need) and `pub const Report = struct { worst_ulp: u32, worst_index: u32,
+  differing_elements: u32 }`.
+- `pub fn worst_ulp_difference(made: []const f32, golden: []const u8) Report`. When it reports
+  anything it prints *before* any assertion, so a drifting element is named. The bound is the
+  caller's: each test keeps its own `<op>_ulp_max` constant and its comment, and compares
+  `report.worst_ulp` against it after the call.
+- Each of the six files calls these and deletes its copy. A test that pins `worst_index` or
+  `differing_elements` keeps pinning it; a test that pins neither does not need to.
+
+Keep every bound, measured literal and expected value unchanged: this task moves code, it does
+not re-measure anything.
+
+### Acceptance
+- `grep -n 'fn ulp_order\|fn ulp_difference\|fn worst_ulp_difference' tests/golden/` finds only
+  `compare.zig`.
+- `zig build test` runs the same number of tests or more, and every golden test that failed on a
+  flipped golden bit before still fails (the report shows one flipped bit per file, measured in
+  a scratch copy).
+- Tests in `compare.zig` cover `ulp_difference` across -0.0/+0.0 (1), adjacent floats (1),
+  a sign change, and a NaN against a finite value (over two billion).
+- `usize_count` does not rise.
+
+## T-092: One table for the golden op set
+status: todo
+
+Refactoring (hotspots: `tests/golden/ops_test.zig` changed in 11 of the last 20 tasks,
+`tests/golden/sample.zig` in 8, both coupled to `build.zig`; retros of T-082 and T-084). A new
+golden op file today is registered by hand in `tests/golden/gen/run.sh`, `build.zig`'s
+`golden_modules`, an `op_id_*` constant in `sample.zig` or in the op's own test file,
+`ops_test.zig` (an `@embedFile`, a length assert, a term of the byte total, README needles),
+and a byte total typed into a C `printf` (`tests/golden/gen/hc_mix.c:569`, "2 837 244 bytes in
+all") that the README then repeats. T-084 needed four rounds because one of these was missed.
+
+Put the set in one table, `tests/golden/ops/ops.zig` or a file beside `compare.zig` (reached by a
+relative `@import`, see "A file belongs to one module" in `AGENTS.md`). Each entry has the op's
+name, its `op_id`, its embedded bytes and its expected length. Then:
+
+- `ops_test.zig` checks the lengths, the byte budget and the README needles with one loop over
+  the table, and no longer names any op file itself.
+- Every `op_id_*` constant (`sample.zig`, `router_test.zig`, `conv1d_test.zig`,
+  `gdn_step_test.zig` and the rest) is read from the table.
+- The README's byte total is computed, not typed: `run.sh` sums the `.bin` sizes it just wrote
+  (`wc -c` or `stat`) and writes that sentence, and no generator prints a total any more.
+
+### Acceptance
+- Adding a golden op means a row in the table, a name in `run.sh`'s `ops_gen` list and a row in
+  `build.zig`'s `golden_modules`, and no change to `ops_test.zig` or `sample.zig`. The report
+  lists the places, checked by `grep`ping a new op name through the tree.
+- `grep -rn '2 837 244\|2_837_244' tests/` finds one owner at most (the generated README).
+- `bash tests/golden/gen/run.sh` still reproduces every `.bin` byte for byte (show the
+  sha256s before and after), and the README differs only in the generated total sentence, if at
+  all.
+- `zig build test` passes with the same test count or more.
+
+## T-093: `run.sh` writes the goldens into an output directory
+status: todo
+
+Prerequisite for a `golden_regen_ok` fitness function (retros of T-077, T-062, T-084): a gate
+that regenerates every golden in a scratch directory and compares it with the committed tree.
+Today `tests/golden/gen/run.sh` writes straight into `tests/golden/ops/` and
+`tests/golden/quant/`, and it truncates `tests/golden/ops/README.md` before the generator loop,
+so a generator that aborts leaves a damaged committed file (T-084). A `"wb"` open before a
+`return 1` in `ops_common.h` does the same to a `.bin` (T-077 nit).
+
+- `run.sh --out DIR` writes the whole generated tree (`ops/*.bin`, `ops/README.md`,
+  `quant/*.bin`, `quant/README.md` if any) under `DIR` with the same relative paths. Without
+  `--out` it behaves as today.
+- In both modes everything is generated into a temporary directory first and copied into place
+  only after every generator exited 0. A failing run leaves the destination unchanged and exits
+  non-zero, naming the generator that failed.
+- Compiled objects stay cached where they are cached today, so a second run is as fast as now.
+
+### Acceptance
+- `bash tests/golden/gen/run.sh --out "$TMPDIR/golden" && diff -r "$TMPDIR/golden/ops"
+  tests/golden/ops && diff -r "$TMPDIR/golden/quant" tests/golden/quant` is silent; the report
+  shows it and the wall time of a warm run.
+- With one generator made to fail (in a scratch copy), `git status --porcelain tests/golden/` stays
+  empty after `run.sh` with and without `--out`, and the exit status is non-zero.
+- The T-077 nits in T-090 about `ops_common.h` opening `<op>.bin` too early are fixed here, and
+  the report says so (T-090 then drops them).
+
+## T-094: Explicit integer sizes in the golden test files
+status: todo
+
+`usize_count` went from 0 to 135 in four tasks (T-082 to T-085), all of it in
+`tests/golden/gdn_step_test.zig` and `tests/golden/dense_attn_test.zig`, copied from one file to
+the next. `src/` has none. TigerStyle prefers explicitly sized integers, and `usize` belongs only
+where std forces it at an API boundary. `explicit-int-sizes` is now a gate (`no_increase`), so
+this task brings the count back down and keeps it there.
+
+Replace each `usize` in those two files (and any in the other golden test files) with `u32` or
+`u64`, whichever the value's range calls for, and convert with `@intCast` at the one place a
+slice index or std API needs `usize`. Do not change any value, bound or expected result.
+
+### Acceptance
+- `usize_count` is 0, or each remaining site is listed in the report with the std API that forces
+  it.
+- `zig build test` passes with the same test count.
+
 ## T-087: Hyper-connection reference ops
 status: in-progress
 
