@@ -1712,7 +1712,7 @@ The combine adds the block output to each stream, scaled by `2 × sigmoid(inject
 - The README cites each step, and the order in which the 4 streams are summed.
 
 ## T-091: One ULP comparison harness for every golden op test
-status: in-progress
+status: done
 
 Refactoring (hotspots and four retros: T-080, T-082, T-083, T-085). Six golden test files each
 define their own copy of the same harness: `ulp_order`, `ulp_difference`, `within_ulp_bound`,
@@ -2124,7 +2124,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2296,6 +2296,26 @@ comment is right. Leave it as it is.)
 >   unpin-able at that count). Pin it with a three-stream case in the `gate_and_mean` tests: `xn =
 >   {1e8, 3, 1}`, `gate = {0, 0, 0}`, `out.len = 1`, `stream_count = 3` — the sum-then-scale answer is
 >   `16666667` (`0x4B7E_502B`) and the per-term answer is `16666668` (`0x4B7E_502C`), measured.
+
+### Nits from T-091 (One ULP comparison harness for every golden op test)
+
+> - `tests/golden/compare.zig:194-195, 203-206, 272-273`: three comments state distances that are
+>   false as written. `ulp_difference`'s doc says "A quiet NaN carries the key of a huge negative,
+>   which puts it over two billion steps from any finite value", and the test comment repeats it for
+>   `unwritten`. Counter-input: `unwritten` (0xFFFF_FFFF, key -2_147_483_648) is **8 388 608** steps
+>   from `-std.math.floatMax(f32)` (0xFF7F_FFFF, key -2_139_095_040), and the negative quiet NaN
+>   0xFF80_0000 (key -2_139_095_041) is **1** step from it. `ulp_order`'s "the most negative float is
+>   the most negative key" has the same hole. Rewrite the claim to what holds and is used: `unwritten`
+>   is 2 147 483_648 steps from +0.0 and never closer than 8 388_608 steps to a *finite* value, which
+>   is outside the widest bound the area names (`hc_mix_test.zig:80`, `hc_ulp_max = 20_480`), and
+>   `ulp_order` orders the *finite* values that way. (Pre-existing wording at the base, in three
+>   copies — this change makes it one, so fix it once here.)
+> - Dead aliases, three lines, all plan-dictated "aliases the shared three" in files that use two:
+>   `tests/golden/compare.zig:11` `const expect = std.testing.expect;` (0 uses in the file; all 16
+>   checks are `expectEqual`), `tests/golden/swiglu_test.zig:21` `const Report = compare.Report;`
+>   (0 uses), `tests/golden/hc_mix_test.zig:24` `const ulp_difference = compare.ulp_difference;`
+>   (0 plain uses; its six calls are all `worst_ulp_difference`). Delete the three lines; the alias
+>   comment in hc_mix ("the three the shared harness holds") should then say two.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
