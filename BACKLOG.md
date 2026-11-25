@@ -1689,7 +1689,7 @@ softmax (with the max subtracted, as ggml's `soft_max` does), the weighted sum o
   scores average V.
 
 ## T-086: Golden data for the hyper-connection mix and combine
-status: in-progress
+status: done
 
 Every block wraps its mixer and its FFN in hyper-connections. The residual is 4 streams of 2560
 (`hyper_connection.count`, low rank 320). Record `build_hc_mix` (the non-fused path,
@@ -2010,7 +2010,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2119,6 +2119,43 @@ written, and later tasks move them: find each place by its text.
 >   %s in all" instead, regenerate with `bash tests/golden/gen/run.sh`, and leave
 >   `tests/golden/ops_test.zig:195`'s needle (`"cost 2 391 716 bytes in all"`) matching — it
 >   pins the number, not the set, so it survives the wording fix untouched.
+
+### Nits from T-086 (Golden data for the hyper-connection mix and combine)
+
+> - `tests/golden/sample.zig:293` — the doc comment of `op_id_hc_mix` says "Its input section holds
+>   the four streams, the gamma row and the block output, and for the mix case the residual streams",
+>   which puts the block output in **both** cases. Case 1's input section is 20 480 elements, streams
+>   plus gamma only: `hc_mix_test.zig:161` asserts `assert(head_input_elements == block_at); // case
+>   1 has no block row and no residual row`, and the generated README says "Those two rows are what
+>   case 1 lacks: its section ends after the gamma row" (README:532-533) and the framing table says
+>   "the four streams, the norm gamma row and - for the mix case - the block output and the residual
+>   streams" (README:71). Deviation 8's third bullet ("case 1's input holds the block output too, its
+>   2 560 values end the section at `block_at`") is the false belief behind it — `block_at` is where
+>   case 0's block row *starts*. Write: "Its input section holds the four streams and the gamma row
+>   and, for the mix case, the block output and the four residual streams the combine adds to".
+> - `tests/golden/hc_mix_test.zig:609` — `assert(finite <= item.last_byte - item.first_byte); // one
+>   value per four bytes` can never fire: `finite` accumulates to at most `(file_bytes - 32) / 4 =
+>   111 374` while the smaller of the two case spans is 176 676 bytes (README:566), so a factor of
+>   four sits between the two sides whatever the bytes are, and the fact it names is carried by the
+>   same test's `expectEqual((file_bytes - 32) / 4, finite)` at `:613`. Do not just delete it
+>   (`assert_density` sits at 2.0276 over a 2.0 gate): count per case inside the loop and assert the
+>   equality the comment states, e.g. `assert(values * 4 == item.last_byte - item.first_byte - 16)`
+>   with `values` the case's three sections, which fails if `section_of` ever reads across a case
+>   boundary.
+> - `tests/golden/hc_mix_test.zig:243,245,263,266` — `Report.differing_elements` and
+>   `Report.worst_index` are written and never read: the increment deleted and `>` weakened to `>=`
+>   at `:264` both leave the suite green (measured above, 19/19). `gdn_step_test.zig:429` pins the
+>   same quantity with `expectEqual(measured_index[case_index], report.worst_index)`; either pin the
+>   worst index of each comparison in this file the same way (a measured literal per section) or
+>   drop both fields and the `assert(report.worst_index < made.len);` at `:268`, which restates the
+>   loop bound (`index < made.len`) and cannot fire.
+> - `tests/golden/ops/README.md:18` and `:99` — the committed README says run.sh "compiles
+>   `tests/golden/gen/ops.c`" and that the seed is "the `rng_seed` constant of
+>   `tests/golden/gen/ops.c`". No `ops.c` exists in `tests/golden/gen/` (the generators are
+>   `rms_norm.c … hc_mix.c` plus `dequant.c`, and `rng_seed` is `ops_common.h:81`). Pre-existing at
+>   the base, but this change re-wrapped the paragraph holding `:18`, so fix it where it is owned:
+>   the two heredoc sentences in `tests/golden/gen/run.sh` (before the `ops_gen` loop, and the
+>   `Seed:` line), then regenerate. Nothing needles those sentences, so no test needs to change.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
