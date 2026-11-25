@@ -415,6 +415,16 @@ which names the problems.
   that header, so the call answered `TypeMismatch`; item 5 handed a 31-byte tail to `read_sample`, which reads
   only the sample at the front and answers no error — the guard for a short tail lives in the `Samples` walk
   above it. Both became round-1 test failures once the implementer wrote them from prose.
+  A buffer handed over *partly written* is the same hazard at three thousand slots: **the length a slice is
+  passed with must equal the length the fixture wrote.** T-085's padded golden call took `k[0 .. kv_values]`
+  (3 584) where `case_operands` fills `kv_head_count * n_kv * head_elements` — 512 for case 0 — so 3 072 of
+  the operands were `undefined` and the three `padded_*` literals the plan pinned measured stack residue.
+  The plan *had* run that fixture and pasted what it printed, and the file's
+  `assert(padded_worst_ulp > dense_attn_ulp_max)` stayed comfortably true, so neither the plan nor any gate
+  could see it; the implementer's 8-line copy of the record's own rows moved all three (5 631 → 5 127, index
+  2 430 → 6 010). A giant measured distance is no tell by itself — the base file's own `mirrored_worst_ulp`
+  is 16 996 132 297 and is real — so fix it structurally: fill every slot the call is handed, from the
+  record, and say so in the test's comment, or shrink the slice to what was written.
 - A §Tests rationale for a new pin names an edit that still *compiles*. A constant a `comptime` block pins
   cannot move, so "a fixture whose padding were 19 or 21 bytes moves this byte" is not a reachable input
   (T-055 §7.2, the round's only plan defect, found by the evaluator's plant). The reachable edit is the
@@ -426,7 +436,9 @@ which names the problems.
   trips first, and the evaluator had to rule that argument unusable. Write "the build rejects it", or name the literal a
   test does move.
 - A whole-file appendix must *parse*: `awk` its fenced block out of `plan.md` into `$TMPDIR` and run
-  `zig ast-check` on it before you stop. T-064's Appendix B, headed "the whole file as the scratch tree holds it",
+  `zig ast-check` on it before you stop. The same sweep catches a paste that wrote one line twice — `uniq -d`
+  the non-blank lines of the block: T-085's Appendix A opened with its header sentence on its line 1 and its
+  line 3, which became the implementer's Deviation 1. T-064's Appendix B, headed "the whole file as the scratch tree holds it",
   carried one unclosed paren in its tie test, so the implementer rewrote that file from §7's prose instead of pasting
   it, dropped the four value-bearing README needles §7.9 dictates, and its Deviation then claimed every §7 case was
   present — two rounds spent on one paste that never compiled, and the checker that counts the fence saw nothing.

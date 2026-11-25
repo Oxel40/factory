@@ -54,7 +54,12 @@ One sharp lesson beats five vague ones.
   still had a whole planner lesson in it — and its Notes named two mutation-pass blind spots only the analyzer can
   close, which go under Proposals, never in a role's prompt. T-062 was that shape twice over: its one nit was Appendix A's
   dictated `// four variants of it measured in the plan` (a provenance clause naming a document no reader has), and its
-  Notes' two false `Deviations` were the report crediting the plan with words only `task.md` holds.
+  Notes' two false `Deviations` were the report crediting the plan with words only `task.md` holds. T-085 was that
+  shape with the count reversed: `## Nits` None and *seven* deviations, six of them false sentences its appendices
+  dictated (each a shape a lesson already covers — do not re-write it), one a real fixture defect no gate can see. Before
+  calling a suspicious measured number a tell, grep its siblings in the same file: that plan's `padded_worst_ulp`
+  2 179 618 277 measured stack residue while the base file's own `mirrored_worst_ulp` 16 996 132 297 is real, so
+  magnitude proved nothing and the lesson had to be structural.
 - When a gate fails on a file the plan never lists, open with the diff, not the report: `git diff
   --name-only <base>` against §3's file table. T-049's round 1 failed `fmt_ok`, `line-length` (117 columns)
   and `usize_count` on one file, a 38-line scratch probe the implementer wrote *in the worktree* — one
