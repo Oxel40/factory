@@ -19,6 +19,7 @@ const expect = std.testing.expect;
 const expectError = std.testing.expectError;
 const expectEqual = std.testing.expectEqual;
 const sample = @import("sample.zig");
+const ops = @import("ops");
 
 const hc_mix_bin: []const u8 = @embedFile("ops/hc_mix.bin");
 const ops_readme: []const u8 = @embedFile("ops/README.md");
@@ -179,6 +180,16 @@ fn at(section: []const u8, index: usize) f32 {
     assert(section.len % 4 == 0); // a section of this framing holds whole f32 values
     assert(index * 4 + 4 <= section.len);
     return @bitCast(std.mem.readInt(u32, section[index * 4 ..][0..4], .little));
+}
+
+/// Test helper: the `values.len` f32 of `bytes`, little-endian, copied into `values`. Every section
+/// of this framing is a run of little-endian f32, and the ops of `src/ops` take `[]f32` operands,
+/// so a comparison against a product op hands it a whole section instead of indexing it element by
+/// element. Asserted, not errored: the length comes from this file's own counts, and the pinned
+/// copy below is the input that would notice a section read at the wrong width.
+fn f32_values(bytes: []const u8, values: []f32) void {
+    assert(bytes.len == values.len * 4); // one f32 per four bytes, and no tail between sections
+    for (values, 0..) |*value, index| value.* = at(bytes, index);
 }
 
 /// Test helper: the `index`th f32 of the `case_index`th case's input section.
@@ -665,3 +676,180 @@ const file_checksum: u64 = 10_085_436_427_191_572_662;
 /// Gammas of the recorded norm rows that are not exactly 1.0, read off the generated row and
 /// stated in the README's section for both cases. Units: elements.
 const gamma_not_one: u32 = 10_240;
+
+// ---------------------------------------------------------------------------
+// The product ops of `src/ops/hyper.zig` against these bytes
+// ---------------------------------------------------------------------------
+
+/// Each case's worst ulp difference per op of `src/ops/hyper.zig`, as this run measures it: the
+/// grouped norm, the low-rank activation, the gated mean and, for case 0, the combine. Units: ulps.
+/// The norm's 0 is bit for bit: 0 elements of its section differ, in either case, below, because
+/// the op repeats ggml's RMSNorm operation by operation -- f32 products summed in `ggml_float`, one
+/// narrowing of the mean to f32, `1.0/sqrtf(mean + eps)`, then `(x*scale)*gamma`. Every difference
+/// below comes from one operation, the `exp` of `sigmoid` and of `silu`: ggml's `ggml_v_expf`
+/// polynomial against Zig's `@exp`, worth 2 ulps in the activation alone. Carried through the
+/// products and the sum of four gated streams the count grows, to 128 at element 861 of case 0's
+/// mixed section and to 8 192 at element 8 160 of its combined one. Both sit inside the
+/// `hc_ulp_max` of 20 480 this file sets, the largest distance a plain-f32 reference of the same
+/// four steps shows from these bytes (`tests/golden/ops/README.md`).
+const hyper_measured_ulp = [_][4]u32{
+    .{ 0, 2, 128, 8_192 }, // case 0: the attn mix and its combine
+    .{ 0, 2, 4, 0 }, // case 1: the final mixer, which has no combine
+};
+/// The element index of each of those worst differences, in the same order; 0 where the stage has
+/// no difference at all.
+const hyper_worst_index = [_][4]u32{
+    .{ 0, 8, 861, 8_160 },
+    .{ 0, 27, 1356, 0 },
+};
+/// The elements of each stage that differ in bits from the product op's answer, same order. Units:
+/// elements, of `dim`, `rank`, `width` and `dim`.
+const hyper_differing = [_][4]u32{
+    .{ 0, 90, 207, 1_900 },
+    .{ 0, 87, 14, 0 },
+};
+
+/// Test helper: one recorded stage against the answer the product op of the same name wrote, with
+/// the three numbers of the tables above pinned against what the stage measures now. `stage` is the
+/// column of those tables: 0 the grouped norm, 1 the activation, 2 the gated mean, 3 the combine.
+fn check_stage(stage: u32, case_index: u32, made: []const f32, golden: []const u8) !void {
+    assert(made.len > 0 and made.len * 4 == golden.len); // the stage's section, no more and no less
+    const report = worst_ulp_difference(made, golden);
+    try expect(within_ulp_bound(report.worst_ulp)); // the bound the README states for this file
+    try expectEqual(hyper_measured_ulp[case_index][stage], report.worst_ulp);
+    try expectEqual(hyper_differing[case_index][stage], bits_differing(made, golden));
+    try expectEqual(hyper_worst_index[case_index][stage], report.worst_index);
+}
+
+test "the four ops of src/ops/hyper.zig reproduce every recorded stage of both cases" {
+    for (0..case_count) |case_index| {
+        const in = section_of(case_index, .input);
+        const out = section_of(case_index, .output);
+        const shape = shape_of(case_index);
+        const hc: u32 = @intCast(shape.streams); // the op takes the count the case records
+        var streams_in: [dim]f32 = @splat(unwritten); // the four drawn streams
+        var gamma: [dim]f32 = @splat(unwritten); // the folded `1 + w` norm row
+        var lo: [rank]f32 = @splat(unwritten); // the down-projection's recorded result
+        var gate: [dim]f32 = @splat(unwritten); // the up-projection's recorded gate
+        f32_values(in[0 .. dim * 4], streams_in[0..]);
+        f32_values(in[gamma_at * 4 ..][0 .. dim * 4], gamma[0..]);
+        f32_values(out[lo_at * 4 ..][0 .. rank * 4], lo[0..]);
+        f32_values(out[gate_at * 4 ..][0 .. dim * 4], gate[0..]);
+        // The two projections between these stages read weight rows this file does not hold -- it
+        // records the projections' results, never their bytes -- so each op is handed the recorded
+        // result of the projection before it: the stage boundaries the file records are the
+        // boundaries of the ops.
+        var xn: [dim]f32 = @splat(unwritten); // the product's normed streams
+        try ops.grouped_norm(xn[0..], streams_in[0..], gamma[0..], shape.epsilon, hc);
+        try check_stage(0, @intCast(case_index), xn[0..], out[0 .. dim * 4]);
+        var act: [rank]f32 = @splat(unwritten); // the product's activated low-rank row
+        try ops.low_rank_activation(act[0..], lo[0..], hc);
+        try check_stage(1, @intCast(case_index), act[0..], out[silu_at * 4 ..][0 .. rank * 4]);
+        var mixed: [width]f32 = @splat(unwritten); // the product's mixed stream
+        try ops.gate_and_mean(mixed[0..], xn[0..], gate[0..], hc);
+        try check_stage(2, @intCast(case_index), mixed[0..], out[mixed_at * 4 ..][0 .. width * 4]);
+        if (case_index == 1) {
+            // The final mixer records no inject row and no combined streams, so there is no stage 3
+            // to compare: `shape_of` is what says so, and the section ends at the mixed stream.
+            try expect(!shape.inject); // the aux section's fifth value, read as a flag
+            assert(out.len / 4 == mixed_at + width);
+            continue;
+        }
+        var block: [width]f32 = @splat(unwritten); // the block output, one row for every stream
+        var residual: [dim]f32 = @splat(unwritten); // the streams the combine adds to
+        var inject: [streams]f32 = @splat(unwritten); // the inject projection's result
+        f32_values(in[block_at * 4 ..][0 .. width * 4], block[0..]);
+        f32_values(in[residual_at * 4 ..][0 .. dim * 4], residual[0..]);
+        f32_values(out[inject_at * 4 ..][0 .. streams * 4], inject[0..]);
+        var combined: [dim]f32 = @splat(unwritten); // the product's combined streams
+        try ops.combine(combined[0..], residual[0..], block[0..], inject[0..], hc);
+        const combine_golden = out[combine_at * 4 ..][0 .. dim * 4]; // the recorded combine
+        try check_stage(3, @intCast(case_index), combined[0..], combine_golden);
+    }
+}
+
+/// Case 0's combined streams, as the product's `combine` writes them for an all-zero inject row,
+/// against the plain add `residual + block` with that same block row repeated over the streams: 0
+/// elements differ and no element is a single ulp off. `2 * sigmoid(0 / 4)` is exactly 1.0, the
+/// model's own reason for the factor of 2 (src/models/qwen4exp.cpp:331). Units: elements, ulps.
+const hyper_plain_add_differing: u32 = 0;
+const hyper_plain_add_ulp_max: u32 = 0;
+/// Each case's mixed stream from four *equal* streams gated by four copies of the recorded gate's
+/// first row, against that one stream gated once: 0 elements differ. The sum of four identical f32
+/// values and the one scale by `1/4` come back to the gated value whole. Units: elements.
+const hyper_gated_differing = [_]u32{ 0, 0 };
+/// The same mixed stream against the recorded one, whose four streams are gated by four different
+/// rows of the gate: every element of the section differs. That is what makes reading the gate one
+/// row per stream a claim about the bytes, not a no-op. Units: elements.
+const hyper_shared_gate_differing = [_]u32{ 2_560, 2_560 };
+
+test "an all-zero inject makes the product combine a plain residual add" {
+    const in = section_of(0, .input);
+    var residual: [dim]f32 = @splat(unwritten); // the streams the combine adds to
+    var block: [width]f32 = @splat(unwritten); // the block output, one row for every stream
+    f32_values(in[residual_at * 4 ..][0 .. dim * 4], residual[0..]);
+    f32_values(in[block_at * 4 ..][0 .. width * 4], block[0..]);
+    var zero: [streams]f32 = @splat(0); // the inject row of a case that injects nothing
+    var combined: [dim]f32 = @splat(unwritten);
+    try ops.combine(combined[0..], residual[0..], block[0..], zero[0..], streams);
+    var added: [dim]f32 = undefined; // the plain add, the block row repeated over the four streams
+    for (0..dim) |element| added[element] = residual[element] + block[element % width];
+    const added_bytes = std.mem.asBytes(&added); // the plain add, as bytes
+    try expectEqual(hyper_plain_add_differing, bits_differing(&combined, added_bytes));
+    const plain = worst_ulp_difference(&combined, added_bytes);
+    try expectEqual(hyper_plain_add_ulp_max, plain.worst_ulp);
+    // The recorded inject row is not already all zeros: the identity is the zeroing that makes it
+    // true, and the same operands with the recorded row move 1 900 of these elements (the table).
+    assert(output_at(0, inject_at) != 0);
+    assert(output_at(0, inject_at + streams - 1) != 0);
+}
+
+test "four equal recorded streams mix to that stream gated" {
+    for (0..case_count) |case_index| {
+        const out = section_of(case_index, .output);
+        var streams_in: [dim]f32 = @splat(unwritten); // the four drawn streams
+        var gamma: [dim]f32 = @splat(unwritten); // the folded `1 + w` norm row
+        var gate: [dim]f32 = @splat(unwritten); // the up-projection's recorded gate
+        f32_values(section_of(case_index, .input)[0 .. dim * 4], streams_in[0..]);
+        f32_values(section_of(case_index, .input)[gamma_at * 4 ..][0 .. dim * 4], gamma[0..]);
+        f32_values(out[gate_at * 4 ..][0 .. dim * 4], gate[0..]);
+        var xn: [dim]f32 = @splat(unwritten); // the product's own normed streams
+        try ops.grouped_norm(xn[0..], streams_in[0..], gamma[0..], shape_of(case_index).epsilon, 4);
+        // One stream, four times over, and one row of the gate four times over: the four gated
+        // values the mean sums are then the same value, so the mean can only be that value gated.
+        var same: [dim]f32 = undefined;
+        var same_gate: [dim]f32 = undefined;
+        for (0..streams) |stream| {
+            for (0..width) |element| {
+                same[stream * width + element] = xn[element];
+                same_gate[stream * width + element] = gate[element];
+            }
+        }
+        var mixed: [width]f32 = @splat(unwritten);
+        try ops.gate_and_mean(mixed[0..], same[0..], same_gate[0..], streams);
+        var gated: [width]f32 = undefined; // that one stream, gated by that one row once
+        for (0..width) |element| gated[element] = xn[element] * sigmoid(gate[element]);
+        const gated_bytes = std.mem.asBytes(&gated); // the same value, as the bytes to compare with
+        try expectEqual(hyper_gated_differing[case_index], bits_differing(&mixed, gated_bytes));
+        // The gate really is one row per stream: with the recorded four rows instead of four copies
+        // of the first, the mean answers a different value in every element of the section.
+        var recorded: [width]f32 = @splat(unwritten);
+        try ops.gate_and_mean(recorded[0..], same[0..], gate[0..], streams);
+        const mixed_golden = out[mixed_at * 4 ..][0 .. width * 4]; // the recorded mixed stream
+        try expectEqual(
+            hyper_shared_gate_differing[case_index],
+            bits_differing(&recorded, mixed_golden),
+        );
+    }
+}
+
+test "the section copy reads its four bytes little-endian, like every section of this framing" {
+    var one: [1]f32 = @splat(unwritten);
+    f32_values(&.{ 0x00, 0x00, 0x40, 0x40 }, &one); // 3.0, least-significant byte first
+    try expectEqual(@as(f32, 3), one[0]);
+    var two: [2]f32 = @splat(unwritten);
+    // 3.0, then negative zero: the order of the eight bytes is what the second value pins.
+    f32_values(&.{ 0x00, 0x00, 0x40, 0x40, 0x00, 0x00, 0x00, 0x80 }, &two);
+    try expectEqual(@as(u32, 0x4040_0000), @as(u32, @bitCast(two[0])));
+    try expectEqual(@as(u32, 0x8000_0000), @as(u32, @bitCast(two[1])));
+}
