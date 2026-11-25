@@ -14,6 +14,9 @@ MODEL_IMPLEMENTER=${MODEL_IMPLEMENTER:-strata/strata}
 MODEL_EVALUATOR=${MODEL_EVALUATOR:-strata/strata}
 MODEL_RETRO=${MODEL_RETRO:-strata/strata}
 STRATA_URL=${STRATA_URL:-http://127.0.0.1:8080/v1}
+# The ggml checkout tests/golden/gen/run.sh compiles against, for the plan checker's C appendix
+# check. Absent, C appendices are not checked.
+GGML_DIR=${GGML_DIR:-/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml}
 
 # Limits on everything. The model does not always stop on its own, so every role has a hard
 # timeout, and is stopped when its session has been idle for STALL_S: no reply ended and no tool

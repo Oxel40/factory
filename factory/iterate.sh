@@ -308,6 +308,7 @@ plan_problems() {
 		/^missing §/ { missing = missing (missing == "" ? "" : ", ") substr($0, 9); next }
 		{ print }
 		END { if (missing != "") print "sections that have no heading: " missing }'
+	appendix_problems "$plan"
 	if ! grep -q '^```fitness-prediction' "$plan"; then
 		printf 'no ```fitness-prediction block\n'
 		return 0
@@ -323,6 +324,124 @@ plan_problems() {
 	[ -z "$unknown" ] && return 0
 	printf 'fitness-prediction keys that the analyzer does not measure: %s ' "$unknown"
 	printf '(it measures: %s)\n' "$(jq -r 'join(", ")' <<<"$known")"
+}
+
+# appendix_problems PLAN: the problems of the plan's whole-file appendices, one per line. A
+# whole-file appendix is a heading `Appendix X: <path>.zig|.c|.h` over one ```zig or ```c block.
+# The planner's prompt has ordered these checks since T-064, and they kept failing unenforced:
+# - the block must parse (`zig ast-check`, or `cc -fsyntax-only` with run.sh's include paths):
+#   T-064's Appendix B had an unclosed paren and cost three rounds, T-084's held a `...`;
+# - its `//!` file header holds no line twice (T-085 pasted its header sentence twice);
+# - a §3 row `new, ~N lines` for that path is matched by at least N/2 fenced lines, and no line
+#   says "not compiled in this session": T-084 dictated 184 lines for 1,770 shipped, and the
+#   implementer timed out twice inventing the rest.
+# Measured on every plan in factory/runs/ before it went in: it flags those four and nothing else.
+appendix_problems() {
+	local plan=$1 scratch index name path language lines output kind first second
+	local -A stated=()
+	scratch=$(mktemp -d)
+	LC_ALL=C awk -v dir="$scratch" '
+		function close_appendix() {
+			if (name != "" && fences > 0) {
+				print n "\t" name "\t" path "\t" \
+					(fences == 1 && language != "" ? language : "-") "\t" lines
+				for (line in seen)
+					if (seen[line] > 1) print "dup\t" name "\t" path "\t" seen[line] "\t" line
+			}
+			name = ""
+			delete seen
+		}
+		/^[ \t]*```/ {
+			if (!fence && name != "") {
+				fences++
+				if (fences == 1) {
+					n++
+					language = ""
+					if ($0 ~ /^[ \t]*```zig[ \t]*$/) language = "zig"
+					if ($0 ~ /^[ \t]*```(c|h)[ \t]*$/) language = "c"
+					extension = path
+					sub(/.*\./, "", extension)
+					out = dir "/" n "." extension
+				}
+			}
+			fence = !fence
+			next
+		}
+		fence {
+			if (name != "") lines++
+			if (name != "" && fences == 1 && language != "") {
+				print > out
+				trimmed = $0
+				sub(/^[ \t]+/, "", trimmed)
+				sub(/[ \t]+$/, "", trimmed)
+				if (trimmed ~ /^\/\/![ \t]*[A-Za-z`]/) seen[trimmed]++
+			}
+			next
+		}
+		/^#+[ \t]/ {
+			close_appendix()
+			title = $0
+			sub(/^#+[ \t]+/, "", title)
+			if (match(title, /^Appendix [A-Z0-9.]+[ \t]*(:|—|-)[ \t]*`?[A-Za-z0-9_.\/-]+\.(zig|c|h)`?([ \t(]|$)/)) {
+				path = title
+				sub(/^Appendix [A-Z0-9.]+[ \t]*(:|—|-)[ \t]*`?/, "", path)
+				sub(/[` \t(].*/, "", path)
+				match(title, /^Appendix [A-Z0-9.]+/)
+				name = substr(title, 1, RLENGTH)
+				fences = 0
+				language = ""
+				lines = 0
+			}
+			next
+		}
+		/^\|[ \t]*`[^`]+`[ \t]*\|[ \t]*new, ~[0-9]+ lines/ {
+			row_path = $0
+			sub(/^\|[ \t]*`/, "", row_path)
+			sub(/`.*/, "", row_path)
+			row_lines = $0
+			sub(/^[^|]*\|[^|]*\|[ \t]*new, ~/, "", row_lines)
+			sub(/[^0-9].*/, "", row_lines)
+			print "new\t" row_path "\t" row_lines
+		}
+		tolower($0) ~ /not compiled in this session/ { print "said\t" NR }
+		END { close_appendix() }' "$plan" >"$scratch/index"
+	while IFS=$'\t' read -r kind first second _; do
+		[ "$kind" = new ] && stated[$first]=$second
+	done <"$scratch/index"
+	while IFS=$'\t' read -r index name path language lines; do
+		case $index in
+		new) continue ;;
+		said)
+			printf 'line %s says "not compiled in this session": compile what you dictate, ' "$name"
+			printf 'in the scratch tree, and paste what compiled\n'
+			continue
+			;;
+		dup)
+			printf '%s (`%s`) holds this file-header line %s times: `%s`\n' \
+				"$name" "$path" "$language" "$lines"
+			continue
+			;;
+		esac
+		if [ -n "${stated[$path]:-}" ] && [ "$lines" -lt $((stated[$path] / 2)) ]; then
+			printf '§3 says `%s` is new, ~%s lines, but %s holds %s fenced lines\n' \
+				"$path" "${stated[$path]}" "$name" "$lines"
+		fi
+		if [ "$language" = zig ]; then
+			output=$(cd "$scratch" && timeout 30 zig ast-check "$index.zig" 2>&1) ||
+				printf '%s (`%s`) does not parse: %s\n' "$name" "$path" \
+					"$(grep -m 1 'error:' <<<"$output" || head -n 1 <<<"$output")"
+		elif [ "$language" = c ] && [ -d "$GGML_DIR" ]; then
+			# ggml.h includes the ggml-version.h that run.sh generates into its build directory.
+			printf '#pragma once\n' >"$scratch/ggml-version.h"
+			output=$(cd "$scratch" && timeout 60 cc -fsyntax-only -x c -std=gnu11 \
+				-Werror=implicit-function-declaration -D_GNU_SOURCE -DGGML_CPU_GENERIC \
+				-I"$WT/tests/golden/gen" -I"$scratch" -I"$GGML_DIR/src" -I"$GGML_DIR/include" \
+				-I"$GGML_DIR/src/ggml-cpu" "$index.${path##*.}" 2>&1) ||
+				printf '%s (`%s`) does not compile: %s\n' "$name" "$path" \
+					"$(grep -m 1 'error:' <<<"$output" || head -n 1 <<<"$output")"
+		fi
+	done <"$scratch/index"
+	rm -rf "$scratch"
 }
 
 # plan_named_line PLAN: the plan's second non-blank line, where it copies task.md's first line.
@@ -579,6 +698,23 @@ empty_round_feedback() {
 	note "round $round: nothing implemented; skipped fitness and evaluation"
 }
 
+# last_evaluation_items ROUND: the newest evaluation of a round before ROUND, quoted, for the
+# feedback of a round whose gates failed. That feedback once held only the fitness table, so
+# T-084's round 3 fixed the gates and never saw round 2's evaluation items, and round 4 existed to
+# finish them (T-084 proposal 3).
+last_evaluation_items() {
+	local round=$1 earlier evaluation
+	for ((earlier = round - 1; earlier >= 1; earlier--)); do
+		evaluation=$WT/$RUN_REL/round-$earlier/evaluation.md
+		[ -s "$evaluation" ] || continue
+		printf '\n## Still to address, from the evaluation of round %s\n\n' "$earlier"
+		printf 'The evaluator did not run this round, so its items stand. Fix the gates above '
+		printf 'and these too:\n\n'
+		sed 's/^/> /' "$evaluation"
+		return 0
+	done
+}
+
 # fitness_step ROUND: returns 0 when every gate passes. Path violations are already reverted, so
 # they do not fail the round by themselves (T-022 lost a round to one stray journal file): the
 # gates measure the reverted tree, and the evaluator is told what was reverted.
@@ -597,6 +733,7 @@ fitness_step() {
 				printf '\nOnly change src/, tests/, bench/, build.zig, build.zig.zon.\n\n'
 			fi
 			cat "$dir/fitness.md"
+			last_evaluation_items "$round"
 		} >"$dir/feedback.md"
 		note "round $round: fitness gates failed"
 		return 1
