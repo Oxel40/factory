@@ -127,11 +127,11 @@
     },
     {
       "id": "explicit-int-sizes",
-      "description": "TigerStyle: prefer explicitly-sized integers over usize, except where std forces usize at an API boundary. Advisory trend, as docs/TIGER_STYLE.md says: memory mapping and slices legitimately bring usize in.",
+      "description": "TigerStyle: prefer explicitly-sized integers over usize, except where std forces usize at an API boundary (memory mapping and slices legitimately bring usize in). A gate since T-086: the count rose 0 to 189 in five tasks, all of it copied between golden test files, so a change may not add one; convert with @intCast at the std boundary instead. T-094 sweeps the existing sites.",
       "kind": ["atomic", "temporal", "static", "automated"],
       "metric": "usize_count",
       "op": "no_increase",
-      "gate": false,
+      "gate": true,
       "fixed": true
     },
     {

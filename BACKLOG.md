@@ -1717,9 +1717,9 @@ status: todo
 Refactoring (hotspots and four retros: T-080, T-082, T-083, T-085). Six golden test files each
 define their own copy of the same harness: `ulp_order`, `ulp_difference`, `within_ulp_bound`,
 a `Report`/`UlpReport` struct and `worst_ulp_difference` (`swiglu_test.zig`, `mrope_test.zig`,
-`router_test.zig`, `gdn_step_test.zig`, `dense_attn_test.zig`, `hc_mix_test.zig`). Each new op
-copies it again, and with it the same defects: a `print` behind `if (report.worst_ulp >
-<op>_ulp_max)` that can never run because an assert or `expect` fires first (T-079, T-080 nits),
+`router_test.zig`, `gdn_step_test.zig`, `dense_attn_test.zig`, `hc_mix_test.zig`, and any
+golden test file added since). Each new op copies it again, and with it the same defects: a
+`print` behind `if (report.worst_ulp > <op>_ulp_max)` that can never run because an assert or `expect` fires first (T-079, T-080 nits),
 and `Report` fields nobody reads (T-086 nit).
 
 Move one copy into `tests/golden/compare.zig`, which already holds `f32_at`, `f32_values`,
@@ -1732,7 +1732,7 @@ Move one copy into `tests/golden/compare.zig`, which already holds `f32_at`, `f3
   anything it prints *before* any assertion, so a drifting element is named. The bound is the
   caller's: each test keeps its own `<op>_ulp_max` constant and its comment, and compares
   `report.worst_ulp` against it after the call.
-- Each of the six files calls these and deletes its copy. A test that pins `worst_index` or
+- Each of those files calls these and deletes its copy. A test that pins `worst_index` or
   `differing_elements` keeps pinning it; a test that pins neither does not need to.
 
 Keep every bound, measured literal and expected value unchanged: this task moves code, it does
@@ -1810,13 +1810,13 @@ so a generator that aborts leaves a damaged committed file (T-084). A `"wb"` ope
 ## T-094: Explicit integer sizes in the golden test files
 status: todo
 
-`usize_count` went from 0 to 135 in four tasks (T-082 to T-085), all of it in
-`tests/golden/gdn_step_test.zig` and `tests/golden/dense_attn_test.zig`, copied from one file to
-the next. `src/` has none. TigerStyle prefers explicitly sized integers, and `usize` belongs only
+`usize_count` went from 0 to 189 in five tasks (T-082 to T-086), all of it in
+`tests/golden/gdn_step_test.zig`, `tests/golden/dense_attn_test.zig` and
+`tests/golden/hc_mix_test.zig`, copied from one file to the next. `src/` has none. TigerStyle prefers explicitly sized integers, and `usize` belongs only
 where std forces it at an API boundary. `explicit-int-sizes` is now a gate (`no_increase`), so
 this task brings the count back down and keeps it there.
 
-Replace each `usize` in those two files (and any in the other golden test files) with `u32` or
+Replace each `usize` in those files (and in any golden test file added since) with `u32` or
 `u64`, whichever the value's range calls for, and convert with `@intCast` at the one place a
 slice index or std API needs `usize`. Do not change any value, bound or expected result.
 
@@ -2142,7 +2142,8 @@ written, and later tasks move them: find each place by its text.
 >   under the dropped conjunct it is `7*s*s` instead, which fails. That test also makes the closing
 >   sentence of the second claim in `tests/equivalent_mutants.jsonl:8` ("so a dropped conjunct fails a
 >   test") true; as written it is false for arm 2, though the equivalence verdict itself stands.
-> - `tests/golden/rope_test.zig:134-139` — dead diagnostic: every walked element passes
+> - `tests/golden/rope_test.zig:134-139` (now `tests/golden/mrope_test.zig`; T-091 may already
+>   have removed this block) — dead diagnostic: every walked element passes
 >   `try_report`, which asserts `within_ulp_bound(apart)` at `:148`, so the guard
 >   `if (report.worst_ulp > mrope_ulp_max)` below the loop can never be true. Measured: with a bit
 >   flipped in the golden output the test dies at `:152` and the `print` never runs. Delete the block,
@@ -2208,20 +2209,9 @@ written, and later tasks move them: find each place by its text.
 >   fact agree on :917 — `tests/golden/gen/gdn_step.c:201,357,366` and `tests/golden/ops/README.md:302,312`
 >   all say "the reshape at :917". Change `:916` to `:917`. (Implementer report, Deviation 7's
 >   defence "`:917` is the `cb(...)` line" is also off by one: :918 is `cb`.)
-> - `src/ops/delta_net.zig:25-27` — "the f32 exponential Zig lowers `@exp` to differs from that
->   `expf` on **100** of the 1024 values, while the f64 `exp` narrowed to f32 agrees with it on every
->   one of them" is false as written in the build the tests run in. Enumerating the generator's whole
->   gate set (`g = -(k/256)`, `k = 0..1023`, `zig 0.17.0`, C `-O2` against glibc `expf`) gives **102**
->   for `@exp(g)` in Debug — the mode `zig build test` and the fitness harness use — and `std.math.exp`
->   gives 102 in Debug *and* ReleaseSafe. The plan is split on this number: plan.md:331 (Appendix A, the
->   text being pasted) says 102, plan.md:104 (§4 prose) says 100; Deviation 1 picked 100 and its claimed
->   re-measurement is not reproducible by any route I tried. Restore 102. And qualify the second
->   clause by build mode: in Debug the f64 route agrees on all 1024, but in ReleaseSafe/ReleaseFast/
->   ReleaseSmall `@exp(@as(f64, g))` narrowed disagrees with `expf` on **1** of them, the gate
->   `g = -0.0` (`k = 0`). That gate is drawn by neither recorded case (case 0 `k` = 998, 5, 688, 800,
->   297, 876; case 1 `k` = 636, 75, 301, 602, 581, 555), so the golden test does not break there, but
->   "agrees on every one of them" is a Debug-only fact stated unconditionally — say "in the Debug
->   build the tests run in", or drop both counts.
+(A second T-083 nit, "restore 102" for the `@exp` count in `src/ops/delta_net.zig:25-27`, was
+removed by the humans: the T-083 retro re-measured 100 in every build mode, so the merged
+comment is right. Leave it as it is.)
 
 ### Nits from T-084 (Golden data for gated dense attention, one query token)
 
@@ -2270,6 +2260,21 @@ written, and later tasks move them: find each place by its text.
 >   the base, but this change re-wrapped the paragraph holding `:18`, so fix it where it is owned:
 >   the two heredoc sentences in `tests/golden/gen/run.sh` (before the `ops_gen` loop, and the
 >   `Seed:` line), then regenerate. Nothing needles those sentences, so no test needs to change.
+
+### From the humans (T-085 retro, proposal 3)
+
+- `src/ops/attention.zig`: a `NaN` in the mask passes `!isFinite(mask_top)` (`@max` skips NaN)
+  and only aborts later at `assert(sum >= 1.0)`. Assert that no mask value is NaN where the mask
+  is read, and say in the doc comment that this is the contract: the runtime builds the mask
+  itself, and ggml asserts the same (`ggml-cpu/ops.cpp`, `assert(!isnan(wp[i]))`). A `+inf` mask
+  value stays refused as it is today; rename nothing.
+- Same function: `kv_heads` is inferred as `k.len / (mask.len * elements)`, which silently
+  re-maps head rows when a caller passes a longer cache with a shorter mask. Take the KV head
+  count as an explicit parameter (the model configuration has it), assert `k.len` and `v.len`
+  equal exactly `kv_heads * keys * head_elements`, and add a unit test where the old inference
+  would have picked a wrong head count.
+- The `tests/golden/gen/ops_common.h` nits of T-077 (opening `<op>.bin` too early, the
+  `--accuracy` rewrite of `matvec.bin`) belong to T-093; drop them here if T-093 fixed them.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
