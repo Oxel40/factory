@@ -1826,7 +1826,7 @@ slice index or std API needs `usize`. Do not change any value, bound or expected
 - `zig build test` passes with the same test count.
 
 ## T-087: Hyper-connection reference ops
-status: in-progress
+status: done
 
 The ops behind T-086's golden. `src/ops/hyper.zig` provides the grouped norm, the gate and mean
 step of the mix, and the combine. Each is a separate function that the model layer will call
@@ -2124,7 +2124,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2275,6 +2275,27 @@ comment is right. Leave it as it is.)
   would have picked a wrong head count.
 - The `tests/golden/gen/ops_common.h` nits of T-077 (opening `<op>.bin` too early, the
   `--accuracy` rewrite of `matvec.bin`) belong to T-093; drop them here if T-093 fixed them.
+
+### Nits from T-087 (Hyper-connection reference ops)
+
+> - `src/ops/hyper.zig:219-220` — the comment is inverted: "with one mean over all four elements the
+>   first row is a thousand times the second". Measured on this fixture (`x = {3, 4, 3000, 4000}`,
+>   gamma 1, `epsilon_model`): one shared mean answers `0.0011999995` for the first row and
+>   `1.1999771` for the second, so the first row is a **thousandth** of the second (the numbers three
+>   lines below, `0.0011999995` and `0.0015999993` for the first stream, are already right). Say
+>   "the first row is a thousandth of the second". Plan-dictated text (`plan.md:581`); the
+>   deviation-4 pass corrected ten other plan comments and missed this one.
+> - `src/ops/hyper.zig:15` — the citation `qwen4exp.cpp:284` points at a blank line; the down
+>   projection that reads `xn` is `:285` (`ggml_tensor * lo = build_lora_mm(w_down, xn);`), with the
+>   inject projection at `:316` and the mean at `:298` already correct. Cite `:285`.
+> - `src/ops/hyper.zig:159-161` — the "scale the sum once" order is untested: replacing
+>   `total += xn[at] * sigmoid(gate[at]); … out[element] = total * inverse;` with
+>   `total += xn[at] * sigmoid(gate[at]) * inverse; … out[element] = total;` passes 436/436, because
+>   `1/4` is a power of two and scaling each term is exact, so no four-stream input can tell the two
+>   apart (which also makes the README's "not divided per stream" and `hc_mix_test.zig:546-548`
+>   unpin-able at that count). Pin it with a three-stream case in the `gate_and_mean` tests: `xn =
+>   {1e8, 3, 1}`, `gate = {0, 0, 0}`, `out.len = 1`, `stream_count = 3` — the sum-then-scale answer is
+>   `16666667` (`0x4B7E_502B`) and the per-term answer is `16666668` (`0x4B7E_502C`), measured.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
