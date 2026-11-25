@@ -430,6 +430,19 @@ which names the problems.
   carried one unclosed paren in its tie test, so the implementer rewrote that file from §7's prose instead of pasting
   it, dropped the four value-bearing README needles §7.9 dictates, and its Deviation then claimed every §7 case was
   present — two rounds spent on one paste that never compiled, and the checker that counts the fence saw nothing.
+  A `.c` or `.h` fence gets the same check at the compiler — `cc -c` with the include flags and
+  `-Werror=implicit-function-declaration` that `tests/golden/gen/run.sh` passes (headers only, no ggml objects,
+  seconds): the mutation pass and every Zig gate are blind to C, so an unchecked generator is the one part of a golden
+  round no gate reads. And the fence must be the **whole** file. A §3 row reading `new, ~430 lines` beside a 106-line
+  fence is a plan that dictates a seventh of the change and hands the rest to a capped round to invent, so write that
+  file in the scratch tree, compile it there, and paste `cat`. T-084 dictated 184 fenced lines for a change that shipped
+  1,770, and its Appendix A said out loud "Not compiled in this session - §6 steps 1 and 3 compile and run it": the run
+  took 4 rounds, two 4800 s implementer timeouts and 14,759 s of implementer wall clock to write the other ~1,500 lines,
+  and round 2's four gate failures (fmt, 110 columns, 6 vacuous asserts, a surviving mutant) were all in invented code.
+  T-077, the same golden-data shape with 6,584 fenced lines across 18 appendices, was approved in one round. Never write
+  that sentence: an appendix nobody compiled is a bug list delivered to a role with a clock. §6 then *runs* the generator
+  (`bash tests/golden/gen/run.sh`, `wc -c` the new `.bin`) before any step writes README prose or Zig constants, because
+  those restate its bytes.
 - A harness appendix is judged by what a plant can delete from it, and for an all-test diff the mutation pass reaches
   only container-scope constants: nothing inside a `test`, `comptime` or `/// Test helper` body is ever planted. Four
   shapes shipped in T-061's 1132-line appendix with every gate green, and the evaluator's hand plants killed or exposed

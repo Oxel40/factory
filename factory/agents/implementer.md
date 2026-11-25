@@ -141,13 +141,30 @@ spent without being measured or evaluated.
   `std.testing.tmpDir` file, read the file back, and assert the fixture's length first. Never drive a
   command's own standard output: `zig build test` runs the artifact with `--listen=-` on that descriptor,
   so a test that lets a command print there hangs the build (T-040 round 3 measured it past 400 s).
-- Your round has a hard wall-clock cap (`TIMEOUT_IMPLEMENTER_S` in `factory/config.sh`) and your prompt does not
-  print it: read `date -u +%s` when you start, and give the last fifth of that budget to verification and the report,
-  not to another case. Nothing may stay unverified after your last `zig fmt` + `zig build test` + `run.sh`: when the
+- Your round has a hard wall-clock cap and **your prompt prints it** (`TIMEOUT_IMPLEMENTER_S` in `factory/config.sh`,
+  with the second by which to stop editing): plan from that line rather than a clock you read yourself, and give the
+  last quarter of the budget to verification and the report, not to another case. Nothing may stay unverified after your last `zig fmt` + `zig build test` + `run.sh`: when the
   three no longer fit, stop editing and write the report. T-059 round 1 was killed at the cap at 15:14:53 with every
   §7 case already written and its own `run.sh` green at 15:12:29 — five polish edits (the advisory `usize_count`
   sweep, 16 to 1) landed *after* that green run, and the round lost `fmt_ok` on exactly the file they touched. Round 2
   spent 44 min on `zig fmt`, one grid typed `u64`, and four tests.
+- A golden-data round has no inputs until its generator has *run*. Compile the new generator standalone and get
+  `bash tests/golden/gen/run.sh` to exit 0, the `.bin` and its stdout on disk, **before** writing the README prose, the
+  citations or the Zig test: each of those restates a number or a source line those bytes produce, so writing them first
+  is writing unchecked text. T-084 round 1 spent all 4800 s on a 738-line `tests/golden/gen/dense_attn.c`, reached its
+  first compile at second 4500, and left the `.bin`, the regenerated README and the whole test file unwritten; the run
+  then died at three `GGML_ASSERT`s, two inside a flash-graph node listing the plan never asked for — build only the
+  nodes the record holds, since prose about the other route needs no graph. And `run.sh` truncates
+  `tests/golden/ops/README.md` *before* its generator loop, so a generator that dies takes the committed document with
+  it: standalone first, then `git status --short tests/golden/ops/` after a full run, to see what you really changed.
+- Before reporting, check §3's file table against `git diff --name-only <task base>`: a planned file with no change is a
+  step you did not do, and no gate says so. T-084's `tests/golden/ops_test.zig` row (the `@embedFile`, the length assert,
+  the byte budget, the README needles, the section-order assert) went undone in round 2 — its session shows the
+  implementer opening that file at second 4750 of the round that hit the cap — and undone again in round 3, because
+  round 2's gates failed and a failed-gates round's feedback is *only* the fitness table: the evaluator's numbered items
+  are not in it. So when the feedback begins `The evaluator did not run: fix these first`, read the last
+  `round-N/evaluation.md` yourself and finish its items too. That file is the repo's most-changed one (12 of the last 20
+  merged tasks) exactly because every golden `.bin` must be registered in it by hand.
 - Read the mutation rows before calling a table green: `fitness/run.sh` with no `FITNESS_MUTATION_BASE` prints
   `mutation_runs -`, `mutation_score -`, `surviving_mutants -` and still says `all gates pass` — those gates did not
   run. Run the `mutate.sh` line your prompt gives you, and run it *before* the last polish, not after it: T-059's
@@ -177,7 +194,9 @@ spent without being measured or evaluated.
   needle that quotes the printed sentence. T-065 added a README paragraph whose second `%u` took `conv_head_channels`
   (128) where `write_conv_case` had written `conv_window_elements` (512) into the header, so `README.md` stated
   `{2, 128, 512, 128}` for a file whose bytes read `(2, 512, 512, 128)`. The mutation tool plants no C, the plan's 14
-  needles were paths and call names, every gate was green, and it cost the round.
+  needles were paths and call names, every gate was green, and it cost the round. And a `/* plan §4.1 */` left in a file
+  that ships names a document no reader has: state the rule in the comment, or cite an artifact in the tree (T-084's
+  `tests/golden/gen/dense_attn.c:157,411`).
 - A plan appendix that does not compile is repaired, never trimmed: fix the line that breaks and keep every assertion,
   needle and literal it dictates, then check your copy against the appendix (`grep -c` of its literals in your file)
   and name in `## Deviations` every line you left out. T-064 round 1 found an unclosed paren in Appendix B, rewrote

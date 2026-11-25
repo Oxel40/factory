@@ -83,6 +83,14 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   `zig build test` printed `run test cached` for every step and exited 0 with the needle gone from the README. Judge
   any embedded-text needle, and any needle test you plant against generated prose, from a copy with no `.zig-cache`
   and fresh `ZIG_LOCAL_CACHE_DIR`/`ZIG_GLOBAL_CACHE_DIR`, then control-plant in that same tree to show the copy can fail.
+- A golden-data round whose diff is a `.c` generator, a `.bin` and a regenerated README leaves **every** Zig metric where it
+  was, so a green gate table proves only that the old tree still builds: the mutation pass plants nothing in `.c`, `.h` or
+  `run.sh`, and `tests`, `loc`, `line_length_max` and `assert_density` report the unchanged files. The evidence is the task's
+  own acceptance item, and it is cheap — copy `tests/` to `$TMPDIR`, run `bash tests/golden/gen/run.sh` there, `diff -rq`
+  the generated tree against the committed one: 23 s once the ggml objects are cached, and never in the worktree, because a
+  generator that aborts has already truncated the committed `tests/golden/ops/README.md`. T-084 round 1 was all-green with a
+  738-line generator that had never run: it died at three `GGML_ASSERT`s, so the `.bin` and README rows it described did not
+  exist, and only that diff could show it.
 - A rename-only diff (comments, fixture names, test names) leaves the mutation tool with nothing to
   plant: it plants only in product code, outside `test` blocks and outside test helpers, so "0
   planted, 0 survived" is the tool working, not a miss. The evidence for "no behaviour changed" is

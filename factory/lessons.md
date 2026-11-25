@@ -119,10 +119,10 @@
   sentence in two appendices is one claim (T-080 fixed `vec.cpp:549` in `src/` and shipped it in the test). A count in a
   comment is a claim about a set the change grows: grep the *phrase* in any number (`grep -nE 'other [a-z]+ quantized
   files'`), not the number the base shows — it repeats four times in a golden table, and T-037's plan fixed the two
-  reading "eight" and left "four" and "five" false. Fix every copy in one edit, or state it once where the set lives. A
-  quantifier over it (`both`, `every`, `differ only in`) goes false the same way when a member is added, above all the
-  copy a plan dictates by widening the smaller case: T-051's "the three files differ only in how much padding they carry",
-  where the three data starts are 160, 160 and 128. A guarantee stronger than the mechanism names what it detects: a
+  reading "eight" and left "four" and "five" false. Fix every copy in one edit or state it once where the set lives, and
+  name the set a count covers: "the eight .bin files of this directory" holds while "this run writes" is 21 (T-084). A
+  quantifier (`both`, `every`, `differ only in`) goes false the same way: T-051's three files "differ only in padding",
+  starts 160, 160, 128. A guarantee stronger than the mechanism names what it detects: a
   64-bit checksum moves when a byte changes or two samples trade places, not "bit for bit" (T-027, nitted again in T-028),
   and `indexOf(heading, text[0..found])` proves the heading comes *before* the value, not that the value sits in that
   section (T-062's §4.1). No gate catches a wrong fact, so grep the plan for the noun inside each dictated comment; five
