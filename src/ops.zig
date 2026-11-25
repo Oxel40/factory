@@ -26,6 +26,7 @@ const matvec_module = @import("ops/matvec.zig");
 const rope_module = @import("ops/rope.zig");
 const router_module = @import("ops/router.zig");
 const conv1d_module = @import("ops/conv1d.zig");
+const delta_net_module = @import("ops/delta_net.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
@@ -35,6 +36,7 @@ pub const mrope = rope_module.mrope;
 pub const MropeParameters = rope_module.Parameters;
 pub const route = router_module.route;
 pub const conv1d = conv1d_module.conv1d;
+pub const recurrent_step = delta_net_module.recurrent_step;
 
 test {
     _ = @import("ops/rms_norm.zig");
@@ -43,4 +45,5 @@ test {
     _ = @import("ops/rope.zig");
     _ = @import("ops/router.zig");
     _ = @import("ops/conv1d.zig");
+    _ = @import("ops/delta_net.zig");
 }

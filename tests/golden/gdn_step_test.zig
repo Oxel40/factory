@@ -17,6 +17,7 @@ const expect = std.testing.expect;
 const expectError = std.testing.expectError;
 const expectEqual = std.testing.expectEqual;
 const sample = @import("sample.zig");
+const ops = @import("ops"); // `build.zig` points this at `src/ops.zig`
 
 const gdn_step_bin: []const u8 = @embedFile("ops/gdn_step.bin");
 const ops_readme: []const u8 = @embedFile("ops/README.md");
@@ -597,4 +598,129 @@ fn header_bytes(op_id: u32, element_count: u32, aux_count: u32, output_count: u3
     std.mem.writeInt(u32, bytes[8..12], aux_count, .little);
     std.mem.writeInt(u32, bytes[12..16], output_count, .little);
     return bytes;
+}
+
+/// What no output of the op can produce: the operands of both cases are drawn values and small
+/// integers, so a slot of `o` still carrying this pattern (a quiet NaN) was never written.
+const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));
+
+/// Test helper: the `case_index`th case's operands in the element order the op takes them,
+/// written into the slices the caller owns: `q` and `k` of `key_elements` each, `v` of
+/// `v_elements`, `g` and `beta` of `value_heads` each, and `state` of `state_elements`, the
+/// starting state the input section holds.
+fn operands_into(
+    case_index: usize,
+    q: []f32,
+    k: []f32,
+    v: []f32,
+    g: []f32,
+    beta: []f32,
+    state: []f32,
+) void {
+    assert(q.len == key_elements and k.len == key_elements); // the byte map's two key operands
+    assert(v.len == v_elements); // `v` follows them
+    assert(g.len == value_heads and beta.len == value_heads); // the aux section's two gates
+    assert(state.len == state_elements); // and the starting state after `v`
+    for (0..key_elements) |index| {
+        q[index] = input_at(case_index, index);
+        k[index] = input_at(case_index, key_elements + index);
+    }
+    for (0..v_elements) |index| {
+        v[index] = input_at(case_index, 2 * key_elements + index);
+    }
+    for (0..state_elements) |index| {
+        state[index] = input_at(case_index, state_at + index);
+    }
+    for (0..value_heads) |head| {
+        g[head] = aux_at(case_index, head); // `g` first in the aux section, then `beta`
+        beta[head] = aux_at(case_index, value_heads + head);
+    }
+}
+
+/// Test helper: how many of the `values.len` f32 values `values` hold differ, in bits, from the
+/// `values.len` values the `case_index`th case's output section holds from element `first` on.
+fn bits_differing(case_index: usize, first: usize, values: []const f32) u32 {
+    assert(first + values.len <= output_elements); // inside that case's output section
+    var apart: u32 = 0;
+    for (values, 0..) |value, index| {
+        const golden: u32 = @bitCast(output_at(case_index, first + index));
+        if (golden != @as(u32, @bitCast(value))) apart += 1;
+    }
+    return apart;
+}
+
+test "the op of src/ops writes both cases' o and state bit for bit" {
+    var q: [key_elements]f32 = undefined;
+    var k: [key_elements]f32 = undefined;
+    var v: [v_elements]f32 = undefined;
+    var g: [value_heads]f32 = undefined;
+    var beta: [value_heads]f32 = undefined;
+    var state: [state_elements]f32 = undefined;
+    var out: [v_elements]f32 = undefined;
+    for (0..cases.len) |case_index| {
+        operands_into(case_index, &q, &k, &v, &g, &beta, &state);
+        // The fixture the fold is judged on: the two recorded key vectors of each operand differ,
+        // so a step that read the other one cannot answer the same thing.
+        assert(!std.mem.eql(f32, q[0..head_size], q[head_size..]));
+        assert(!std.mem.eql(f32, k[0..head_size], k[head_size..]));
+        assert(g[0] != g[1] and beta[0] != beta[1]); // head 0's gate pair differs from head 1's
+        @memset(&out, unwritten); // no output slot arrives with a value the op could answer
+        const state_before: [state_elements]f32 = state;
+        try ops.recurrent_step(out[0..], state[0..], &q, &k, &v, &g, &beta, head_size);
+        var untouched: u32 = 0;
+        for (out) |value| {
+            if (@as(u32, @bitCast(value)) == 0xFFFF_FFFF) untouched += 1;
+        }
+        try expectEqual(@as(u32, 0), untouched); // every one of the 768 output slots was written
+        // Not one of the 99 072 recorded values is a bit away from what the op answered: `o`
+        // element by element, then the whole state section the op left in place.
+        try expectEqual(@as(u32, 0), bits_differing(case_index, 0, &out));
+        try expectEqual(@as(u32, 0), bits_differing(case_index, state_out_at, &state));
+        // The step moved the state it was handed, in place, in the caller's own buffer. Case 1's
+        // starting state is drawn and its gate is negative, so the decay alone moves the bits of
+        // every cell. Case 0's starting state is all zeros, and multiplying a zero by `exp(g)`
+        // leaves each cell exactly as it was.
+        if (case_index == 1) {
+            var changed: u32 = 0;
+            for (state, 0..) |cell, index| {
+                if (@as(u32, @bitCast(cell)) != @as(u32, @bitCast(state_before[index]))) {
+                    changed += 1;
+                }
+            }
+            try expectEqual(@as(u32, state_elements), changed); // every cell decayed
+        }
+    }
+}
+
+test "the op reads its value head's own key head, and the swapped pair moves every output" {
+    var q: [key_elements]f32 = undefined;
+    var k: [key_elements]f32 = undefined;
+    var v: [v_elements]f32 = undefined;
+    var g: [value_heads]f32 = undefined;
+    var beta: [value_heads]f32 = undefined;
+    var state: [state_elements]f32 = undefined;
+    var out: [v_elements]f32 = undefined;
+    for (0..cases.len) |case_index| {
+        operands_into(case_index, &q, &k, &v, &g, &beta, &state);
+        // The same two key vectors, in the other order: the op derives `key_heads` from `q.len`,
+        // so a swapped pair arrives as an operand of the same shape and value head `h` reaches
+        // recorded key head `(h + 1) % 2`.
+        const q_recorded: [key_elements]f32 = q;
+        const k_recorded: [key_elements]f32 = k;
+        for (0..key_heads) |head| {
+            const other = (head + 1) % key_heads;
+            const other_elements = other * head_size; // the swapped head's first element
+            const q_head = q[head * head_size ..][0..head_size]; // this head's `q` vector
+            const k_head = k[head * head_size ..][0..head_size]; // and its `k` vector
+            @memcpy(q_head, q_recorded[other_elements..][0..head_size]);
+            @memcpy(k_head, k_recorded[other_elements..][0..head_size]);
+        }
+        assert(std.mem.eql(f32, q[0..head_size], q_recorded[head_size..])); // the swap happened
+        @memset(&out, unwritten);
+        try ops.recurrent_step(out[0..], state[0..], &q, &k, &v, &g, &beta, head_size);
+        // Every output value of both cases moves, and so does every cell of both state sections:
+        // the fold is not a detail the answer rounds away.
+        try expectEqual(@as(u32, v_elements), bits_differing(case_index, 0, &out));
+        try expectEqual(@as(u32, state_elements), bits_differing(case_index, state_out_at, &state));
+    }
 }

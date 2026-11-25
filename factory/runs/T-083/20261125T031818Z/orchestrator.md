@@ -1,0 +1,3 @@
+- 03:18:24Z started T-083: DeltaNet recurrent step reference op (branch factory/T-083-20261125T031818Z, base 133331b3e275)
+- 05:05:55Z round 1: fitness gates pass
+- 05:31:41Z round 1: evaluator verdict APPROVE
