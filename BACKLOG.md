@@ -1712,7 +1712,7 @@ The combine adds the block output to each stream, scaled by `2 × sigmoid(inject
 - The README cites each step, and the order in which the 4 streams are summed.
 
 ## T-087: Hyper-connection reference ops
-status: todo
+status: in-progress
 
 The ops behind T-086's golden. `src/ops/hyper.zig` provides the grouped norm, the gate and mean
 step of the mix, and the combine. Each is a separate function that the model layer will call
