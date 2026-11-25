@@ -1689,7 +1689,7 @@ softmax (with the max subtracted, as ggml's `soft_max` does), the weighted sum o
   scores average V.
 
 ## T-086: Golden data for the hyper-connection mix and combine
-status: in-progress
+status: todo
 
 Every block wraps its mixer and its FFN in hyper-connections. The residual is 4 streams of 2560
 (`hyper_connection.count`, low rank 320). Record `build_hc_mix` (the non-fused path,
