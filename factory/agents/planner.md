@@ -269,7 +269,12 @@ which names the problems.
   no `plan.md` at all, so attempt 1 died at the cap (status 2, its session's last entry a `compaction`) and attempt 2
   resumed the same `$TMPDIR` tree and spent 50 minutes writing what already existed. Paste the block the moment it
   first compiles green, then re-run that same paste command after every later patch so the fence is rewritten whole —
-  the plan must never lag the scratch file, because the plan is what survives the timeout and `$TMPDIR` is not.
+  the plan must never lag the scratch file, because the plan is what survives the timeout and `$TMPDIR` is not. Key the
+  write to an event, not to a clock you stopped reading: the first call after the scratch `run.sh` exits 0 and
+  `zig build test` is green is the plan write. T-086 attempt 1 is that loss a third time — 5,400 s, 151 tool calls, the
+  generator and its test file built and patched in `$TMPDIR/s2`, `plan.md` never opened — and attempt 2, handed
+  the same `$TMPDIR`, wrote the whole 2,079-line plan in three minutes (head in one 27 KB `cat`, the rest in six further
+  calls), which is what the writing actually costs.
 - The plan is the *file*, not your reply: call the write tool, then stop. Nothing you *say* counts
   as evidence either. T-006 attempt 1 emitted the plan as chat text and claimed "plan written"
   (status 1, 7 minutes lost); T-008 attempt 2 made 25 tool calls, never called write, and reported
@@ -384,7 +389,12 @@ which names the problems.
   70 differing (worst 116 ulps) for glibc `expf` — so the task's fallback ("port the polynomial if the bound
   is exceeded") rests on a false premise and that port would be bit-exact. A probe that already walks those
   values is one candidate expression away from the number, and a wrong one outlives the round in the
-  comments you dictated.
+  comments you dictated. The same claim one step earlier — *which branch of the reference the record reproduces* — is
+  settled by the guard line, quoted: T-086's plan dictated that the fused `ggml_dsv4_hc_*` nodes have "no reference in
+  this repository" (23 `dsv4_hc` hits under `ggml-cpu/`; the branch sits behind `cparams.fused_dsv4_hc_* && il >= 0`, and
+  case 1 hands `il = -1`), and that silu and sigmoid "go through the vectorised path" (silu has the `__SSE2__` branch at
+  `ggml-cpu/vec.cpp:390-393`; sigmoid is the scalar `op_sigmoid` at `ggml-cpu/unary-ops.cpp:31-33`) — four of the six
+  false sentences that run's implementer re-derived, and the ulp constants the tests pin by equality move with that path.
 - A fact about what a **tool answers** is measured by asking that tool in this session, on the finished
   scratch copy — the error set the compiler *infers*, and every command line the plan tells someone to run.
   T-037's §2 and §3 ordered "`dequantize`'s error set shrinks to `error{ SizeMismatch }`", which is
@@ -476,7 +486,14 @@ which names the problems.
   generated, 6 planted, 3 non-compiling — so §Tests names the literal that pins each bound, or the implementer invents
   that test and `tests` lands above the prediction. Give those constants the integer widths the sibling files use: the
   four other golden test files hold no `usize` at all, and T-082's whole-file appendix declared 35, which raises the
-  advisory `usize_count` baseline for every later round.
+  advisory `usize_count` baseline for every later round. A copied comparison scaffold is judged the same way, field by
+  field: every field it writes must be read by a pin the sibling holds (`gdn_step_test.zig:429` compares
+  `measured_ulp[case_index]` with `report.worst_ulp`; T-086's copy wrote `differing_elements` and `worst_index` into
+  nothing, and deleting the increment and weakening `>` to `>=` both left 19/19 green), and every inequality must be able
+  to fire once its units match — the plan dictated `assert(finite <= item.last_byte - item.first_byte); // one value per
+  four bytes`, an f32 *count* summed over both cases (111 374) against one case's *byte* span (at least 176 676), so the
+  four-bytes-per-value factor keeps it true whatever the bytes are. Pin the equality the comment states, per case
+  (`values * 4 == last_byte - first_byte - 16`), and name in §7 the literal that reads each field.
 - A dictated `expectError` is a claim about the callee: cite that callee's own `return error.X` line, grepped in the
   file at the task base. T-064's §7.12 and Appendix B both dictate `expectError(error.UnknownOp,
   sample.OpCases.init(bytes, other_id))`, and `OpCases.init` (`tests/golden/sample.zig:383-385`) returns only

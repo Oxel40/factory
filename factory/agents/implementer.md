@@ -95,8 +95,11 @@ spent without being measured or evaluated.
   68 < 128 — which came back as a nit and queued another nits task. The check is the same one the plan failed: do
   the two quantities the comment names appear on that line? A comment *you* write — your own or one replacing a
   plan-false one — is a new claim, judged the same way: state a boundary or what code prints only from the computed value
-  or the pasted output (T-030's "bf16's smallest normal, 2⁻¹²⁶" is 2⁻¹²⁵; T-035 blamed a 100-column line on `zig fmt`),
-  plant the change it describes and paste what the build prints, and re-read every
+  or the pasted output (T-030's "bf16's smallest normal, 2⁻¹²⁶" is 2⁻¹²⁵; T-035 blamed a 100-column line on `zig fmt`).
+  A rewrite that *overturns* a plan claim quotes the line that refutes the plan: T-086's only shipped false sentence
+  was `tests/golden/sample.zig`'s new id comment, rewritten from the name `block_at` against plan §3's `input block_at
+  (case 0 only)` row and its own test's `assert(head_input_elements == block_at); // case 1 has no block row` — three
+  owners agreed and the deviation did not. Plant the change it describes and paste what the build prints, and re-read every
   clause you keep from the plan against the numbers that made you rewrite it: T-063 dropped a plan clause its own
   rebuild had refuted (0 of 640 SwiGLU words move under `-mavx2 -mfma`) and kept the one next to it, "each pair is a
   different polynomial" — the `__m128` and `__m256` overloads take the same coefficients, and that kept clause was the
@@ -209,7 +212,13 @@ spent without being measured or evaluated.
   golden-test harness copied from a sibling brings that sibling's dead branches: after pasting, name the input that
   takes each `if` you copied, and where an assert above it makes that guard unreachable, move the print before the
   assert or delete the block (T-079 named `if (report.worst_ulp > …ulp_max) print`; T-080 pasted it again at
-  `moe_router_test.zig:109`, below `add_weight`'s own `assert(within_ulp_bound(apart))`).
+  `moe_router_test.zig:109`, below `add_weight`'s own `assert(within_ulp_bound(apart))`). The same walk carries fields
+  nothing reads: in T-086's copy `Report.differing_elements` and `worst_index` fed no assert, so deleting the increment
+  and weakening `>` to `>=` both left 19/19 green, and the report *named* the plan's dead
+  `assert(finite <= item.last_byte - item.first_byte)` in Concerns and kept it for `assert_density` (2.0276 over a 2.0
+  gate). A dead line is not a density token: pin every copied field the way the sibling does
+  (`gdn_step_test.zig:429` compares `measured_ulp[case_index]` with `report.worst_ulp`) and replace the dead inequality
+  with the per-case equality its comment states (`values * 4 == last_byte - first_byte - 16`).
 - A hand-plant's restore point is a `$TMPDIR` copy of the file, never `git checkout --`: in this sandbox it exits
   non-zero and leaves every edit in the working tree. T-064 round 2 believed five plants had been reverted while all
   five were still live, so four of that pass's "killed" results were cumulative and its report's evidence came from a

@@ -59,7 +59,9 @@ One sharp lesson beats five vague ones.
   dictated (each a shape a lesson already covers — do not re-write it), one a real fixture defect no gate can see. Before
   calling a suspicious measured number a tell, grep its siblings in the same file: that plan's `padded_worst_ulp`
   2 179 618 277 measured stack residue while the base file's own `mirrored_worst_ulp` 16 996 132 297 is real, so
-  magnitude proved nothing and the lesson had to be structural.
+  magnitude proved nothing and the lesson had to be structural. T-086 reversed the direction of one deviation: its plan
+  comment was *right* and the implementer's rewrite of it was the round's only shipped false line, so read each
+  deviation against the plan's own tables and asserts before blaming the plan for the sentence in the tree.
 - When a gate fails on a file the plan never lists, open with the diff, not the report: `git diff
   --name-only <base>` against §3's file table. T-049's round 1 failed `fmt_ok`, `line-length` (117 columns)
   and `usize_count` on one file, a 38-line scratch probe the implementer wrote *in the worktree* — one
