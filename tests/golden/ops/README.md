@@ -1,7 +1,8 @@
 # Golden op outputs
 
 One file per reference op of milestone M2: `rms_norm.bin`, `matvec.bin`, `swiglu.bin`,
-`mrope.bin`, `router.bin` and `conv1d.bin`, the outputs that the ops of M2, which will live in
+`mrope.bin`, `router.bin`, `conv1d.bin` and `gdn_step.bin`, the outputs that the ops of M2, which
+will live in
 `src/ops/`, are measured against. Every f32 value in them is what ggml made: `ggml_rms_norm` and
 `ggml_mul`, `ggml_mul_mat`, `ggml_swiglu_split`, `ggml_rope_multi`, and for the router
 `ggml_soft_max`, `ggml_argsort_top_k`, `ggml_get_rows`, `ggml_sum_rows`, `ggml_clamp` and
@@ -61,10 +62,10 @@ operand has. Sixteen bytes of header, then three sections, each declared by its 
 
 | field | width | meaning |
 | --- | --- | --- |
-| `op_id` | `u32` | the kind of case; `0` is mRoPE, `1` is the MoE router and `2` is the causal conv1d, the three kinds this framing holds |
-| `element_count` | `u32` | elements of the operand the op reads first: dims per head x heads x tokens of a rope case, the logits of a router case, the window values of a conv case |
-| `aux_count` | `u32` | the values of the second operand: `int32_t` values a rope or router case holds - four positions per token, or the expert ids it kept - or the f32 kernel rows of a conv case, taps x channels |
-| `output_count` | `u32` | elements ggml wrote; a rope case writes its operand's shape, a router case the `k` experts it kept, a conv case one value per channel |
+| `op_id` | `u32` | the kind of case; `0` is mRoPE, `1` is the MoE router, `2` is the causal conv1d and `3` is the DeltaNet recurrent step, the four kinds this framing holds |
+| `element_count` | `u32` | elements of the operand the op reads first: dims per head x heads x tokens of a rope case, the logits of a router case, the window values of a conv case, the three operands and the starting state of a step case |
+| `aux_count` | `u32` | the values of the second operand: `int32_t` values a rope or router case holds - four positions per token, or the expert ids it kept - the f32 kernel rows of a conv case, taps x channels, or the two gate arrays of a step case |
+| `output_count` | `u32` | elements ggml wrote; a rope case writes its operand's shape, a router case the `k` experts it kept, a conv case one value per channel, a step case its output and its state after the step |
 
 `op_id` is read as a case kind rather than a ggml type: a rope or conv case's operand type is
 always `f32` and its shape is a triple, not the pair the framing above declares.
@@ -144,7 +145,7 @@ The three widths the two cases are built from, read the same way: `qwen4exp.atte
 `router.bin` holds the top-k gating of `build_moe_ffn` (src/llama-graph.cpp) for one token,
 starting from the expert logits rather than from the hidden vector. The router's weight
 tensor, `blk.0.ffn_gate_inp.weight`, is 512 rows x 2560 bf16 elements = 2 621 440
-bytes, more than twice the 1 048 576-byte budget the op golden files share (`op_file_bytes_max` of tests/golden/ops_test.zig), so the file records the
+bytes, more than half of the 4 194 304-byte budget the op golden files share (`op_file_bytes_max` of tests/golden/ops_test.zig), so the file records the
 512 logits and the two outputs of the gating and not those weights. The first case's
 logits are `ggml_mul_mat` of that whole tensor and a drawn hidden vector; the second
 case's logits are the crafted ladder described below. The gating is the softmax branch of
@@ -254,5 +255,98 @@ inputs: the state and the token are drawn from the splitmix64 stream `rng_seed +
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | conv1d.bin | ssm_conv | `128` | `4` | `512` | `512` | `f32` | `ggml_ssm_conv` (ggml/src/ggml.c:5659-5683, ggml/src/ggml-cpu/ops.cpp:9703-9754) |
 | conv1d.bin | ssm_conv | `128` | `4` | `512` | `512` | `f32` | `ggml_ssm_conv` (ggml/src/ggml.c:5659-5683, ggml/src/ggml-cpu/ops.cpp:9703-9754) |
+
+## DeltaNet recurrent step (the second framing's fourth case kind)
+
+`gdn_step.bin` holds one token of the recurrent (autoregressive) gated delta rule of
+one layer, in the same framing: `uint32_t op_id = 3`, `uint32_t element_count`,
+`uint32_t aux_count` and `uint32_t output_count`, then that many little-endian f32 in
+three sections. The graph is the plain ggml one that
+`llm_build_delta_net_base::build_delta_net_autoregressive` builds at
+src/models/delta-net-base.cpp:289-371 -- scale, permute, reshape, `ggml_exp`, `ggml_mul`,
+`ggml_sum_rows`, `ggml_sub`, `ggml_transpose`, `ggml_repeat`, `ggml_add` and one more
+`ggml_permute`. The fused alternative of the same function,
+`build_delta_net_fused` at :373, whose node is `GGML_OP_GATED_DELTA_NET`, builds none of
+these bytes: this repository has no reference implementation of that node to port from,
+so the fused path is the one op this golden deliberately does not use.
+
+The widths are the model's, read from its metadata: head size `128` is
+`qwen4exp.ssm.state_size`, key heads `16` is `qwen4exp.ssm.group_count` and value heads `48` is
+`qwen4exp.ssm.time_step_rank` (src/models/qwen4exp.cpp:33-37). The file records a subset of
+the heads -- `2` key heads and `6` value heads, of the model's `16` and `48` -- because
+the model's own ratio of `3` value heads per key head is what the subset keeps, and a
+recorded layer of all `16` key heads and all `48` value heads would cost `3` MiB of f32
+for the state alone. What the subset must keep is the mapping, so it takes the smallest
+number of key heads that has a neighbour pair, and `3` value heads per key head:
+
+    value head h of the file reads key head h mod 2
+
+That is the model's mapping: src/models/qwen4exp.cpp:960-964 repeats `q` and `k` from
+`16` key heads to `48` value heads -- `ggml_repeat` of a [head_k_dim, 16, n_seq_tokens,
+n_seqs] view to a [head_k_dim, 48, n_seq_tokens, n_seqs] one -- and ggml's repeat kernel
+nests `k1` over the source's head count and `i1` over the repeat count and writes the
+copy of source head `k1` at head `i1 * ne01 + k1` (ggml/src/ggml-cpu/ops.cpp:1723-1732),
+so value head `h` is key head `h mod 2`
+and not `h / 3`: with 16 and 48 the model's value heads 0 and 1 both read key head 0,
+and no pair of value heads differs in its key head while its neighbour agrees, which is
+the shape of a swapped pair of key heads. With `2` and `6` the file keeps that shape:
+value heads 1 and 3 read key head 1 while their neighbours 0, 2 and 4 read key head 0.
+`run_step_case` refuses a repeat whose tiling is not that mapping,
+element for element, over all `1536` elements of both repeated tensors.
+
+The starting state is an operand of its own and is drawn, so the recorded graph starts
+at the five operands and a state: `q` and `k` after the L2 norm of
+src/models/qwen4exp.cpp:956-957, `v` after its convolution at :943-947, `g` as a log
+decay after `softplus(alpha + ssm_dt) * ssm_a` at :895-899, `beta` after its sigmoid at
+:888,
+and the state as the reshape at :917. None of the five is read from a model tensor; the
+shards are opened for their metadata only.
+
+Input section, `99584` f32, in this order and at these element offsets: `q` at 0, `2` key
+heads x `128` elements; `k` at 256; `v` at 512, `6` value heads x `128`; the starting state
+at 1280, one `128` x `128` block per value head at `h * 16384`. `g` and `beta`, `12` f32, sit in
+the second section because their length -- the value-head count -- is a length no row of
+the first section has: every row there is `128` long. Output section, `99072` f32: `o` at 0,
+then the state after the step at 768, same blocks. Within a state block the first index is
+the fastest: element `r + c * 128` of the block is state[row r][column c], which is the
+memory order of the `[head_v_dim, head_v_dim, num_v_heads, n_seqs]` reshape at :917 and
+of every elementwise op on it.
+
+Each case draws its operands from a rng stream of its own -- 19 plus the seed for case
+0 and 20 plus the seed for case 1, both after the earlier generators' streams -- so the
+two cases differ in every operand and not only in the starting state: case 0 starts from
+a state of all zeros and case 1 from a drawn one. The zero case exists so a state update
+that leaves its input alone cannot pass: it has to move from an all-zero state. The drawn
+values are uniform in (-8, 8) for `q`, `k`, `v` and the state -- each head of `q` and
+`k` is then divided by its own Euclidean length, as `build_gdn_l2_norm` leaves a vector
+of length 1 (src/models/models.h:14-18) -- `g` is uniform over multiples of 1/256 in
+[-4, 0], a log decay whose `exp` lands in (0, 1], and `beta` is uniform over multiples
+of 1/2048 in [0, 1), the range a sigmoid's output lies in.
+
+The step scale is `1/sqrt(head_size)` at delta-net-base.cpp:319, and the sums are
+`ggml_sum_rows`'s own: it sums a row with `ggml_vec_sum_f32`, one thread, in element
+order (ggml/src/ggml-cpu/ops.cpp:1460-1491), so `sum_rows(s * k)[c]` is
+`sum over r of state[r][c] * k[r]` in `r = 0..128`. `exp` is `ggml_vec_exp_f32`'s `expf`
+(ggml/src/ggml-cpu/vec.h:956) at the SSE2 baseline the run pins, which need not round as
+an implementation of its own does; the comparison tests of `gdn_step_test.zig` re-derive
+the step in f32 and count the ulp difference per element against the bound they name.
+
+One case costs 16 + 398336 + 48 + 396288 bytes, so the file costs 794688 bytes for its 2 cases,
+and the seven files of this directory cost 2 084 336 bytes in all.
+
+rng stream | starting state | input section bytes | output section bytes | o + state ulp
+--- | --- | --- | --- | ---
+| 19 | all zeros | 398336 | 396288 |
+
+Case 0 starts from a state that is all zeros; the same `128` x `128` blocks follow the three
+operands at input element 1280, and the state the step leaves behind follows `o` at output
+element 768. Every value the file holds is finite and every gate is inside its range: `g`
+in [-4, 0], `beta` in [0, 1).
+| 20 | drawn values | 398336 | 396288 |
+
+Case 1 starts from a state that is drawn values; the same `128` x `128` blocks follow the three
+operands at input element 1280, and the state the step leaves behind follows `o` at output
+element 768. Every value the file holds is finite and every gate is inside its range: `g`
+in [-4, 0], `beta` in [0, 1).
 
 Strata commit: `c77572806996349b49995e4f98d41b5294d36a21`

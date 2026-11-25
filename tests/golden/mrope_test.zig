@@ -111,10 +111,11 @@ comptime {
         sample.op_header_bytes + cases[0].input_bytes + cases[0].aux_bytes + cases[0].output_bytes);
     assert(cases[1].first_byte == cases[0].last_byte);
     assert(cases[1].last_byte == mrope_bin.len); // the two cases cover the file exactly
-    // The widest case of the two sits exactly at its named maximum, so a case one element wider is
-    // refused by the limit guard and that guard is reachable by an input these files do not hold.
-    assert(cases[0].element_count == sample.op_element_count_max);
-    assert(cases[0].output_count == sample.op_output_count_max);
+    // The widest of the two rope cases holds 24 576 elements and as many outputs, under both
+    // limits; the file that sits exactly at the two counts is `gdn_step.bin`, pinned there by
+    // `gdn_step_test.zig`, and the guards are reachable at the bound by that file's own header.
+    assert(cases[0].element_count == @as(u32, 24_576));
+    assert(cases[0].output_count == @as(u32, 24_576));
     // 16 positions per case, well under the named limit, and four tokens of four sections.
     assert(cases[0].aux_count == token_count * scale_count);
     assert(token_count * scale_count == positions.len);
@@ -426,9 +427,9 @@ test "a count over its named maximum is refused before it sizes anything" {
         error.TooManyOpOutputValues,
         first_op_case(&head, sample.op_id_mrope),
     );
-    // On the other side of each bound: the file's first case declares exactly
-    // `op_element_count_max` elements and exactly `op_output_count_max` outputs, and 16 positions
-    // against a limit of 512, and it reads. A guard written `>=` would refuse the golden file.
+    // On the other side of each bound: the file's first case declares 24 576 elements and 24 576
+    // outputs, both under their limit, and 16 positions against a limit of 512, and it reads. A
+    // guard written `>=` would refuse the golden file.
     try first_op_case(mrope_bin, sample.op_id_mrope);
 }
 
@@ -461,24 +462,24 @@ test "the position limit prices 512 values and refuses the 513th" {
 
 test "a header that trips two guards answers the guard that comes first" {
     // Every input here declares two faults, and the answer names the guard that runs first. One
-    // header with no positions *and* 24 577 elements, one past the 24 576 bound: it is an empty
+    // header with no positions *and* 99 585 elements, one past the 99 584 bound: it is an empty
     // case, not an over-large one, because the empty guard sits above the element limit. Swap those
     // two guards and this header answers `TooManyOpElements`.
-    const empty_and_past_elements = op_header(sample.op_id_mrope, 24_577, 0, 1);
+    const empty_and_past_elements = op_header(sample.op_id_mrope, 99_585, 0, 1);
     try std.testing.expectError(
         error.EmptyOpCase,
         first_op_case(&empty_and_past_elements, sample.op_id_mrope),
     );
-    // 24 577 elements *and* 513 positions, each past its own bound: of the three limits the element
+    // 99 585 elements *and* 513 positions, each past its own bound: of the three limits the element
     // one is read first, so it answers and the position limit never runs.
-    const past_elements_and_aux = op_header(sample.op_id_mrope, 24_577, 513, 1);
+    const past_elements_and_aux = op_header(sample.op_id_mrope, 99_585, 513, 1);
     try std.testing.expectError(
         error.TooManyOpElements,
         first_op_case(&past_elements_and_aux, sample.op_id_mrope),
     );
-    // 513 positions *and* 24 577 written values: the position limit comes first, so it answers and
-    // the output limit never runs.
-    const past_aux_and_output = op_header(sample.op_id_mrope, 1, 513, 24_577);
+    // 513 positions *and* 99 073 written values, one past the 99 072 bound: the position limit
+    // comes first, so it answers and the output limit never runs.
+    const past_aux_and_output = op_header(sample.op_id_mrope, 1, 513, 99_073);
     try std.testing.expectError(
         error.TooManyOpAuxValues,
         first_op_case(&past_aux_and_output, sample.op_id_mrope),

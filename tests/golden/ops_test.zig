@@ -1,6 +1,6 @@
 //! The golden CPU ops of `tests/golden/ops/`, one file per reference op of milestone M2, read
 //! through the case framing of `sample.zig`: what each case declares, what its three sections
-//! cost, and the byte ranges the generated file gives them. The six op generators of
+//! cost, and the byte ranges the generated file gives them. The seven op generators of
 //! `tests/golden/gen/` build each case as a one-thread ggml graph and write ggml's answer, so
 //! these tests pin the framing and the bytes
 //! rather than re-deriving the arithmetic: one FNV-1a per file and one per output section say
@@ -34,6 +34,11 @@ const router_bin: []const u8 = @embedFile("ops/router.bin");
 /// third case kind of the second framing; it enters the byte budget below and nowhere else in this
 /// module.
 const conv1d_bin: []const u8 = @embedFile("ops/conv1d.bin");
+
+/// The DeltaNet recurrent-step golden of `tests/golden/gdn_step_test.zig`, the seventh op file and
+/// the fourth case kind of the second framing; it enters the byte budget below and nowhere else in
+/// this module.
+const gdn_step_bin: []const u8 = @embedFile("ops/gdn_step.bin");
 const files = compare.files; // one table row per case of each of them
 const rms_norm_cases = compare.rms_norm_cases;
 const matvec_cases = compare.matvec_cases;
@@ -43,11 +48,11 @@ const f32_at = compare.f32_at; // the one helper this file and an op test file b
 const ops_readme = @embedFile("ops/README.md");
 
 /// Size budget of the op goldens. Units: bytes, over the files of `tests/golden/ops/` together;
-/// the thirteen quant files hold a budget of the same width in `framing_test.zig`, and it is
-/// exclusive like that one. The three files of the case framing measure 268 272 bytes, the rope
-/// file of the second framing adds 213 152, the router file 4 288 and the conv file 9 248, so a
-/// wider case or another format still fits.
-const op_file_bytes_max: u64 = 1_048_576; // one mebibyte, an exclusive bound
+/// the thirteen quant files hold a budget of their own in `framing_test.zig`, and both are
+/// exclusive. The three files of the case framing measure 268 272 bytes, the rope
+/// file of the second framing adds 213 152, the router file 4 288, the conv file 9 248 and the
+/// recurrent-step file 1 589 376, so a wider case or another format still fits.
+const op_file_bytes_max: u64 = 4_194_304; // four mebibytes, an exclusive bound
 
 comptime {
     // The fixtures, not the reader: a file that is not the one its table describes would make
@@ -60,6 +65,10 @@ comptime {
     assert(router_bin.len == 4_288);
     // The conv file: the two cases of one DeltaNet head, measured from the generated file.
     assert(conv1d_bin.len == 9_248);
+    // The recurrent-step file: two cases of six value heads, measured from the generated file. It
+    // is the file at the two count limits of the framing and the widest of the seven.
+    assert(gdn_step_bin.len == 1_589_376);
+    assert(gdn_step_bin.len < op_file_bytes_max);
     // One table row per case of each file, and the matvec file is the one at the case limit.
     assert(rms_norm_cases.len == 1);
     assert(matvec_cases.len == sample.case_count_max);
@@ -161,18 +170,20 @@ test "the op files fit their budget and each holds what its name says" {
         assert(file.bytes.len > 0); // an empty file would hold no op at all
     }
     // The rope file is not one of the `files` table, which is the case framing's own table; the
-    // fourth, fifth and sixth files of the directory add 213 152 of rope bytes, 4 288 of router
-    // bytes and 9 248 of conv bytes to the 268 272 of case framing, 494 960 in all.
+    // fourth, fifth, sixth and seventh files add 213 152 of rope bytes, 4 288 of router bytes,
+    // 9 248 of conv bytes and 1 589 376 of recurrent-step bytes to the 268 272 of case framing,
+    // 2 084 336 in all.
     total += mrope_bin.len;
     total += router_bin.len;
     total += conv1d_bin.len;
-    assert(fits_budget(total)); // the six files together, against the budget that holds them
-    // The budget on both sides of its own bound. 1 MiB is 1024 x 1024 = 1 048 576 bytes and the
-    // budget is exclusive, so 1 048 575 bytes of goldens fit and 1 048 576 do not: a budget
+    total += gdn_step_bin.len;
+    assert(fits_budget(total)); // the seven files together, against the budget that holds them
+    // The budget on both sides of its own bound. 4 MiB is 4096 x 1024 = 4 194 304 bytes and the
+    // budget is exclusive, so 4 194 303 bytes of goldens fit and 4 194 304 do not: a budget
     // constant moved by one byte would let through a golden set the limit of the task refuses,
     // and no other input here reads the constant.
-    assert(fits_budget(1_048_575)); // one byte under a mebibyte fits
-    assert(!fits_budget(1_048_576)); // and a whole mebibyte does not
+    assert(fits_budget(4_194_303)); // one byte under four mebibytes fits
+    assert(!fits_budget(4_194_304)); // and four whole mebibytes do not
     // One file per op: the RMSNorm and SwiGLU files hold one case each, and the matvec file as
     // many as the framing allows - a count read off the generated file, not off the limit above
     // it.
@@ -539,6 +550,7 @@ test "the README names the tensors, the metadata and the ggml build the run reco
         "another polynomial: `_mm512_scalef_ps` (:1190)", // the `__m512` pair scales
         "mrope.bin", // the rope file the run wrote
         "conv1d.bin", // the conv file the run wrote
+        "gdn_step.bin", // the recurrent-step file the run wrote
         "qwen4exp.ssm.conv_kernel", // the width the conv cases declare
         "0x4C6165644F664C65", // the seed of the input generator
         "Strata commit:", // which ggml made these bytes
@@ -546,17 +558,23 @@ test "the README names the tensors, the metadata and the ggml build the run reco
     for (named) |name| {
         try std.testing.expect(std.mem.indexOf(u8, ops_readme, name) != null);
     }
-    // The order `run.sh` appends the six programs' stdout in is a fact about these bytes: the
+    // The order `run.sh` appends the seven programs' stdout in is a fact about these bytes: the
     // Cases rows the three case-framing programs print, then the metadata and accuracy block the
-    // second matvec run prints, then the sections the three second-framing programs print. A
-    // program moved along that loop moves the three offsets below next to each other.
+    // second matvec run prints, then the sections the four second-framing programs print. A
+    // program moved along that loop moves the four offsets below next to each other.
     const swiglu_row = std.mem.indexOf(u8, ops_readme, "| swiglu.bin | swiglu |") orelse
         return error.TestUnexpectedResult; // the last row of the Cases table
     const accuracy = std.mem.indexOf(u8, ops_readme, "## Matvec accuracy") orelse
         return error.TestUnexpectedResult; // the block `matvec --accuracy` prints
     const rope_section = std.mem.indexOf(u8, ops_readme, "## mRoPE (the second op framing)") orelse
         return error.TestUnexpectedResult; // the first second-framing section
+    const step_section = std.mem.indexOf(
+        u8,
+        ops_readme,
+        "## DeltaNet recurrent step (the second framing's fourth case kind)",
+    ) orelse return error.TestUnexpectedResult; // the last second-framing section
     assert(swiglu_row < accuracy and accuracy < rope_section); // the order the file reads
+    assert(rope_section < step_section); // the step section the seventh program appends comes last
     // The generator's own fallback for a name it could not read: its absence is what makes the
     // lines above a fact about this model rather than a placeholder the run left in.
     try std.testing.expectEqual(@as(u32, 0), count(ops_readme, "unknown"));

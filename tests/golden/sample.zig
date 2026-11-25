@@ -6,9 +6,10 @@
 //! price. The first framing for op files is a case of `tests/golden/ops/`: a 16-byte header of
 //! four `u32` that declares a format, a vector width, a row count and an output length, and every
 //! section length follows from those four, so an op file stores no length the reader has to trust
-//! either. The second framing for op files covers the three case kinds of `tests/golden/ops/`: the
-//! rope case of `mrope.bin`, the MoE router case of `router.bin` and the causal conv1d case of
-//! `conv1d.bin`. Its header declares the three section counts of its own, because the length of
+//! either. The second framing for op files covers the four case kinds of `tests/golden/ops/`: the
+//! rope case of `mrope.bin`, the MoE router case of `router.bin`, the causal conv1d case of
+//! `conv1d.bin` and the recurrent-step case of `gdn_step.bin`. Its header declares the three
+//! section counts of its own, because the length of
 //! the second operand follows from no row of the first, and what the op writes follows from the op
 //! rather than from a row count. Every walk ends only when what it reads
 //! covers the file exactly, so a cut tail or trailing junk is a refusal rather than a short read.
@@ -273,14 +274,17 @@ pub const op_header_bytes: u64 = 16;
 /// The case id the rope golden declares and its reader asks for. Units: none. Its first header
 /// field is an op id rather than a tensor format: a rope case's rotated operand is always f32, so
 /// the format would name nothing, and its other operand is a length no row of the first has. The
-/// second framing holds three case kinds: the rope file declares 0, the MoE router golden of
-/// `router_test.zig` declares 1 and the causal conv1d golden of `conv1d_test.zig` declares 2, and
-/// those two ids are constants of those two test files, not of this one.
+/// second framing holds four case kinds: the rope file declares 0, the MoE router golden of
+/// `router_test.zig` declares 1, the causal conv1d golden of `conv1d_test.zig` declares 2 and the
+/// recurrent-step golden of `gdn_step_test.zig` declares 3, and those ids are constants of those
+/// test files, not of this one.
 pub const op_id_mrope: u32 = 0;
 /// Most elements one case of this framing may declare for the operand the op reads. Units:
-/// elements. The wider of the two rope cases holds 256 dimensions x 24 heads x 4 tokens, and the
-/// guard fires before the count is widened and multiplied: 24 576 x 4 = 98 304 bytes.
-pub const op_element_count_max: u32 = 24_576;
+/// elements. The recurrent-step case of `gdn_step.bin` sits exactly at the bound and prices
+/// itself: 2 key heads x 128 of `q` and as many of `k`, 6 value heads x 128 of `v` and 6 states
+/// of 128 x 128, so 99 584 elements and 398 336 bytes; the guard fires before that count is
+/// widened and multiplied.
+pub const op_element_count_max: u32 = 99_584;
 /// Most values one case of this framing may declare for the operand the op reads second. Units:
 /// values. The rope cases hold 16 positions, four for each of four tokens, and the conv cases 512
 /// kernel values, four taps of each of 128 channels; the limit is that conv count exactly, priced
@@ -292,11 +296,11 @@ pub const op_aux_count_max: u32 = 512;
 /// same 4 for both, which is why one constant prices every kind's section.
 const aux_bytes_per_value: u64 = 4;
 /// Most f32 values one case of this framing may write. Units: values. At the bound the output
-/// section costs 24 576 x 4 = 98 304 bytes. The two cases of the rope golden do declare the same
-/// element and output count, because the rope op writes its first operand's shape, but a top-k op
-/// writes a different count from the one it reads, so that equality is pinned in the test of that
-/// file and not here.
-pub const op_output_count_max: u32 = op_element_count_max;
+/// section costs 99 072 x 4 = 396 288 bytes: the recurrent step's 6 heads x 128 of `o` plus its
+/// 6 states of 128 x 128. That is one case's element count minus the 512 values of `q` and `k`
+/// the step does not write back, so this is its own literal and not an alias of the constant
+/// above; each rope case does declare the same count in both sections, pinned in `mrope_test.zig`.
+pub const op_output_count_max: u32 = 99_072;
 /// Cases one file of this framing holds. Units: cases. The rope file holds the query and the key
 /// of one attention layer.
 pub const op_case_count: u32 = 2;
@@ -344,9 +348,9 @@ pub fn read_op_case(bytes: []const u8, expected: u32) !OpCaseProgress {
     if (aux_count > op_aux_count_max) return error.TooManyOpAuxValues;
     if (output_count > op_output_count_max) return error.TooManyOpOutputValues;
     // Each count is at most its limit above, so no product wraps and no sum of the three sections
-    // can exceed 3 x 98 304 + 512 bytes. The whole case has to be in hand before anything is
-    // sliced, which is why this guard, and not a bounds check on a slice, answers for a file that
-    // is cut inside a case.
+    // can exceed 398 336 + 2 048 + 396 288 bytes. The whole case has to be in hand before anything
+    // is sliced, which is why this guard, and not a bounds check on a slice, answers for a file
+    // that is cut inside a case.
     const input_bytes: u64 = @as(u64, element_count) * f32_bytes_per_element;
     const aux_bytes: u64 = @as(u64, aux_count) * aux_bytes_per_value;
     const output_bytes: u64 = @as(u64, output_count) * f32_bytes_per_element;

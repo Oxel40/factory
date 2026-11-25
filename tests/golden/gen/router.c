@@ -10,10 +10,10 @@
 
 /* The MoE router golden: the top-k gating of `build_moe_ffn` (src/llama-graph.cpp) for one token of
  * `qwen4exp`'s MoE, starting from the expert logits. The router's own weight tensor,
- * `blk.0.ffn_gate_inp.weight`, is 512 x 2560 bf16 = 2 621 440 bytes, more than twice the
- * 1 048 576-byte budget the op golden files share (`op_file_bytes_max` of
- * tests/golden/ops_test.zig), so the file records the logits and the gating's two outputs and
- * not the weights that made the logits. Case 0's logits are ggml's `ggml_mul_mat` of that tensor
+ * `blk.0.ffn_gate_inp.weight`, is 512 x 2560 bf16 = 2 621 440 bytes, more than half of the
+ * 4 194 304-byte budget the op golden files share (`op_file_bytes_max` of
+ * tests/golden/ops_test.zig) and wider than the widest golden file in the directory, so the file
+ * records the logits and the gating's two outputs and not the weights that made the logits. Case 0's logits are ggml's `ggml_mul_mat` of that tensor
  * and a drawn hidden vector; case 1's are a crafted ladder with one exact tie at the boundary
  * of the top ten. */
 
@@ -298,7 +298,7 @@ static void print_router_readme(const struct router_parameters * router, const c
            "`router.bin` holds the top-k gating of `build_moe_ffn` (src/llama-graph.cpp) for one "
            "token,\nstarting from the expert logits rather than from the hidden vector. The "
            "router's weight\ntensor, `blk.0.ffn_gate_inp.weight`, is 512 rows x 2560 bf16 elements "
-           "= 2 621 440\nbytes, more than twice the 1 048 576-byte budget the op golden files "
+           "= 2 621 440\nbytes, more than half of the 4 194 304-byte budget the op golden files "
            "share (`op_file_bytes_max` of tests/golden/ops_test.zig), so the file "
            "records the\n512 logits and the two outputs of the gating and not those weights. The "
            "first case's\nlogits are `ggml_mul_mat` of that whole tensor and a drawn hidden vector; "

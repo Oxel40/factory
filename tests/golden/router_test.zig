@@ -499,18 +499,18 @@ test "a router header trips the guard that comes first when it trips two" {
         sample.read_op_case(&empty, op_id_router),
     );
     // Over the element limit and over the aux limit at once: elements are priced first.
-    const both_elements = header_bytes(op_id_router, 24_577, 200, 200);
+    const both_elements = header_bytes(op_id_router, 99_585, 200, 200);
     try std.testing.expectError(
         error.TooManyOpElements,
         sample.read_op_case(&both_elements, op_id_router),
     );
     // Over the aux limit and over the output limit at once: aux comes before output.
-    const both_aux = header_bytes(op_id_router, 512, 513, 24_577);
+    const both_aux = header_bytes(op_id_router, 512, 513, 99_073);
     try std.testing.expectError(
         error.TooManyOpAuxValues,
         sample.read_op_case(&both_aux, op_id_router),
     );
-    const over_output = header_bytes(op_id_router, 512, 10, 24_577);
+    const over_output = header_bytes(op_id_router, 512, 10, 99_073);
     try std.testing.expectError(
         error.TooManyOpOutputValues,
         sample.read_op_case(&over_output, op_id_router),
@@ -524,13 +524,13 @@ test "a router header trips the guard that comes first when it trips two" {
         error.TruncatedOpCase,
         sample.read_op_case(&at_the_limits, op_id_router),
     );
-    var room: [100_408]u8 = undefined;
+    var room: [400_440]u8 = undefined;
     room[0..16].* = at_the_limits;
     const wide = try sample.read_op_case(&room, op_id_router);
-    // 24 576 f32 logits are 98 304 bytes and 512 aux values are 2 048 bytes.
+    // 99 584 f32 logits are 398 336 bytes and 512 aux values are 2 048 bytes.
     assert(wide.case.input.len == @as(u64, elements_at_max) * sample.f32_bytes_per_element);
     assert(wide.case.aux.len == @as(u64, aux_at_max) * id_bytes);
-    assert(wide.rest.len == 100_408 - 16 - 98_304 - 2_048 - 40);
+    assert(wide.rest.len == 400_440 - 16 - 398_336 - 2_048 - 40);
 }
 
 test "the file and each case's three sections carry the checksums they were measured from" {

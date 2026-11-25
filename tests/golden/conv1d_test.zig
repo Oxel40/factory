@@ -561,7 +561,7 @@ test "a case with an empty section is refused" {
 }
 
 test "a count over its named maximum is refused before it sizes anything" {
-    const over = [3][3]u32{ .{ 24_577, 512, 128 }, .{ 512, 513, 128 }, .{ 512, 512, 24_577 } };
+    const over = [3][3]u32{ .{ 99_585, 512, 128 }, .{ 512, 513, 128 }, .{ 512, 512, 99_073 } };
     const refused = error{ TooManyOpElements, TooManyOpAuxValues, TooManyOpOutputValues };
     const errors = [_]refused{
         error.TooManyOpElements,
@@ -580,9 +580,9 @@ test "a count over its named maximum is refused before it sizes anything" {
 
 test "a header that trips two guards answers the guard that comes first" {
     const pairs = [3][4]u32{
-        .{ op_id_conv1d, 24_577, 513, 128 },
-        .{ op_id_conv1d, 512, 513, 24_577 },
-        .{ op_id_conv1d, 24_577, 0, 128 },
+        .{ op_id_conv1d, 99_585, 513, 128 },
+        .{ op_id_conv1d, 512, 513, 99_073 },
+        .{ op_id_conv1d, 99_585, 0, 128 },
     };
     const refused = error{ TooManyOpElements, TooManyOpAuxValues, EmptyOpCase };
     const errors = [_]refused{

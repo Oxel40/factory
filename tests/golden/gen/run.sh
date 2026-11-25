@@ -49,7 +49,7 @@ zig c++ "${cflags[@]}" -c "$ggml/src/ggml-threading.cpp" -o "$build/ggml-threadi
 zig cc "${cflags[@]}" "$root/tests/golden/gen/dequant.c" "$build"/*.o \
 	-o "$build/dequant" -lm -lc++ -Wl,--gc-sections
 
-# The objects of ggml's CPU backend. The six generators of tests/golden/gen/ run ggml's own op
+# The seven generators of tests/golden/gen/ run ggml's own op
 # implementations through `ggml_graph_compute`, which lives in ggml-cpu/ggml-cpu.c, where
 # `dequant.c` needs only the dequantizers of ggml-quants.c. `-D_GNU_SOURCE` for the
 # thread-affinity calls of ggml-cpu.c, and
@@ -68,13 +68,13 @@ for source in ggml-cpu/ggml-cpu.cpp ggml-cpu/repack.cpp ggml-cpu/iqp.cpp ggml-cp
 	ggml-cpu/ops.cpp ggml-cpu/amx/amx.cpp ggml-cpu/amx/mmq.cpp ggml-backend.cpp ggml-opt.cpp; do
 	zig c++ "${cpu_cflags[@]}" -c "$ggml/src/$source" -o "$build/cpu/${source//[\/.]/_}.o"
 done
-# One generator per op of tests/golden/, six programs. They share `ops_common.h` - the shards, the
+# One generator per op of tests/golden/, seven programs. They share `ops_common.h` - the shards, the
 # metadata, the rng, the ggml run and the README block - and each is one translation unit of it, so
-# the flags and the objects above are the only thing that decides the bytes it writes. The six are
+# the flags and the objects above are the only thing that decides the bytes it writes. The seven are
 # built with the same command; only the source name and the output name change.
 # -UNDEBUG: the generators' assertions are checks on the values they write, so they have to be live
 # when they run.
-ops_gen=( rms_norm matvec swiglu mrope router conv1d )
+ops_gen=( rms_norm matvec swiglu mrope router conv1d gdn_step )
 for op in "${ops_gen[@]}"; do
 	zig cc "${cpu_cflags[@]}" -UNDEBUG "$root/tests/golden/gen/$op.c" "$build"/*.o "$build/cpu"/*.o \
 		-o "$build/$op" -lm -lc++ -Wl,--gc-sections
@@ -129,7 +129,8 @@ printf '\nStrata commit: `%s`\n' "$(git -C "$strata" rev-parse HEAD)" >> "$out/R
 # Golden op outputs
 
 One file per reference op of milestone M2: `rms_norm.bin`, `matvec.bin`, `swiglu.bin`,
-`mrope.bin`, `router.bin` and `conv1d.bin`, the outputs that the ops of M2, which will live in
+`mrope.bin`, `router.bin`, `conv1d.bin` and `gdn_step.bin`, the outputs that the ops of M2, which
+will live in
 `src/ops/`, are measured against. Every f32 value in them is what ggml made: `ggml_rms_norm` and
 `ggml_mul`, `ggml_mul_mat`, `ggml_swiglu_split`, `ggml_rope_multi`, and for the router
 `ggml_soft_max`, `ggml_argsort_top_k`, `ggml_get_rows`, `ggml_sum_rows`, `ggml_clamp` and
@@ -189,10 +190,10 @@ operand has. Sixteen bytes of header, then three sections, each declared by its 
 
 | field | width | meaning |
 | --- | --- | --- |
-| `op_id` | `u32` | the kind of case; `0` is mRoPE, `1` is the MoE router and `2` is the causal conv1d, the three kinds this framing holds |
-| `element_count` | `u32` | elements of the operand the op reads first: dims per head x heads x tokens of a rope case, the logits of a router case, the window values of a conv case |
-| `aux_count` | `u32` | the values of the second operand: `int32_t` values a rope or router case holds - four positions per token, or the expert ids it kept - or the f32 kernel rows of a conv case, taps x channels |
-| `output_count` | `u32` | elements ggml wrote; a rope case writes its operand's shape, a router case the `k` experts it kept, a conv case one value per channel |
+| `op_id` | `u32` | the kind of case; `0` is mRoPE, `1` is the MoE router, `2` is the causal conv1d and `3` is the DeltaNet recurrent step, the four kinds this framing holds |
+| `element_count` | `u32` | elements of the operand the op reads first: dims per head x heads x tokens of a rope case, the logits of a router case, the window values of a conv case, the three operands and the starting state of a step case |
+| `aux_count` | `u32` | the values of the second operand: `int32_t` values a rope or router case holds - four positions per token, or the expert ids it kept - the f32 kernel rows of a conv case, taps x channels, or the two gate arrays of a step case |
+| `output_count` | `u32` | elements ggml wrote; a rope case writes its operand's shape, a router case the `k` experts it kept, a conv case one value per channel, a step case its output and its state after the step |
 
 `op_id` is read as a case kind rather than a ggml type: a rope or conv case's operand type is
 always `f32` and its shape is a triple, not the pair the framing above declares.
@@ -206,14 +207,14 @@ README
 } > "$out_ops/README.md"
 # The generators run in the order the README reads: the three case-framing programs write the rows
 # of its Cases table, the matvec program run a second time with `--accuracy` writes the metadata
-# block and the Matvec accuracy table that its own five formats are about, and the three second-
+# block and the Matvec accuracy table that its own five formats are about, and the four second-
 # framing programs write their own sections. Each program writes its own .bin; the second matvec run
 # recomputes its five cases from the same streams and writes the same bytes again.
 for op in rms_norm matvec swiglu; do
 	"$build/$op" "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
 done
 "$build/matvec" --accuracy "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
-for op in mrope router conv1d; do
+for op in mrope router conv1d gdn_step; do
 	"$build/$op" "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
 done
 

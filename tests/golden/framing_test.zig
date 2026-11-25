@@ -28,8 +28,8 @@ const samples_iq2_s = @embedFile("quant/iq2_s.bin");
 const samples_iq4_xs = @embedFile("quant/iq4_xs.bin");
 
 /// Size budget of the quant goldens. Units: bytes, over the thirteen files of
-/// `tests/golden/quant/` together; the op files of `tests/golden/ops/` are held to their own
-/// budget of the same width in `ops_test.zig`.
+/// `tests/golden/quant/` together; the op files of `tests/golden/ops/` are held to a width of
+/// their own in `ops_test.zig`.
 const file_bytes_max: u64 = 1_048_576;
 /// Boundary values in the synthetic F16 and BF16 samples: +0, -0, +inf, -inf, NaN, the smallest
 /// subnormal and the largest finite value. Units: elements.

@@ -21,9 +21,11 @@
  *
  * The conv of this model runs over 10 240 channels (src/models/qwen4exp.cpp:911). Its whole window
  * for one token would be 10 240 x 4 f32 = 163 840 bytes, its kernel 163 840 bytes again and its
- * output 40 960 bytes: three sections of that size are 368 640 bytes per case, and two cases do not
- * fit the 1 048 576 bytes the op golden files share (`op_file_bytes_max` of
- * tests/golden/ops_test.zig). The conv is depthwise - channel j of the window is dotted with row j
+ * output 40 960 bytes, 368 640 bytes of three sections for one case. The framing's own counts
+ * refuse that width before its byte budget of tests/golden/ops_test.zig does: the kernel is the
+ * case's second operand, 4 taps x 10 240 channels = 40 960 values, and `op_aux_count_max` of
+ * tests/golden/sample.zig allows 512 of them - the count the recorded file sits exactly at. The
+ * conv is depthwise - channel j of the window is dotted with row j
  * of the kernel, `s[i0 + i1 * ncs] * c[i0 + i1 * nc]` at ggml/src/ggml-cpu/ops.cpp:9748 - so the
  * channels do not mix, and the file records the first 128 of them: one head, the width
  * `qwen4exp.ssm.state_size` gives.
