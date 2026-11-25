@@ -1712,7 +1712,7 @@ The combine adds the block output to each stream, scaled by `2 × sigmoid(inject
 - The README cites each step, and the order in which the 4 streams are summed.
 
 ## T-091: One ULP comparison harness for every golden op test
-status: todo
+status: in-progress
 
 Refactoring (hotspots and four retros: T-080, T-082, T-083, T-085). Six golden test files each
 define their own copy of the same harness: `ulp_order`, `ulp_difference`, `within_ulp_bound`,
