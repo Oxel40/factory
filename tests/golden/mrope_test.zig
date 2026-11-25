@@ -597,6 +597,32 @@ const mrope_ulp_max: u32 = 128;
 const moved_pairs: u32 = (@as(u32, 1) << 3) | (@as(u32, 1) << 18) | (@as(u32, 1) << 24);
 
 const unwritten = compare.unwritten;
+const ulp_difference = compare.ulp_difference; // the ulp harness of the whole golden area
+const worst_ulp_difference = compare.worst_ulp_difference;
+
+/// What one case of this file reports: the shared report over its whole output section, plus this
+/// file's own mask of the rotated pairs whose element differs.
+const CaseReport = struct { report: compare.Report, moved: u32 };
+
+/// Test helper: the bit mask of the pair numbers whose element differs between the `made.len`
+/// values of a case's output section and the f32 values `output` holds beside them. A differing
+/// element outside the rotated span of its head is a bug in this op, not a difference of sines:
+/// everything from element `n_rot` of a head to the end of that head is a copy of the input.
+fn moved_pair_mask(made: []const f32, output: []const u8) u32 {
+    assert(made.len * sample.f32_bytes_per_element == output.len); // one f32 per four bytes
+    const half: u32 = model.n_rot / 2;
+    var mask: u32 = 0;
+    for (made, 0..) |value, index| {
+        const at = index * sample.f32_bytes_per_element;
+        const bits = std.mem.readInt(u32, output[at..][0..4], .little);
+        if (ulp_difference(value, @bitCast(bits)) == 0) continue;
+        const channel: u32 = @intCast(index % head_elements);
+        assert(channel < model.n_rot); // a copy, never a difference
+        const pair: u32 = if (channel < half) channel else channel - half;
+        mask |= @as(u32, 1) << @as(u5, @intCast(pair));
+    }
+    return mask;
+}
 
 /// Test helper: the position ids of one token, read out of the case's second operand. That operand
 /// is `GGML_MROPE_SECTIONS` (4) ids per token in the order the generator wrote them - the first
@@ -612,78 +638,10 @@ fn token_positions(aux: []const u8, token: u32) [4]i32 {
     return ids;
 }
 
-fn ulp_order(bits: u32) i32 {
-    const flipped: u32 = if (bits & 0x8000_0000 != 0) bits ^ 0x7FFF_FFFF else bits;
-    return @bitCast(flipped);
-}
-
-/// Test helper: how many f32 steps two values sit apart on the bit line. A NaN - an output slot the
-/// op left unwritten - sits four billion steps from any finite value, so it is never inside a bound
-/// of a few hundred.
-fn ulp_difference(made: f32, golden: f32) u32 {
-    const apart: i64 = @as(i64, ulp_order(@bitCast(made))) -
-        @as(i64, ulp_order(@bitCast(golden)));
-    return @intCast(if (apart < 0) -apart else apart);
-}
-
-/// Test helper: whether one element's ulp difference sits inside the bound above.
-fn within_ulp_bound(difference: u32) bool {
-    return difference <= mrope_ulp_max;
-}
-
-/// What one comparison of an op's output against a golden output section reports.
-const Report = struct {
-    differing_elements: u32,
-    worst_ulp: u32,
-    worst_index: u32,
-    moved: u32,
-};
-
-/// Test helper: the worst ulp difference between the `made.len` values `made` holds and the f32
-/// values `output` holds, element by element, with the count of the elements that differ and
-/// the bit mask of the pair numbers they belong to. A differing element outside the rotated span
-/// of its head is a bug in this op, not a difference of sines: everything from element `n_rot`
-/// of a head to the end of that head is a copy of the input.
-fn worst_ulp_difference(made: []const f32, output: []const u8) Report {
-    assert(made.len * sample.f32_bytes_per_element == output.len);
-    var report: Report = .{ .differing_elements = 0, .worst_ulp = 0, .worst_index = 0, .moved = 0 };
-    const half: u32 = model.n_rot / 2;
-    for (made, 0..) |value, index| {
-        const at = index * sample.f32_bytes_per_element;
-        const golden_bits = std.mem.readInt(u32, output[at..][0..4], .little);
-        const apart = ulp_difference(value, @bitCast(golden_bits));
-        try_report(&report, @intCast(index), apart, half);
-        if (apart > report.worst_ulp) {
-            report.worst_ulp = apart;
-            report.worst_index = @intCast(index);
-        }
-    }
-    if (report.worst_ulp > mrope_ulp_max) {
-        std.debug.print("mrope output[{d}] is {x:0>8}, {d} ulps from the golden\n", .{
-            report.worst_index,
-            @as(u32, @bitCast(made[@intCast(report.worst_index)])),
-            report.worst_ulp,
-        });
-    }
-    return report;
-}
-
-/// Test helper: what one differing element adds to a report. Every comparison of this file routes
-/// through `ulp_difference` and this function, so a bound that no element reaches is caught by the
-/// mask and the count, not only by the worst value.
-fn try_report(report: *Report, index: u32, apart: u32, half: u32) void {
-    assert(within_ulp_bound(apart));
-    if (apart == 0) return;
-    report.differing_elements += 1;
-    const channel: u32 = index % head_elements;
-    assert(channel < model.n_rot); // an element past the rotated span is a copy, never a difference
-    const pair: u32 = if (channel < half) channel else channel - half;
-    report.moved |= @as(u32, 1) << @as(u5, @intCast(pair));
-}
-
-/// Test helper: one case of the file, every token of it rotated on its own, and the whole operand
-/// gathered into one comparison against the case's output section.
-fn compare_case(case: sample.OpCase, heads: u32) !Report {
+/// Test helper: one case of the file, every token of it rotated on its own, the whole operand
+/// gathered, and one comparison of it against the case's output section by the harness the whole
+/// golden area shares.
+fn compare_case(case: sample.OpCase, heads: u32) !CaseReport {
     const elements = head_elements * heads * token_count;
     try std.testing.expectEqual(elements, case.element_count); // the README's widths
     try std.testing.expectEqual(@as(u32, token_count) * 4, case.aux_count); // four ids, four tokens
@@ -696,7 +654,6 @@ fn compare_case(case: sample.OpCase, heads: u32) !Report {
     var x: [token_elements_max]f32 = undefined;
     var made: [token_elements_max]f32 = @splat(unwritten);
     var whole: [token_elements_max * token_count]f32 = @splat(unwritten);
-    var report: Report = .{ .differing_elements = 0, .worst_ulp = 0, .worst_index = 0, .moved = 0 };
     var token: u32 = 0;
     while (token < token_count) : (token += 1) {
         const from = token * token_bytes;
@@ -706,22 +663,18 @@ fn compare_case(case: sample.OpCase, heads: u32) !Report {
         for (made[0..per_token], 0..) |value, index| {
             whole[token * per_token + index] = value;
         }
-        const one = worst_ulp_difference(made[0..per_token], case.output[from..][0..token_bytes]);
-        report.differing_elements += one.differing_elements;
-        report.moved |= one.moved;
-        if (one.worst_ulp > report.worst_ulp) {
-            report.worst_ulp = one.worst_ulp;
-            // The index in the case as a whole, which is where the two pinned values below point.
-            report.worst_index = token * @as(u32, @intCast(per_token)) + one.worst_index;
-        }
     }
-    // The gathered operand is the same values the per-token comparisons saw, so an element the op
-    // left unwritten shows up in the whole-case count too.
-    assert(report.differing_elements == worst_ulp_difference(
-        whole[0..@intCast(case.element_count)],
-        case.output,
-    ).differing_elements);
-    return report;
+    // The four tokens' sections concatenate to the case's output section: `token_bytes *
+    // token_count == case.input.len` above and `element_count == output_count` price it, so one
+    // scan over the gathered operand sees exactly the pairs the four per-token scans saw. Its
+    // `worst_index` is already an index into the case, which is where the two pinned values of the
+    // walk test point, and the print of the shared harness names that element before any of the
+    // comparisons below can fail on it.
+    const values = whole[0..@intCast(case.element_count)];
+    return .{
+        .report = worst_ulp_difference(values, case.output),
+        .moved = moved_pair_mask(values, case.output),
+    };
 }
 
 test "both walks of mrope.bin rotate to within three sines of ulp of what ggml wrote" {
@@ -733,14 +686,14 @@ test "both walks of mrope.bin rotate to within three sines of ulp of what ggml w
     var walked: u32 = 0;
     var worst_of_both: u32 = 0;
     while (try walk.next()) |case| : (walked += 1) {
-        const report = try compare_case(case, heads[walked]);
-        try std.testing.expectEqual(differing[walked], report.differing_elements);
-        try std.testing.expectEqual(worst_ulp[walked], report.worst_ulp);
-        try std.testing.expectEqual(worst_index[walked], report.worst_index);
+        const found = try compare_case(case, heads[walked]);
+        try std.testing.expectEqual(differing[walked], found.report.differing_elements);
+        try std.testing.expectEqual(worst_ulp[walked], found.report.worst_ulp);
+        try std.testing.expectEqual(worst_index[walked], found.report.worst_index);
         // The bound is the worst of the two walks exactly, so it is neither looser than the
         // measurement nor tighter than the worst element.
-        if (report.worst_ulp > worst_of_both) worst_of_both = report.worst_ulp;
-        try std.testing.expectEqual(moved_pairs, report.moved);
+        if (found.report.worst_ulp > worst_of_both) worst_of_both = found.report.worst_ulp;
+        try std.testing.expectEqual(moved_pairs, found.moved);
     }
     try std.testing.expectEqual(@as(u32, 2), walked); // two walks, the query and the key
     try std.testing.expectEqual(mrope_ulp_max, worst_of_both);
@@ -768,12 +721,14 @@ test "the ulp distance counts f32 steps, and the bound sits between 128 and 129 
     const up_129: f32 = @bitCast(@as(u32, 0x3F80_0081));
     try std.testing.expectEqual(@as(u32, 128), ulp_difference(one, up_128));
     try std.testing.expectEqual(@as(u32, 129), ulp_difference(one, up_129));
-    try std.testing.expect(within_ulp_bound(128));
-    try std.testing.expect(!within_ulp_bound(129));
+    // The bound on both sides of itself, measured against the distance the op is judged by: 128
+    // steps fit it and 129 do not, so moving `mrope_ulp_max` by one fails here.
+    try std.testing.expect(ulp_difference(one, up_128) <= mrope_ulp_max);
+    try std.testing.expect(!(ulp_difference(one, up_129) <= mrope_ulp_max));
     // The two orders of 1.0 sit 1 apart across zero, and an unwritten slot (a NaN) or a wrong
     // exponent is billions of steps away, so an unwritten output element is never inside the bound.
     try std.testing.expectEqual(@as(u32, 1), ulp_difference(0.0, -0.0));
     try std.testing.expectEqual(@as(u32, 2_130_706_433), ulp_difference(-1.0, 1.0));
-    const nan: f32 = @bitCast(@as(u32, 0xFFFF_FFFF)); // what an unwritten slot holds
-    try std.testing.expect(!within_ulp_bound(ulp_difference(nan, one)));
+    const nan: f32 = unwritten; // what an unwritten output slot holds
+    try std.testing.expect(!(ulp_difference(nan, one) <= mrope_ulp_max));
 }

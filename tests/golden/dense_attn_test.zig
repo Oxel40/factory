@@ -24,7 +24,10 @@ const expectError = std.testing.expectError;
 const expectEqual = std.testing.expectEqual;
 const expectEqualSlices = std.testing.expectEqualSlices;
 const sample = @import("sample.zig");
+const compare = @import("compare.zig"); // the ulp harness the golden op test files share
 const attention = @import("ops").attention; // `build.zig` points this at `src/ops.zig`
+const ulp_difference = compare.ulp_difference; // the three the shared harness holds
+const worst_ulp_difference = compare.worst_ulp_difference;
 
 const attn_bin: []const u8 = @embedFile("ops/dense_attn.bin");
 const ops_readme: []const u8 = @embedFile("ops/README.md");
@@ -94,26 +97,28 @@ const dense_attn_ulp_max: u32 = 3_985;
 /// measures, which is the same element the whole-case bound names for that case.
 const dense_attn_gate_ulp_max: u32 = 3_760;
 /// Worst distance from the recorded bytes of case 1 when every query head is re-derived from the
-/// *other* KV head, as this file measures it; the head test keeps the two equal.
-/// Units: ulps. It is far outside `dense_attn_ulp_max`, which the comptime block checks, so a bound
-/// grown wide enough to swallow a wrong mapping is a build error and not a passing test.
-const mirrored_worst_ulp: u32 = 2_179_754_182;
+/// *other* KV head, as this file measures it; the head test keeps the two equal. Units: ulps. That
+/// worst pair is a negative made value against a positive recorded one, so the count crosses zero
+/// and includes the one step from -0.0 to +0.0. It is far outside `dense_attn_ulp_max`, which the
+/// comptime block checks, so a bound grown wide enough to swallow a wrong mapping is a build error
+/// and not a passing test.
+const mirrored_worst_ulp: u32 = 2_179_754_183;
 /// Element of case 1's output section where that mirrored re-derivation's worst sits; the head test
 /// keeps it equal. Units: elements.
-const mirrored_worst_index: usize = 4_416;
+const mirrored_worst_index: u32 = 4_416;
 /// Worst distance from the recorded bytes of case 1 when every value is gated by the sigmoid of the
 /// gate of the next element of the same head, as this file measures it; the gate test keeps the two
 /// equal. Units: ulps.
 const shifted_gate_worst_ulp: u32 = 97_125_661;
 /// Element of case 1's output section where that shifted-gate worst sits; the gate test keeps it
 /// equal. Units: elements.
-const shifted_gate_worst_index: usize = 1_921;
+const shifted_gate_worst_index: u32 = 1_921;
 /// Each case's own worst difference, and the element of its output section where that worst is
 /// measured, in file order, as this file measures them. Units: ulps and elements. The recompute
 /// test keeps both equal to what it measures, so a case that drifted from its own worst is caught
 /// even when the maximum of the three stands still.
 const case_worst_ulp = [_]u32{ 3, 3_760, 3_985 };
-const case_worst_index = [_]usize{ 240, 4_814, 3_179 };
+const case_worst_index = [_]u32{ 240, 4_814, 3_179 };
 /// Output values each case reproduces bit for bit, and the count the recompute test prints
 /// for it, in file order, as this file measures them. Units: values. The recompute test keeps
 /// each equal to what it measures, so a golden byte that moves one value while leaving every
@@ -126,7 +131,7 @@ const case_exact_values = [_]u32{ 5_910, 3_653, 4_115 };
 /// the row maximum and the sum of the exponentials, which is why 5 127 of the 6 144 values move.
 const padded_differing_values: u32 = 5_127;
 const padded_worst_ulp: u32 = 628_424_783;
-const padded_worst_index: usize = 6_010;
+const padded_worst_index: u32 = 6_010;
 /// The worst difference the generator's own plain-f32 reference reports against ggml, as the
 /// generated README records it. Units: ulps. The README test below makes the document keep naming
 /// this number, which is how a regenerated file that moved the arithmetic is caught here rather
@@ -254,61 +259,13 @@ fn case_n_kv(case_index: usize) usize {
     return n;
 }
 
-/// Test helper: the order of an f32 among the f32 values, so that a distance in ulps is a
-/// subtraction. Negatives mirror around zero, which is why the sign has to be folded first.
-fn ulp_order(bits: u32) i32 {
-    const signed: i32 = @bitCast(bits);
-    if (signed >= 0) return signed;
-    return std.math.minInt(i32) - signed;
-}
-
-/// Test helper: how far apart two f32 values are, in ulps.
-fn ulp_difference(made: f32, golden: f32) u32 {
-    assert(std.math.isFinite(made) and std.math.isFinite(golden)); // a NaN has no ulp distance
-    const made_order = ulp_order(@bitCast(made));
-    const golden_order = ulp_order(@bitCast(golden));
-    const apart: i64 = @as(i64, made_order) - @as(i64, golden_order);
-    assert(apart <= 2 * @as(i64, std.math.maxInt(i32))); // two orders cannot overflow i64
-    if (apart < 0) return @intCast(-apart);
-    return @intCast(apart);
-}
-
-/// A section compared element by element: how many values are bit-identical, how many differ, how
-/// far apart the worst is and where. The index is what makes a bound meaningful: a worst of 4 000
-/// ulps at one value of a 6 144-value section is a cancellation, and the same worst at 6 000 of
-/// them is an implementation that computes a different op.
-const Report = struct {
-    exact_values: u32,
-    differing_values: u32,
-    worst_ulp: u32,
-    worst_index: usize,
-};
-
-/// Test helper: compare `made` against the f32 values held by `golden`, element by element.
-fn worst_ulp_difference(made: []const f32, golden: []const u8) Report {
-    assert(made.len * 4 == golden.len);
-    assert(made.len > 0); // an empty pair of sections would report a worst that never happened
-    var report: Report = .{
-        .exact_values = 0,
-        .differing_values = 0,
-        .worst_ulp = 0,
-        .worst_index = 0,
-    };
-    for (made, 0..) |value, index| {
-        const apart = ulp_difference(value, at(golden, index));
-        if (apart == 0) {
-            report.exact_values += 1;
-        } else {
-            report.differing_values += 1;
-        }
-        if (apart > report.worst_ulp) {
-            report.worst_ulp = apart;
-            report.worst_index = @intCast(index);
-        }
-        assert(report.worst_index < made.len); // the report names an element of the section
-    }
-    assert(report.exact_values + report.differing_values == made.len); // every value was counted
-    return report;
+/// Test helper: how many compared values were bit-identical: the number of values the caller
+/// compared, less the count the shared report carries as different. `made` is the array it was
+/// handed, and the assert fires for a caller that hands a report built from a longer section than
+/// the one it asks about.
+fn exact_values(report: compare.Report, made: []const f32) u32 {
+    assert(report.differing_elements <= made.len); // the count came out of this very section
+    return @intCast(made.len - report.differing_elements);
 }
 
 /// Test helper: the attention core of one query head of one case, before the gate, and the softmax
@@ -625,7 +582,7 @@ test "query head h reads kv head h/12, for every element of that head's output" 
     try expect(declared.worst_ulp <= dense_attn_ulp_max);
     rederive_case(1, mirrored_head, &wrong);
     const mirrored = worst_ulp_difference(&wrong, output_section(1));
-    try expect(mirrored.differing_values > 6000); // the heads that read the other KV head move
+    try expect(mirrored.differing_elements > 6000); // the heads that read the other KV head move
     try expectEqual(mirrored_worst_ulp, mirrored.worst_ulp); // pinned to this run's measurement
     try expectEqual(mirrored_worst_index, mirrored.worst_index); // and where that worst sits
     // The group boundary sits between heads 11 and 12, and each group is the whole 12 heads.
@@ -679,7 +636,7 @@ test "the gate is applied elementwise as sigmoid of the gate value" {
     const off = worst_ulp_difference(&shifted, output_section(1));
     try expectEqual(shifted_gate_worst_ulp, off.worst_ulp); // pinned to this run's measurement
     try expectEqual(shifted_gate_worst_index, off.worst_index); // and where that worst sits
-    try expect(off.differing_values > 6000);
+    try expect(off.differing_elements > 6000);
     // The gate of this case is far from constant, and no core value is zero, so the quotient of the
     // recorded output and the re-derived core is a sigmoid for every value of the section.
     var gate_low: f32 = input_at(1, gate_at);
@@ -699,15 +656,16 @@ test "the whole case is recomputed within the recorded ulp difference" {
         rederive_case(index, kv_of_head, &made);
         const report = worst_ulp_difference(&made, output_section(index));
         measured[index] = report.worst_ulp;
+        const exact = exact_values(report, &made); // values that matched bit for bit
         std.debug.print(
             "dense attention case {d}: {d} of {d} values exact, worst {d} ulps at element {d}\n",
-            .{ index, report.exact_values, output_values, report.worst_ulp, report.worst_index },
+            .{ index, exact, output_values, report.worst_ulp, report.worst_index },
         );
         try expectEqual(case_worst_ulp[index], report.worst_ulp); // this case's own measured worst
         try expectEqual(case_worst_index[index], report.worst_index); // and where it was measured
-        try expectEqual(case_exact_values[index], report.exact_values); // and how many still match
+        try expectEqual(case_exact_values[index], exact_values(report, &made)); // how many match
         try expect(report.worst_ulp <= dense_attn_ulp_max);
-        try expect(report.differing_values < output_values); // not every value drifts
+        try expect(report.differing_elements < output_values); // not every value drifts
     }
     // The bound is the worst of the three cases, and each case's own worst is named above: a
     // recompute that drifted one case further would move that case's number even if the maximum of
@@ -726,9 +684,9 @@ test "the report names the first element of a tie for the worst distance" {
     const made = [_]f32{ @bitCast(@as(u32, 0x3F7F_FFFF)), @bitCast(@as(u32, 0x4000_0001)) };
     const report = worst_ulp_difference(&made, &recorded);
     try expectEqual(@as(u32, 1), report.worst_ulp); // each value is one ulp off: a genuine tie
-    try expectEqual(@as(u32, 0), report.exact_values);
-    try expectEqual(@as(u32, 2), report.differing_values);
-    try expectEqual(@as(usize, 0), report.worst_index); // the first of the two, not the second
+    try expectEqual(@as(u32, 0), exact_values(report, &made));
+    try expectEqual(@as(u32, 2), report.differing_elements);
+    try expectEqual(@as(u32, 0), report.worst_index); // the first of the two, not the second
 }
 
 test "the file's three cases disagree with each other" {
@@ -825,13 +783,14 @@ test "the area's attention answers each case at the worst that case measures" {
         rederive_case(index, kv_of_head, &made); // the arithmetic this file already validates
         try expectEqual(@as(u32, 0), bits_apart(&out, &made)); // and the op agrees, bit for bit
         const report = worst_ulp_difference(&out, output_section(index));
+        const exact = exact_values(report, &out); // values that matched bit for bit
         std.debug.print(
             "dense attention op case {d}: {d} of {d} values exact, worst {d} ulps at element {d}\n",
-            .{ index, report.exact_values, output_values, report.worst_ulp, report.worst_index },
+            .{ index, exact, output_values, report.worst_ulp, report.worst_index },
         );
         try expectEqual(case_worst_ulp[index], report.worst_ulp); // this case's own measured worst
         try expectEqual(case_worst_index[index], report.worst_index); // and where it was measured
-        try expectEqual(case_exact_values[index], report.exact_values); // and how many still match
+        try expectEqual(case_exact_values[index], exact_values(report, &out)); // how many match
         try expect(report.worst_ulp <= dense_attn_ulp_max); // inside the bound the file names
     }
 }
@@ -886,7 +845,7 @@ test "the op reads its group's KV head and nothing behind a mask of minus infini
     const swapped = worst_ulp_difference(&out, output_section(1));
     try expectEqual(mirrored_worst_ulp, swapped.worst_ulp); // the mirror this file measures
     try expectEqual(mirrored_worst_index, swapped.worst_index); // and where that worst sits
-    try expect(swapped.differing_values > 6_000); // over half the 6 144, so both groups move
+    try expect(swapped.differing_elements > 6_000); // over half the 6 144, so both groups move
     try expect(swapped.worst_ulp > dense_attn_ulp_max); // and it is outside the bound
 
     // Case 2 hides rows 4..6 of its seven. The same case with those rows left out of its operands
@@ -974,7 +933,7 @@ test "the op reads the rows a case declares and not the padding the file records
     );
     const declared = worst_ulp_difference(&out, output_section(0));
     try expectEqual(case_worst_ulp[0], declared.worst_ulp); // the declared count reproduces case 0
-    try expectEqual(case_exact_values[0], declared.exact_values); // at the count this file measured
+    try expectEqual(case_exact_values[0], exact_values(declared, &out)); // the count it measured
     for (0..rows) |row| mask[row] = 0; // the case's mask row has no hidden key to hold it back
     // The operands of a reader that takes the file's width for the case's count: with `rows` keys,
     // the file's own kv-head-major row order is already the order the op reads, so the seven
@@ -996,7 +955,7 @@ test "the op reads the rows a case declares and not the padding the file records
         @intCast(head_elements),
     );
     const padded = worst_ulp_difference(&out, output_section(0));
-    try expectEqual(padded_differing_values, padded.differing_values); // pinned to this measurement
+    try expectEqual(padded_differing_values, padded.differing_elements); // this measurement
     try expectEqual(padded_worst_ulp, padded.worst_ulp); // and to how far off it is
     try expectEqual(padded_worst_index, padded.worst_index); // and to where that worst sits
 }

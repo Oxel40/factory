@@ -9,6 +9,8 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
+const expect = std.testing.expect;
+const expectEqual = std.testing.expectEqual;
 const quant = @import("quant"); // `build.zig` points this at the area root that re-exports it
 const TensorType = quant.TensorType;
 const sample = @import("sample.zig"); // the case reader, whose f32 width the helpers use
@@ -185,4 +187,139 @@ pub fn count_differences(made: []const f32, output: []const u8) u32 {
         }
     }
     return different;
+}
+
+/// Test helper: the bits of one f32 as an ordered key that grows with the value: a negative float
+/// keeps its sign bit and has its 31 magnitude bits inverted, which sorts -max below -1.0 below
+/// -0.0, and the whole is read as `i32`, where the most negative float is the most negative key
+/// and +max the most positive. The distance between two keys is the number of representable f32
+/// values between them, one for -0.0 and +0.0.
+pub fn ulp_order(bits: u32) i32 {
+    const flipped: u32 = if (bits & 0x8000_0000 != 0) bits ^ 0x7FFF_FFFF else bits;
+    return @bitCast(flipped);
+}
+
+/// Test helper: how many f32 steps `made` sits from `golden`. Every key is an `i32`, so the
+/// distance fits a `u32`. A quiet NaN carries the key of a huge negative, which puts it over two
+/// billion steps from any finite value: an output slot the op left unwritten - one still holding
+/// `unwritten` above - is never inside a bound of a few ulps, and that is how an unwritten slot is
+/// caught here, without an assert that would panic before the report was printed.
+pub fn ulp_difference(made: f32, golden: f32) u32 {
+    const apart: i64 = @as(i64, ulp_order(@bitCast(made))) -
+        @as(i64, ulp_order(@bitCast(golden)));
+    return @intCast(if (apart < 0) -apart else apart);
+}
+
+/// What one comparison of an op's output against a golden output section reports: the largest ulp
+/// difference over its elements, the index of the first element that reached it, and how many
+/// elements differ at all. Every field is read: `worst_ulp` against the caller's own bound, and
+/// the other two by the tests that pin where a difference was measured and how many there are.
+pub const Report = struct {
+    worst_ulp: u32,
+    worst_index: u32,
+    differing_elements: u32,
+};
+
+/// Test helper: the worst ulp difference between the `made.len` values `made` holds and the f32
+/// values `golden` holds, element by element. When any element differs, the worst one is printed -
+/// its index, both bit patterns and its distance - before the Report is returned, so a drifting
+/// element is named on the way to the failed comparison instead of hidden behind an assert: this
+/// function holds no bound, because the bound is a property of the op and lives in the caller's
+/// `<op>_ulp_max`. The `>` of the worst scan is what names the first element of a tie.
+pub fn worst_ulp_difference(made: []const f32, golden: []const u8) Report {
+    assert(made.len * sample.f32_bytes_per_element == golden.len); // one f32 per four bytes
+    assert(made.len > 0); // an empty pair of sections would report a worst that never happened
+    var report: Report = .{ .worst_ulp = 0, .worst_index = 0, .differing_elements = 0 };
+    for (made, 0..) |value, index| {
+        const at = index * sample.f32_bytes_per_element;
+        const golden_bits = std.mem.readInt(u32, golden[at..][0..4], .little);
+        const apart = ulp_difference(value, @bitCast(golden_bits));
+        if (apart != 0) report.differing_elements += 1;
+        if (apart > report.worst_ulp) {
+            report.worst_ulp = apart;
+            report.worst_index = @intCast(index);
+        }
+    }
+    if (report.differing_elements != 0) {
+        const at = report.worst_index * sample.f32_bytes_per_element;
+        const golden_bits = std.mem.readInt(u32, golden[@intCast(at)..][0..4], .little);
+        const line = "golden output[{d}] {x:0>8} is {d} ulps from {x:0>8}, {d} of {d} differ\n";
+        std.debug.print(line, .{
+            report.worst_index,
+            @as(u32, @bitCast(made[@intCast(report.worst_index)])),
+            report.worst_ulp,
+            golden_bits,
+            report.differing_elements,
+            made.len,
+        });
+    }
+    return report;
+}
+
+test "the ulp distance counts representable f32 steps, and an unwritten slot is over two billion" {
+    const one: f32 = 1.0; // bits 0x3F80_0000, the ulp of this binade is 2^-23
+    try expectEqual(@as(u32, 0), ulp_difference(one, one)); // a value against itself
+    try expectEqual(@as(u32, 1), ulp_difference(one, @bitCast(@as(u32, 0x3F80_0001)))); // its next
+    try expectEqual(@as(u32, 1), ulp_difference(@bitCast(@as(u32, 0x3F80_0001)), one)); // both ways
+    // The two zeros are neighbours one step apart, because the key folds the sign bit instead of
+    // mirroring magnitudes around zero: -0.0 carries the key -1 and +0.0 the key 0.
+    try expectEqual(@as(u32, 1), ulp_difference(0.0, -0.0));
+    try expectEqual(@as(u32, 1), ulp_difference(-0.0, 0.0));
+    // A sign change crosses every value in between: -1.0 and 1.0 sit 2 * 0x3F80_0000 + 1 =
+    // 2_130_706_433 steps apart, and that distance is the same from either end.
+    try expectEqual(@as(u32, 2_130_706_433), ulp_difference(-1.0, 1.0));
+    try expectEqual(@as(u32, 2_130_706_433), ulp_difference(1.0, -1.0));
+    // What an output slot the op never wrote holds: `unwritten`, a quiet NaN, over two billion
+    // steps from any finite value and therefore inside no op's bound.
+    try expectEqual(@as(u32, 2_147_483_648), ulp_difference(unwritten, 0.0));
+    try expectEqual(@as(u32, 2_147_483_648), ulp_difference(0.0, unwritten));
+    try expectEqual(@as(u32, 3_212_836_864), ulp_difference(unwritten, one)); // and from 1.0
+    // The key itself is monotone, which is what makes the distance a subtraction of keys: the
+    // most negative float below -1.0 below -0.0 below +0.0 below 1.0 below the most positive.
+    const keys = [_]i32{
+        ulp_order(@bitCast(-std.math.floatMax(f32))),
+        ulp_order(@bitCast(@as(f32, -1.0))),
+        ulp_order(@bitCast(@as(f32, -0.0))),
+        ulp_order(@bitCast(@as(f32, 0.0))),
+        ulp_order(@bitCast(@as(f32, 1.0))),
+        ulp_order(@bitCast(std.math.floatMax(f32))),
+    };
+    assert(keys[0] < keys[1] and keys[1] < keys[2] and keys[2] < keys[3]);
+    assert(keys[3] < keys[4] and keys[4] < keys[5]);
+    assert(keys[2] == -1 and keys[3] == 0); // the two zeros, and the one step between them
+}
+
+test "the report counts the differences and names the first element of a tie for the worst" {
+    // Three values against three recorded ones. Elements 0 and 1 sit 3 ulps from their recorded
+    // value and element 2 agrees with it, so the worst is a genuine tie and the scan's `>` must
+    // name element 0: every ulp bound in this area is quoted at the element it was measured at,
+    // and a report that named the last element of a tie would point a fix at the wrong one.
+    const unit: u32 = @bitCast(@as(f32, 1.0));
+    const off: u32 = unit + 3; // 3 ulps from 1.0, the same sign and exponent
+    var golden: [12]u8 = undefined;
+    std.mem.writeInt(u32, golden[0..4], off, .little); // 1.0 is 3 ulps from it
+    std.mem.writeInt(u32, golden[4..8], unit, .little); // and the value 3 ulps away is 3 from it
+    std.mem.writeInt(u32, golden[8..12], unit, .little); // the third element agrees with the golden
+    const made = [_]f32{ @bitCast(unit), @bitCast(off), @bitCast(unit) };
+    const report = worst_ulp_difference(&made, &golden);
+    try expectEqual(@as(u32, 3), report.worst_ulp);
+    try expectEqual(@as(u32, 2), report.differing_elements);
+    try expectEqual(@as(u32, 0), report.worst_index);
+    // The fixture's own shape, which is what the three pins above are about: a section is one f32
+    // per four bytes, and only its middle pair of values agrees.
+    assert(golden.len == made.len * sample.f32_bytes_per_element);
+    assert(@as(u32, @bitCast(made[2])) == std.mem.readInt(u32, golden[8..][0..4], .little));
+}
+
+test "the report returns a difference no bound holds instead of asserting it away" {
+    // An op that never wrote this section at all: the one value still holds `unwritten`, so the
+    // report carries the NaN distance of `ulp_difference` above, and it is the caller's own bound
+    // comparison that fails - after the print. An `std.math.isFinite` assert in the distance, or a
+    // bound check inside this function, would panic here and name nothing.
+    const golden = [_]u8{ 0x00, 0x00, 0x80, 0x3F }; // 1.0f
+    const made = [_]f32{unwritten};
+    const report = worst_ulp_difference(&made, &golden);
+    try expectEqual(@as(u32, 1), report.differing_elements); // the slot differs in every bit
+    try expectEqual(@as(u32, 0), report.worst_index); // and it is the one the print names
+    try expectEqual(@as(u32, 3_212_836_864), report.worst_ulp); // over two billion ulps
 }

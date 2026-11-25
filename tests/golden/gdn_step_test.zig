@@ -17,7 +17,10 @@ const expect = std.testing.expect;
 const expectError = std.testing.expectError;
 const expectEqual = std.testing.expectEqual;
 const sample = @import("sample.zig");
+const compare = @import("compare.zig"); // the ulp harness the golden op test files share
 const ops = @import("ops"); // `build.zig` points this at `src/ops.zig`
+const ulp_difference = compare.ulp_difference; // the three the shared harness holds
+const worst_ulp_difference = compare.worst_ulp_difference;
 
 const gdn_step_bin: []const u8 = @embedFile("ops/gdn_step.bin");
 const ops_readme: []const u8 = @embedFile("ops/README.md");
@@ -145,24 +148,6 @@ fn output_at(case_index: usize, index: usize) f32 {
     return at(output_section(case_index), index);
 }
 
-/// Test helper: the f32 order of the bits, so a difference in ulps is a difference in order.
-fn ulp_order(bits: u32) i32 {
-    const signed: i32 = @bitCast(bits);
-    if (signed >= 0) return signed;
-    return std.math.minInt(i32) - signed;
-}
-
-/// Test helper: how far apart two f32 values are, in ulps.
-fn ulp_difference(made: f32, golden: f32) u32 {
-    assert(std.math.isFinite(made) and std.math.isFinite(golden)); // a NaN has no ulp distance
-    const made_order = ulp_order(@bitCast(made));
-    const golden_order = ulp_order(@bitCast(golden));
-    const apart: i64 = @as(i64, made_order) - @as(i64, golden_order);
-    assert(apart <= 2 * @as(i64, std.math.maxInt(i32))); // two orders cannot overflow i64
-    if (apart < 0) return @intCast(-apart);
-    return @intCast(apart);
-}
-
 /// Test helper: the step of one value head, re-derived in f32 from the operands the file holds.
 /// `key_of` says which recorded key head the value head reads, which is the mapping under test;
 /// `o_out` and `state_out` are written in the file's own element order.
@@ -231,38 +216,6 @@ fn rederive_case(case_index: usize, key_of: fn (usize) usize, made: []f32) void 
 fn key_head_recorded(head: usize) usize {
     assert(head < value_heads); // a recorded value head of this file
     return head % key_heads;
-}
-
-/// How far one re-derived output section is from the bytes the file holds for it.
-const Report = struct {
-    differing_elements: u32,
-    worst_ulp: u32,
-    worst_index: u32,
-};
-
-/// Test helper: does `difference` fit the bound this file names? It is the one predicate every
-/// re-derived element of this module is judged by, so the tests name it rather than the constant.
-fn within_ulp_bound(difference: u32) bool {
-    assert(gdn_ulp_max > 0); // a bound of none would judge nothing
-    return difference <= gdn_ulp_max;
-}
-
-/// Test helper: the worst ulp difference between the `made.len` values `made` holds and the f32
-/// section `golden` holds, and how many of the elements differ at all.
-fn worst_ulp_difference(made: []const f32, golden: []const u8) Report {
-    assert(made.len * 4 == golden.len);
-    assert(made.len > 0); // an empty pair of sections would report a worst that never happened
-    var report: Report = .{ .differing_elements = 0, .worst_ulp = 0, .worst_index = 0 };
-    for (made, 0..) |value, index| {
-        const apart = ulp_difference(value, at(golden, index));
-        if (apart != 0) report.differing_elements += 1;
-        if (apart > report.worst_ulp) {
-            report.worst_ulp = apart;
-            report.worst_index = @intCast(index);
-        }
-        assert(report.worst_index < made.len); // the report names an element of the section
-    }
-    return report;
 }
 
 /// Test helper: the output section of the `case_index`th case, as the bytes the file holds.
@@ -423,7 +376,7 @@ test "the step re-derived in f32 matches the recorded o and state within gdn_ulp
             report.worst_ulp,
             report.worst_index,
         });
-        assert(within_ulp_bound(report.worst_ulp));
+        assert(report.worst_ulp <= gdn_ulp_max); // inside the bound this file names
         assert(report.differing_elements > 0); // the bound is about a real set of roundings
         try expectEqual(measured_ulp[case_index], report.worst_ulp);
         try expectEqual(measured_index[case_index], report.worst_index);
@@ -432,7 +385,7 @@ test "the step re-derived in f32 matches the recorded o and state within gdn_ulp
         try expectEqual(measured_differing[case_index], report.differing_elements);
     }
     // The bound is that worst itself and not a round number padded above it: one ulp wider and
-    // every within_ulp_bound call above still passes, so this is what says where the bound sits.
+    // every `<= gdn_ulp_max` above still passes, so this is what says where the bound sits.
     assert(gdn_ulp_max == measured_worst);
 }
 

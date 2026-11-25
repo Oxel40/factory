@@ -1,0 +1,3 @@
+- 22:27:24Z started T-091: One ULP comparison harness for every golden op test (branch factory/T-091-20261125T222717Z, base 6dd79eede02f)
+- 23:24:40Z round 1: fitness gates pass
+- 23:54:56Z round 1: evaluator verdict APPROVE

@@ -646,6 +646,8 @@ const model_moved_slots: u16 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 7) | (1 <<
 const crafted_moved_slots: u16 = model_moved_slots | (1 << 0);
 
 const unwritten = compare.unwritten;
+const ulp_difference = compare.ulp_difference; // the ulp distance of the whole golden area
+const worst_ulp_difference = compare.worst_ulp_difference; // and its worst-of-a-section report
 
 /// What one comparison of an op's weights against a golden output section reports.
 const Report = struct {
@@ -656,31 +658,12 @@ const Report = struct {
     total_made: f64,
 };
 
-fn ulp_order(bits: u32) i32 {
-    const flipped: u32 = if (bits & 0x8000_0000 != 0) bits ^ 0x7FFF_FFFF else bits;
-    return @bitCast(flipped);
-}
-
-/// Test helper: how many f32 steps two values sit apart on the bit line. A NaN - an output slot the
-/// op left unwritten - sits four billion steps from any finite value, so it is never inside a bound
-/// of two.
-fn ulp_difference(made: f32, golden: f32) u32 {
-    const apart: i64 = @as(i64, ulp_order(@bitCast(made))) -
-        @as(i64, ulp_order(@bitCast(golden)));
-    return @intCast(if (apart < 0) -apart else apart);
-}
-
-/// Test helper: whether one weight's ulp difference sits inside the bound above.
-fn within_ulp_bound(difference: u32) bool {
-    return difference <= router_ulp_max;
-}
-
 /// Test helper: what one weight adds to a report: its share of the sum, the count and mask of the
 /// weights that differ, and the worst distance so far. Every comparison of this file routes through
 /// `ulp_difference` and this function, so a bound no weight reaches is caught by the mask and the
 /// count, not only by the worst value.
 fn add_weight(report: *Report, slot: u32, apart: u32, made: f32) void {
-    assert(within_ulp_bound(apart)); // a weight outside the bound is reported, not absorbed
+    assert(apart <= router_ulp_max); // a weight outside the bound is refused, not absorbed
     report.total_made += @as(f64, made);
     if (apart == 0) return;
     report.differing_weights += 1;
@@ -692,9 +675,14 @@ fn add_weight(report: *Report, slot: u32, apart: u32, made: f32) void {
 }
 
 /// Test helper: the worst ulp difference between the `made.len` weights `made` holds and the f32
-/// values `output` holds, slot by slot.
+/// values `output` holds, slot by slot, and this file's own two additions to it: the sum of the
+/// weights and the mask of the slots whose weight differs. The shared scan of the golden area runs
+/// first, so its line names a drifting weight before the bound assert in `add_weight` below can
+/// stop the run, and the three asserts that follow tie this file's count, worst and slot to the
+/// report that scan built.
 fn compare_weights(made: []const f32, output: []const u8) Report {
     assert(made.len * sample.f32_bytes_per_element == output.len); // the section the header priced
+    const shared = worst_ulp_difference(made, output);
     var report: Report = .{
         .differing_weights = 0,
         .worst_ulp = 0,
@@ -707,13 +695,9 @@ fn compare_weights(made: []const f32, output: []const u8) Report {
         const golden_bits = std.mem.readInt(u32, output[at..][0..4], .little);
         add_weight(&report, @intCast(index), ulp_difference(value, @bitCast(golden_bits)), value);
     }
-    if (report.worst_ulp > router_ulp_max) {
-        std.debug.print("router weight[{d}] is {x:0>8}, {d} ulps from the golden\n", .{
-            report.worst_slot,
-            @as(u32, @bitCast(made[@intCast(report.worst_slot)])),
-            report.worst_ulp,
-        });
-    }
+    assert(shared.worst_ulp == report.worst_ulp); // the two scans agree on the worst distance
+    assert(shared.differing_elements == report.differing_weights); // on how many weights moved
+    assert(shared.worst_index == report.worst_slot); // and on the slot that reached it first
     return report;
 }
 
@@ -864,18 +848,20 @@ test "the ulp distance counts f32 steps, and the bound sits between 2 and 3 of t
     const up_3: f32 = @bitCast(@as(u32, 0x3F80_0003));
     try std.testing.expectEqual(@as(u32, 2), ulp_difference(one, up_2));
     try std.testing.expectEqual(@as(u32, 3), ulp_difference(one, up_3));
-    try std.testing.expect(within_ulp_bound(2));
-    try std.testing.expect(!within_ulp_bound(3));
+    // The bound on both sides of itself, measured with the distance the weights are judged by: 2
+    // steps fit `router_ulp_max` and 3 do not, so the constant moved by one fails here.
+    try std.testing.expect(ulp_difference(one, up_2) <= router_ulp_max);
+    try std.testing.expect(!(ulp_difference(one, up_3) <= router_ulp_max));
     // A weight at the scale of the golden's - 0.16, the largest of the model case - is 2 ulps from
     // the golden when its bits move by two steps of its own binade, which is what makes the bound a
     // statement about every slot and not about the largest one alone.
     const weight: f32 = 0.164161116; // the model case's first weight, bits 0x3E28_5107
     const weight_2: f32 = @bitCast(@as(u32, @bitCast(weight)) + 2);
     try std.testing.expectEqual(@as(u32, 2), ulp_difference(weight_2, weight));
-    try std.testing.expect(within_ulp_bound(ulp_difference(weight_2, weight)));
+    try std.testing.expect(ulp_difference(weight_2, weight) <= router_ulp_max);
     // The two orders of 1.0 sit 1 apart across zero, and an unwritten slot (a NaN) is billions of
     // steps away, so a weight the op never wrote is never inside the bound.
     try std.testing.expectEqual(@as(u32, 1), ulp_difference(0.0, -0.0));
-    const nan: f32 = @bitCast(@as(u32, 0xFFFF_FFFF)); // what an unwritten slot holds
-    try std.testing.expect(!within_ulp_bound(ulp_difference(nan, one)));
+    const nan: f32 = unwritten; // what an unwritten output slot holds
+    try std.testing.expect(!(ulp_difference(nan, one) <= router_ulp_max));
 }

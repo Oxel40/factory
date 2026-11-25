@@ -19,7 +19,10 @@ const expect = std.testing.expect;
 const expectError = std.testing.expectError;
 const expectEqual = std.testing.expectEqual;
 const sample = @import("sample.zig");
+const compare = @import("compare.zig"); // the ulp harness the golden op test files share
 const ops = @import("ops");
+const ulp_difference = compare.ulp_difference; // the three the shared harness holds
+const worst_ulp_difference = compare.worst_ulp_difference;
 
 const hc_mix_bin: []const u8 = @embedFile("ops/hc_mix.bin");
 const ops_readme: []const u8 = @embedFile("ops/README.md");
@@ -231,56 +234,6 @@ fn section_of(case_index: usize, which: Section) []const u8 {
     return hc_mix_bin[first .. first + len];
 }
 
-/// Test helper: the f32 order of the bits, so a difference in ulps is a difference in order.
-fn ulp_order(bits: u32) i32 {
-    const signed: i32 = @bitCast(bits);
-    if (signed >= 0) return signed;
-    return std.math.minInt(i32) - signed;
-}
-
-/// Test helper: how far apart two f32 values are, in ulps.
-fn ulp_difference(made: f32, golden: f32) u32 {
-    assert(std.math.isFinite(made) and std.math.isFinite(golden)); // a NaN has no ulp distance
-    const made_order = ulp_order(@bitCast(made));
-    const golden_order = ulp_order(@bitCast(golden));
-    const apart: i64 = @as(i64, made_order) - @as(i64, golden_order);
-    assert(apart <= 2 * @as(i64, std.math.maxInt(i32))); // two orders cannot overflow i64
-    if (apart < 0) return @intCast(-apart);
-    return @intCast(apart);
-}
-
-/// How far one re-derived section is from the bytes the file holds for it.
-const Report = struct {
-    differing_elements: u32,
-    worst_ulp: u32,
-    worst_index: u32,
-};
-
-/// Test helper: does `difference` fit the bound this file names? It is the one predicate every
-/// re-derived element of this module is judged by, so the tests name it rather than the constant.
-fn within_ulp_bound(difference: u32) bool {
-    assert(hc_ulp_max > 0); // a bound of none would judge nothing
-    return difference <= hc_ulp_max;
-}
-
-/// Test helper: the worst ulp difference between the `made.len` values `made` holds and the f32
-/// section `golden` holds, and how many of the elements differ at all.
-fn worst_ulp_difference(made: []const f32, golden: []const u8) Report {
-    assert(made.len * 4 == golden.len);
-    assert(made.len > 0); // an empty pair of sections would report a worst that never happened
-    var report: Report = .{ .differing_elements = 0, .worst_ulp = 0, .worst_index = 0 };
-    for (made, 0..) |value, index| {
-        const apart = ulp_difference(value, at(golden, index));
-        if (apart != 0) report.differing_elements += 1;
-        if (apart > report.worst_ulp) {
-            report.worst_ulp = apart;
-            report.worst_index = @intCast(index);
-        }
-        assert(report.worst_index < made.len); // the report names an element of the section
-    }
-    return report;
-}
-
 /// Test helper: how many of the `made.len` values differ, in bits, from the `golden.len` bytes
 /// beside them. This is the count that separates two orders of summation, where a ulp bound
 /// inside the recorded noise would not.
@@ -489,7 +442,7 @@ test "the normed streams are the grouped rms norm times the recorded gamma row" 
             }
         }
         const report = worst_ulp_difference(&made, section_of(case_index, .output)[0 .. dim * 4]);
-        try expect(within_ulp_bound(report.worst_ulp));
+        try expect(report.worst_ulp <= hc_ulp_max); // inside the bound this file names
         try expectEqual(measured_ulp[case_index][0], report.worst_ulp);
         assert(made[0] != made[width]); // stream 0 and stream 1 are not the same row
         assert(made[dim - 1] != made[width - 1]); // nor is the last element of either
@@ -521,7 +474,7 @@ test "the recorded silu is the silu of the down-projection's result divided by t
         for (0..rank) |index| made[index] = derive_silu(case_index, index);
         const golden = section_of(case_index, .output)[silu_at * 4 ..][0 .. rank * 4];
         const report = worst_ulp_difference(&made, golden);
-        try expect(within_ulp_bound(report.worst_ulp));
+        try expect(report.worst_ulp <= hc_ulp_max); // inside the bound this file names
         try expectEqual(measured_ulp[case_index][1], report.worst_ulp);
         // The scaled input is not the raw one: silu of `lo` itself is a different row, so the
         // division by the stream count is a step the bytes pin, not a rounding.
@@ -541,7 +494,7 @@ test "the mixed stream is the gated mean of the four streams in the graph's own 
         for (0..width) |element| made[element] = derive_mixed(case_index, element, scales);
         const golden = section_of(case_index, .output)[mixed_at * 4 ..][0 .. width * 4];
         const report = worst_ulp_difference(&made, golden);
-        try expect(within_ulp_bound(report.worst_ulp));
+        try expect(report.worst_ulp <= hc_ulp_max); // inside the bound this file names
         try expectEqual(measured_ulp[case_index][2], report.worst_ulp);
         // The graph sums streams 0..3 and divides once at the end; dividing each stream first is a
         // different sum, and the count of elements it moves pins that order in the bytes.
@@ -589,7 +542,7 @@ test "the combined streams add the scaled block output to each residual stream" 
     }
     const golden = section_of(0, .output)[combine_at * 4 ..][0 .. dim * 4];
     const report = worst_ulp_difference(&made, golden);
-    try expect(within_ulp_bound(report.worst_ulp));
+    try expect(report.worst_ulp <= hc_ulp_max); // inside the bound this file names
     try expectEqual(measured_combine_ulp, report.worst_ulp);
     // The weight is `2 * sigmoid(inject/4)` per stream, not `sigmoid(2*inject/4)` and not the same
     // weight for all four streams: each of those reads a different row of the output section.
@@ -715,7 +668,7 @@ const hyper_differing = [_][4]u32{
 fn check_stage(stage: u32, case_index: u32, made: []const f32, golden: []const u8) !void {
     assert(made.len > 0 and made.len * 4 == golden.len); // the stage's section, no more and no less
     const report = worst_ulp_difference(made, golden);
-    try expect(within_ulp_bound(report.worst_ulp)); // the bound the README states for this file
+    try expect(report.worst_ulp <= hc_ulp_max); // the bound the README states for this file
     try expectEqual(hyper_measured_ulp[case_index][stage], report.worst_ulp);
     try expectEqual(hyper_differing[case_index][stage], bits_differing(made, golden));
     try expectEqual(hyper_worst_index[case_index][stage], report.worst_index);
