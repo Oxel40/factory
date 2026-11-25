@@ -1,6 +1,6 @@
 //! The golden CPU ops of `tests/golden/ops/`, one file per reference op of milestone M2, read
 //! through the case framing of `sample.zig`: what each case declares, what its three sections
-//! cost, and the byte ranges the generated file gives them. The seven op generators of
+//! cost, and the byte ranges the generated file gives them. The eight op generators of
 //! `tests/golden/gen/` build each case as a one-thread ggml graph and write ggml's answer, so
 //! these tests pin the framing and the bytes
 //! rather than re-deriving the arithmetic: one FNV-1a per file and one per output section say
@@ -39,6 +39,11 @@ const conv1d_bin: []const u8 = @embedFile("ops/conv1d.bin");
 /// the fourth case kind of the second framing; it enters the byte budget below and nowhere else in
 /// this module.
 const gdn_step_bin: []const u8 = @embedFile("ops/gdn_step.bin");
+
+/// The dense gated attention golden of `tests/golden/dense_attn_test.zig`, the eighth op file and
+/// the fifth case kind of the second framing; it enters the byte budget below and nowhere else in
+/// this module.
+const dense_attn_bin: []const u8 = @embedFile("ops/dense_attn.bin");
 const files = compare.files; // one table row per case of each of them
 const rms_norm_cases = compare.rms_norm_cases;
 const matvec_cases = compare.matvec_cases;
@@ -50,8 +55,9 @@ const ops_readme = @embedFile("ops/README.md");
 /// Size budget of the op goldens. Units: bytes, over the files of `tests/golden/ops/` together;
 /// the thirteen quant files hold a budget of their own in `framing_test.zig`, and both are
 /// exclusive. The three files of the case framing measure 268 272 bytes, the rope
-/// file of the second framing adds 213 152, the router file 4 288, the conv file 9 248 and the
-/// recurrent-step file 1 589 376, so a wider case or another format still fits.
+/// file of the second framing adds 213 152, the router file 4 288, the conv file 9 248, the
+/// recurrent-step file 1 589 376 and the dense-attention file 307 380, so a wider case or another
+/// format still fits.
 const op_file_bytes_max: u64 = 4_194_304; // four mebibytes, an exclusive bound
 
 comptime {
@@ -66,9 +72,12 @@ comptime {
     // The conv file: the two cases of one DeltaNet head, measured from the generated file.
     assert(conv1d_bin.len == 9_248);
     // The recurrent-step file: two cases of six value heads, measured from the generated file. It
-    // is the file at the two count limits of the framing and the widest of the seven.
+    // is the file at the two count limits of the framing and the widest of the eight.
     assert(gdn_step_bin.len == 1_589_376);
     assert(gdn_step_bin.len < op_file_bytes_max);
+    // The dense-attention file: three cases of 24 query heads, the second framing's fifth case
+    // kind, measured from the generated file. It is the file at the framing's case-count limit.
+    assert(dense_attn_bin.len == 307_380);
     // One table row per case of each file, and the matvec file is the one at the case limit.
     assert(rms_norm_cases.len == 1);
     assert(matvec_cases.len == sample.case_count_max);
@@ -170,14 +179,21 @@ test "the op files fit their budget and each holds what its name says" {
         assert(file.bytes.len > 0); // an empty file would hold no op at all
     }
     // The rope file is not one of the `files` table, which is the case framing's own table; the
-    // fourth, fifth, sixth and seventh files add 213 152 of rope bytes, 4 288 of router bytes,
-    // 9 248 of conv bytes and 1 589 376 of recurrent-step bytes to the 268 272 of case framing,
-    // 2 084 336 in all.
+    // fourth, fifth, sixth, seventh and eighth files add 213 152 of rope bytes, 4 288 of router
+    // bytes, 9 248 of conv bytes, 1 589 376 of recurrent-step bytes and 307 380 of dense-attention
+    // bytes to the 268 272 of case framing, 2 391 716 in all.
     total += mrope_bin.len;
     total += router_bin.len;
     total += conv1d_bin.len;
     total += gdn_step_bin.len;
-    assert(fits_budget(total)); // the seven files together, against the budget that holds them
+    total += dense_attn_bin.len;
+    // The whole sum, not just that it fits: a file left out of the sum would move it, so the sum
+    // covers every file of `tests/golden/ops/` the budget above is about.
+    try std.testing.expectEqual(@as(u64, 2_391_716), total);
+    // And the generated document records that same total for that same set, so a golden file added
+    // to the directory without the README, or a README moved without the sum, fails here.
+    try std.testing.expect(std.mem.indexOf(u8, ops_readme, "cost 2 391 716 bytes in all") != null);
+    assert(fits_budget(total)); // the eight files together, against the budget that holds them
     // The budget on both sides of its own bound. 4 MiB is 4096 x 1024 = 4 194 304 bytes and the
     // budget is exclusive, so 4 194 303 bytes of goldens fit and 4 194 304 do not: a budget
     // constant moved by one byte would let through a golden set the limit of the task refuses,
@@ -551,6 +567,8 @@ test "the README names the tensors, the metadata and the ggml build the run reco
         "mrope.bin", // the rope file the run wrote
         "conv1d.bin", // the conv file the run wrote
         "gdn_step.bin", // the recurrent-step file the run wrote
+        "dense_attn.bin", // the dense-attention file the run wrote
+        "Dense attention", // the heading of that file's own README section
         "qwen4exp.ssm.conv_kernel", // the width the conv cases declare
         "0x4C6165644F664C65", // the seed of the input generator
         "Strata commit:", // which ggml made these bytes
@@ -558,10 +576,11 @@ test "the README names the tensors, the metadata and the ggml build the run reco
     for (named) |name| {
         try std.testing.expect(std.mem.indexOf(u8, ops_readme, name) != null);
     }
-    // The order `run.sh` appends the seven programs' stdout in is a fact about these bytes: the
-    // Cases rows the three case-framing programs print, then the metadata and accuracy block the
-    // second matvec run prints, then the sections the four second-framing programs print. A
-    // program moved along that loop moves the four offsets below next to each other.
+    // The order `run.sh` appends the eight programs' nine stdouts in is a fact about these bytes:
+    // the Cases rows the three case-framing programs print, then the metadata and accuracy block
+    // the second matvec run prints, then the sections the five second-framing programs print. A
+    // program moved along either of those loops, or that second matvec run moved among them, fails
+    // one of the asserts below.
     const swiglu_row = std.mem.indexOf(u8, ops_readme, "| swiglu.bin | swiglu |") orelse
         return error.TestUnexpectedResult; // the last row of the Cases table
     const accuracy = std.mem.indexOf(u8, ops_readme, "## Matvec accuracy") orelse
@@ -572,9 +591,16 @@ test "the README names the tensors, the metadata and the ggml build the run reco
         u8,
         ops_readme,
         "## DeltaNet recurrent step (the second framing's fourth case kind)",
-    ) orelse return error.TestUnexpectedResult; // the last second-framing section
+    ) orelse return error.TestUnexpectedResult; // the fourth second-framing section
+    const attn_section = std.mem.indexOf(
+        u8,
+        ops_readme,
+        "## Dense attention (the second framing's fifth case kind)",
+    ) orelse return error.TestUnexpectedResult; // the fifth second-framing section
     assert(swiglu_row < accuracy and accuracy < rope_section); // the order the file reads
-    assert(rope_section < step_section); // the step section the seventh program appends comes last
+    // Each section follows the one the program before it appended, and the dense-attention section
+    // of the last program in that loop comes after the recurrent-step section.
+    assert(rope_section < step_section and step_section < attn_section);
     // The generator's own fallback for a name it could not read: its absence is what makes the
     // lines above a fact about this model rather than a placeholder the run left in.
     try std.testing.expectEqual(@as(u32, 0), count(ops_readme, "unknown"));

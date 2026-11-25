@@ -391,9 +391,9 @@ static void print_step_readme(const struct model * model, const struct step_shap
            "the step in f32 and count the ulp difference per element against the bound they name.\n",
            step_head_size);
     printf("\nOne case costs 16 + %u + %u + %u bytes, so the file costs %u bytes for its %u cases,\n"
-           "and the seven files of this directory cost %s.\n",
+           "and the eight .bin files this run writes cost %s in all.\n",
            step_input_elements * 4u, step_aux_elements * 4u, step_output_elements * 4u,
-           (unsigned) step_case_bytes, step_case_count, "2 084 336 bytes in all");
+           (unsigned) step_case_bytes, step_case_count, "2 391 716 bytes");
     printf("\nrng stream | starting state | input section bytes | output section bytes | o + state ulp\n");
     printf("--- | --- | --- | --- | ---\n");
 }

@@ -1,0 +1,12 @@
+- 05:47:55Z started T-084: Golden data for gated dense attention, one query token (branch factory/T-084-20261125T054749Z, base 3aa3e3e0c33a)
+- 07:52:50Z round 1: implementer timed out
+- 07:53:14Z round 1: fitness gates pass
+- 08:11:45Z round 1: evaluator verdict REVISE
+- 08:32:24Z round 2: implementer exited without a report (exited on its own:     printf("|)
+- 08:32:24Z round 2: implementer attempt 1 changed nothing (status 1, 1233 s)
+- 09:52:28Z round 2: implementer timed out
+- 09:52:52Z round 2: fitness gates failed
+- 10:33:07Z round 3: fitness gates pass
+- 11:03:54Z round 3: evaluator verdict REVISE
+- 11:29:55Z round 4: fitness gates pass
+- 11:58:11Z round 4: evaluator verdict APPROVE
