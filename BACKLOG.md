@@ -1647,7 +1647,7 @@ owns. No allocation.
   unchanged, and a zero state outputs zero.
 
 ## T-084: Golden data for gated dense attention, one query token
-status: todo
+status: in-progress
 
 The 12 full-attention layers attend densely in Strata whenever its sparse attention (QSA) would
 select every cached token anyway. `build_qsa_top_k` keeps `min(n_kv, indexer_top_k + ratio - 1)`
