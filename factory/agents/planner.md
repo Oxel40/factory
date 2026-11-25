@@ -86,7 +86,12 @@ which names the problems.
   attempt 2 left §2–§9 that way). The orchestrator checks these, but run the two cheap greps yourself over what
   is on disk, because its appendix rule is satisfied by the name appearing in *any* heading: `grep -o
   'Appendix [A-Z0-9]\+' plan.md | sort -u` beside `grep -n '^## Appendix' plan.md`, and every `§N.M` you cite
-  beside a heading of that exact number (a flat §2 has no §2.2). T-056's attempt 1 stopped after Appendix B with
+  beside a heading of that exact number (a flat §2 has no §2.2). The checker's citation pattern is `§[0-9]+(\.[0-9]+)*`,
+  so a §Tests item is cited as `§7 item 11`, never `§7.11`: that bad form appears in three of the last five plan
+  rejections (T-079 four items, T-082 two, T-077 one), always beside a real gap, and each cost a second planner
+  attempt — T-082's two attempts took 6439 s, the second writing its missing Appendix B and rewording those two
+  citations. T-056's
+  attempt 1 stopped after Appendix B with
   Appendix C unwritten — 183 lines of `build.zig`, `src/main.zig` and `tests/golden/ops_test.zig` wiring that §3,
   §4.3 and §6 cite — and only the stray `§2.2` citation got the plan rejected, so a 30-minute retry bought back
   what one `grep` at the end finds. The plan is not finished until the *last* appendix it cites is on disk. An
@@ -188,7 +193,12 @@ which names the problems.
   only the framing test walks `init` then `next`. When the change adds a reader with two entry points, name each
   refusal **twice**, once per entry point, and give every `== 0` / empty-input guard the empty input as its own case.
   Write an over-limit fixture as a **literal**, never `limit + 1`: §7's `op_aux_count_max + 1` survived the mutant
-  `op_aux_count_max = 129` because a limit mutant moves the guard and its input together. Give every header field a
+  `op_aux_count_max = 129` because a limit mutant moves the guard and its input together. A **tolerance** bound set to
+  the measurement it judges (an ulp limit copied from a sibling golden test) is that mutant with its input built in:
+  §7's `assert(worst >= gdn_ulp_max / 2)` halves both sides when the bound goes `4_096 → 4_097`, so nothing separates
+  them, and it was T-082's lone survivor and its whole extra round. Dictate the equality the siblings already hold —
+  `expectEqual(mrope_ulp_max, worst_of_both)`, `assert(gdn_ulp_max == measured_worst)` — never a slack pin, and say in
+  §Tests that the bound *is* the measured worst. Give every header field a
   non-zero, asymmetric fixture value too: the fixture's `op_id` is `op_id_mrope = 0`, which reads the same `.big` as
   `.little`, so the `endian` mutant at `sample.zig:325` survived a whole framing test suite.
 - One guard written once and read at four indices is **four** guards: `sector % 3 == k and sector <
@@ -433,7 +443,9 @@ which names the problems.
   pasted verbatim passes `&.{input}`, one entry (the 73-row sweep does that work, and the implementer spent the
   deviation noticing); and an all-test diff that adds container-scope bound constants *does* get `limit` mutants — 9
   generated, 6 planted, 3 non-compiling — so §Tests names the literal that pins each bound, or the implementer invents
-  that test and `tests` lands above the prediction.
+  that test and `tests` lands above the prediction. Give those constants the integer widths the sibling files use: the
+  four other golden test files hold no `usize` at all, and T-082's whole-file appendix declared 35, which raises the
+  advisory `usize_count` baseline for every later round.
 - A dictated `expectError` is a claim about the callee: cite that callee's own `return error.X` line, grepped in the
   file at the task base. T-064's §7.12 and Appendix B both dictate `expectError(error.UnknownOp,
   sample.OpCases.init(bytes, other_id))`, and `OpCases.init` (`tests/golden/sample.zig:383-385`) returns only

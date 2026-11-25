@@ -64,10 +64,11 @@
   **tied at the winner**: `swiglu.bin`'s single 3-ulp element makes the `worst_index == 585` pin separate nothing, so §7's
   kill claim, copied from `task.md`, went false — re-plant a nit's kill in *this* tree (T-062). An input far past a limit
   pins nothing about where the limit sits: put cases on **both sides of the bound**, the other side *at* the bound and not
-  merely under it (6 samples against a limit of 3 left `== sample_count_max` alive as `>` and as `== max + 1`; T-059's 2
-  drained and 4 refused against `op_case_count_max = 3` left `walked == max - 1` alive), and write the fixture's count as
-  a **literal**, never `limit + 1` — a `limit` mutant moves guard and input together, so that §7 item survived
-  `op_aux_count_max = 129`. A task text's example input only *reaches* its guard; bound it yourself.
+  merely under it (T-059's 2 drained and 4 refused against `op_case_count_max = 3` left `walked == max - 1` alive), and
+  write the fixture's count as a **literal**, never `limit + 1` — a `limit` mutant moves guard and input together, so
+  that §7 item survived `op_aux_count_max = 129`. A *tolerance* bound set to the measurement it judges (an ulp limit)
+  is that mutant with its input built in — `worst >= ulp_max / 2` halves with `ulp_max + 1` — so pin it by equality to
+  the measured worst (T-082's survivor cost a round). A task's example input only *reaches* its guard; bound it yourself.
 - - An assert on a value a caller can hand over turns a documented error into a panic (T-007's `tensor_data` asserts an
   alignment a hand-assembled `File` can violate, and `alignment == 0` divides by zero one line later): where a `pub fn`
   re-checks what `parse` guaranteed, re-check it with an error code and a test.
@@ -137,7 +138,8 @@
 - - - Write every test §Tests names, with its operand cases, before reporting, and run the mutation pass your prompt shows
   with the task's base (the round runs it again; a survivor you found is one already fixed, T-049). Never a whole-tree
   pass (the 900 s stall) nor one backgrounded with `nohup … &` and `sleep` polls: T-050 hit the 4800 s cap inside a `sleep
-  120`, the work done and no report. ## Evaluator
+  120`, the work done and no report. On a test-only diff that pass costs seconds (T-082: 7 mutants, 8 s): round 1 left
+  it out and one survivor cost round 2. ## Evaluator
 - - - Read the tool's Mutation section in `round-N/fitness.json` before judging: `run_fitness` runs a pass every round on
   the task base, and hand-planting only covers the lines you thought of (T-010: "12 killed" while its 13th survived). It
   plants on changed `src/`/`tests/` lines *outside* test blocks, `comptime` blocks and `/// Test helper` bodies, plus

@@ -153,7 +153,13 @@ spent without being measured or evaluated.
   run. Run the `mutate.sh` line your prompt gives you, and run it *before* the last polish, not after it: T-059's
   round 1 never reached that step and its round then failed `no-surviving-mutants` on 7 survivors the tool names in
   60 s: three guard-swaps in one chain, a `>` weakened to `>=` at the aux limit, a deleted empty-file guard in `init`,
-  a limit nudged `128 → 129`, and an `op_id` read whose `.little` → `.big` mutant no test could see.
+  a limit nudged `128 → 129`, and an `op_id` read whose `.little` → `.big` mutant no test could see. The pass costs
+  *seconds* on a test-only diff (T-082: 12 mutants generated, 7 planted, 8 s), so the `MUTATION_BUDGET_S=600` in that
+  command line is a ceiling and never a reason to leave it out: T-082 round 1 ran it zero times, and the one survivor
+  those 8 s name — `gdn_ulp_max: 4_096 → 4_097` — cost a whole round 2 plus an evaluator pass, with room to spare:
+  its report said the round "was cut at 4800s" while its own session shows 2414 s elapsed and the report written, 40
+  minutes inside the cap. Run it the moment `zig build test` is green, before the first polish edit, and blame a stop
+  only on what the orchestrator's note says, never on a budget you did not measure.
 - Correct a plan citation only with `grep -n` in hand. T-059's implementer "corrected" the plan's
   `qwen4exp.cpp:824` to `:823` from a `sed -n '4290,4300p'` range counted by eye, and the number was already inside a
   `printf` in `tests/golden/gen/ops.c`, so the wrong citation shipped as text in the generated
