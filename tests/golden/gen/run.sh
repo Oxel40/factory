@@ -5,15 +5,57 @@
 # Reads the model in place (only the sampled blocks) and Strata's ggml in place (never a build
 # dependency of the Zig program), and writes nothing into the repository except the sample files,
 # the ggml lookup tables under tables/, and the README that documents them all.
+#
+# Usage: run.sh [--out DIR]
+#
+# `--out DIR` writes that same tree under DIR - DIR/ops/ and DIR/quant/, with the same relative
+# paths inside the two - instead of into tests/golden/, so the goldens can be regenerated somewhere
+# else and compared with the committed tree.
+#
+# Both modes generate the whole tree under a fresh temporary directory and copy it into place only
+# after every generator exited 0. A run that stops in the middle therefore leaves its destination
+# exactly as it found it: no README truncated before the loop that fills it, no half-written .bin,
+# and no .bin emptied by an open that sits before the check that refuses the run. The objects and
+# the nine programs stay cached in $build, in both modes, so a second run costs what it costs now.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 strata=/home/erik/Documents/gits/Strata
 ggml=$strata/third_party/llama.cpp/ggml
 model_dir=/home/erik/Documents/gits/Strata-data/models/IQ3_S
-out=$root/tests/golden/quant
-out_ops=$root/tests/golden/ops
+dest=$root/tests/golden # the tree this run copies its generated files into
 build=${TMPDIR:-/tmp}/golden-gen # objects and the binary, never inside the tree
+gen='' # the phase this run is in; empty before the first one and after the last
+
+# `--out DIR` is the only argument; DIR need not exist, its two directories are created below when
+# the generated tree is complete.
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--out)
+		if [ $# -lt 2 ]; then
+			printf 'run.sh: --out needs a directory\n' >&2
+			exit 2
+		fi
+		dest=$2
+		shift 2
+		;;
+	*)
+		printf 'run.sh: unknown argument %s (usage: run.sh [--out DIR])\n' "$1" >&2
+		exit 2
+		;;
+	esac
+done
+
+# The tree is generated here and copied to $dest only once every generator exited 0. A fresh
+# directory per run is what keeps a file an earlier failed run staged from being copied as if this
+# run had written it.
+stage=$(mktemp -d "${TMPDIR:-/tmp}/golden-gen-stage.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+# The name of whatever is running is kept so a run that stops says which generator stopped it,
+# and stops before the copy step.
+trap 'if [ -n "$gen" ]; then printf "run.sh: %s failed\n" "$gen" >&2; fi' ERR
+out=$stage/quant
+out_ops=$stage/ops
 
 mkdir -p "$build" "$build/cpu" "$out" "$out/tables" "$out_ops"
 # ggml.c includes the generated ggml-version.h; the checkout has only the .in file.
@@ -40,12 +82,14 @@ if grep -qE "$wider" "$build/macros.txt" || ! grep -q '^#define __SSE2__ 1$' "$b
 	grep -E '^#define __[A-Z0-9_]*(SSE|AVX|FMA|AMX)[A-Z0-9_]*__ 1$' "$build/macros.txt" >&2 || true
 	exit 1
 fi
+gen='compile the four ggml objects'
 zig cc "${cflags[@]}" -c "$ggml/src/ggml.c" -o "$build/ggml.o"
 zig cc "${cflags[@]}" -c "$ggml/src/ggml-quants.c" -o "$build/ggml-quants.o"
 zig c++ "${cflags[@]}" -c "$ggml/src/gguf.cpp" -o "$build/gguf.o"
 zig c++ "${cflags[@]}" -c "$ggml/src/ggml-threading.cpp" -o "$build/ggml-threading.o"
 # ggml.c references backend functions that live in ggml-backend.cpp and are never called here;
 # the section pair lets the linker drop them instead of failing on them.
+gen='link dequant.c'
 zig cc "${cflags[@]}" "$root/tests/golden/gen/dequant.c" "$build"/*.o \
 	-o "$build/dequant" -lm -lc++ -Wl,--gc-sections
 
@@ -60,6 +104,7 @@ zig cc "${cflags[@]}" "$root/tests/golden/gen/dequant.c" "$build"/*.o \
 # `dequant.c` still links the objects above alone, so the bytes of quant/ cannot move when these
 # appear.
 cpu_cflags=( "${cflags[@]}" -I"$ggml/src/ggml-cpu" -D_GNU_SOURCE -DGGML_CPU_GENERIC )
+gen='compile the ggml-cpu objects'
 for source in ggml-cpu/ggml-cpu.c ggml-cpu/quants.c ggml-alloc.c; do
 	zig cc "${cpu_cflags[@]}" -c "$ggml/src/$source" -o "$build/cpu/${source//[\/.]/_}.o"
 done
@@ -75,12 +120,14 @@ done
 # -UNDEBUG: the generators' assertions are checks on the values they write, so they have to be live
 # when they run.
 ops_gen=( rms_norm matvec swiglu mrope router conv1d gdn_step dense_attn hc_mix )
+gen='compile the nine generators'
 for op in "${ops_gen[@]}"; do
 	zig cc "${cpu_cflags[@]}" -UNDEBUG "$root/tests/golden/gen/$op.c" "$build"/*.o "$build/cpu"/*.o \
 		-o "$build/$op" -lm -lc++ -Wl,--gc-sections
 done
 model_shards=( "$model_dir"/*-00001-of-00002.gguf "$model_dir"/*-00002-of-00002.gguf )
 
+gen=dequant
 {
 	cat << 'README'
 # Golden dequantization samples
@@ -214,12 +261,16 @@ README
 # of its Cases table, the matvec program run a second time with `--accuracy` writes the metadata
 # block and the Matvec accuracy table that its own five formats are about, and the six second-
 # framing programs write their own sections. Each program writes its own .bin; the second matvec run
-# recomputes its five cases from the same streams and writes the same bytes again.
+# recomputes its five cases from the same streams to print its table and writes no .bin at all, so
+# it cannot leave a partial matvec.bin behind the one the first matvec run wrote.
 for op in rms_norm matvec swiglu; do
+	gen=$op
 	"$build/$op" "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
 done
+gen='matvec --accuracy'
 "$build/matvec" --accuracy "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
 for op in mrope router conv1d gdn_step dense_attn hc_mix; do
+	gen=$op
 	"$build/$op" "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
 done
 
@@ -234,3 +285,11 @@ printf '\nThe %d .bin files this run writes cost %d bytes in all.\n' "${#ops_gen
 	>> "$out_ops/README.md"
 
 printf '\nStrata commit: `%s`\n' "$(git -C "$strata" rev-parse HEAD)" >> "$out_ops/README.md"
+
+# The staged tree is complete: every generator exited 0 and both READMEs hold every row. Up to this
+# point the run wrote only under $stage, so a run that stopped earlier never touched $dest.
+gen='the copy into the destination'
+mkdir -p "$dest/quant" "$dest/ops"
+cp -R "$out/." "$dest/quant/"
+cp -R "$out_ops/." "$dest/ops/"
+printf 'run.sh: %s and %s written\n' "$dest/quant" "$dest/ops"

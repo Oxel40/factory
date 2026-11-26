@@ -579,11 +579,12 @@ typedef struct ggml_tensor * (*graph_fn)(struct ggml_context * ctx, struct ggml_
  *   cases, case_total  the program's own case table. Its rows share one `stem`, so one program
  *                      writes one file, and each row carries the `case_index` that fixes the rng
  *                      streams its operands are drawn from.
- *   rows               non-zero prints the README's case-table row for every case. run.sh runs the
- *                      three first-framing programs in the order the README's table reads, and it
- *                      runs the matvec program a second time with `--accuracy` to print the
- *                      metadata block and the accuracy table; that second run writes the same
- *                      bytes again, from the same streams.
+ *   rows               non-zero writes the `.bin` of the program's `stem` and prints the README's
+ *                      case-table row for every case; zero writes neither. run.sh runs the three
+ *                      first-framing programs in the order the README's table reads, and it runs
+ *                      the matvec program a second time with `--accuracy`, which is the run with
+ *                      rows 0: it computes the same five cases from the same streams for their
+ *                      differences and leaves the matvec.bin the first matvec run wrote alone.
  *   difference         NULL for an op that reports no accuracy, else a caller-owned array of
  *                      `case_total` doubles: the largest relative difference between ggml's output
  *                      and the exact dots of each matvec case, and -1.0 for a case that is not a
@@ -608,17 +609,10 @@ static int run_first_framing(struct model * model, const struct case_spec * case
         }
     }
 
+    /* The output file of this run: opened below by a run that writes cases, and closed at the end
+     * of this function by that run and by no other. `file_name` names it. */
     char file_name[512];
-    if (snprintf(file_name, sizeof file_name, "%s/%s.bin", model->out_dir, cases[0].stem) >=
-        (int) sizeof file_name) {
-        fprintf(stderr, "output path for %s is too long\n", cases[0].stem);
-        return 1;
-    }
-    FILE * out = fopen(file_name, "wb");
-    if (out == NULL) {
-        fprintf(stderr, "create %s: %s\n", file_name, strerror(errno));
-        return 1;
-    }
+    FILE * out = NULL;
 
     int failed = 0;
     struct tensor_ref refs[first_framing_case_count];
@@ -638,6 +632,24 @@ static int run_first_framing(struct model * model, const struct case_spec * case
         }
         if (!refs[slot].found) {
             fprintf(stderr, "no tensor named '%s' in the shards given\n", cases[slot].tensor);
+            return 1;
+        }
+    }
+
+    /* The file is opened here, once every tensor the case tables name has been resolved, and only
+     * for a run that writes cases: `"wb"` truncates, so an open above the loop above would leave a
+     * zero-byte `.bin` in the destination for a run that then refused a tensor name, and the
+     * `--accuracy` run of the matvec program would open and write again the matvec.bin that the
+     * first matvec run of the same run.sh had already written. */
+    if (rows) {
+        if (snprintf(file_name, sizeof file_name, "%s/%s.bin", model->out_dir, cases[0].stem) >=
+            (int) sizeof file_name) {
+            fprintf(stderr, "output path for %s is too long\n", cases[0].stem);
+            return 1;
+        }
+        out = fopen(file_name, "wb");
+        if (out == NULL) {
+            fprintf(stderr, "create %s: %s\n", file_name, strerror(errno));
             return 1;
         }
     }
@@ -741,17 +753,19 @@ static int run_first_framing(struct model * model, const struct case_spec * case
             break;
         }
 
-        if (write_u32(out, (uint32_t) spec->type) || write_u32(out, spec->vector_elements) ||
-            write_u32(out, spec->row_count) || write_u32(out, output_values) ||
-            fwrite(blocks, a_bytes, 1, out) != 1 ||
-            fwrite(input, sizeof(float), spec->vector_elements, out) != spec->vector_elements ||
-            fwrite(got, sizeof(float), ggml_values, out) != ggml_values ||
-            fwrite(exact, sizeof(float), exact_count, out) != exact_count) {
-            fprintf(stderr, "writing the case of %s failed\n", spec->stem);
-            failed = 1;
-            break;
-        }
+        /* The case reaches the file and the README together: a run that opened no file writes
+         * neither, and its case's only output is the difference stored below. */
         if (rows) {
+            if (write_u32(out, (uint32_t) spec->type) || write_u32(out, spec->vector_elements) ||
+                write_u32(out, spec->row_count) || write_u32(out, output_values) ||
+                fwrite(blocks, a_bytes, 1, out) != 1 ||
+                fwrite(input, sizeof(float), spec->vector_elements, out) != spec->vector_elements ||
+                fwrite(got, sizeof(float), ggml_values, out) != ggml_values ||
+                fwrite(exact, sizeof(float), exact_count, out) != exact_count) {
+                fprintf(stderr, "writing the case of %s failed\n", spec->stem);
+                failed = 1;
+                break;
+            }
             printf("| %s.bin | %s | `%s` | [0, %" PRIu64 ") | `%" PRIu32 "` | `%" PRIu32 "` | "
                    "`%s` | `%s` |\n", spec->stem, op_name(spec->op), a_source, a_elements,
                    spec->vector_elements, spec->row_count, ggml_type_name(spec->type),
@@ -763,7 +777,7 @@ static int run_first_framing(struct model * model, const struct case_spec * case
         }
     }
 
-    if (fclose(out) != 0) {
+    if (out != NULL && fclose(out) != 0) {
         fprintf(stderr, "close %s: %s\n", file_name, strerror(errno));
         if (!failed) {
             failed = 1;

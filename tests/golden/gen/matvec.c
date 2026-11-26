@@ -7,8 +7,9 @@
  * Usage: matvec [--accuracy] OUT_DIR SHARD...
  *
  * `--accuracy` prints the metadata block and the accuracy table instead of the case rows. That run
- * recomputes the same five cases from the same streams and writes the same bytes again, which is
- * how the differences it reports and the bytes the case framing holds come from one binary. */
+ * recomputes the same five cases from the same streams and writes no .bin at all, which is how the
+ * differences it reports and the bytes the case framing holds come from one binary without a second
+ * write of the file the first run wrote. */
 
 #include "ops_common.h"
 

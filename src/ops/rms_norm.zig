@@ -12,7 +12,7 @@ const assert = std.debug.assert;
 /// `x` normalized to unit root-mean-square and scaled element by element by `weight`, written to
 /// `out`: one row of the op a transformer block applies to its activations. Ported from
 /// `ggml_compute_forward_rms_norm_f32` of `ggml-cpu/ops.cpp:3924`, the ggml these goldens were
-/// built from (`tests/golden/gen/run.sh:12` names the checkout): the sum of squares accumulates
+/// built from (`tests/golden/gen/run.sh:24` names the checkout): the sum of squares accumulates
 /// in `ggml_float`, which `ggml-cpu/vec.h:15` defines as `double`, each square being f32 alone
 /// before it is added (`sum += (ggml_float)(x[i00] * x[i00]);` at ops.cpp:3960); the mean is that
 /// sum divided by the element count, rounded to f32 once (ops.cpp:3963); the scale is

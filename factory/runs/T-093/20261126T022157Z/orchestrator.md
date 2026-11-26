@@ -1,0 +1,4 @@
+- 02:22:04Z started T-093: `run.sh` writes the goldens into an output directory (branch factory/T-093-20261126T022157Z, base f66130b8901a)
+- 03:07:09Z applied the plan's code: 1 applied, 0 not
+- 03:22:49Z round 1: fitness gates pass
+- 03:40:35Z round 1: evaluator verdict APPROVE
