@@ -1,0 +1,4 @@
+- 20:01:03Z started T-097: Bind a layer's weights by name (branch factory/T-097-20261126T200056Z, base 64fc961dc49f)
+- 21:31:07Z planner attempt 1 produced no plan (status 2: timed out)
+- 23:01:11Z planner attempt 2 produced no plan (status 2: timed out)
+- 23:01:11Z not approved: the planner produced no plan
