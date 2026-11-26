@@ -71,7 +71,8 @@ which names the problems.
   plan for the real task sat ready in the same report as its appendix 8. A question quoting words
   that are not in `task.md` is a question about a task you invented: re-read the file.
 - Put that title line on disk with a command, never by typing it: build the head of the file as
-  `{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF' … } > plan.md`.
+  `{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF' … } > <run>/plan.md` — the path your prompt
+  names, never a draft under `$TMPDIR`.
 - Never generate the whole plan in one `write` call: the model's output limit cuts that call off
   mid-plan, silently, and you go on working without noticing. Write §1–§9, the `fitness-prediction`
   block included, in a first call well before minute 30, then append each long code block with its
@@ -278,9 +279,8 @@ which names the problems.
   `date -u +%s` when you start and write a complete `plan.md` by the middle of it, marking the
   checks you have not run yet `not run`; then improve it with further writes. That midpoint write is **not
   conditional on the scratch tree**: the event that usually triggers it, `zig build test` green, simply never
-  arrives on a task that does not go green inside the budget. T-096's two attempts (5,400 s each) patched
-  `src/model/config.zig` 912 → 1,951 lines, re-pinned the four counts adding `Config` fields moves
-  (`printed == 25`, `field_names.len == 25`, `fixture_entry_count`, the fixture byte map), and died with
+  arrives on a task that does not go green inside the budget. T-096's two attempts (5,400 s each) grew
+  `src/model/config.zig` 912 → 1,951 lines and re-pinned four hand-written counts, and died with
   `plan.md` never opened: 10,818 s for nothing. So size the task *before* the first scratch patch — the
   contract's ~300-line split signal is readable off `task.md` itself (T-096 names ~20 fields, 3 array keys, a
   new GGUF int-array writer and a per-layer predicate, which is two tasks), and `NEEDS_GUIDANCE` proposing the
@@ -290,6 +290,10 @@ which names the problems.
   moment the command that measured it returns, and re-run that paste after every later patch so the fence is
   rewritten whole — the plan is what survives the timeout and `$TMPDIR` is not (T-008's 664-line design, T-058's
   292/292 scratch tree, T-061's `block.zig` patched twenty times, T-086's 151 calls: all with no `plan.md`).
+  **There is no draft copy:** every write and every `cat >>` goes to the path your prompt names, never to a
+  `$TMPDIR/plan/plan.md` you mean to copy over at the end. That draft bought T-097 nothing (463 correct lines
+  at minute 37 of 90; both attempts timed out), because only the file at the result path arms the orchestrator's
+  early stop, its document checks and its `plan-attempt-1.md` fallback.
   Writing the plan costs minutes, not hours: T-086's attempt 2 put 2,079 lines on disk in three.
 - The plan is the *file*, not your reply: call the write tool, then stop. Nothing you *say* counts
   as evidence either. T-006 attempt 1 emitted the plan as chat text and claimed "plan written"
