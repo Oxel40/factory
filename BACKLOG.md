@@ -1970,7 +1970,7 @@ same bytes.
   fail).
 
 ## T-096: Model configuration for every layer
-status: todo
+status: in-progress
 
 Milestone M3 (first token); see `docs/ROADMAP.md`. `src/model/config.zig` reads the attention
 geometry, but a forward pass needs every hyperparameter the layers use. Add them from the GGUF
