@@ -1839,7 +1839,7 @@ around the matvecs. They match T-086's stage boundaries, so each can be tested a
   `qwen4exp.cpp:331` says so), and 4 equal streams mix to that stream gated.
 
 ## T-088: Golden data for the PLE n-gram row lookup
-status: in-progress
+status: done
 
 The model's per-layer embedding (PLE) gathers 16 rows per token from the 28.8 GB second shard.
 Which rows it gathers is pure integer arithmetic over the token ids: n-grams of the previous
@@ -2124,7 +2124,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2356,6 +2356,25 @@ comment is right. Leave it as it is.)
 >   `mkdir: cannot create directory '/quant': Read-only file system` (exit 1) — as root, or on a host
 >   where `/` is writable, it would write the goldens into `/quant` and `/ops`. Fix in place:
 >   `if [ $# -lt 2 ] || [ -z "$2" ]; then` with the same message and exit 2, before any work.
+
+### Nits from T-088 (Golden data for the PLE n-gram row lookup)
+
+> - `tests/golden/ops_table.zig:115-117` — the rewritten comment is false: "the rest by name in
+>   `tests/golden/ops_test.zig`". `ops_test.zig` never calls `op_id_of` (grep: 0 hits); the other four
+>   kinds are asked by name in the test file of the op that owns them (`router_test.zig:24`,
+>   `conv1d_test.zig:22`, `gdn_step_test.zig:31`, `ple_rows_test.zig:33`). The base comment said
+>   exactly that; restore that wording and name the four files, within 100 columns.
+> - `tests/golden/ple_rows_test.zig:398` — "head 15 is the last head of the last token" is wrong for
+>   the index it describes: `head_count - 1` = 15 is head 15 of **token 0** (309 928 373); the last
+>   token's head 15 is index 47 (303 365 432). The assert below compares index 15 with index
+>   `2*head_count - 1` = 31, i.e. token 1's head 15. Say "head 15 of the first token, compared with
+>   head 15 of the second".
+> - Off-by-one citation ranges, same family the round already fixed at `:1120-1121`: the window rule
+>   is at `qwen4exp.cpp:1099-1109` (1109 is `ctx[s] = cut ? eos : t;`), not `:1099-1108`
+>   (`ple_rows.c:13`, `:175`, `:331` → the regenerated README at `ops/README.md:650`, and
+>   `ple_rows_test.zig:213`); and the mixing/reduction is `:1112-1121` (`for (n = 2…)` through the
+>   cast), not `:1110-1122` ("verbatim", `ple_rows.c:194`) — 1110 is the window loop's `}`. Fix the
+>   `.c`, then regenerate; the test's needles must move with it.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
