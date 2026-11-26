@@ -33,4 +33,5 @@ test {
     _ = @import("quant/k_quants.zig");
     _ = @import("quant/q2_0.zig");
     _ = @import("quant/q8_0.zig");
+    _ = @import("quant/testing.zig");
 }
