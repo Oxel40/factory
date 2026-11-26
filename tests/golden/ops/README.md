@@ -1,8 +1,8 @@
 # Golden op outputs
 
 One file per reference op of milestone M2: `rms_norm.bin`, `matvec.bin`, `swiglu.bin`,
-`mrope.bin`, `router.bin`, `conv1d.bin`, `gdn_step.bin`, `dense_attn.bin` and `hc_mix.bin`, the
-outputs that the ops of M2, which will live in
+`mrope.bin`, `router.bin`, `conv1d.bin`, `gdn_step.bin`, `dense_attn.bin`, `hc_mix.bin` and
+`ple_rows.bin`, the outputs that the ops of M2, which will live in
 `src/ops/`, are measured against. Every f32 value in them is what ggml made: `ggml_rms_norm` and
 `ggml_mul`, `ggml_mul_mat`, `ggml_swiglu_split`, `ggml_rope_multi`, and for the router
 `ggml_soft_max`, `ggml_argsort_top_k`, `ggml_get_rows`, `ggml_sum_rows`, `ggml_clamp` and
@@ -34,10 +34,12 @@ scales by `k`, `s1` and `s2`. `GGML_SIMD` of `ggml-cpu/simd-mappings.h` is defin
 x86-64 `__AVX512F__`, `__AVX__` and `__SSE3__` branches, none of which is defined here, so it is
 off.
 
-The one value not made by ggml is the second output array of a matvec case: each of its rows is
+The values not made by ggml are the second output array of a matvec case - each of its rows is
 dequantized with ggml's `ggml_get_type_traits(type)->to_float` and then dotted with the input
 vector in `double`, which is what the case's `vec_dot_type` column and the Matvec accuracy table
-below are about.
+below are about - and every row index of `ple_rows.bin`, which Strata computes on the host because
+ggml has no int64 and no xor (`src/models/qwen4exp.cpp:1038-1040`), so its generator ports that
+loop rather than building a graph.
 
 ## Case framing
 
@@ -578,6 +580,98 @@ Case 1 reads `output_hc_*`, carries no inject, runs a graph of 19 nodes, and rec
 that are not 1.0. Every recorded value of the case is finite, and every gate of its
 `sigmoid` steps is finite too.
 
-The 9 .bin files this run writes cost 2837244 bytes in all.
+## PLE n-gram row lookup (the third framing)
+
+`ple_rows.bin` holds the token ids of four sequences and the row indices Strata computes
+for them, and the PLE metadata those indices are made of. It is the one file of this
+directory whose values no ggml graph made: Strata gathers the rows with `ggml_get_rows`
+(src/models/qwen4exp.cpp:1199) but computes their indices on the host, in
+`llm_graph_input_ple::set_input` (:1066-1127), because ggml has no int64 and no xor
+(:1038-1040). This generator ports that loop; the reference itself needs a KV cache for
+its predecessors (`mctx->get_prev_tokens`, :1091-1096) and a model file carries none, so
+the predecessor of a token here is the token that comes before it in the case, and a
+token before the start of the case has no predecessor.
+
+The framing is its own, because the two framings above price every section as four-byte
+values and the multipliers of a PLE case are 64-bit. Sixteen bytes of header, then the
+three metadata arrays, then the two arrays of the case itself:
+
+| field | width | meaning |
+| --- | --- | --- |
+| `op_id` | `u32` | the case kind, `6`; the second framing's kinds are `0` to `5`, so a
+reader of either framing refuses the other's cases |
+| `token_count` | `u32` | tokens of this case's sequence |
+| `head_count` | `u32` | `ple_n_heads`, rows gathered per token |
+| `ngram_size` | `u32` | n-gram size, and the length of the multiplier array |
+| `eos_token_id` | `u64` | `qwen4exp.ple.eos_token_id`, the id a missing or cut-off
+predecessor reads as, and the id that cuts the window |
+| `layer_multipliers` | `ngram_size` x 8 bytes | `qwen4exp.ple.layer_multipliers`, the
+per-position factors of the mixed value |
+| `head_offsets` | `head_count` x 8 bytes | `qwen4exp.ple.head_offsets`, added last |
+| `head_vocab_sizes` | `head_count` x 8 bytes | `qwen4exp.ple.head_vocab_sizes`, the
+modulus of each head |
+| tokens | `token_count` x 4 bytes | the token ids, as `int32_t`, in sequence order |
+| rows | `token_count` x `head_count` x 4 bytes | the row indices, as `int32_t`, at
+`rows[token * head_count + head]`, the order of `idx[i * n_heads + h_i]` at :1120 |
+
+The parameters are read from the shard, and every one is written into the file, so the
+test that re-derives the rows reads no model: n-gram size 3
+(`qwen4exp.ple.ngram_size`, qwen4exp.cpp:85), heads per n-gram 8
+(`qwen4exp.ple.heads_per_ngram`, :86), heads 16 as (ngram_size - 1) x
+heads_per_ngram at :95, and the EOS token id 248044
+(`qwen4exp.ple.eos_token_id`, :88). All three arrays are uint64 arrays in the shard, and
+this file reads them at that width. So does the loader: it reads the two head arrays
+into uint64 locals at qwen4exp.cpp:110-114, range-checks them at :115-121, and narrows
+them to the uint32 `ple_head_offsets` and `ple_head_vocab_sizes` of
+src/llama-hparams.h:322-323 only after that check, while `ple_layer_multipliers` stays
+uint64 (llama-hparams.h:320). The golden keeps the width the shard stores: a head whose
+`offset + vocab_size` passes `INT32_MAX` is refused here and by the loader.
+
+    multipliers: 23703573157769 20109073645365 8052911324071
+    head ranges (offset, vocab_size, offset + vocab_size):
+      head 0: 0, 20000003, 20000003
+      head 1: 20000003, 20000023, 40000026
+      head 2: 40000026, 20000033, 60000059
+      head 3: 60000059, 20000047, 80000106
+      head 4: 80000106, 20000059, 100000165
+      head 5: 100000165, 20000063, 120000228
+      head 6: 120000228, 20000069, 140000297
+      head 7: 140000297, 20000077, 160000374
+      head 8: 160000374, 20000081, 180000455
+      head 9: 180000455, 20000093, 200000548
+      head 10: 200000548, 20000107, 220000655
+      head 11: 220000655, 20000147, 240000802
+      head 12: 240000802, 20000153, 260000955
+      head 13: 260000955, 20000159, 280001114
+      head 14: 280001114, 20000161, 300001275
+      head 15: 300001275, 20000171, 320001446
+
+The window of a token is the token itself and its predecessors newest-first, the rule
+of :1099-1108: an EOS at or before a predecessor cuts everything from there back to the
+EOS id, a predecessor before the start of the case reads as the EOS id, and the EOS of
+the token itself does not cut its own window. For each n-gram order `n` from 2 to
+`ngram_size`, one mixed value is made and shared by `heads_per_ngram` heads:
+
+    mixed = ctx[0]*m[0] ^ ctx[1]*m[1] ^ ... ^ ctx[n-1]*m[n-1]
+    row   = mixed % vocab_size[h] + offset[h], for the `heads_per_ngram` heads of
+that n-gram, starting at head `(n-2)*heads_per_ngram`
+
+With `heads_per_ngram` = 8 the heads come in blocks of that size: heads 0 to
+7 carry the 2-gram and heads 8 to 15 the 3-gram.
+`tokenizer.ggml.tokens` of the shard counts 248320 ids, so the highest id this
+file records, `248319`, is one below that size.
+
+| case | tokens | token ids | rows | row of token 0, head 0 | row of token 0, head 8 |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 1 | 248319 | 16 | 11864469 | 176514610 |
+| 1 | 2 | 248044 248319 | 32 | 9663979 | 170054832 |
+| 2 | 12 | 248319 248318 248044 248319 248318 7 248319 248318 0 2 248319 248319 | 192 | 11864469 | 176514610 |
+| 3 | 3 | 248319 248319 248319 | 48 | 11864469 | 176514610 |
+
+One case costs 16 + 8 x (1 + ngram_size + 2 x head_count) + 4 x token_count x
+(1 + head_count) bytes, so the file costs the four cases together and holds no f32.
+
+
+The 10 .bin files this run writes cost 2839684 bytes in all.
 
 Strata commit: `c77572806996349b49995e4f98d41b5294d36a21`

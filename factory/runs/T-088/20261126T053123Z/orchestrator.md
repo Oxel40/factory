@@ -1,0 +1,4 @@
+- 05:31:33Z started T-088: Golden data for the PLE n-gram row lookup (branch factory/T-088-20261126T053123Z, base 24005243fefa)
+- 06:41:35Z applied the plan's code: 5 applied, 0 not
+- 07:18:43Z round 1: fitness gates pass
+- 07:46:28Z round 1: evaluator verdict APPROVE

@@ -16,7 +16,7 @@
 # after every generator exited 0. A run that stops in the middle therefore leaves its destination
 # exactly as it found it: no README truncated before the loop that fills it, no half-written .bin,
 # and no .bin emptied by an open that sits before the check that refuses the run. The objects and
-# the nine programs stay cached in $build, in both modes, so a second run costs what it costs now.
+# the ten programs stay cached in $build, in both modes, so a second run costs what it costs now.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -93,9 +93,11 @@ gen='link dequant.c'
 zig cc "${cflags[@]}" "$root/tests/golden/gen/dequant.c" "$build"/*.o \
 	-o "$build/dequant" -lm -lc++ -Wl,--gc-sections
 
-# The nine generators of tests/golden/gen/ run ggml's own op
+# Nine of the ten generators of tests/golden/gen/ run ggml's own op
 # implementations through `ggml_graph_compute`, which lives in ggml-cpu/ggml-cpu.c, where
-# `dequant.c` needs only the dequantizers of ggml-quants.c. `-D_GNU_SOURCE` for the
+# `dequant.c` needs only the dequantizers of ggml-quants.c; `ple_rows.c` links the same objects for
+# the GGUF metadata reads of `ops_common.h` and computes its rows with host integer arithmetic and
+# no graph. `-D_GNU_SOURCE` for the
 # thread-affinity calls of ggml-cpu.c, and
 # `-DGGML_CPU_GENERIC` so the reference dot products of ggml-cpu/quants.c keep their plain names
 # (`ggml-cpu/arch-fallback.h` renames the `_generic` ones). The flags of `cflags` are the same
@@ -113,14 +115,14 @@ for source in ggml-cpu/ggml-cpu.cpp ggml-cpu/repack.cpp ggml-cpu/iqp.cpp ggml-cp
 	ggml-cpu/ops.cpp ggml-cpu/amx/amx.cpp ggml-cpu/amx/mmq.cpp ggml-backend.cpp ggml-opt.cpp; do
 	zig c++ "${cpu_cflags[@]}" -c "$ggml/src/$source" -o "$build/cpu/${source//[\/.]/_}.o"
 done
-# One generator per op of tests/golden/, nine programs. They share `ops_common.h` - the shards, the
+# One generator per op of tests/golden/, ten programs. They share `ops_common.h` - the shards, the
 # metadata, the rng, the ggml run and the README block - and each is one translation unit of it, so
-# the flags and the objects above are the only thing that decides the bytes it writes. The nine are
+# the flags and the objects above are the only thing that decides the bytes it writes. The ten are
 # built with the same command; only the source name and the output name change.
 # -UNDEBUG: the generators' assertions are checks on the values they write, so they have to be live
 # when they run.
-ops_gen=( rms_norm matvec swiglu mrope router conv1d gdn_step dense_attn hc_mix )
-gen='compile the nine generators'
+ops_gen=( rms_norm matvec swiglu mrope router conv1d gdn_step dense_attn hc_mix ple_rows )
+gen='compile the ten generators'
 for op in "${ops_gen[@]}"; do
 	zig cc "${cpu_cflags[@]}" -UNDEBUG "$root/tests/golden/gen/$op.c" "$build"/*.o "$build/cpu"/*.o \
 		-o "$build/$op" -lm -lc++ -Wl,--gc-sections
@@ -176,8 +178,8 @@ printf '\nStrata commit: `%s`\n' "$(git -C "$strata" rev-parse HEAD)" >> "$out/R
 # Golden op outputs
 
 One file per reference op of milestone M2: `rms_norm.bin`, `matvec.bin`, `swiglu.bin`,
-`mrope.bin`, `router.bin`, `conv1d.bin`, `gdn_step.bin`, `dense_attn.bin` and `hc_mix.bin`, the
-outputs that the ops of M2, which will live in
+`mrope.bin`, `router.bin`, `conv1d.bin`, `gdn_step.bin`, `dense_attn.bin`, `hc_mix.bin` and
+`ple_rows.bin`, the outputs that the ops of M2, which will live in
 `src/ops/`, are measured against. Every f32 value in them is what ggml made: `ggml_rms_norm` and
 `ggml_mul`, `ggml_mul_mat`, `ggml_swiglu_split`, `ggml_rope_multi`, and for the router
 `ggml_soft_max`, `ggml_argsort_top_k`, `ggml_get_rows`, `ggml_sum_rows`, `ggml_clamp` and
@@ -209,10 +211,12 @@ scales by `k`, `s1` and `s2`. `GGML_SIMD` of `ggml-cpu/simd-mappings.h` is defin
 x86-64 `__AVX512F__`, `__AVX__` and `__SSE3__` branches, none of which is defined here, so it is
 off.
 
-The one value not made by ggml is the second output array of a matvec case: each of its rows is
+The values not made by ggml are the second output array of a matvec case - each of its rows is
 dequantized with ggml's `ggml_get_type_traits(type)->to_float` and then dotted with the input
 vector in `double`, which is what the case's `vec_dot_type` column and the Matvec accuracy table
-below are about.
+below are about - and every row index of `ple_rows.bin`, which Strata computes on the host because
+ggml has no int64 and no xor (`src/models/qwen4exp.cpp:1038-1040`), so its generator ports that
+loop rather than building a graph.
 
 ## Case framing
 
@@ -259,8 +263,8 @@ README
 } > "$out_ops/README.md"
 # The generators run in the order the README reads: the three case-framing programs write the rows
 # of its Cases table, the matvec program run a second time with `--accuracy` writes the metadata
-# block and the Matvec accuracy table that its own five formats are about, and the six second-
-# framing programs write their own sections. Each program writes its own .bin; the second matvec run
+# block and the Matvec accuracy table that its own five formats are about, and the seven second- and third-
+# framing programs write their own sections, `ple_rows` last. Each program writes its own .bin; the second matvec run
 # recomputes its five cases from the same streams to print its table and writes no .bin at all, so
 # it cannot leave a partial matvec.bin behind the one the first matvec run wrote.
 for op in rms_norm matvec swiglu; do
@@ -269,7 +273,7 @@ for op in rms_norm matvec swiglu; do
 done
 gen='matvec --accuracy'
 "$build/matvec" --accuracy "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
-for op in mrope router conv1d gdn_step dense_attn hc_mix; do
+for op in mrope router conv1d gdn_step dense_attn hc_mix ple_rows; do
 	gen=$op
 	"$build/$op" "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
 done

@@ -87,6 +87,7 @@ pub fn build(b: *std.Build) void {
         .{ .root = "tests/golden/gdn_step_test.zig", .takes_ops = true },
         .{ .root = "tests/golden/dense_attn_test.zig", .takes_ops = true },
         .{ .root = "tests/golden/hc_mix_test.zig", .takes_ops = true },
+        .{ .root = "tests/golden/ple_rows_test.zig", .takes_ops = false },
     };
     for (golden_modules) |module| {
         const golden_tests = b.addTest(.{

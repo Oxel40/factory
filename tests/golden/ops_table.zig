@@ -36,7 +36,8 @@ fn embed(comptime name: []const u8) []const u8 {
 }
 
 /// The set, in the order `tests/golden/gen/run.sh`'s `ops_gen` list builds the generators: the
-/// three files of the case framing first, then the six of the second framing.
+/// three files of the case framing first, then the six of the second framing, then the one file of
+/// the third, whose case kind is the number above the six.
 pub const entries = blk: {
     const spec = [_]struct { file: []const u8, op_id: ?u32, file_bytes: u64 }{
         .{ .file = "rms_norm.bin", .op_id = null, .file_bytes = 30_736 },
@@ -48,6 +49,7 @@ pub const entries = blk: {
         .{ .file = "gdn_step.bin", .op_id = 3, .file_bytes = 1_589_376 },
         .{ .file = "dense_attn.bin", .op_id = 4, .file_bytes = 307_380 },
         .{ .file = "hc_mix.bin", .op_id = 5, .file_bytes = 445_528 },
+        .{ .file = "ple_rows.bin", .op_id = 6, .file_bytes = 2_440 },
     };
     var table: [spec.len]Entry = undefined;
     for (&table, spec) |*entry, one| {
@@ -110,16 +112,19 @@ pub const total_sentence = std.fmt.comptimePrint(
 );
 
 test "the table holds each file once, at its own length and case kind, and sums them" {
-    // The six kinds the set declares are each asked for by name, three of them by `sample.zig` and
-    // three by the test file of the op that owns the kind, and the bytes of five of the six files
+    // The seven kinds the set declares are each asked for by name, three of them by
+    // `sample.zig` and the rest by name in `tests/golden/ops_test.zig`, so every spelling
+    // agrees.
     // are asked for the same way. So a reader that names a file with no row here gets the sentinel
     // pinned below rather than a build failure. The three files of the case framing declare
     // no kind at all, and their lengths are stated a second time in the table `compare.zig` keeps.
     try expectEqual(@as(u32, 0), op_id_of("mrope.bin"));
     try expectEqual(@as(u32, 5), op_id_of("hc_mix.bin"));
+    try expectEqual(@as(u32, 6), op_id_of("ple_rows.bin"));
     try expectEqual(@as(u32, op_id_absent), op_id_of("rms_norm.bin"));
     try expectEqual(@as(u64, 30_736), bytes_of("rms_norm.bin").len);
     try expectEqual(@as(u64, 445_528), bytes_of("hc_mix.bin").len);
+    try expectEqual(@as(u64, 2_440), bytes_of("ple_rows.bin").len);
     // What a name outside the set gives: the empty row, and a case kind no header can hold. The
     // empty row stays self-consistent, its stated length being the length of its bytes.
     try expectStringEqual("", entry_of("no_such_op.bin").file);
@@ -128,9 +133,9 @@ test "the table holds each file once, at its own length and case kind, and sums 
     try expectEqual(@as(u64, no_row.bytes.len), no_row.file_bytes);
     // The table is the whole set: the byte total is the sum of the rows, and the sentence the
     // generated document carries states that sum for that count of files.
-    try expectEqual(@as(u64, 2_837_244), total_bytes);
+    try expectEqual(@as(u64, 2_839_684), total_bytes);
     try expectStringEqual(
-        "The 9 .bin files this run writes cost 2837244 bytes in all.",
+        "The 10 .bin files this run writes cost 2839684 bytes in all.",
         total_sentence,
     );
     for (entries, 0..) |one, index| {
