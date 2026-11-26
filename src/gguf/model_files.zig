@@ -1132,3 +1132,51 @@ test "open on a directory is refused before anything is mapped" {
         open(io, std.testing.allocator, gguf_testing.tmp_subdirectory),
     );
 }
+
+test "the shared fixture shard is opened as the one-shard F32 model it is" {
+    // The shared fixture of `src/gguf/testing.zig`, opened instead of refused: every other test
+    // that builds it asks `open` or a caller of it for an error (`MissingKey`, `FileNotFound`,
+    // `TensorOutOfBounds`), so nothing pinned what the shard itself holds. The type id and the
+    // byte count are literals here, not `build_shard`'s `.f32` nor `fixture_row_elements * 4`:
+    // rewrite that element type as `.f16` and the id below reads 1 while the same 12 elements come
+    // back as 24 bytes.
+    var data: [gguf_testing.fixture_row_elements * 4]u8 = undefined;
+    write_data(&data, 40); // a pattern, so the byte comparison below is not an empty match
+    var shard_buffer: [1024]u8 = undefined;
+    const shard_bytes: []const u8 = try gguf_testing.build_shard(&shard_buffer, &data);
+    // The fixture's own size, pinned on the bytes the writer built: 24 of header plus one info
+    // of four dimensions (8 + 1 + 4 + 4 * 8 + 4 + 8 = 57), padded out to the 96th byte for the
+    // default 32-byte alignment, then the tensor's 48 bytes. `src/cli/inspect.zig:245` reads the
+    // same 144 from the other side of the fixture; the two cannot drift apart unnoticed.
+    try std.testing.expectEqual(@as(u64, 144), @as(u64, shard_bytes.len));
+
+    var threaded: std.Io.Threaded = std.Io.Threaded.init(std.testing.allocator, .{});
+    defer threaded.deinit();
+    const io: std.Io = threaded.io();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{}); // a real directory, as `open` needs
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{
+        .sub_path = gguf_testing.fixture_shard_name,
+        .data = shard_bytes,
+    });
+    var path_buffer: [path_bytes_max]u8 = undefined;
+    const path: []const u8 = gguf_testing.tmp_path(
+        &path_buffer,
+        &tmp,
+        gguf_testing.fixture_shard_name,
+    );
+
+    var model: ModelFiles = try open(io, std.testing.allocator, path);
+    defer close(&model, io); // the two arrays `parse` allocated inside it
+    const tensor: Tensor = find_tensor(&model, gguf_testing.fixture_tensor_name) orelse
+        return error.TestUnexpectedResult; // this shard holds exactly this one tensor
+    // The type id 0 is F32 in the table of `docs/GGUF.md:62`, and F16 is id 1 at :63. The length
+    // is what that id prices the fixture's 12 elements at, so the two lines together pin the
+    // element type, which is the constant `src/gguf/testing.zig:34` chooses for every test.
+    try std.testing.expectEqual(@as(u32, 0), @backingInt(tensor.info.tensor_type));
+    try std.testing.expectEqual(@as(u64, 48), @as(u64, tensor.data.len));
+    // The 48 bytes written and the view `find_tensor` hands back, equal byte for byte: the view
+    // starts at the padded data start, so a 48-byte view taken from the front of the file (the
+    // header's own bytes) fails on this line while the length line above still passes.
+    try std.testing.expectEqualSlices(u8, &data, tensor.data);
+}
