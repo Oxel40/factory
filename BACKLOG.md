@@ -1749,7 +1749,7 @@ not re-measure anything.
 - `usize_count` does not rise.
 
 ## T-092: One table for the golden op set
-status: in-progress
+status: done
 
 Refactoring (hotspots: `tests/golden/ops_test.zig` changed in 11 of the last 20 tasks,
 `tests/golden/sample.zig` in 8, both coupled to `build.zig`; retros of T-082 and T-084). A new
@@ -2124,7 +2124,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2316,6 +2316,26 @@ comment is right. Leave it as it is.)
 >   (0 uses), `tests/golden/hc_mix_test.zig:24` `const ulp_difference = compare.ulp_difference;`
 >   (0 plain uses; its six calls are all `worst_ulp_difference`). Delete the three lines; the alias
 >   comment in hc_mix ("the three the shared harness holds") should then say two.
+
+### Nits from T-092 (One table for the golden op set)
+
+> - `tests/golden/gen/run.sh:229-234`: the byte sum fails silently instead of stopping the run. With
+>   one name in `ops_gen` whose `.bin` the run did not write (measured by extracting the block and
+>   running it), `wc -c` errors on stderr, the arithmetic expansion leaves `bin_bytes` at its old
+>   value, and `set -euo pipefail` does not stop the script: it writes
+>   `The 10 .bin files this run writes cost 2837244 bytes in all.` and exits 0, so a wrong count and
+>   total land in the committed README. Do the sum through a checked file, e.g. inside the loop
+>   `[ -f "$out_ops/$op.bin" ] || { printf 'run.sh: %s wrote no %s.bin\n' "$op" "$op" >&2; exit 1; }`
+>   before `bin_bytes=$((…))`. The Zig side does catch the wrong document afterwards
+>   (`ops_test.zig:167`), but only once the bad README has been written.
+> - `tests/golden/ops_table.zig:4-6` and `tests/golden/gen/run.sh:226-228`: the doc comment says a
+>   new golden op is "a row here and a name in `tests/golden/gen/run.sh`'s `ops_gen` list", and
+>   `run.sh:228` says "the list that built the programs above … owns both numbers". `ops_gen`
+>   (run.sh:77) only *compiles* the nine programs; the files themselves are written by the two run
+>   loops at `run.sh:218` (`rms_norm matvec swiglu`) and `run.sh:222` (`mrope router conv1d gdn_step
+>   dense_attn hc_mix`), which name the set a second time — nit 1's plant is exactly what adding a
+>   name to `ops_gen` alone produces. Say "a name in `ops_gen` and in the run loop of its framing",
+>   and drop the claim that `ops_gen` owns the count of the set.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
