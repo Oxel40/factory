@@ -276,23 +276,21 @@ which names the problems.
   n_ctx_orig`).
 - Wall clock, not difficulty, is what kills a plan: your prompt gives your time limit. Read
   `date -u +%s` when you start and write a complete `plan.md` by the middle of it, marking the
-  checks you have not run yet `not run`; then improve it with further writes. A prototype
-  that grew past ~300 lines is the contract's split signal, and `NEEDS_GUIDANCE` is a file too.
-  T-008 attempt 1 died at the 2400 s timeout with a finished 664-line design and no file. Append each appendix
-  with `cat >>` the moment the command that measured it returns: a design that lives only in `$TMPDIR` is worth
-  nothing at the timeout, and T-058's attempt 1 lost its whole 5400 s that way — scratch tree at 292/292 tests,
-  its `build.zig` diff written, no `plan.md` and so no `plan-attempt-1.md` to fall back on, and a second attempt
-  that re-measured the same thing. A harness appendix is where that rule breaks in practice, because its block is
-  never measured once: T-061's planner patched one scratch `block.zig` some twenty times over 89 minutes and wrote
-  no `plan.md` at all, so attempt 1 died at the cap (status 2, its session's last entry a `compaction`) and attempt 2
-  resumed the same `$TMPDIR` tree and spent 50 minutes writing what already existed. Paste the block the moment it
-  first compiles green, then re-run that same paste command after every later patch so the fence is rewritten whole —
-  the plan must never lag the scratch file, because the plan is what survives the timeout and `$TMPDIR` is not. Key the
-  write to an event, not to a clock you stopped reading: the first call after the scratch `run.sh` exits 0 and
-  `zig build test` is green is the plan write. T-086 attempt 1 is that loss a third time — 5,400 s, 151 tool calls, the
-  generator and its test file built and patched in `$TMPDIR/s2`, `plan.md` never opened — and attempt 2, handed
-  the same `$TMPDIR`, wrote the whole 2,079-line plan in three minutes (head in one 27 KB `cat`, the rest in six further
-  calls), which is what the writing actually costs.
+  checks you have not run yet `not run`; then improve it with further writes. That midpoint write is **not
+  conditional on the scratch tree**: the event that usually triggers it, `zig build test` green, simply never
+  arrives on a task that does not go green inside the budget. T-096's two attempts (5,400 s each) patched
+  `src/model/config.zig` 912 → 1,951 lines, re-pinned the four counts adding `Config` fields moves
+  (`printed == 25`, `field_names.len == 25`, `fixture_entry_count`, the fixture byte map), and died with
+  `plan.md` never opened: 10,818 s for nothing. So size the task *before* the first scratch patch — the
+  contract's ~300-line split signal is readable off `task.md` itself (T-096 names ~20 fields, 3 array keys, a
+  new GGUF int-array writer and a per-layer predicate, which is two tasks), and `NEEDS_GUIDANCE` proposing the
+  split costs 15 minutes where building the one task cost 3 hours. A second `compaction` in one session is the
+  same signal seen from the inside: the session is out of room, which is why attempt 2 spent its first 50 minutes
+  re-deriving what attempt 1 had already built in the same `$TMPDIR`. Append each appendix with `cat >>` the
+  moment the command that measured it returns, and re-run that paste after every later patch so the fence is
+  rewritten whole — the plan is what survives the timeout and `$TMPDIR` is not (T-008's 664-line design, T-058's
+  292/292 scratch tree, T-061's `block.zig` patched twenty times, T-086's 151 calls: all with no `plan.md`).
+  Writing the plan costs minutes, not hours: T-086's attempt 2 put 2,079 lines on disk in three.
 - The plan is the *file*, not your reply: call the write tool, then stop. Nothing you *say* counts
   as evidence either. T-006 attempt 1 emitted the plan as chat text and claimed "plan written"
   (status 1, 7 minutes lost); T-008 attempt 2 made 25 tool calls, never called write, and reported
