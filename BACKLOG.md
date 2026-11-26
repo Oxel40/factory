@@ -2040,14 +2040,14 @@ Put them in `src/ops/`, one concern per file.
   inputs (no overflow).
 - Each function cites the Strata line it ports.
 
-## T-099: `app forward --check`: run the model and compare it with Strata, layer by layer
+## T-099: `app forward --check`: run the model and compare it with the reference, layer by layer
 status: todo
 
 Milestone M3. The harness every later M3 task is measured with. `fitness/holistic/m3/README.md`
-describes the reference: the residual streams Strata wrote before layer 0 and after every layer
-(`--dump-layers`), the experts it routed to per layer (`--dump-routing`), and its logits
-(`--dump-logits`), for a fixed list of prompt tokens. The files are outside the repository; the
-README gives their path, format and sha256.
+describes the reference: one forward pass of llama.cpp's CPU `qwen4exp` graph (the same ggml
+arithmetic as the M2 op goldens) for token 760 at position 0. It holds the wide residual before
+layer 0 and after every layer, the experts each layer routed to with their weights, and the
+logits. The files are outside the repository; the README gives their path, format and sha256.
 
 Add `app forward --check DIR`:
 1. Bind the model (T-097).
@@ -2113,7 +2113,7 @@ Milestone M3. Assemble a DeltaNet layer as Strata's layer loop does (`qwen4exp.c
 Use the M2 hyper-connection ops. `app forward` runs layer 0 for real.
 
 ### Acceptance
-- **`app forward --check` reports layer 0 within tolerance of Strata.** The humans fix the
+- **`app forward --check` reports layer 0 within tolerance of the reference.** The humans fix the
   tolerance from the measured error (the plan states it). The reference residual after layer 0
   is the target, and the input is our own embedding.
 - Layers 1 and 2 run too, and the plan reports their errors (PLE is missing at layer 1, so that
@@ -2159,10 +2159,10 @@ Milestone M3. Port the head (`qwen4exp.cpp:445-455`):
 1. The final hyper-connection mix with `hc_head_*`, which is also the output norm.
 2. The output projection to 248,320 logits (`output`, or the tied `token_embd`).
 
-`app forward --check` compares the logits with Strata's.
+`app forward --check` compares the logits with the reference's.
 
 ### Acceptance
-- **M3 is done:** for the reference token, the top-1 token equals Strata's and the logits are
+- **M3 is done:** for the reference token, the top-1 token equals the reference's and the logits are
   within the tolerance the humans fix (the plan reports the max absolute difference, and the KL
   divergence of the softmaxes).
 - `app forward` without `--check` prints the top 10 tokens and their logits.
