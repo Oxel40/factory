@@ -178,4 +178,6 @@ One sharp lesson beats five vague ones.
   job is to insert a wrong sentence. Which side is wrong is not guessable from the report: T-083's first nit (an
   off-by-one `qwen4exp.cpp:916` the implementer introduced in its own rewrite) reproduced exactly, one nit true and one
   false in the same section. And a citation lesson written three times (T-059, T-080, T-083) is the checker proposal,
-  not a fourth paragraph.
+  not a fourth paragraph. A `## Notes` bullet that names a false line and then *declines* to nit it (T-067: a new `//!` header sentence, one word
+  wrong, weighed and kept) is still a line in the tree, and `nits_followup` reads only `## Nits` — so its exact one-word fix goes under Proposals, or no
+  mechanism ever carries it.

@@ -70,7 +70,10 @@
   -l < $f)p"`, never a remembered `431,602p`, T-050), and hash those bytes — a stale paste reads as consistent. §6's `Check:` lines are predictions
   too, each describing the tree *after* its step: run them in the scratch copy that already has the appendices applied and paste what they print
   (T-037's came out short; measure the metrics *last*); the base tree is only for a check that untouched text stays put, and a cached `zig build test`
-  makes an empty log a false 0, so re-run with a fresh `ZIG_LOCAL_CACHE_DIR`. Never dictate text a grep rejects — the greps are a fixed set,
+  makes an empty log a false 0, so re-run with a fresh `ZIG_LOCAL_CACHE_DIR`. Once the orchestrator has applied the plan's appendices
+  (`plan_files_applied`), `HEAD` *is* the changed tree: a dictated `git show HEAD:path` then diffs the moved file against itself and `mutate.sh … HEAD`
+  plants nothing, so every "before" command names the task base hash, and "the change is still uncommitted" is a plan claim about the factory to check,
+  not a free one (T-067's §2, §6 step 9, I1). Never dictate text a grep rejects — the greps are a fixed set,
   `fitness/manifest.json`'s own patterns plus §7's (T-025 dictated `alignment_max == 4_096` while §7 grepped it away; T-091's appendices dictated the
   task id twice and lost a fitness re-run). Where the plan gives a number two owners, only one is measured: T-031's §4.7 prose said `0x4000 at 19..20`
   while its test wrote 18 and 19 — dictate such an index as arithmetic (`block * block_bytes + scale_bytes`) so the clash shows. So is a §7 item that
@@ -107,7 +110,9 @@
   (T-080's `vec.cpp:549`). A count in a comment is a claim about a set the change grows: grep the *phrase* in any number, not the number the base
   shows — it repeats across a golden table, and T-037 fixed the two reading "eight" and left "four" and "five" false. Name the set a count covers:
   "the eight .bin files of this directory" holds while "this run writes" is 21 (T-084). A quantifier (`both`, `every`, `differ only in`) goes false
-  the same way: T-051's three files "differ only in padding", starts 160, 160, 128. A guarantee stronger than the mechanism names what it detects: a
+  the same way: T-051's three files "differ only in padding", starts 160, 160, 128. A *move* task's one new text is that shape: the `//!` header written
+  to replace a section banner re-flows inherited prose, so a false quantifier already in the base banner ships into the new file (T-067's "Every tensor
+  these tests hand to `dequantize_rows`", refuted by two hand-built `Tensor`s 300 lines below in the same fence). A guarantee stronger than the mechanism names what it detects: a
   64-bit checksum moves when a byte changes or two samples trade places, not "bit for bit" (T-027), and `indexOf(heading, text[0..found])` proves the
   heading comes *before* the value, not that the value sits in that (T-062's §4.1); and a stage-then-copy guarantee covers only the steps *before* the
   copy, so "a run that stops in the middle leaves its destination exactly as it found it" goes false when the copy itself fails (T-093's nit, refuted
@@ -134,5 +139,7 @@
   green), plus `golden-byte` mutants on changed golden files — so an all-test diff plants only on container-scope constants (T-061: 6), and a diff of
   declarations only plants *nothing* (T-092: 0 planted, `no-surviving-mutants` passed on nothing); the rest is your judgment. Plant what it cannot
   reach: a corpus entry that never parses as its unit, a flipped byte of a golden `.bin` (T-028), a deleted comparison call inside a test body, or a
-  comparison *helper* neutered to `expectEqual(x, x)`, which takes every check routing through it down (T-061). Every survivor needs a verdict: a
+  comparison *helper* neutered to `expectEqual(x, x)`, which takes every check routing through it down (T-061). On a byte-for-byte *move* of test code it
+  plants almost nothing (T-067: 1 in a 915-line diff, 6 invalid), so plant the move: delete the area root's `_ = @import(...)` registration and count the
+  tests that stop compiling, swap the two offsets the fixture writer passes, drop one `defer` inside a `test` block. Every survivor needs a verdict: a
   missing test (name the input that kills it) or an equivalent mutant (say why no test can tell, e.g. a mutant of a test's own comparison).
