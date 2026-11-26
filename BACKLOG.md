@@ -1983,7 +1983,8 @@ metadata, checked when read, so that the later M3 tasks take sizes from one plac
 - attention: rope sections (11/11/10), rotary dims (64), rope base;
 - PLE: the head and table counts, row width (160), conv kernel, and which layers inject PLE;
 - per layer: whether it is a DeltaNet layer or an attention layer. Port `is_recr` from Strata's
-  `third_party/strata-llama/src/llama-hparams.cpp:27-36`, and `is_ple` from the same file.
+  `third_party/strata-llama/src/llama-hparams.cpp:27-36`, and `is_ple` from the bits
+  `load_arch_hparams` sets (`qwen4exp.cpp:65-82`).
 
 Strata reads these in `load_arch_hparams` (`third_party/strata-llama/src/models/qwen4exp.cpp:26`).
 `app inspect`'s output must not change: `real-model-inspect` pins it.
