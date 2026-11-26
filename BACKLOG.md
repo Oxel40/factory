@@ -1861,7 +1861,7 @@ and the row indices Strata computes for them. No weights are needed.
 - The README cites the source lines and every metadata value.
 
 ## T-089: PLE n-gram row lookup reference op
-status: in-progress
+status: done
 
 The op behind T-088's golden. `src/ops/ple_rows.zig` computes the 16 row indices of one token
 from that token and the tokens before it, given the PLE parameters as a struct that the model
@@ -2124,7 +2124,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2375,6 +2375,15 @@ comment is right. Leave it as it is.)
 >   `ple_rows_test.zig:213`); and the mixing/reduction is `:1112-1121` (`for (n = 2…)` through the
 >   cast), not `:1110-1122` ("verbatim", `ple_rows.c:194`) — 1110 is the window loop's `}`. Fix the
 >   `.c`, then regenerate; the test's needles must move with it.
+
+### Nits from T-089 (PLE n-gram row lookup reference op)
+
+> - `src/ops/ple_rows.zig:39` cites `src/models/qwen4exp.cpp:94` for
+>   `ple_n_heads = (ple_ngram_size - 1) * ple_heads_per_ngram`. That line is blank in the reference;
+>   the assignment is at `:95` (`awk 'NR==95' third_party/strata-llama/src/models/qwen4exp.cpp`
+>   prints it), and this repo's own `tests/golden/ple_rows_test.zig:40` cites `:95` for the same
+>   formula. Change `:94` to `:95` in `src/ops/ple_rows.zig` (the wrong number also sits in
+>   `plan.md:14` and `plan.md:310`; do not copy it further).
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
