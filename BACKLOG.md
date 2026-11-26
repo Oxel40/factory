@@ -1781,7 +1781,7 @@ name, its `op_id`, its embedded bytes and its expected length. Then:
 - `zig build test` passes with the same test count or more.
 
 ## T-093: `run.sh` writes the goldens into an output directory
-status: todo
+status: in-progress
 
 Prerequisite for a `golden_regen_ok` fitness function (retros of T-077, T-062, T-084): a gate
 that regenerates every golden in a scratch directory and compares it with the committed tree.
