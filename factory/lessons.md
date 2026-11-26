@@ -39,7 +39,7 @@
   multiply-first mutant unless some case's true product fits the integer type (T-005). A chain of n guards costs n−1 inputs tripping **two adjacent**
   guards and expecting the earlier one's error: T-008's §4 covered `index < 1` against the capacity guard but not the sibling `index > count`, and
   moving it survived all 83 tests. Every junction §Tests leaves unpinned is a `guard-swap` mutant the tool plants (T-050 three; T-059 three more to a
-  §7 pinning each alone).
+  §7 pinning each alone). A validator that answers an **enum of verdicts** makes one fixture per verdict look complete and pin no junction: T-095's §4.3 wrote "order of the checks is part of the contract", gave all eight `Cover` verdicts an input of their own, and two adjacent guards could still swap with `zig build test` at 29/29 — count the junctions in the appendix's own guard chain (guards − 1) and give each one input that trips **both** guards and expects the earlier verdict.
 - - - Each comparison in §4 needs a test that separates it from the *weakened* guard, not only the missing one: for every guard the change adds or
   makes reachable, §Tests names the input that kills each weakening — direction flipped (`!=` to `>`, needing a value on **each** side), the bound
   moved by one, an extra conjunct, the guard moved one slot along the chain. A derived limit against its source (`length - data_start` against
@@ -80,6 +80,7 @@
   restates operands its Appendix fence already holds: T-087's §7 disagreed with its own fence on 9 of 12 cases and the evaluator paid to audit the
   pairs — §7 names the case, the fence owns the operands. So is a comment giving the bit pattern of a constant the same fence declares: print
   `{x:0>8}` of `@bitCast` and paste it, or drop the hex (T-080's `0x3E28_5107` names another f32 than the `0.164161116` beside it: `0x3E28_19DA`).
+  An appendix fence is graded *code*, not a quote: `zig ast-check` it and `awk 'length > 100'` it before the plan is saved, because the orchestrator applies it verbatim and the fixed gates then fail on the plan's own commit (T-095's Appendix A shipped two 101-column comment lines; `plan_problems` said 0 and the round opened by repairing them).
 - A sweep task is defined by its *class*: run the *gate's own* grep (its `history_refs` patterns catch a paraphrase `grep -rnE 'T-[0-9]{3}'` misses)
   over the tree before §3 and rule every hit. (T-023)
 - - - No harness proves anything until an input is shown *reaching* what it guards, and every gate stays green when none does. Copying an existing
@@ -129,7 +130,7 @@
   the same plan prints (T-088's `// head 15 is the last head of the last token` under `rows[i*head_count + h]`: index 15 is head 15 of *token 0*, the
   last token's is 47). Where a task merges duplicated text, `diff` the copies first: they disagreed and both sides were false (T-091's "two billion"
   against "four billion"), and that diff lists the claims to measure. Cite only an artifact in the tree, or state the boundary the fixture gives: a
-  mean of squares of 336 225 has f32 ulp 0.03125, so no `epsilon` under ~0.0156 moves it (T-062's only nit).
+  mean of squares of 336 225 has f32 ulp 0.03125, so no `epsilon` under ~0.0156 moves it (T-062's only nit). Two more shapes the plan settles by itself: a comment that **quotes a tool message** is pasted from the command that prints it, never paraphrased (T-095 dictated `error: file exists in modules 'quant' and 'ops'`; the build prints `'ops' and 'quant'`), and a base comment that still holds is kept word-for-word — rewriting it authors a new claim (T-095's Appendix F turned `// one value per four bytes` into a false sentence about which case the count covers; the implementer restored the base text). §9's exclusions are written last and cover *prose*: grep the name the change removes or re-points over the whole tree, not only the files its appendices touch, because a comment in an untouched file describes the state the change ended — T-095 re-pointed every golden module's `quant` import at `src/ops.zig` and left `// build.zig points this at src/quant.zig` standing in three §9-forbidden files, so the implementer edited forbidden files and the diff ran 12 product paths where §3 said "no other file changes".
 - - - A named-file mutation pass costs ~15 s per mutant (each a fresh `zig build test`): **one** call over all named files with `MUTATION_BUDGET_S`
   sized to it, never one per file — per-file reach comes from the generator (`analyzer --mutants <file>`, seconds). One pass per tree per role: the
   plan's base-tree run already proves the suite kills them, so the implementer runs the shipped tree only (T-068: seven passes, 2 565 s of 6 052 s). ## Implementer

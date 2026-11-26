@@ -301,6 +301,14 @@
       "gate": false
     },
     {
+      "id": "mutants-planted",
+      "description": "Mutants actually planted and run on the changed lines: generated minus the ones that did not compile. Advisory, and the denominator the other mutation rows need — `no-surviving-mutants` 0 of 1 says as little as 0 of 0 (T-095: 13 generated, 1 planted, 12 refused at compile time by the `comptime` callers, and the table read `pass`).",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "mutants_planted",
+      "op": "track",
+      "gate": false
+    },
+    {
       "id": "size",
       "description": "Lines of Zig source. Advisory trend, not a target.",
       "kind": ["holistic", "continual", "static", "automated"],
