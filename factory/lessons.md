@@ -95,32 +95,32 @@
   replays a `.corpus` entry as its own encoding, so a raw file arrives payload-only and every parser rejects it at byte 0 — `fuzz_ok`
   and `mutation_ok` pass with 23 of 32 asserts unable to fire (T-054). "Exit 0, `Runs: 250,978`" is not the proof — the same log
   printed `Coverage: 166/13919` (1.19%), so §8 pastes that `Coverage:` line and §Tests pins each unit with a counter asserted `> 0`.
-  A number a *shell* computes needs the reverse probe: break its input and show the run *stop* — `set -euo pipefail` catches neither
-  a `$(wc -c < "$missing")` inside `$(( ))` nor a list that is not the set, so T-092's `run.sh` summed `ops_gen` (the nine programs
-  it *builds*; two later loops name those nine again to *run* them) and a name with no `.bin` left the total untouched, wrote "The 10
-  .bin files … 2837244 bytes" into the README and exited 0.
+  A number a *shell* computes needs the reverse probe: break its input and show the run *stop* — `set -euo pipefail` catches neither a
+  `$(wc -c < "$missing")` inside `$(( ))` nor a list that is not the set, so T-092's `run.sh` summed `ops_gen` (the programs it *builds*, not the ones
+  a later loop *runs*) and a name with no `.bin` left the total untouched, wrote "The 10 .bin files … 2 837 244 bytes" into the README and exited 0.
 - - - - A comment the plan dictates is a claim, judged true or false exactly like an assert; compiling the scratch copy proves
   nothing about it. For each one name the line that makes it true, and give a stated position its coordinate system (T-025's `// the
   second tensor sits exactly at that start` for `const second_offset = dup_data_start;` — a tensor's `offset` is relative to
   `data_start`, and it cost the round). A superlative names the set it ranks and the two numbers that decide it (T-031's `[64]f32`
   "widest block format", while `tensor_type.zig` prices Q6_K at 256). A claim about what *another repo or another file* contains is
   grepped here, never recalled: every path in §Assumptions/§Files/§Out-of-scope comes from `git ls-files`, every "edit this
-  existing file" from reading the file at the task base (T-036). A §5 *template* named for a convention and a field §7 cites as
-  evidence are that claim too — grep the convention and the name in the file named (T-094 offered `conv1d_test.zig` as the
-  "`u32` for element counts" model, where it writes `window_values: u64`, and credited `dense_attn_test.zig` with a per-case
-  `input_checksum`: that file holds no `checksum` at all). A `file:NNN` citation is that claim too: copy the number `grep -n`
-  prints (T-035's were 4 lines off), and the cited line must *write* the value the sentence states (T-080 cited `ops.c:820` for
-  "`expert_groups` is 1" where :809 assigns 0 and :820 only asserts `<= 1u`); a comment naming *where* an input fails: feed it and
-  quote the error (T-028's `TruncatedSample`). A corrected citation is a *token*: grep the wrong number over every file the plan
-  dictates it into — the same sentence in two appendices is one claim (T-080's `vec.cpp:549`). A count in a comment is a claim about
-  a set the change grows: grep the *phrase* in any number, not the number the base shows — it repeats across a golden table, and
-  T-037 fixed the two reading "eight" and left "four" and "five" false. State it once where the set lives, and name the set a count
-  covers: "the eight .bin files of this directory" holds while "this run writes" is 21 (T-084). A quantifier (`both`, `every`,
+  existing file" from reading the file at the task base (T-036). A §5 *template* named for a convention and a field §7 cites as evidence are that claim
+  too — grep the convention and the name in the file named (T-094 offered `conv1d_test.zig` as the `u32`-widths model, where it writes
+  `window_values: u64`, and credited `dense_attn_test.zig` with an `input_checksum` it does not hold). A `file:NNN` citation is that claim too: copy the number `grep -n`
+  prints (T-035's were 4 lines off) — a `file:a-b` **range** is two claims at its ends, which `grep -n` cannot see: print both endpoints and check
+  each is the first/last line the sentence names (T-088 shipped `:1099-1108` for a rule that ends at 1109 and `:1110-1122` for one that starts at
+  1112, one wrong range copied into four places) — and the cited line must *write* the value the sentence states (T-080 cited `ops.c:820` for "`expert_groups`
+  is 1" where :809 assigns 0 and :820 only asserts `<= 1u`); a comment naming *where* an input fails: feed it and quote the error (T-028's `TruncatedSample`).
+  A corrected citation is a *token*: grep the wrong number over every file the plan
+  dictates it into — the same sentence in two appendices is one claim (T-080's `vec.cpp:549`). A count in a comment is a claim about a set the change grows:
+  grep the *phrase* in any number, not the number the base shows — it repeats across a golden table, and T-037 fixed the two reading "eight" and left "four"
+  and "five" false. Name the set a count covers: "the eight .bin files of this directory" holds while "this run writes" is 21 (T-084). A quantifier (`both`, `every`,
   `differ only in`) goes false the same way: T-051's three files "differ only in padding", starts 160, 160, 128. A guarantee stronger
   than the mechanism names what it detects: a 64-bit checksum moves when a byte changes or two samples trade places, not "bit for
   bit" (T-027), and `indexOf(heading, text[0..found])` proves the heading comes *before* the value, not that the value sits in that
   (T-062's §4.1); and a stage-then-copy guarantee covers only the steps *before* the copy, so "a run that stops in the middle leaves
-  its destination exactly as it found it" goes false when the copy itself fails (T-093's nit, refuted by a destination `chmod 000`). No gate catches a wrong fact, so grep the plan for the noun inside each dictated comment; seven shapes are refuted
+  its destination exactly as it found it" goes false when the copy itself fails (T-093's nit, refuted by a destination `chmod 000`).
+  No gate catches a wrong fact, so grep the plan for the noun inside each dictated comment; eight shapes are refuted
   by the plan itself, no scratch copy: an **order** claim against that fence's line order and §7's test names (T-058's "both refused
   before a byte of the tensor is priced" above its own test "the row price before both"); a **digits** claim against the format
   string the same fence quotes ("seven significant digits" above `%.6g`); a **because**-clause about the case *without* the flag,
@@ -129,10 +129,11 @@
   plan recording one plant); a **ratio** whose two numbers sit in that same fence (`// the first row is a thousand times the second`
   beside its own `0.0011999995` and `1.1313708`, T-087); and a **domain** claim — a distance over "any value of class C" is refuted
   by the *extreme* member of C, often one the same file already computes (T-091's "over two billion steps from any finite value"
-  beside its own `ulp_order(-std.math.floatMax(f32))`, 8 388 608 apart). Where a task merges duplicated text, `diff` the copies
-  first: they disagreed and both sides were false (T-091's "two billion" against "four billion"), and that diff lists the claims to
-  measure. Cite only an artifact in the tree, or state the boundary the fixture gives: a mean of squares of 336 225 has f32 ulp
-  0.03125, so no `epsilon` under ~0.0156 moves `mean + epsilon` (T-062's only nit). ## Implementer
+  beside its own `ulp_order(-std.math.floatMax(f32))`, 8 388 608 apart); and a **slot** name over a flat array against the index formula the same plan
+  prints (T-088's `// head 15 is the last head of the last token` under `rows[i*head_count + h]`: index 15 is head 15 of *token 0*, the last token's is
+  47). Where a task merges duplicated text, `diff` the copies first: they disagreed and both sides were false (T-091's "two billion" against "four
+  billion"), and that diff lists the claims to measure. Cite only an artifact in the tree, or state the boundary the fixture gives: a mean of squares of
+  336 225 has f32 ulp 0.03125, so no `epsilon` under ~0.0156 moves it (T-062's only nit). ## Implementer
 - - - Write every test §Tests names, with its operand cases, before reporting, and run the mutation pass your prompt shows with the
   task's base (the round runs it again; a survivor you found is one already fixed, T-049). Never a whole-tree pass (the 900 s stall)
   nor one backgrounded with `nohup … &` and `sleep` polls: T-050 hit the 4800 s cap inside a `sleep 120`, the work done and no

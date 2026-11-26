@@ -255,6 +255,13 @@ which names the problems.
   that is not a move: a changed open mode, a check now sitting *after* the write it used to precede, a dropped `fclose`.
   Where the prose's rule is the right one, put the code that implements it in the fence — the implementer copies the fence
   and reports the clash (T-077's first Deviation), which leaves the intent for a later nits task.
+  A diff-form appendix needs the same read **in context**: patch it into a pristine copy of the base and read ten lines
+  around every hunk, because the orchestrator applies those fences verbatim and the implementer never retypes them.
+  T-088's Appendix D replaced two comment lines with three, leaving the line *after* the hunk dangling ("… so every
+  spelling agrees." then "// are asked for the same way."), and its replacement named `tests/golden/ops_test.zig` as the
+  file that asks the remaining kinds by name — that file never calls `op_id_of` (grep: 0 hits), while the base sentence it
+  overwrote ("three by the test file of the op that owns the kind") was true. A rewritten comment is a *new* claim: re-grep
+  every file and symbol the new wording names, and keep the base's wording where it already says the thing.
 - An index *inside* a dictated test assertion is load-bearing, and the mutation tool plants nothing inside a test body:
   T-080's outranking loop compares every dropped logit against `logit_at(case.input, ids[experts_used - 1])`, so planting
   that index to `ids[0]` — the *strongest* kept logit — survived all 357 tests. Where an assert's threshold is computed
@@ -299,6 +306,15 @@ which names the problems.
 - Baseline numbers come from measuring the current tree in this session (`fitness/run.sh` or the
   analyzer), never from a row of `factory/metrics.jsonl` or `fitness/history.jsonl`: that same failed
   attempt quoted an older task's `tests 42, loc 1589` as "the current tree".
+- A §8 fitness row quotes `fitness/manifest.json` — the metric's `op`, its `gate` flag, its `description` — and the
+  `previous` and result columns of your own scratch `fitness/run.sh` table, never a remembered account of what the
+  metric measures. T-088's §8 wrote that `usize_count` is "advisory" and "unchanged at 6 because the metric counts
+  `src/`": the row is a `no_increase` **gate**, its `previous` is the 0 the tree has measured since T-094 swept
+  `tests/golden/` alone (the analyzer counts the identifier per file over every module it walks, tests included —
+  `fitness/analyzer/src/main.zig`, `summary.usize_count += file.usizes`), so the plan's own measured 6 was a failing
+  row and its Appendix B dictated six `usize` sites that would have failed round 1. The implementer caught it and
+  rewrote them in `u32` (its Deviation 1, the run's only near-miss). A scratch row that fails is a defect in your
+  appendix, not a sentence of explanation in §8: change the code, re-run, paste the passing row.
 - Keep all the contract's numbered sections even when §Design carries the tests inline, and even when
   §5 pastes whole validated files. T-005's plan skipped Steps/Tests/Fitness risks, so no
   `fitness-prediction` block was parsed and the factory recorded `plan_prediction: null` — the
