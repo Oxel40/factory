@@ -39,8 +39,17 @@ online() { [ "$FACTORY_OFFLINE" != 1 ]; }
 
 # disk_check: stop with a clear reason before a full disk shows up as empty prompt files, failed
 # pulls and an analyzer that "does not build".
+#
+# Between two agent runs the task's own Zig cache is the first thing to go: mutation testing grows
+# it by a rebuild per mutant (T-068's reached 28 GB in one round, and it died before its evaluator
+# with 22 GB free). It is only a cache, and no build runs between agents, so it is dropped and the
+# disk measured again before the check fails.
 disk_check() {
 	local free_gb mount
+	read -r free_gb mount < <(df -P -BG "$FACTORY_STATE" | awk 'NR == 2 { print $4 + 0, $6 }')
+	[ "$free_gb" -ge "$DISK_FREE_MIN_GB" ] && return 0
+	log "disk low (${free_gb} GB free on $mount); dropping the per-task Zig caches"
+	rm -rf "${FACTORY_STATE:?}"/zig/local-*
 	read -r free_gb mount < <(df -P -BG "$FACTORY_STATE" | awk 'NR == 2 { print $4 + 0, $6 }')
 	[ "$free_gb" -ge "$DISK_FREE_MIN_GB" ] ||
 		die "disk nearly full: ${free_gb} GB free on $mount, need $DISK_FREE_MIN_GB GB"
