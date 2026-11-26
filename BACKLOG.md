@@ -1970,7 +1970,7 @@ same bytes.
   fail).
 
 ## T-096: Adding a `Config` field changes one table, not four pinned counts
-status: blocked
+status: todo
 
 Milestone M3. Split out of the first T-096 (model configuration for every layer), whose planner
 timed out twice: every new `Config` field also moves four hand-pinned numbers, so the next two
