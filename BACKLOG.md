@@ -1875,7 +1875,7 @@ operators.
   range, and the largest token id.
 
 ## T-067: Move the quant test fixture out of `src/quant/dequantize.zig`
-status: in-progress
+status: done
 
 `src/quant/dequantize.zig` is the top hotspot of the last 20 tasks (8 tasks, 841 lines now). It
 changes together with `src/main.zig` and `tests/golden/dequantize_test.zig` in five tasks each. About
