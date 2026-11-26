@@ -1130,7 +1130,10 @@ prompt_retro() {
 		printf 'kept the change local, as a backlog task under `## Proposals`.\n\n'
 		printf 'Metrics the analyzer already measures (for new fitness functions): %s.\n\n' "$metrics"
 		printf 'Write `%s/retro.md`. You may also edit `factory/lessons.md` ' "$RUN_REL"
-		printf '(at most %s lines), the Guidance section of `factory/agents/*.md`, ' "$LESSONS_LINES_MAX"
+		printf '(at most %s lines), the Guidance section of `factory/agents/*.md` ' "$LESSONS_LINES_MAX"
+		printf '(each file at most %s words, by `wc -w`: to add a rule to a file at its limit, ' \
+			"$PROMPT_WORDS_MAX"
+		printf 'merge it into one it refines or remove one it makes redundant), '
 		printf 'and `fitness/manifest.json` (tighten only). Everything else is reverted.\n\n'
 		printf 'Writing retro.md is your last action: stop right after.\n'
 	} >"$file"
@@ -1146,6 +1149,12 @@ enforce_retro() {
 		printf 'factory/lessons.md (over %s lines)\n' "$LESSONS_LINES_MAX"
 		g -C "$retro_wt" checkout --quiet HEAD -- factory/lessons.md
 	fi
+	local prompt
+	for prompt in "$retro_wt"/factory/agents/*.md; do
+		[ "$(wc -w <"$prompt")" -gt "$PROMPT_WORDS_MAX" ] || continue
+		printf '%s (over %s words)\n' "${prompt#"$retro_wt"/}" "$PROMPT_WORDS_MAX"
+		g -C "$retro_wt" checkout --quiet HEAD -- "${prompt#"$retro_wt"/}"
+	done
 	g -C "$retro_wt" diff --quiet HEAD -- fitness/manifest.json && return 0
 	if ! violations=$("$FACTORY_HOME/factory/ratchet.sh" \
 		<(g -C "$retro_wt" show HEAD:fitness/manifest.json) "$retro_wt/fitness/manifest.json"); then
