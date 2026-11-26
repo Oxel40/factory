@@ -1969,41 +1969,79 @@ same bytes.
   (the plan shows the probe: add an unreferenced `tests/golden/probe_test.zig` and see the gate
   fail).
 
-## T-096: Model configuration for every layer
+## T-096: Adding a `Config` field changes one table, not four pinned counts
 status: blocked
 
-Milestone M3 (first token); see `docs/ROADMAP.md`. `src/model/config.zig` reads the attention
-geometry, but a forward pass needs every hyperparameter the layers use. Add them from the GGUF
-metadata, checked when read, so that the later M3 tasks take sizes from one place:
+Milestone M3. Split out of the first T-096 (model configuration for every layer), whose planner
+timed out twice: every new `Config` field also moves four hand-pinned numbers, so the next two
+tasks (T-106, T-107) would each pay for them. Make them follow from the tables they count:
+- `assert(@typeInfo(Config).@"struct".field_names.len == 25)` (`src/model/config.zig:149`) and
+  the "25 reads" in the comments around `from_metadata`;
+- `fixture_entry_count = 26` (`src/model/config.zig:333`) and the fixture's byte arithmetic in the
+  test near `:468-475` (`1_184`), which must come from `fixture_specs`, not from a constant;
+- `print_config` (`src/cli/inspect.zig:132-145`) prints every `Config` field and counts them. Give
+  it an explicit list of the fields `app inspect` prints today, in today's order, so a field added
+  later (an array such as `[4]u32` included) changes neither the output nor this function, and
+  `fitness/holistic/inspect.expected` (`real-model-inspect`) stays byte-identical.
 
-- hyper-connections: the stream count (`hc`, 4) and the low rank (320);
-- MoE: expert count (512), experts used (10), expert and shared-expert widths (640);
-- DeltaNet: conv kernel (4), state size (128), group count (16), head count (48), inner size
-  (6144);
-- attention: rope sections (11/11/10), rotary dims (64), rope base;
-- PLE: the head and table counts, row width (160), conv kernel, and which layers inject PLE;
-- per layer: whether it is a DeltaNet layer or an attention layer. Port `is_recr` from Strata's
-  `third_party/strata-llama/src/llama-hparams.cpp:27-36`, and `is_ple` from the bits
-  `load_arch_hparams` sets (`qwen4exp.cpp:65-82`).
-
-Strata reads these in `load_arch_hparams` (`third_party/strata-llama/src/models/qwen4exp.cpp:26`).
-`app inspect`'s output must not change: `real-model-inspect` pins it.
+No new field and no new metadata key in this task.
 
 ### Acceptance
-- Every value above is a field of the config, read from the metadata of the synthetic GGUF
-  fixtures, with an error naming the key when a key is missing or inconsistent (for example, an
-  expert count below the experts used).
-- `layer_kind(il)` and `injects_ple(il)` equal Strata's `is_recr` and `is_ple` for all 48 layers
-  of the real model's values. The plan shows this with a probe in `$TMPDIR`: layers 3, 7, ..., 47
-  are attention, and PLE injects where Strata says.
-- Tests cover every new error and the layer-kind pattern for a 4-layer and an 8-layer config.
+- A scratch probe in `$TMPDIR` that adds one `u32` field to `Config` and one entry to
+  `fixture_specs` compiles and passes `zig build test` with no other edit; the plan shows it.
+- `app inspect` on the real model prints exactly what it prints today.
+
+## T-106: Layer kinds and the PLE scalars in the model configuration
+status: todo
+
+Milestone M3. Needs T-096. Add to `Config` what the layers need beyond what it reads today (it
+already has the MoE, DeltaNet, hyper-connection and attention sizes):
+- `layer_kind(il)`: DeltaNet or attention. Port Strata's rule (`qwen4exp.cpp:127-135`): with no
+  `attention.recurrent_layers` key (the real model has none), layer `il` is recurrent unless
+  `(il + 1) % full_attention_interval == 0`; an interval of 0 is an error naming the key. A file
+  that has the `recurrent_layers` key is refused with an error naming it (not supported yet).
+- The PLE scalars, read when the file has the `ple.layers` key (`qwen4exp.cpp:64-102`):
+  n-gram size, heads per n-gram, conv kernel, EOS token id, the optional image token id (EOS when
+  absent), and `embedding_length_per_layer_input`; the derived head count
+  `(ngram_size - 1) * heads_per_ngram`, with Strata's range checks (`:97-102`). The array keys
+  (`ple.layers` itself, head offsets and vocab sizes, layer multipliers) are T-107's.
+
+Only the keys this task reads: no array reader, no builder change.
+
+### Acceptance
+- Every new field is read from the synthetic fixture, and each missing or out-of-range key fails
+  with an error naming it.
+- Tests pin `layer_kind` for a 4-layer and an 8-layer config. A probe in `$TMPDIR` on the real
+  model shows attention at layers 3, 7, ..., 47 and DeltaNet everywhere else (36 layers).
+
+## T-107: The model configuration's array keys, and where PLE injects
+status: todo
+
+Milestone M3. Needs T-106. Read the array-valued keys Strata reads (`qwen4exp.cpp:31` and
+`:64-125`), checked when read:
+- `rope.dimension_sections`: 4 `int32`, the last 0 on the real model (11, 11, 10, 0);
+- `ple.layers`: exactly one layer, below `block_count` (Strata refuses more), and
+  `injects_ple(il)` from it;
+- `ple.head_offsets` and `ple.head_vocab_sizes` (`uint64` in the file, one per PLE head) with
+  Strata's int32 range check per head (`:115-121`), and `ple.layer_multipliers` (one per n-gram
+  position).
+
+The fixture writer cannot write an integer array yet: add one to `src/gguf/builder.zig`, with
+tests, beside `add_string_array`. The parser already reads arrays.
+
+### Acceptance
+- Each array is a `Config` field read from the synthetic fixture. A wrong element type, a wrong
+  length, or a value out of range fails with an error naming the key.
+- `injects_ple` is true for exactly the layers Strata's `is_ple` sets: a probe on the real model
+  in `$TMPDIR` shows which layer that is (layer 1), and that it is a DeltaNet layer.
+- `app inspect`'s output does not change.
 
 ## T-097: Bind a layer's weights by name
 status: blocked
 
 Milestone M3. Add `src/model/weights.zig`: typed structs whose fields are the tensors one layer
 uses, each an `ops.Tensor` view into the memory-mapped shards. Resolve them by name (`blk.N.*`)
-and check their shapes against the T-096 config. Keep one struct per concern: the DeltaNet mixer,
+and check their shapes against the config (T-106, T-107). Needs T-107. Keep one struct per concern: the DeltaNet mixer,
 the attention mixer, the FFN (router, expert stacks, shared expert and its gate), the two
 hyper-connection mixes, and PLE. A `Model` also binds `token_embd`, `output` (the tied
 `token_embd` when `output` is absent) and `hc_head_*`.
