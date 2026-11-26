@@ -24,6 +24,10 @@
 # (b): the one sign that the inputs reach the code, where `fuzz_ok` only says nothing crashed.
 # It depends on how warm the corpus in the Zig cache is, so it is tracked, not gated.
 #
+# Where the generator, Strata's ggml and the model are on this machine, `tests/golden/gen/run.sh
+# --out` regenerates the goldens into a scratch directory, and `golden_regen_ok` says whether they
+# equal the committed tree byte for byte.
+#
 # The analyzer gets `build.zig` with `--build`: its `.zig` paths are the roots from which
 # `unreferenced_files` counts the files nothing reaches.
 #
@@ -39,6 +43,8 @@ log_tail_lines=60
 model_dir=/home/erik/Documents/gits/Strata-data/models/IQ3_S
 model=${FITNESS_MODEL:-$model_dir/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf}
 fuzz_limit=${FITNESS_FUZZ_LIMIT:-50K}
+ggml_dir=${FITNESS_GGML_DIR:-/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml}
+golden_timeout_s=${FITNESS_GOLDEN_TIMEOUT_S:-300}
 
 die() { printf 'fitness: %s\n' "$*" >&2; exit 2; }
 
@@ -136,6 +142,52 @@ fuzz_run() {
 	printf '0'
 }
 
+# golden_regen: 1 when `tests/golden/gen/run.sh --out` regenerates tests/golden/ops/ and quant/
+# byte for byte, 0 when it fails or differs (the report goes to $work/golden.md), null where it
+# cannot run: no generator, or no ggml checkout or model on this machine. The READMEs'
+# `Strata commit:` line is left out of the comparison, so a newer Strata checkout whose bytes agree
+# fails nothing. Warm, the run takes ~2 s; with no cached ggml objects, ~30 s.
+golden_regen() {
+	local generator=$project/tests/golden/gen/run.sh regen=$work/golden-regen dir file differences
+	if [ ! -f "$generator" ] || [ ! -d "$ggml_dir" ] || [ ! -f "$model" ]; then
+		printf 'null'
+		return 0
+	fi
+	if ! (cd "$project" && timeout "$golden_timeout_s" bash "$generator" --out "$regen") \
+		>"$work/golden.log" 2>&1; then
+		{
+			printf '### Goldens: `tests/golden/gen/run.sh --out` failed\n\n```\n'
+			tail -n 20 "$work/golden.log"
+			printf '```\n'
+		} >"$work/golden.md"
+		printf '0'
+		return 0
+	fi
+	differences=$(
+		for dir in ops quant; do
+			diff -rq -x README.md "$regen/$dir" "$project/tests/golden/$dir" 2>&1 || true
+			for file in "$regen/$dir/README.md" "$project/tests/golden/$dir/README.md"; do
+				[ -f "$file" ] || printf '%s is missing\n' "${file#"$work"/}"
+			done
+			if [ -f "$regen/$dir/README.md" ] && [ -f "$project/tests/golden/$dir/README.md" ] &&
+				! cmp -s <(grep -v '^Strata commit: ' "$regen/$dir/README.md") \
+					<(grep -v '^Strata commit: ' "$project/tests/golden/$dir/README.md"); then
+				printf 'tests/golden/%s/README.md differs from the regenerated one\n' "$dir"
+			fi
+		done
+	)
+	if [ -z "$differences" ]; then
+		printf '1'
+		return 0
+	fi
+	{
+		printf '### Goldens: the committed tree is not what `tests/golden/gen/run.sh` writes\n\n'
+		printf 'Run `bash tests/golden/gen/run.sh` and commit its output, or fix the generator.\n\n'
+		printf '```\n%s\n```\n' "$(head -n 20 <<<"${differences//"$regen"/<regenerated>}")"
+	} >"$work/golden.md"
+	printf '0'
+}
+
 main() {
 	[ $# -eq 2 ] || die "usage: run.sh <project-dir> <out-prefix>"
 	project=$(cd "$1" && pwd)
@@ -203,6 +255,9 @@ main() {
 	local fuzz_ok fuzz_edges_count=null
 	fuzz_ok=$(fuzz_run)
 	[ "$fuzz_ok" = null ] || fuzz_edges_count=$(fuzz_edges)
+	: >"$work/golden.md"
+	local golden_regen_ok
+	golden_regen_ok=$(golden_regen)
 
 	local manifest_hash analyzer_hash
 	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
@@ -226,13 +281,14 @@ main() {
 		--argjson fmt_ok "$fmt_ok" --argjson dependencies "$dependencies" \
 		--argjson inspect_real_ok "$inspect_real_ok" --argjson mutation_ok "$mutation_ok" \
 		--argjson fuzz_ok "$fuzz_ok" --argjson fuzz_edges "$fuzz_edges_count" \
+		--argjson golden_regen_ok "$golden_regen_ok" \
 		--rawfile build_log "$work/build.log" --rawfile test_log "$work/test.log" \
 		--rawfile fmt_log "$work/fmt.log" --arg root "$project/" \
 		--argjson tail "$log_tail_lines" \
 		-f "$here/evaluate.jq" >"$out.json"
 
 	{ jq -r -f "$here/markdown.jq" "$out.json" &&
-		cat "$work/inspect.md" "$work/fuzz.md" "$work/mutation.md"; } |
+		cat "$work/inspect.md" "$work/fuzz.md" "$work/golden.md" "$work/mutation.md"; } |
 		tee "$out.md"
 	[ "$(jq -r '.pass' "$out.json")" = "true" ]
 }

@@ -3,7 +3,8 @@
 # step results, log files, $root (project path prefix to strip), $tail (log lines to keep),
 # $mutation[0] (fitness/mutate.sh's result, or {} when it did not run), $mutation_ok (1, 0, or
 # null when mutation does not apply), $fuzz_ok (1, 0, or null without a fuzz step), $fuzz_edges
-# (covered edges, or null), and the two hashes.
+# (covered edges, or null), $golden_regen_ok (1, 0, or null where the goldens cannot be
+# regenerated), and the two hashes.
 
 def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
 def rel: ltrimstr($root);
@@ -71,9 +72,10 @@ def offenders($metric; $threshold):
 ($analysis[0].summary + {
   build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies,
   inspect_real_ok: $inspect_real_ok, mutation_ok: $mutation_ok, fuzz_ok: $fuzz_ok,
-  fuzz_edges: $fuzz_edges
+  fuzz_edges: $fuzz_edges, golden_regen_ok: $golden_regen_ok
 } + ($mutation[0]
-  | {mutants_planted, mutants_killed, mutants_survived, mutants_equivalent, mutation_score}
+  | {mutants_generated, mutants_planted, mutants_killed, mutants_survived, mutants_equivalent,
+     mutants_invalid, mutation_score}
   | with_entries(select(.value != null)))) as $metrics
 | [$manifest[0].functions[] | . as $f
     | ($metrics[$f.metric]) as $value
@@ -82,6 +84,9 @@ def offenders($metric; $threshold):
     | {
         id: $f.id, metric: $f.metric, op: $f.op, threshold: $f.threshold, gate: $f.gate,
         value: $value, previous: $before, pass: $pass,
+        # A mutation result over no planted mutant says nothing about the tests.
+        vacuous: (($f.metric | IN("mutants_survived", "mutation_score"))
+          and $metrics.mutants_planted == 0),
         offenders: (if $pass then [] else offenders($f.metric; $f.threshold) end)
       }
   ] as $results

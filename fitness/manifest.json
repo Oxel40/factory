@@ -241,6 +241,15 @@
       "gate": true
     },
     {
+      "id": "golden-regen",
+      "description": "The committed goldens are what their generator writes: `tests/golden/gen/run.sh --out` into a scratch directory reproduces tests/golden/ops/ and quant/ byte for byte (the READMEs' `Strata commit:` line aside), every round. It was the first acceptance clause of every golden task since T-077, checked only by evaluators by hand; T-093's --out made it a gate (T-084, T-086 and T-093 proposals). Null, and passing, where the generator, Strata's ggml or the model is absent.",
+      "kind": ["holistic", "triggered", "dynamic", "automated"],
+      "metric": "golden_regen_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true
+    },
+    {
       "id": "fuzz-coverage",
       "description": "Edges the `zig build fuzz` run covered, from the last `Coverage:` line of its log: the one sign that the fuzz inputs reach the code they are meant to, where fuzz_ok only says nothing crashed (T-054's round 1 passed every gate at 1.19% coverage). Tracked, not gated: the count depends on how warm the corpus in the Zig cache is. Null without a fuzz step.",
       "kind": ["atomic", "triggered", "dynamic", "automated"],
@@ -280,6 +289,14 @@
       "description": "Survivors claimed equivalent in tests/equivalent_mutants.jsonl. Advisory: each claim is the evaluator's to judge and /steer's to audit; a rising count means the claims need a human look.",
       "kind": ["atomic", "triggered", "dynamic", "automated"],
       "metric": "mutants_equivalent",
+      "op": "track",
+      "gate": false
+    },
+    {
+      "id": "mutants-invalid",
+      "description": "Mutants generated on the changed lines that did not compile and so checked nothing. Advisory: beside mutants_planted it says how much of a diff the mutation tool could reach. A diff of test blocks and declarations plants few or none, and then no-surviving-mutants is marked vacuous, not pass (T-092 and T-094 proposals).",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "mutants_invalid",
       "op": "track",
       "gate": false
     },
