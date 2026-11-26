@@ -1933,7 +1933,7 @@ before the statement-delete, limit, guard-swap, shift, mask and endian operators
 
 
 ## T-095: One list of golden test modules, and one case-record prefix
-status: in-progress
+status: done
 
 Two pieces of the golden test area still have to be edited by hand for every new golden op, and
 the hotspot report shows it: `build.zig` changes together with `tests/golden/ops_test.zig` and
@@ -2360,7 +2360,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2630,6 +2630,28 @@ comment is right. Leave it as it is.)
 >   `TensorNotFound` and `RowOutOfRange`. `FileNotFound` and `TensorOutOfBounds` (`:1106`, `:1116`)
 >   belong to the *split-shard* fixtures and to a test that never builds this one. Replace the
 >   parenthetical with `MissingKey`, `TensorNotFound`, `RowOutOfRange`.
+
+### Nits from T-095 (One list of golden test modules, and one case-record prefix)
+
+> - `tests/golden/compare.zig:60-61` and `:66-68` — the check order plan §4.3 calls "part of the
+>   contract" is unpinned at two adjacent-guard junctions: no fixture has a head range with
+>   `last_byte == 0` *and* `first_byte != 0`, and none has an inner case that both overlaps and claims
+>   no byte. Measured in a copy of this commit: moving the head `empty_case` guard above
+>   `first_not_at_start`, and the loop's `empty_case` guard above the `overlap`/`gap` guards, leaves
+>   `zig build test` at `29/29 steps succeeded`, exit 0 — no input in the suite tells the orders
+>   apart. Fix: in the test at `:408` add a first element `.range = .{ .first_byte = 1, .last_byte = 0 }`
+>   and expect `Cover.first_not_at_start`; in the test at `:428` add
+>   `.{ .range = .{ .first_byte = 0, .last_byte = 100 } }, .{ .range = .{ .first_byte = 99, .last_byte = 99 } }`
+>   and expect `Cover.overlap`.
+> - `tests/golden/hc_mix_test.zig:587` — `assert(finite <= item.range.last_byte - item.range.first_byte);`
+>   is dead: `finite` accumulates over both cases (`:578`) while the right-hand side is one case's byte
+>   length, so the running maximum 111 374 never approaches the smaller case's 176 676. Measured at
+>   this commit and pre-existing at the base (same operands): widening the bound by 1 000 000 leaves
+>   the suite green, exit 0. Fix it per case, where it is exact: count the values of the case the loop
+>   is inside and assert `case_values * 4 + sample.op_header_bytes <= item.range.last_byte -
+>   item.range.first_byte` (`mix_case_bytes` and `head_case_bytes` are `16 + values * 4`,
+>   `hc_mix_test.zig:69-70`), and change the trailing `// one value per four bytes` to say what the
+>   guard now checks. The M3 goldens copy this loop, so a copied dead guard is worse than none.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
