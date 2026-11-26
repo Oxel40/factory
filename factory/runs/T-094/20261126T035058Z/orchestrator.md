@@ -1,0 +1,4 @@
+- 03:51:05Z started T-094: Explicit integer sizes in the golden test files (branch factory/T-094-20261126T035058Z, base d03f1f76038e)
+- 04:39:26Z applied the plan's code: 3 applied, 0 not
+- 04:55:14Z round 1: fitness gates pass
+- 05:19:14Z round 1: evaluator verdict APPROVE
