@@ -1808,7 +1808,7 @@ so a generator that aborts leaves a damaged committed file (T-084). A `"wb"` ope
   the report says so (T-090 then drops them).
 
 ## T-094: Explicit integer sizes in the golden test files
-status: todo
+status: in-progress
 
 `usize_count` went from 0 to 189 in five tasks (T-082 to T-086), all of it in
 `tests/golden/gdn_step_test.zig`, `tests/golden/dense_attn_test.zig` and
