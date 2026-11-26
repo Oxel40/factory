@@ -130,11 +130,11 @@ test "every case is framed as its op and shaped as its header says" {
                 got.output_bytes;
             // The case sits where the measured byte map says it does, and is as long as that map
             // says it is, so the output section ends where the next case begins.
-            try std.testing.expectEqual(want.first_byte, position);
-            try std.testing.expectEqual(want.last_byte, position + consumed);
+            try std.testing.expectEqual(want.range.first_byte, position);
+            try std.testing.expectEqual(want.range.last_byte, position + consumed);
             const output_start: u64 = position + sample.case_header_bytes + got.tensor_bytes +
                 got.vector_bytes;
-            assert(output_start + got.output_bytes == want.last_byte);
+            assert(output_start + got.output_bytes == want.range.last_byte);
             position += consumed;
         }
         // The walk handed out exactly the table's cases, and the file holds no case the table
@@ -183,7 +183,7 @@ test "the op files fit their budget and each holds what its name says" {
     try std.testing.expectEqual(
         sample.case_header_bytes + rms.tensor_bytes + rms.vector_elements * 4 +
             rms.output_values * 4,
-        rms.last_byte - rms.first_byte,
+        rms.range.last_byte - rms.range.first_byte,
     );
 }
 
@@ -496,7 +496,7 @@ test "the output sections of the op goldens are pinned bit for bit" {
             const want: u64 = file.cases[index].output_checksum;
             try std.testing.expectEqual(want, sample.checksum(output));
             index += 1;
-            position = file.cases[index - 1].last_byte;
+            position = file.cases[index - 1].range.last_byte;
         }
         try std.testing.expectEqual(@as(u32, @intCast(file.cases.len)), index);
     }

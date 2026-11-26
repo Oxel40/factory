@@ -17,7 +17,7 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const quant = @import("quant"); // `build.zig` points this at `src/quant.zig`
+const quant = @import("quant"); // `build.zig` points this at the area root that re-exports it
 const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
 
 const samples_q4_k = @embedFile("quant/q4_k.bin");

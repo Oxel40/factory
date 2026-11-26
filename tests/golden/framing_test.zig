@@ -9,7 +9,7 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const quant = @import("quant"); // `build.zig` points this at `src/quant.zig`
+const quant = @import("quant"); // `build.zig` points this at the area root that re-exports it
 const TensorType = quant.TensorType;
 const sample = @import("sample.zig"); // the header reader and the walk over a file
 

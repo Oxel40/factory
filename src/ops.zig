@@ -20,6 +20,14 @@ pub const TensorType = tensor_type_module.TensorType;
 pub const row_bytes = tensor_type_module.row_bytes;
 pub const from_u32 = tensor_type_module.from_u32;
 
+// The dequantizer, its lookup tables and the `first_difference` helper, all read by
+// `tests/golden/dequantize_test.zig`. `build.zig` hands this one module to every golden test
+// module, under the two names `ops` and `quant` the golden test files import, because this module
+// already reaches files of the area below and Zig keeps one file in one module: no second module
+// rooted at `src/quant.zig` can join a golden test module alongside it.
+const dequantize_module = @import("quant/dequantize.zig");
+const iq_tables_module = @import("quant/iq_tables.zig");
+
 const rms_norm_module = @import("ops/rms_norm.zig");
 const swiglu_module = @import("ops/swiglu.zig");
 const matvec_module = @import("ops/matvec.zig");
@@ -49,6 +57,13 @@ pub const combine = hyper_module.combine; // a block's output back into every st
 pub const ple_token_rows = ple_rows_module.token_rows; // one token's n-gram rows
 pub const PleParameters = ple_rows_module.Parameters; // the counts and arrays it hashes with
 
+pub const dequantize = dequantize_module.dequantize;
+pub const kmask_iq2xs = iq_tables_module.kmask_iq2xs;
+pub const ksigns_iq2xs = iq_tables_module.ksigns_iq2xs;
+pub const iq3xxs_grid = iq_tables_module.iq3xxs_grid;
+pub const iq3s_grid = iq_tables_module.iq3s_grid;
+pub const iq2s_grid = iq_tables_module.iq2s_grid;
+pub const first_difference = iq_tables_module.first_difference;
 test {
     _ = @import("ops/rms_norm.zig");
     _ = @import("ops/swiglu.zig");

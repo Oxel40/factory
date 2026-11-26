@@ -2,7 +2,7 @@
 //! the generated README gives that file, the case kind its cases declare (null for a file of the
 //! case framing, whose header names a tensor format instead), the file's bytes and the length they
 //! were measured at. A new golden op is a row here and a name in `tests/golden/gen/run.sh`'s
-//! `ops_gen` list -- a row in `build.zig`'s `golden_modules` once the op has a test file of its
+//! `ops_gen` list -- a row in `build.zig`'s `golden_roots` once the op has a test file of its
 //! own -- and no edit to `ops_test.zig` or `sample.zig`: that test file walks this table for the
 //! lengths, the byte budget and the README needles, and `sample.zig` reads from it every case
 //! kind a reader asks a file for. A row moves this file's own two pins, the byte total and the

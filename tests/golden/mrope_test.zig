@@ -51,8 +51,7 @@ const Case = struct {
     input_bytes: u64,
     aux_bytes: u64,
     output_bytes: u64,
-    first_byte: u64,
-    last_byte: u64,
+    range: compare.CaseRange,
     input_checksum: u64,
     aux_checksum: u64,
     output_checksum: u64,
@@ -68,8 +67,7 @@ const cases = [_]Case{
         .input_bytes = 98_304,
         .aux_bytes = 64,
         .output_bytes = 98_304,
-        .first_byte = 0,
-        .last_byte = 196_688,
+        .range = .{ .first_byte = 0, .last_byte = 196_688 },
         .input_checksum = 2_995_375_256_648_771_191,
         .aux_checksum = 18_247_613_259_166_133_391,
         .output_checksum = 15_884_707_872_895_860_203,
@@ -82,8 +80,7 @@ const cases = [_]Case{
         .input_bytes = 8_192,
         .aux_bytes = 64,
         .output_bytes = 8_192,
-        .first_byte = 196_688,
-        .last_byte = 213_152,
+        .range = .{ .first_byte = 196_688, .last_byte = 213_152 },
         .input_checksum = 927_373_564_612_484_734,
         .aux_checksum = 18_247_613_259_166_133_391,
         .output_checksum = 6_860_540_002_307_379_228,
@@ -108,10 +105,10 @@ comptime {
     assert(mrope_bin.len == 213_152);
     assert(cases.len == sample.op_case_count);
     // The two cases cost what their headers price, and the second starts where the first ends.
-    assert(cases[0].last_byte - cases[0].first_byte ==
+    assert(cases[0].range.last_byte - cases[0].range.first_byte ==
         sample.op_header_bytes + cases[0].input_bytes + cases[0].aux_bytes + cases[0].output_bytes);
-    assert(cases[1].first_byte == cases[0].last_byte);
-    assert(cases[1].last_byte == mrope_bin.len); // the two cases cover the file exactly
+    // One walk over the ranges: no empty case, no gap, no overlap, no tail, none past the end.
+    assert(compare.cover_of(&cases, mrope_bin.len) == .ok);
     // The widest of the two rope cases holds 24 576 elements and as many outputs, under both
     // limits; the file that sits exactly at the two counts is `gdn_step.bin`, pinned there by
     // `gdn_step_test.zig`, and the guards are reachable at the bound by that file's own header.
@@ -180,13 +177,13 @@ test "the two mRoPE cases are framed as their header says and sit where the byte
         try std.testing.expectEqual(@as(u64, got.aux.len), got.aux_bytes);
         try std.testing.expectEqual(@as(u64, got.output.len), got.output_bytes);
         // The case sits where the measured byte map says, and is as long as that map prices it.
-        try std.testing.expectEqual(want.first_byte, position);
+        try std.testing.expectEqual(want.range.first_byte, position);
         const consumed: u64 =
             sample.op_header_bytes + got.input_bytes + got.aux_bytes + got.output_bytes;
-        try std.testing.expectEqual(want.last_byte, position + consumed);
+        try std.testing.expectEqual(want.range.last_byte, position + consumed);
         position += consumed;
         // The three slices are the file's own bytes at that range, back to back.
-        const header_end: u64 = want.first_byte + sample.op_header_bytes;
+        const header_end: u64 = want.range.first_byte + sample.op_header_bytes;
         const input_section = mrope_bin[@intCast(header_end)..][0..got.input_bytes];
         try std.testing.expect(std.mem.eql(u8, got.input, input_section));
         const aux_start: u64 = header_end + got.input_bytes;
@@ -201,7 +198,7 @@ test "the two mRoPE cases are framed as their header says and sit where the byte
     try std.testing.expectEqual(@as(u64, 0), walk.rest.len); // the walk ends at the file's end
     // The sections are back to back: the walk ended at the second case's last byte, having landed
     // on its first.
-    assert(position == cases[1].last_byte);
+    assert(position == cases[1].range.last_byte);
 }
 
 test "the mRoPE file holds one case for the query and one for the key" {
@@ -512,7 +509,7 @@ test "a file cut inside a section is refused" {
     assert(one != null);
     const first_case_bytes: u64 = sample.op_header_bytes + one.?.input_bytes + one.?.aux_bytes +
         one.?.output_bytes;
-    try std.testing.expectEqual(@as(u64, cases[0].last_byte), first_case_bytes);
+    try std.testing.expectEqual(@as(u64, cases[0].range.last_byte), first_case_bytes);
     try std.testing.expectError(error.TruncatedOpCase, walk.next());
 }
 
@@ -532,9 +529,9 @@ test "a case after the last one is refused, not walked" {
     // A guard of `walked == op_case_count_max - 1` refuses this input on its third case, which is
     // what the two lines below say, and one of `walked == op_case_count_max + 1` walks the four
     // cases above instead.
-    var three: [mrope_bin.len + cases[0].last_byte]u8 = undefined;
+    var three: [mrope_bin.len + cases[0].range.last_byte]u8 = undefined;
     @memcpy(three[0..mrope_bin.len], mrope_bin);
-    @memcpy(three[mrope_bin.len..], mrope_bin[0..cases[0].last_byte]);
+    @memcpy(three[mrope_bin.len..], mrope_bin[0..cases[0].range.last_byte]);
     assert(three.len == 409_840); // 213 152 + 196 688: both cases of the file, then the first again
     var at_limit = try sample.OpCases.init(&three, sample.op_id_mrope);
     var handed: u32 = 0;

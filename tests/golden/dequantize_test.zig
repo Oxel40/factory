@@ -13,7 +13,7 @@
 
 const std = @import("std");
 const assert = std.debug.assert;
-const quant = @import("quant"); // `build.zig` points this at `src/quant.zig`
+const quant = @import("quant"); // `build.zig` points this at the area root that re-exports it
 const sample = @import("sample.zig"); // the sample header reader, shared with the framing tests
 
 const samples_f32 = @embedFile("quant/f32.bin");

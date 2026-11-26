@@ -22,6 +22,66 @@ pub const rms_norm_bin = @embedFile("ops/rms_norm.bin");
 pub const matvec_bin = @embedFile("ops/matvec.bin");
 pub const swiglu_bin = @embedFile("ops/swiglu.bin");
 
+/// The half-open byte range one case of a generated op file occupies: `[first_byte, last_byte)`.
+/// The `Case` of this file and the `Case` of `dense_attn_test.zig`, `gdn_step_test.zig`,
+/// `hc_mix_test.zig` and `mrope_test.zig` hold these two fields under the field name `range` and
+/// nowhere else, so `cover_of` below can walk any of their tables and those five files declare no
+/// byte-range field of their own. Both are `u64` because a generated file's length is a `u64`
+/// (`ops_table.Entry.file_bytes`) and the largest golden file, `gdn_step.bin`, is 1 589 376 bytes.
+pub const CaseRange = struct {
+    first_byte: u64,
+    last_byte: u64,
+};
+
+/// What `cover_of` answers about a list of case ranges: `.ok` when the list is exactly the file,
+/// and otherwise the first way it is not. One verdict per way, so the verdict tests below can name
+/// the refusal they mean and a changed comparison in `cover_of` shows up as the wrong verdict
+/// rather than as a build that quietly accepts the table.
+pub const Cover = enum {
+    ok, // the cases tile the file: none empty, none missing, none claiming a byte twice
+    no_cases, // an empty list covers nothing, whatever the file costs
+    first_not_at_start, // the first case does not begin at byte 0
+    empty_case, // one case claims no byte: its end is at or before its start
+    gap, // a byte between two cases belongs to neither of them
+    overlap, // a byte belongs to two cases
+    ends_early, // the last case stops before the file does
+    past_file_end, // the last case runs past the end of the file
+};
+
+/// The one byte-range walk of the golden op tests. The three case tables of this file and the
+/// `cases` table of each of the four test files named above are checked by one such call, in a
+/// `comptime` block, so a table that drifted from the generated file is a build error and not a
+/// test that reads the wrong bytes. The caller hands the list and the length of the file it is the
+/// map of; each element carries the range in its `range` field. Verdicts rather than asserts, so
+/// the verdict tests below can hand this helper a broken list and read which reason it answers, and
+/// so the comptime callers assert `.ok` and nothing else.
+pub fn cover_of(cases: anytype, file_bytes: u64) Cover {
+    if (cases.len == 0) return .no_cases; // covers nothing, so no file is covered
+    if (cases[0].range.first_byte != 0) return .first_not_at_start; // a head the file does not hold
+    if (cases[0].range.last_byte == 0) return .empty_case; // its first byte at its first byte
+    var index: u32 = 1;
+    while (index < cases.len) : (index += 1) {
+        const previous_end: u64 = cases[index - 1].range.last_byte;
+        const first: u64 = cases[index].range.first_byte;
+        if (first < previous_end) return .overlap; // one byte claimed by two cases
+        if (first > previous_end) return .gap; // a byte claimed by neither case
+        if (cases[index].range.last_byte <= first) return .empty_case;
+    }
+    const end: u64 = cases[cases.len - 1].range.last_byte;
+    if (end < file_bytes) return .ends_early; // a tail of the file no case claims
+    if (end > file_bytes) return .past_file_end; // a case longer than the file that holds it
+    return .ok;
+}
+
+comptime {
+    // The three case tables tile the three files of the case framing, each at the length the row
+    // of `ops_table.zig` records for it. These are the `ok` verdicts the walk of the op test files
+    // and the verdict tests below are written against.
+    assert(cover_of(&rms_norm_cases, rms_norm_bin.len) == .ok);
+    assert(cover_of(&matvec_cases, matvec_bin.len) == .ok);
+    assert(cover_of(&swiglu_cases, swiglu_bin.len) == .ok);
+}
+
 /// One case of an op file: the four fields its header declares, the operand width the size
 /// table prices for that format, the half-open byte range the generated file gives it, and the
 /// FNV-1a of its output section. Every number was read off the generated file.
@@ -31,8 +91,7 @@ pub const Case = struct {
     row_count: u32,
     output_values: u32,
     tensor_bytes: u64,
-    first_byte: u64,
-    last_byte: u64,
+    range: CaseRange,
     output_checksum: u64, // over the `output_values` f32 values, in order
 };
 
@@ -53,8 +112,7 @@ pub const rms_norm_cases = [_]Case{
         .row_count = 1,
         .output_values = 2_560,
         .tensor_bytes = 10_240,
-        .first_byte = 0,
-        .last_byte = 30_736,
+        .range = .{ .first_byte = 0, .last_byte = 30_736 },
         .output_checksum = 0x69d3_cda7_f73a_effc,
     },
 };
@@ -66,8 +124,7 @@ pub const matvec_cases = [_]Case{
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 23_040,
-        .first_byte = 0,
-        .last_byte = 33_424,
+        .range = .{ .first_byte = 0, .last_byte = 33_424 },
         .output_checksum = 0x58fd_81d9_6a1a_91b8,
     },
     .{
@@ -76,8 +133,7 @@ pub const matvec_cases = [_]Case{
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 33_600,
-        .first_byte = 33_424,
-        .last_byte = 77_408,
+        .range = .{ .first_byte = 33_424, .last_byte = 77_408 },
         .output_checksum = 0x29be_53ae_1bec_ae10,
     },
     .{
@@ -86,8 +142,7 @@ pub const matvec_cases = [_]Case{
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 17_600,
-        .first_byte = 77_408,
-        .last_byte = 105_392,
+        .range = .{ .first_byte = 77_408, .last_byte = 105_392 },
         .output_checksum = 0xcde4_d728_6ae4_7d68,
     },
     .{
@@ -96,8 +151,7 @@ pub const matvec_cases = [_]Case{
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 21_760,
-        .first_byte = 105_392,
-        .last_byte = 137_536,
+        .range = .{ .first_byte = 105_392, .last_byte = 137_536 },
         .output_checksum = 0xaec1_30be_7ae4_5f83,
     },
     .{
@@ -106,8 +160,7 @@ pub const matvec_cases = [_]Case{
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 81_920,
-        .first_byte = 137_536,
-        .last_byte = 229_840,
+        .range = .{ .first_byte = 137_536, .last_byte = 229_840 },
         .output_checksum = 0xe0a1_f86a_3edf_0391,
     },
 };
@@ -119,8 +172,7 @@ pub const swiglu_cases = [_]Case{
         .row_count = 1,
         .output_values = 640,
         .tensor_bytes = 2_560,
-        .first_byte = 0,
-        .last_byte = 7_696,
+        .range = .{ .first_byte = 0, .last_byte = 7_696 },
         .output_checksum = 0x5be0_ca43_6a50_86a5,
     },
 };
@@ -325,4 +377,67 @@ test "the report returns a difference no bound holds instead of asserting it awa
     try expectEqual(@as(u32, 1), report.differing_elements); // the slot differs in every bit
     try expectEqual(@as(u32, 0), report.worst_index); // and it is the one the print names
     try expectEqual(@as(u32, 3_212_836_864), report.worst_ulp); // over two billion ulps
+}
+
+/// Test helper: a case of the byte-range walk and nothing else. `cover_of` reads the `range` field
+/// of every element and no other field, so these fixtures are ranges. Each fixture below is the
+/// input that trips one verdict, and all eight verdicts of `Cover` have one.
+const Fixture = struct {
+    range: CaseRange,
+};
+
+/// Test helper: two cases that tile a 180-byte file and meet at byte 100. The first test below
+/// passes this pair itself, and the second replaces one of its two elements in each broken table.
+const tiling = [_]Fixture{
+    .{ .range = .{ .first_byte = 0, .last_byte = 100 } },
+    .{ .range = .{ .first_byte = 100, .last_byte = 180 } },
+};
+
+test "the shared walk accepts a table that tiles its file and names the two ways its end is off" {
+    try expectEqual(Cover.ok, cover_of(&tiling, 180)); // the tiling at the file's own length
+    // One byte more and one byte less than the tiling's end: the pair separates `<` from `>` at the
+    // bound itself, so a comparison moved by one byte is a different verdict, not a passed table.
+    try expectEqual(Cover.ends_early, cover_of(&tiling, 181)); // a tail of the file no case claims
+    try expectEqual(Cover.past_file_end, cover_of(&tiling, 179)); // a case longer than its file
+    // The empty list, at a non-zero file length and at zero: it claims nothing either way, and both
+    // framings of `sample.zig` refuse an empty file, so no golden file of this area holds no case.
+    try expectEqual(Cover.no_cases, cover_of(&[_]Fixture{}, 180));
+    try expectEqual(Cover.no_cases, cover_of(&[_]Fixture{}, 0));
+}
+
+test "the shared walk refuses a table that starts late, leaves a byte out, or claims one twice" {
+    // The first case one byte into the file, and one byte of gap at the seam where the two cases
+    // meet at byte 100: `tiling` itself, starting at 0 and meeting at 100, is the other side.
+    const late = [_]Fixture{
+        .{ .range = .{ .first_byte = 1, .last_byte = 100 } },
+        tiling[1],
+    };
+    try expectEqual(Cover.first_not_at_start, cover_of(&late, 180));
+    const gap = [_]Fixture{
+        tiling[0],
+        .{ .range = .{ .first_byte = 101, .last_byte = 180 } },
+    };
+    try expectEqual(Cover.gap, cover_of(&gap, 180));
+    const overlap = [_]Fixture{
+        tiling[0],
+        .{ .range = .{ .first_byte = 99, .last_byte = 180 } },
+    };
+    try expectEqual(Cover.overlap, cover_of(&overlap, 180));
+}
+
+test "the shared walk refuses a case that claims no byte, at the head of the list and in it" {
+    // The guard runs twice, once for the first element and once for each element that follows the
+    // one before it, so each position gets its own empty case: `[0, 0)` at the head and `[60, 60)`
+    // between two cases that would otherwise tile a 180-byte file.
+    const head = [_]Fixture{
+        .{ .range = .{ .first_byte = 0, .last_byte = 0 } },
+        .{ .range = .{ .first_byte = 0, .last_byte = 180 } },
+    };
+    try expectEqual(Cover.empty_case, cover_of(&head, 180));
+    const middle = [_]Fixture{
+        .{ .range = .{ .first_byte = 0, .last_byte = 60 } },
+        .{ .range = .{ .first_byte = 60, .last_byte = 60 } },
+        .{ .range = .{ .first_byte = 60, .last_byte = 180 } },
+    };
+    try expectEqual(Cover.empty_case, cover_of(&middle, 180));
 }

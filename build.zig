@@ -39,70 +39,61 @@ pub fn build(b: *std.Build) void {
     const fuzz_step = b.step("fuzz", "Fuzz the GGUF parser with generated inputs");
     fuzz_step.dependOn(&b.addRunArtifact(fuzz_tests).step);
 
-    // The golden samples of `tests/golden/quant/` are embedded by test modules rooted in
-    // `tests/golden/`, which need the size table of the format each sample declares handed to
-    // them. It comes in as part of `src/quant.zig`, the area root that re-exports the table's
-    // names: `src/quant.zig` imports the table file by path, so a second module rooted there
-    // would put one file in two modules and no test that takes both would compile. Both test
-    // modules read their samples through the shared `tests/golden/sample.zig`, whose guards name a
-    // format with `from_u32` and price its block section with `row_bytes`, both re-exported by
-    // this root.
-    const quant_module = b.createModule(.{
-        .root_source_file = b.path("src/quant.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-
-    // The ops of `src/ops/`, handed to the module that reads the CPU op goldens: the RMSNorm case
-    // of `tests/golden/ops/rms_norm.bin` holds its two input vectors as f32 operands, and the test
+    // The ops of `src/ops/`, handed to every module that reads a golden: the RMSNorm case of
+    // `tests/golden/ops/rms_norm.bin` holds its two input vectors as f32 operands, and the test
     // runs `src/ops/rms_norm.zig` on them. It comes in as `src/ops.zig`, the area root that
-    // re-exports the op's name, for the same reason `quant_module` does: a second module rooted at
-    // `src/ops/rms_norm.zig` would put one file in two modules.
+    // re-exports the op's name, for the reason `golden_roots` spells out: a second module rooted at
+    // `src/ops/rms_norm.zig` would put one file in two modules. It re-exports the size table's and
+    // the dequantizer's names too, so this one module is all a golden test needs and the wiring
+    // below has no per-file choice to make.
     const ops_module = b.createModule(.{
         .root_source_file = b.path("src/ops.zig"),
         .target = target,
         .optimize = optimize,
     });
 
-    // One entry per test module rooted in `tests/golden/`, in the order of the golden set: the
+    // One path per test module rooted in `tests/golden/`, in the order of the golden set: the
     // framing of the samples and of the op files (`framing_test.zig`, `ops_test.zig`), and one file
-    // per golden op, which hands that op the operands of its own case. `takes_ops` is the
-    // module-graph fact, not a preference: a test file that imports the name `ops` must take the
-    // name `quant` from `ops_module`, because `src/ops/matvec.zig` imports
-    // `src/quant/dequantize.zig` by path, so the `ops` module already roots every file the quant
-    // module roots, and Zig keeps one file in one module. The paths are spelled out in full because
-    // a value read out of a `const` array by a runtime `for` is not comptime-known, and
-    // `"tests/golden/" ++ root` would need it to be.
-    const GoldenModule = struct { root: []const u8, takes_ops: bool };
-    const golden_modules = [_]GoldenModule{
-        .{ .root = "tests/golden/framing_test.zig", .takes_ops = false },
-        .{ .root = "tests/golden/dequantize_test.zig", .takes_ops = false },
-        .{ .root = "tests/golden/ops_test.zig", .takes_ops = false },
-        .{ .root = "tests/golden/rms_norm_test.zig", .takes_ops = true },
-        .{ .root = "tests/golden/swiglu_test.zig", .takes_ops = true },
-        .{ .root = "tests/golden/matvec_test.zig", .takes_ops = true },
-        .{ .root = "tests/golden/mrope_test.zig", .takes_ops = true },
-        .{ .root = "tests/golden/router_test.zig", .takes_ops = true },
-        .{ .root = "tests/golden/conv1d_test.zig", .takes_ops = true },
-        .{ .root = "tests/golden/gdn_step_test.zig", .takes_ops = true },
-        .{ .root = "tests/golden/dense_attn_test.zig", .takes_ops = true },
-        .{ .root = "tests/golden/hc_mix_test.zig", .takes_ops = true },
-        .{ .root = "tests/golden/ple_rows_test.zig", .takes_ops = true },
+    // per golden op, which hands that op the operands of its own case. This list is the only owner
+    // of the golden test modules, and the `referenced-files` gate reads it: its roots are exactly
+    // the `.zig` paths `build.zig` spells out, so a golden test file named nowhere is a file no
+    // root reaches and the gate fails on it. A new golden test is one new file and one row here.
+    //
+    // Both names the test files import, `ops` and `quant`, name this one module, and no row
+    // carries a flag saying which wiring it wants. That is a module-graph fact, not a preference:
+    // `src/ops/matvec.zig` imports `src/quant/dequantize.zig` by path, so both roots reach files of
+    // the quant area and files below `src/gguf/`, and Zig keeps one file in one module: handing a
+    // test module a second module rooted at `src/quant.zig` alongside it reads `error: file exists
+    // in modules 'ops' and 'quant'`, which is why the area root re-exports the names of both areas
+    // and this one module serves all thirteen golden tests.
+    //
+    // The paths are spelled out in full because a value read out of a `const` array by a runtime
+    // `for` is not comptime-known, and `"tests/golden/" ++ root` would need it to be.
+    const golden_roots = [_][]const u8{
+        "tests/golden/framing_test.zig",
+        "tests/golden/dequantize_test.zig",
+        "tests/golden/ops_test.zig",
+        "tests/golden/rms_norm_test.zig",
+        "tests/golden/swiglu_test.zig",
+        "tests/golden/matvec_test.zig",
+        "tests/golden/mrope_test.zig",
+        "tests/golden/router_test.zig",
+        "tests/golden/conv1d_test.zig",
+        "tests/golden/gdn_step_test.zig",
+        "tests/golden/dense_attn_test.zig",
+        "tests/golden/hc_mix_test.zig",
+        "tests/golden/ple_rows_test.zig",
     };
-    for (golden_modules) |module| {
+    for (golden_roots) |root| {
         const golden_tests = b.addTest(.{
             .root_module = b.createModule(.{
-                .root_source_file = b.path(module.root),
+                .root_source_file = b.path(root),
                 .target = target,
                 .optimize = optimize,
             }),
         });
-        if (module.takes_ops) {
-            golden_tests.root_module.addImport("ops", ops_module);
-            golden_tests.root_module.addImport("quant", ops_module);
-        } else {
-            golden_tests.root_module.addImport("quant", quant_module);
-        }
+        golden_tests.root_module.addImport("ops", ops_module);
+        golden_tests.root_module.addImport("quant", ops_module);
         test_step.dependOn(&b.addRunArtifact(golden_tests).step);
     }
 }
