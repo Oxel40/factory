@@ -1969,6 +1969,204 @@ same bytes.
   (the plan shows the probe: add an unreferenced `tests/golden/probe_test.zig` and see the gate
   fail).
 
+## T-096: Model configuration for every layer
+status: todo
+
+Milestone M3 (first token); see `docs/ROADMAP.md`. `src/model/config.zig` reads the attention
+geometry, but a forward pass needs every hyperparameter the layers use. Add them from the GGUF
+metadata, checked when read, so that the later M3 tasks take sizes from one place:
+
+- hyper-connections: the stream count (`hc`, 4) and the low rank (320);
+- MoE: expert count (512), experts used (10), expert and shared-expert widths (640);
+- DeltaNet: conv kernel (4), state size (128), group count (16), head count (48), inner size
+  (6144);
+- attention: rope sections (11/11/10), rotary dims (64), rope base;
+- PLE: the head and table counts, row width (160), conv kernel, and which layers inject PLE;
+- per layer: whether it is a DeltaNet layer or an attention layer. Port `is_recr` from Strata's
+  `third_party/strata-llama/src/llama-hparams.cpp:27-36`, and `is_ple` from the same file.
+
+Strata reads these in `load_arch_hparams` (`third_party/strata-llama/src/models/qwen4exp.cpp:26`).
+`app inspect`'s output must not change: `real-model-inspect` pins it.
+
+### Acceptance
+- Every value above is a field of the config, read from the metadata of the synthetic GGUF
+  fixtures, with an error naming the key when a key is missing or inconsistent (for example, an
+  expert count below the experts used).
+- `layer_kind(il)` and `injects_ple(il)` equal Strata's `is_recr` and `is_ple` for all 48 layers
+  of the real model's values. The plan shows this with a probe in `$TMPDIR`: layers 3, 7, ..., 47
+  are attention, and PLE injects where Strata says.
+- Tests cover every new error and the layer-kind pattern for a 4-layer and an 8-layer config.
+
+## T-097: Bind a layer's weights by name
+status: todo
+
+Milestone M3. Add `src/model/weights.zig`: typed structs whose fields are the tensors one layer
+uses, each an `ops.Tensor` view into the memory-mapped shards. Resolve them by name (`blk.N.*`)
+and check their shapes against the T-096 config. Keep one struct per concern: the DeltaNet mixer,
+the attention mixer, the FFN (router, expert stacks, shared expert and its gate), the two
+hyper-connection mixes, and PLE. A `Model` also binds `token_embd`, `output` (the tied
+`token_embd` when `output` is absent) and `hc_head_*`.
+
+The names and shapes are in Strata's `load_arch_tensors`
+(`third_party/strata-llama/src/models/qwen4exp.cpp:150-259`). Reading a tensor reads nothing:
+binding only resolves offsets.
+
+### Acceptance
+- Binding a synthetic GGUF of two layers (one DeltaNet, one attention, built with the GGUF test
+  builder) yields every field. A missing tensor and a misshaped tensor each fail with an error
+  naming the tensor and the layer.
+- The plan shows binding all 48 layers of the real model succeeding (a probe in `$TMPDIR`
+  through the product's own API), and how long it takes. Binding must not read tensor data.
+- No `std.mem.eql` chain over names in a hot path: names are resolved once, at bind time.
+
+## T-098: The layers' glue ops: L2 norm, gated RMSNorm, softplus and the sigmoid gates
+status: todo
+
+Milestone M3. The small elementwise steps the layers need between the M2 ops. Port each from
+Strata, operation for operation, with the epsilon in the same place:
+- the L2 norm of DeltaNet's q and k (`build_gdn_l2_norm`, in Strata's delta-net base graph);
+- the gated RMSNorm after the recurrent step (`build_norm_gated`, `qwen4exp.cpp:476`);
+- softplus and the decay of DeltaNet's dt/alpha/beta gates (`build_layer_attn_linear`,
+  `qwen4exp.cpp:861`);
+- the PLE gate `sigmoid(sign(s) * sqrt(clamp(|s|, 1e-6, inf)))` (`build_ple`,
+  `qwen4exp.cpp:1206`).
+
+Put them in `src/ops/`, one concern per file.
+
+### Acceptance
+- Unit tests pin each op on hand-computed values, including zero and negative inputs, an input
+  whose L2 norm is 0 (show what Strata does there), and softplus of large and very negative
+  inputs (no overflow).
+- Each function cites the Strata line it ports.
+
+## T-099: `app forward --check`: run the model and compare it with Strata, layer by layer
+status: todo
+
+Milestone M3. The harness every later M3 task is measured with. `fitness/holistic/m3/README.md`
+describes the reference: the residual streams Strata wrote before layer 0 and after every layer
+(`--dump-layers`), the experts it routed to per layer (`--dump-routing`), and its logits
+(`--dump-logits`), for a fixed list of prompt tokens. The files are outside the repository; the
+README gives their path, format and sha256.
+
+Add `app forward --check DIR`:
+1. Bind the model (T-097).
+2. Look up the embedding row of the first reference token: dequantize one row of `token_embd`.
+3. Build the wide residual as `hc` copies of the embedding (`qwen4exp.cpp:389-392`).
+4. Run every layer that is implemented. In this task none is: each layer reports `missing`.
+5. After each step, compare the residual with the reference and print one line per checkpoint
+   (input, layer 0 .. 47, logits): the max absolute difference, the relative L2 error, and
+   `missing` where the step does not exist yet.
+
+With `--json`, print the same as one JSON object per line
+(`{"checkpoint": "layer", "layer": 0, "max_abs": ..., "rel_l2": ...}`), so that the humans' fitness
+function can read it. Position 0 only: more positions need state, which is M4.
+
+### Acceptance
+- On the real model, the `input` checkpoint matches the reference (the plan states the measured
+  error), and every layer reports `missing`.
+- The reader refuses a reference with the wrong size or sha256, naming the file.
+- Tests cover the reader and the comparison on synthetic files, including a NaN in either side
+  (it must report a failure, never a match).
+
+## T-100: The MoE FFN for one token
+status: todo
+
+Milestone M3. Port `build_layer_ffn` (`qwen4exp.cpp:988`) for one token, reusing the M2 ops:
+1. The router picks 10 of 512 experts (`ops.route`).
+2. Each chosen expert's gate, up and down rows go through `ops.matvec` and `ops.swiglu`.
+3. The expert outputs are summed with the router weights.
+4. The shared expert is added, scaled by its sigmoid gate (`ffn_gate_inp_shexp`).
+
+Read only the 10 chosen experts' rows of the expert stacks, never the whole stack.
+
+### Acceptance
+- Unit tests on synthetic weights of a few experts, including two experts with equal scores.
+- On the real model, the experts chosen for layer 0 at position 0 equal the reference's routing
+  dump (`fitness/holistic/m3/README.md`), given the reference's residual as input. The plan shows
+  the probe.
+- Wired into `app forward` so the next tasks can use it, even though no layer matches yet.
+
+## T-101: The DeltaNet mixer for one token
+status: todo
+
+Milestone M3. Port `build_layer_attn_linear` (`qwen4exp.cpp:861-987`) for one token from a zero
+state: the qkv and gate projections, the causal conv1d over a zero history (`ops.conv1d`), the L2
+norm of q and k, the dt/alpha/beta gates (T-098), `ops.recurrent_step`, the gated RMSNorm, and
+the output projection. Keep the state in a struct the caller owns: M4 carries it between tokens.
+
+### Acceptance
+- Unit tests on synthetic weights of one small head, including a zero input.
+- Wired into `app forward` for DeltaNet layers.
+
+## T-102: One whole layer: hyper-connections around the mixer and the FFN
+status: todo
+
+Milestone M3. Assemble a DeltaNet layer as Strata's layer loop does (`qwen4exp.cpp:394-443`):
+1. `hc` mix with the attention weights.
+2. The mixer (T-101).
+3. `hc` combine.
+4. `hc` mix with the FFN weights.
+5. The FFN (T-100).
+6. `hc` combine.
+
+Use the M2 hyper-connection ops. `app forward` runs layer 0 for real.
+
+### Acceptance
+- **`app forward --check` reports layer 0 within tolerance of Strata.** The humans fix the
+  tolerance from the measured error (the plan states it). The reference residual after layer 0
+  is the target, and the input is our own embedding.
+- Layers 1 and 2 run too, and the plan reports their errors (PLE is missing at layer 1, so that
+  one may not match yet).
+- A unit test runs the whole layer on a synthetic two-stream, small-width model.
+
+## T-103: PLE injection
+status: todo
+
+Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) for one token:
+1. Look up the token's n-gram rows (`ops.ple_token_rows`), reading only those rows of
+   `per_layer_token_embd` from the second shard.
+2. Compute the key, value and gate.
+3. Apply the grouped norms and the conv over a zero history.
+4. Add the result to the residual before the layer's mixer, at every layer `injects_ple` names.
+
+### Acceptance
+- `app forward --check` reports every layer up to the first attention layer within tolerance.
+- The plan states how many bytes of the PLE shard one token reads.
+- Unit tests on a synthetic table of a few rows.
+
+## T-104: The attention mixer for one token
+status: todo
+
+Milestone M3. Port `build_layer_attn` (`qwen4exp.cpp:775-860`) for one token at position 0:
+1. The q, k and v projections.
+2. The q and k RMSNorm.
+3. Partial mRoPE (`ops.mrope`).
+4. Dense attention over one cached token (`ops.attention`; the QSA indexer selects every token
+   below about 2050, see `docs/ROADMAP.md`).
+5. The output gate and projection.
+
+Keep the KV cache in a struct the caller owns, for M4.
+
+### Acceptance
+- **`app forward --check` reports all 48 layers within tolerance at position 0.**
+- Unit tests on synthetic weights of one query head and one KV head.
+
+## T-105: The output head: logits for the first token
+status: todo
+
+Milestone M3. Port the head (`qwen4exp.cpp:445-455`):
+1. The final hyper-connection mix with `hc_head_*`, which is also the output norm.
+2. The output projection to 248,320 logits (`output`, or the tied `token_embd`).
+
+`app forward --check` compares the logits with Strata's.
+
+### Acceptance
+- **M3 is done:** for the reference token, the top-1 token equals Strata's and the logits are
+  within the tolerance the humans fix (the plan reports the max absolute difference, and the KL
+  divergence of the softmaxes).
+- `app forward` without `--check` prints the top 10 tokens and their logits.
+- The plan states the wall time and peak memory of one forward pass, cold and warm.
+
 ## T-069: Kill or claim every surviving mutant in the GGUF metadata and tensor infos
 status: todo
 
