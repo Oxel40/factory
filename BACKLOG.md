@@ -1749,7 +1749,7 @@ not re-measure anything.
 - `usize_count` does not rise.
 
 ## T-092: One table for the golden op set
-status: todo
+status: in-progress
 
 Refactoring (hotspots: `tests/golden/ops_test.zig` changed in 11 of the last 20 tasks,
 `tests/golden/sample.zig` in 8, both coupled to `build.zig`; retros of T-082 and T-084). A new
