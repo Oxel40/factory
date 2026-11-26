@@ -1999,7 +1999,7 @@ Strata reads these in `load_arch_hparams` (`third_party/strata-llama/src/models/
 - Tests cover every new error and the layer-kind pattern for a 4-layer and an 8-layer config.
 
 ## T-097: Bind a layer's weights by name
-status: todo
+status: in-progress
 
 Milestone M3. Add `src/model/weights.zig`: typed structs whose fields are the tensors one layer
 uses, each an `ops.Tensor` view into the memory-mapped shards. Resolve them by name (`blk.N.*`)
