@@ -565,8 +565,7 @@ static void print_hc_readme(const struct model * model, uint32_t worst_ulp,
            "the steps in f32 with `@exp` and count the ulp difference per element against that size.\n",
            hc_width, hc_width, hc_width, hc_width, hc_streams, hc_streams, worst_ulp);
     printf("\nOne case costs 16 + %u + %u + %u bytes for case 0 and 16 + %u + %u + %u bytes for\n"
-           "case 1, so the file costs %u bytes for its %u cases, and the nine .bin files this run\n"
-           "writes cost 2 837 244 bytes in all.\n",
+           "case 1, so the file costs %u bytes for its %u cases.\n",
            hc_mix_in_elements * 4u, hc_aux_elements * 4u, hc_mix_out_elements * 4u,
            hc_head_in_elements * 4u, hc_aux_elements * 4u, hc_head_out_elements * 4u,
            (unsigned) (hc_header_bytes + (hc_mix_in_elements + hc_aux_elements +

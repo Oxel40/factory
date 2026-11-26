@@ -28,8 +28,9 @@ const compare = @import("compare.zig"); // the ulp harness the golden op test fi
 const attention = @import("ops").attention; // `build.zig` points this at `src/ops.zig`
 const ulp_difference = compare.ulp_difference; // the three the shared harness holds
 const worst_ulp_difference = compare.worst_ulp_difference;
+const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
 
-const attn_bin: []const u8 = @embedFile("ops/dense_attn.bin");
+const attn_bin: []const u8 = ops_table.bytes_of("dense_attn.bin");
 const ops_readme: []const u8 = @embedFile("ops/README.md");
 
 /// The case kind this file is named for, the fifth of the second framing. Units: none. It is

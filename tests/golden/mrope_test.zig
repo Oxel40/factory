@@ -12,6 +12,7 @@
 const std = @import("std");
 const assert = std.debug.assert;
 const sample = @import("sample.zig"); // the second framing and the walk over a file
+const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
 // The merged file also hands these two cases to `src/ops/rope.zig`, so `build.zig` gives it the
 // name `ops` as well; `compare.zig` gives the value no op here can produce.
 const compare = @import("compare.zig");
@@ -19,7 +20,7 @@ const ops = @import("ops");
 // `sample.zig` imports the quant area root, so `build.zig` gives this module the name `quant` even
 // though no declaration here uses it.
 
-const mrope_bin = @embedFile("ops/mrope.bin");
+const mrope_bin: []const u8 = ops_table.bytes_of("mrope.bin");
 
 /// Dimensions of one head of the rotated operand. Units: f32 values. The GGUF key
 /// `qwen4exp.attention.key_length`, and `rope_head_elements` in `mrope.c`.

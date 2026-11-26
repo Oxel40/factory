@@ -21,12 +21,14 @@ const compare = @import("compare.zig"); // the ulp harness the golden op test fi
 const ops = @import("ops"); // `build.zig` points this at `src/ops.zig`
 const ulp_difference = compare.ulp_difference; // the three the shared harness holds
 const worst_ulp_difference = compare.worst_ulp_difference;
+const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
 
-const gdn_step_bin: []const u8 = @embedFile("ops/gdn_step.bin");
+const gdn_step_bin: []const u8 = ops_table.bytes_of("gdn_step.bin");
 const ops_readme: []const u8 = @embedFile("ops/README.md");
 
-/// The case kind this file is named for, the fourth of the second framing. Units: none.
-const gdn_op_id: u32 = 3;
+/// The case kind of `tests/golden/ops/gdn_step.bin`, read from the table of `ops_table.zig`.
+/// Units: none.
+const gdn_op_id: u32 = ops_table.op_id_of("gdn_step.bin");
 /// Elements of one head, `qwen4exp.ssm.state_size`. Units: elements.
 const head_size: usize = 128;
 /// Key heads the file records, the smallest count with a neighbour pair. Units: heads.

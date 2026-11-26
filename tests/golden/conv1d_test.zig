@@ -13,13 +13,13 @@ const sample = @import("sample.zig");
 const compare = @import("compare.zig"); // the unwritten-slot pattern an op output starts at
 const ops = @import("ops"); // `build.zig` points this at `src/ops.zig`
 const assert = std.debug.assert;
+const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
 
-const conv1d_bin: []const u8 = @embedFile("ops/conv1d.bin");
+const conv1d_bin: []const u8 = ops_table.bytes_of("conv1d.bin");
 
-/// The second framing's id of a conv1d case. `sample.zig` compares it with the header word it
-/// reads; `sample.op_id_mrope` and `router_test.zig`'s `op_id_router` are the other two ids.
-/// Units: none.
-const op_id_conv1d: u32 = 2;
+/// The case kind of `tests/golden/ops/conv1d.bin`, read from the table of `ops_table.zig`;
+/// `sample.zig` compares it with the header word it reads. Units: none.
+const op_id_conv1d: u32 = ops_table.op_id_of("conv1d.bin");
 const readme: []const u8 = @embedFile("ops/README.md");
 
 const case_bytes: u64 = 4_624; // one case: 16 + 512 * 4 + 512 * 4 + 128 * 4

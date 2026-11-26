@@ -23,8 +23,9 @@ const compare = @import("compare.zig"); // the ulp harness the golden op test fi
 const ops = @import("ops");
 const ulp_difference = compare.ulp_difference; // the three the shared harness holds
 const worst_ulp_difference = compare.worst_ulp_difference;
+const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
 
-const hc_mix_bin: []const u8 = @embedFile("ops/hc_mix.bin");
+const hc_mix_bin: []const u8 = @embedFile("ops/hc_mix.bin"); // `++` below needs the array type
 const ops_readme: []const u8 = @embedFile("ops/README.md");
 
 /// The case kind this file is named for, the sixth of the second framing. Units: none.
@@ -597,7 +598,7 @@ test "the README's hyper-connection section states the counts, the order and the
         "qwen4exp.hyper_connection.low_rank",
         "blk.0.hc_attn_down.weight",
         "output_hc_down.weight",
-        "the nine .bin files this run writes cost 2 837 244 bytes in all",
+        ops_table.total_sentence, // the byte total of the set, as the run states it
         "((gated[0*2560 + e] + gated[1*2560 + e]) + gated[2*2560 + e]) + gated[3*2560 + e]",
         "residual + block*w",
         "hc_mix_test.zig",

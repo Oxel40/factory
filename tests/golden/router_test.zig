@@ -15,13 +15,13 @@ const sample = @import("sample.zig");
 // names `ops` and `quant`; `compare.zig` gives the value no op here can produce.
 const compare = @import("compare.zig");
 const ops = @import("ops");
+const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
 
-const router_bin = @embedFile("ops/router.bin");
+const router_bin = ops_table.bytes_of("router.bin");
 
-/// The second framing's id of a router case. `sample.zig` compares it with the header word it
-/// reads; `sample.op_id_mrope` and `conv1d_test.zig`'s `op_id_conv1d` are the other two ids.
-/// Units: none.
-const op_id_router: u32 = 1;
+/// The case kind of `tests/golden/ops/router.bin`, read from the table of `ops_table.zig`;
+/// `sample.zig` compares it with the header word it reads. Units: none.
+const op_id_router: u32 = ops_table.op_id_of("router.bin");
 
 /// Experts the router scores, and how many of them the gating keeps. Units: experts. The counts
 /// the metadata gives (`qwen4exp.expert_count`, `qwen4exp.expert_used_count`) and the three counts

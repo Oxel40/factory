@@ -336,8 +336,8 @@ order (ggml/src/ggml-cpu/ops.cpp:1460-1491), so `sum_rows(s * k)[c]` is
 an implementation of its own does; the comparison tests of `gdn_step_test.zig` re-derive
 the step in f32 and count the ulp difference per element against the bound they name.
 
-One case costs 16 + 398336 + 48 + 396288 bytes, so the file costs 794688 bytes for its 2 cases,
-and the nine .bin files this run writes cost 2 837 244 bytes in all.
+One case costs 16 + 398336 + 48 + 396288 bytes, so the file costs 794688 bytes for its 2
+cases.
 
 rng stream | starting state | input section bytes | output section bytes | o + state ulp
 --- | --- | --- | --- | ---
@@ -563,8 +563,7 @@ value of both cases, is `20480` ulps. The comparison tests of `hc_mix_test.zig` 
 the steps in f32 with `@exp` and count the ulp difference per element against that size.
 
 One case costs 16 + 133120 + 20 + 135696 bytes for case 0 and 16 + 81920 + 20 + 94720 bytes for
-case 1, so the file costs 445528 bytes for its 2 cases, and the nine .bin files this run
-writes cost 2 837 244 bytes in all.
+case 1, so the file costs 445528 bytes for its 2 cases.
 
 rng stream | weights | inject | graph nodes | input section bytes | output section bytes
 --- | --- | --- | --- | --- | ---
@@ -578,5 +577,7 @@ that are not 1.0. Every recorded value of the case is finite, and every gate of 
 Case 1 reads `output_hc_*`, carries no inject, runs a graph of 19 nodes, and records 10240 gammas
 that are not 1.0. Every recorded value of the case is finite, and every gate of its
 `sigmoid` steps is finite too.
+
+The 9 .bin files this run writes cost 2837244 bytes in all.
 
 Strata commit: `c77572806996349b49995e4f98d41b5294d36a21`

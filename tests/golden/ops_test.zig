@@ -1,18 +1,26 @@
 //! The golden CPU ops of `tests/golden/ops/`, one file per reference op of milestone M2, read
 //! through the case framing of `sample.zig`: what each case declares, what its three sections
-//! cost, and the byte ranges the generated file gives them. The nine op generators of
+//! cost, and the byte ranges the generated file gives them. The op generators of
 //! `tests/golden/gen/` build each case as a one-thread ggml graph and write ggml's answer, so
 //! these tests pin the framing and the bytes
 //! rather than re-deriving the arithmetic: one FNV-1a per file and one per output section say
 //! which bytes ggml made, and a matvec case holds ggml's row beside the exact row so the two can
-//! be told apart. The bytes come from `@embedFile`, so nothing here opens a file or reads the
-//! model. The case tables and the comparison helpers those files share are in `compare.zig`, and
+//! be told apart. The bytes come from `@embedFile` -- the table's and this file's -- so nothing
+//! here opens a file or reads the model. The case tables and the comparison helpers those files
+//! share are in `compare.zig`, and
 //! each op's own comparison tests are in `rms_norm_test.zig`, `swiglu_test.zig` and
 //! `matvec_test.zig`, one file per op of `src/ops/`: each hands that op its case's operands and
 //! counts the values that differ from ggml's - RMSNorm's bit for bit, matvec's bit for bit against
 //! the exact half of its output section and within the bound its README records against ggml's
 //! half, and SwiGLU's within a bound on the ulp difference per element, because Zig's `@exp` need
 //! not round like the `ggml_v_expf` that made those bytes.
+//!
+//! `ops_table.zig` holds one row per op file of `tests/golden/ops/`: the file's name, the case kind
+//! its cases declare, its bytes and the length they were measured at. The byte budget, the length
+//! of each file and the generated README's own count of the set are read from that table, so a new
+//! golden file is a row there and no edit here. `compare.zig` embeds the three files of the case
+//! framing itself: a test below concatenates the matvec bytes with `++`, and `++` needs the array
+//! type `@embedFile` gives rather than the slice the table holds.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -20,35 +28,11 @@ const quant = @import("quant"); // `build.zig` points this at the area root that
 const TensorType = quant.TensorType;
 const sample = @import("sample.zig"); // the case reader and the walk over a file
 const compare = @import("compare.zig"); // the case tables and the helpers an op test file shares
+const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
 
 const rms_norm_bin = compare.rms_norm_bin; // the three golden files, embedded by `compare.zig`
 const matvec_bin = compare.matvec_bin;
 const swiglu_bin = compare.swiglu_bin;
-const mrope_bin = @embedFile("ops/mrope.bin"); // the rope file, of the second case framing
-
-/// The MoE router golden of `tests/golden/router_test.zig`, the fifth op file, also in the
-/// second framing; it enters the byte budget below and nowhere else in this module.
-const router_bin: []const u8 = @embedFile("ops/router.bin");
-
-/// The DeltaNet causal conv1d golden of `tests/golden/conv1d_test.zig`, the sixth op file and the
-/// third case kind of the second framing; it enters the byte budget below and nowhere else in this
-/// module.
-const conv1d_bin: []const u8 = @embedFile("ops/conv1d.bin");
-
-/// The DeltaNet recurrent-step golden of `tests/golden/gdn_step_test.zig`, the seventh op file and
-/// the fourth case kind of the second framing; it enters the byte budget below and nowhere else in
-/// this module.
-const gdn_step_bin: []const u8 = @embedFile("ops/gdn_step.bin");
-
-/// The dense gated attention golden of `tests/golden/dense_attn_test.zig`, the eighth op file and
-/// the fifth case kind of the second framing; it enters the byte budget below and nowhere else in
-/// this module.
-const dense_attn_bin: []const u8 = @embedFile("ops/dense_attn.bin");
-
-/// The hyper-connection mix and combine golden of `tests/golden/hc_mix_test.zig`, the ninth op
-/// file and the sixth case kind of the second framing; it enters the byte budget below and nowhere
-/// else in this module.
-const hc_mix_bin: []const u8 = @embedFile("ops/hc_mix.bin");
 const files = compare.files; // one table row per case of each of them
 const rms_norm_cases = compare.rms_norm_cases;
 const matvec_cases = compare.matvec_cases;
@@ -58,34 +42,18 @@ const f32_at = compare.f32_at; // the one helper this file and an op test file b
 const ops_readme = @embedFile("ops/README.md");
 
 /// Size budget of the op goldens. Units: bytes, over the files of `tests/golden/ops/` together;
-/// the thirteen quant files hold a budget of their own in `framing_test.zig`, and both are
-/// exclusive. The three files of the case framing measure 268 272 bytes, the rope
-/// file of the second framing adds 213 152, the router file 4 288, the conv file 9 248, the
-/// recurrent-step file 1 589 376, the dense-attention file 307 380 and the hyper-connection file
-/// 445 528, so a wider case or another format still fits.
+/// the quant files hold a budget of their own in `framing_test.zig`, and both are exclusive. The
+/// files of this set are the rows of `ops_table.zig`, and the budget test below applies this limit
+/// to the sum that table makes of them, so a wider case or another op still fits under it.
 const op_file_bytes_max: u64 = 4_194_304; // four mebibytes, an exclusive bound
 
 comptime {
-    // The fixtures, not the reader: a file that is not the one its table describes would make
-    // every range and checksum below agree with the wrong bytes.
-    assert(rms_norm_bin.len == 30_736);
-    assert(matvec_bin.len == 229_840);
-    assert(swiglu_bin.len == 7_696);
-    // The rope file: the two cases of one attention layer, measured from the generated file.
-    assert(mrope_bin.len == 213_152);
-    assert(router_bin.len == 4_288);
-    // The conv file: the two cases of one DeltaNet head, measured from the generated file.
-    assert(conv1d_bin.len == 9_248);
-    // The recurrent-step file: two cases of six value heads, measured from the generated file. It
-    // is the file at the two count limits of the framing and the widest of the nine.
-    assert(gdn_step_bin.len == 1_589_376);
-    assert(gdn_step_bin.len < op_file_bytes_max);
-    // The dense-attention file: three cases of 24 query heads, the second framing's fifth case
-    // kind, measured from the generated file. It is the file at the framing's case-count limit.
-    assert(dense_attn_bin.len == 307_380);
-    // The hyper-connection file: the attn mix with its combine and the final mixer, the second
-    // framing's sixth case kind, measured from the generated file.
-    assert(hc_mix_bin.len == 445_528);
+    // The fixtures, not the reader. Every file of the set is within the budget on its own, which
+    // is the invariant the budget over the whole set is built on: no reader here holds two files
+    // at a time. The length each row records is checked against the bytes it embeds by the
+    // byte-budget test below, so a row that names one file and holds another's bytes fails there
+    // rather than quietly agreeing with the wrong ones.
+    for (ops_table.entries) |item| assert(item.bytes.len < op_file_bytes_max);
     // One table row per case of each file, and the matvec file is the one at the case limit.
     assert(rms_norm_cases.len == 1);
     assert(matvec_cases.len == sample.case_count_max);
@@ -179,31 +147,27 @@ test "every case is framed as its op and shaped as its header says" {
 test "the op files fit their budget and each holds what its name says" {
     // The case count of each file, read off the generated file, and the budget next to it.
     const counts = [_]u32{ 1, 5, 1 };
-    var total: u64 = 0;
     for (files, counts) |file, case_count| {
-        total += file.bytes.len;
         try std.testing.expectEqual(file.file_bytes, file.bytes.len); // the table's own measure
         try std.testing.expectEqual(case_count, @as(u32, @intCast(file.cases.len)));
         assert(file.bytes.len > 0); // an empty file would hold no op at all
     }
-    // The rope file is not one of the `files` table, which is the case framing's own table; the
-    // fourth, fifth, sixth, seventh, eighth and ninth files add 213 152 of rope bytes, 4 288 of
-    // router bytes, 9 248 of conv bytes, 1 589 376 of recurrent-step bytes, 307 380 of
-    // dense-attention bytes and 445 528 of hyper-connection bytes to the 268 272 of case framing,
-    // 2 837 244 in all.
-    total += mrope_bin.len;
-    total += router_bin.len;
-    total += conv1d_bin.len;
-    total += gdn_step_bin.len;
-    total += dense_attn_bin.len;
-    total += hc_mix_bin.len;
-    // The whole sum, not just that it fits: a file left out of the sum would move it, so the sum
-    // covers every file of `tests/golden/ops/` the budget above is about.
-    try std.testing.expectEqual(@as(u64, 2_837_244), total);
-    // And the generated document records that same total for that same set, so a golden file added
-    // to the directory without the README, or a README moved without the sum, fails here.
-    try std.testing.expect(std.mem.indexOf(u8, ops_readme, "cost 2 837 244 bytes in all") != null);
-    assert(fits_budget(total)); // the nine files together, against the budget that holds them
+    // The files of the second framing are not in the `files` table above, which is the case
+    // framing's own table; the rows of `ops_table.zig` hold all nine files of the set. Each row's
+    // stated length is the length of the file it embeds, and no second sum of those rows lives
+    // here: the budget is applied to `total_bytes`, the sum the table makes of them itself.
+    for (ops_table.entries) |item| {
+        try std.testing.expectEqual(item.file_bytes, item.bytes.len); // the row's own measure
+        assert(item.bytes.len > 0); // an empty file would hold no op at all
+    }
+    // The generated document records the count and the byte total of the set its own generators
+    // wrote, summed by `run.sh` from the files it has just written. The sentence is built from this
+    // table, so a golden file in `run.sh`'s list with no row here, or a row whose bytes are not the
+    // file it names, moves one side of this and fails here; the digits have one owner on each side.
+    try std.testing.expect(std.mem.indexOf(u8, ops_readme, ops_table.total_sentence) != null);
+    // The set against the budget that holds it, summed once, by the table whose own test pins that
+    // sum to the sizes of the files of the set.
+    assert(fits_budget(ops_table.total_bytes)); // the files of the set, against their budget
     // The budget on both sides of its own bound. 4 MiB is 4096 x 1024 = 4 194 304 bytes and the
     // budget is exclusive, so 4 194 303 bytes of goldens fit and 4 194 304 do not: a budget
     // constant moved by one byte would let through a golden set the limit of the task refuses,
@@ -574,11 +538,6 @@ test "the README names the tensors, the metadata and the ggml build the run reco
         "ggml_v_expf` (ggml-cpu/vec.h:1278-1306)", // the overload that made these words
         "_mm_sub_ps(z, _mm_mul_ps(x, y))", // how its MADD128/NMADD128 expand with no `__FMA__`
         "another polynomial: `_mm512_scalef_ps` (:1190)", // the `__m512` pair scales
-        "mrope.bin", // the rope file the run wrote
-        "conv1d.bin", // the conv file the run wrote
-        "gdn_step.bin", // the recurrent-step file the run wrote
-        "dense_attn.bin", // the dense-attention file the run wrote
-        "hc_mix.bin", // the hyper-connection file the run wrote
         "Hyper-connections", // the heading of that file's own README section
         "qwen4exp.ssm.conv_kernel", // the width the conv cases declare
         "0x4C6165644F664C65", // the seed of the input generator
@@ -586,6 +545,12 @@ test "the README names the tensors, the metadata and the ggml build the run reco
     };
     for (named) |name| {
         try std.testing.expect(std.mem.indexOf(u8, ops_readme, name) != null);
+    }
+    // And every file of the set is named by the generated document: the table's rows and the
+    // document's Cases rows are the same set, so an op file whose bytes no section of the README
+    // accounts for fails here, whichever way the two lists came apart.
+    for (ops_table.entries) |item| {
+        try std.testing.expect(std.mem.indexOf(u8, ops_readme, item.file) != null);
     }
     // The order `run.sh` appends the nine programs' ten stdouts in is a fact about these bytes:
     // the Cases rows the three case-framing programs print, then the metadata and accuracy block

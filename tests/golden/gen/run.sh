@@ -223,4 +223,14 @@ for op in mrope router conv1d gdn_step dense_attn hc_mix; do
 	"$build/$op" "$out_ops" "${model_shards[@]}" >> "$out_ops/README.md"
 done
 
+# The byte total of the whole set, summed from the files this run has just written, so that the
+# sentence below is where the number is written down and no generator carries a copy of it. The
+# count is the length of the list that built the programs above: the list owns both numbers.
+bin_bytes=0
+for op in "${ops_gen[@]}"; do
+	bin_bytes=$((bin_bytes + $(wc -c < "$out_ops/$op.bin")))
+done
+printf '\nThe %d .bin files this run writes cost %d bytes in all.\n' "${#ops_gen[@]}" "$bin_bytes" \
+	>> "$out_ops/README.md"
+
 printf '\nStrata commit: `%s`\n' "$(git -C "$strata" rev-parse HEAD)" >> "$out_ops/README.md"

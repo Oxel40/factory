@@ -1,7 +1,10 @@
 //! What more than one golden op test file needs: the case tables of `tests/golden/ops/`, the
 //! bytes of the three op goldens, and the helpers that compare what an op of `src/ops/` writes
 //! with the output section ggml wrote. The tables hold numbers read off the generated files, and
-//! the bytes come from `@embedFile`, so nothing here opens a file or reads the model.
+//! the bytes come from `@embedFile`, so nothing here opens a file or reads the model. The three
+//! are embedded here rather than read from `ops_table.zig` because `ops_test.zig` concatenates the
+//! matvec bytes with `++`, which works on the arrays `@embedFile` gives and not on the slice that
+//! table holds; the three are kept as one group.
 //! `ops_test.zig` pins what the three files are - their framing, their byte ranges, their
 //! checksums and their README - and `rms_norm_test.zig`, `swiglu_test.zig` and `matvec_test.zig`
 //! hand one op the operands of its own case. Each of the four reaches this file by a relative
