@@ -221,7 +221,16 @@ backlog_check() {
 # reply written). AGENT_LOG names the run's log afterwards. When AGENT_TMPDIR is set, it is the
 # agent's $TMPDIR and survives the run, so a retry finds the scratch work of the attempt before
 # it; the caller removes it.
+#
+# When AGENT_NUDGE_S is set and the result file still does not exist that many seconds in, the
+# agent is stopped and its own session resumed (`pi --session`) with AGENT_NUDGE_PROMPT as the next
+# user message, for the rest of TIMEOUT_S. The agent keeps its context and its scratch work; only
+# the order changes. T-096 and T-097: two planners each ran 2 x 5,400 s building and testing code
+# in $TMPDIR, through three compactions per attempt, and never wrote plan.md, though "write a
+# complete plan by the middle of your time" was in the prompt; a prompt cannot see the clock.
 AGENT_LOG=''
+AGENT_NUDGE_S=''
+AGENT_NUDGE_PROMPT=''
 run_agent() {
 	local role=$1 worktree=$2 result=$3 timeout_s=$4 mode=$5 prompt_file=$6 complete_fn=${7:-}
 	assert test -d "$worktree"
@@ -239,16 +248,47 @@ run_agent() {
 	rm -f "$result"
 	AGENT_LOG=$log_file
 
-	local guard_args=(--allow "$(dirname "$result")" --allow "$sessions"
-		--allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer")
 	local tools=read,write,edit,ls,grep,find,bash
-	if [ "$mode" = readonly ]; then
-		guard_args=(--readonly "${guard_args[@]}")
-		tools=read,write,ls,grep,find,bash
-	fi
+	[ "$mode" = readonly ] && tools=read,write,ls,grep,find,bash
 
 	log "$role: starting ($model, $mode, timeout ${timeout_s}s)"
 	touch "$marker"
+	local launch=("$role" "$worktree" "$mode" "$result" "$model" "$tools" "$tmp" "$sessions"
+		"$log_file")
+	agent_launch "${launch[@]}" "$(cat "$prompt_file")"
+	local pid=$AGENT_PID started=$SECONDS
+	local status=0 session
+	agent_watch "$role" "$worktree" "$result" "$timeout_s" "$pid" "$sessions" "$marker" \
+		"$complete_fn" "${AGENT_NUDGE_S:-0}" || status=$?
+	if [ "$status" -eq 4 ]; then
+		session=$(find "$sessions" -maxdepth 1 -name '*.jsonl' -newer "$marker" -printf '%T@ %p\n' |
+			sort -n | tail -n 1 | cut -d' ' -f2-)
+		log "$role: no result after ${AGENT_NUDGE_S}s; resuming its session with the nudge"
+		status=0
+		agent_launch "${launch[@]}" "$AGENT_NUDGE_PROMPT" --session "$session"
+		pid=$AGENT_PID
+		agent_watch "$role" "$worktree" "$result" "$((timeout_s - (SECONDS - started)))" \
+			"$pid" "$sessions" "$marker" "$complete_fn" 0 || status=$?
+	fi
+	rm -f "$marker"
+	[ -n "${AGENT_TMPDIR:-}" ] || rm -rf "$tmp"
+	# An engine crash and a reply without a tool call both end pi on its own: its last line says which.
+	[ "$status" -eq 1 ] && log "$role: exited on its own without its result: $(agent_last_line)"
+	log "$role: finished with status $status (log: $log_file)"
+	return $status
+}
+
+# agent_launch ROLE WORKTREE MODE RESULT MODEL TOOLS TMP SESSIONS LOG PROMPT [PI_ARG...]: start
+# pi in the background, in its memory-capped scope, appending to LOG. AGENT_PID is its process
+# group leader.
+AGENT_PID=''
+agent_launch() {
+	local role=$1 worktree=$2 mode=$3 result=$4 model=$5 tools=$6 tmp=$7 sessions=$8 log_file=$9
+	local prompt=${10}
+	shift 10
+	local guard_args=(--allow "$(dirname "$result")" --allow "$sessions"
+		--allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer")
+	[ "$mode" = readonly ] && guard_args=(--readonly "${guard_args[@]}")
 	# systemd-run --scope execs its command in place, so $! stays pi's process group leader.
 	(cd "$worktree" && exec systemd-run --user --scope --quiet --collect \
 		-p MemoryMax="$AGENT_MEMORY_MAX" -p MemorySwapMax="$AGENT_SWAP_MAX" \
@@ -257,21 +297,12 @@ run_agent() {
 		TMPDIR="$tmp" PI_SUBAGENT=1 FACTORY_STATE="$FACTORY_STATE" \
 		ZIG_GLOBAL_CACHE_DIR="$FACTORY_STATE/zig/global" \
 		ZIG_LOCAL_CACHE_DIR="$FACTORY_STATE/zig/local-${FACTORY_TASK:-adhoc}" \
-		guard "${guard_args[@]}" pi -p --session-dir "$sessions" \
+		guard "${guard_args[@]}" pi -p --session-dir "$sessions" "$@" \
 		--provider "${model%%/*}" --model "${model#*/}" --tools "$tools" \
 		--append-system-prompt "$FACTORY_HOME/factory/agents/$role.md" \
 		--append-system-prompt "$FACTORY_HOME/factory/lessons.md" \
-		"$(cat "$prompt_file")") >"$log_file" 2>&1 &
-	local pid=$!
-	local status=0
-	agent_watch "$role" "$worktree" "$result" "$timeout_s" "$pid" "$sessions" "$marker" \
-		"$complete_fn" || status=$?
-	rm -f "$marker"
-	[ -n "${AGENT_TMPDIR:-}" ] || rm -rf "$tmp"
-	# An engine crash and a reply without a tool call both end pi on its own: its last line says which.
-	[ "$status" -eq 1 ] && log "$role: exited on its own without its result: $(agent_last_line)"
-	log "$role: finished with status $status (log: $log_file)"
-	return $status
+		"$prompt") >>"$log_file" 2>&1 &
+	AGENT_PID=$!
 }
 
 # agent_last_line: the last non-blank line of the last agent's log, for journals and retry prompts.
@@ -296,8 +327,9 @@ engine_probe() {
 			>/dev/null 2>&1
 }
 
-# agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID SESSIONS MARKER [COMPLETE_FN]: the watchdog
-# behind run_agent.
+# agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID SESSIONS MARKER [COMPLETE_FN [NUDGE_S]]: the
+# watchdog behind run_agent. With NUDGE_S above 0 it returns 4 when NUDGE_S have passed, the
+# session has started, and the result does not exist yet: run_agent resumes the session.
 #
 # Progress is the session growing: pi appends to its session file under SESSIONS each time a
 # reply ends or a tool call returns. A role is stopped when it has been idle for STALL_S (one
@@ -312,7 +344,7 @@ engine_probe() {
 # planner writes its plan in parts, and each part takes minutes to generate.
 agent_watch() {
 	local role=$1 worktree=$2 result=$3 timeout_s=$4 pid=$5 sessions=$6 marker=$7
-	local complete_fn=${8:-}
+	local complete_fn=${8:-} nudge_s=${9:-0}
 	local started=$SECONDS written_at=0 active_at=$SECONDS status=1 whole=false
 	local result_hash='' result_hash_now session_size=0 session_size_now
 	while kill -0 "$pid" 2>/dev/null; do
@@ -337,6 +369,11 @@ agent_watch() {
 				status=0
 				break
 			fi
+		fi
+		if [ "$nudge_s" -gt 0 ] && [ ! -e "$result" ] && [ "$session_size" -gt 0 ] &&
+			[ $((SECONDS - started)) -ge "$nudge_s" ]; then
+			status=4
+			break
 		fi
 		if [ $((SECONDS - started)) -ge "$timeout_s" ]; then
 			log "$role: timeout after ${timeout_s}s"

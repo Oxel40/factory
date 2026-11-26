@@ -155,8 +155,10 @@ plan_phase() {
 		started=$SECONDS
 		status=0
 		PLANNER_ATTEMPTS=$attempt
+		AGENT_NUDGE_S=$PLAN_NUDGE_S AGENT_NUDGE_PROMPT=$(planner_nudge)
 		task_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" \
 			plan_complete || status=$?
+		AGENT_NUDGE_S='' AGENT_NUDGE_PROMPT=''
 		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started))
 		[ "$status" -eq 0 ] && ! plan_names_task "$plan" && status=$status_wrong_task
 		if [ "$status" -eq 0 ]; then
@@ -556,6 +558,17 @@ plan_complete() {
 }
 
 # planner_retry_reason ATTEMPT STATUS [PROBLEMS]: why that attempt failed, for the next prompt.
+# planner_nudge: the next user message of a planner that has no plan.md at PLAN_NUDGE_S.
+planner_nudge() {
+	printf 'The orchestrator here. %s s of your %s s are gone and `%s/plan.md` does not exist. ' \
+		"$PLAN_NUDGE_S" "$TIMEOUT_PLANNER_S" "$RUN_REL"
+	printf 'Write it now, before any other command: every section of your contract, from what you '
+	printf 'have already read, built and measured, with the code of your scratch tree pasted as the '
+	printf 'appendices exactly as it stands. Where something is not measured yet, say so in the '
+	printf 'plan. Then use the time left to measure and refine the file. A plan with a gap goes to '
+	printf 'the implementer; no plan fails the task, and your scratch work is lost.\n'
+}
+
 planner_retry_reason() {
 	local attempt=$1 status=$2 problems=${3:-}
 	if [ "$status" -eq "$status_plan_incomplete" ]; then
