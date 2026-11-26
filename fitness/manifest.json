@@ -180,7 +180,7 @@
     },
     {
       "id": "registered-files",
-      "description": "Every file under src/<area>/ is imported inside a test block of its area root src/<area>.zig, and every area root inside a test block of src/main.zig. Otherwise its tests never run while tests and test_ok stay green (AGENTS.md: tests of a new file only run if the file is referenced).",
+      "description": "Every file under src/<area>/ is imported inside a test block of its area root src/<area>.zig, and every area root inside a test block of src/main.zig. It covers src/ only: a file under tests/ has no area root, and the one that nothing reaches fails referenced-files instead (T-095 proposal 1). Otherwise its tests never run while tests and test_ok stay green (AGENTS.md: tests of a new file only run if the file is referenced).",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "unregistered_files",
       "op": "<=",
@@ -248,6 +248,14 @@
       "op": "==",
       "threshold": 1,
       "gate": true
+    },
+    {
+      "id": "citations-bad",
+      "description": "Source citations (`path:N` or `path:N-M` in src/ and tests/) whose lines are blank or past the end of every file of the project or Strata's checkout they can name, or whose range starts on a closing bracket (`fitness/citations.sh`). Advisory: whether a line says what the sentence claims stays the evaluator's call, and this only finds the citations nobody could follow. Accepted in seven retros (T-079 to T-089) as `citations_bad`.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "citations_bad",
+      "op": "track",
+      "gate": false
     },
     {
       "id": "fuzz-coverage",

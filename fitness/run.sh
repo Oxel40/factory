@@ -28,6 +28,10 @@
 # --out` regenerates the goldens into a scratch directory, and `golden_regen_ok` says whether they
 # equal the committed tree byte for byte.
 #
+# `fitness/citations.sh` reads every `path:N[-M]` citation in src/ and tests/ against the project
+# and Strata's checkout: `citations_bad` counts those whose lines are blank or missing in every
+# file they can name, and the report lists them. Advisory: it is tracked, not gated.
+#
 # The analyzer gets `build.zig` with `--build`: its `.zig` paths are the roots from which
 # `unreferenced_files` counts the files nothing reaches.
 #
@@ -45,6 +49,7 @@ model=${FITNESS_MODEL:-$model_dir/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-0000
 fuzz_limit=${FITNESS_FUZZ_LIMIT:-50K}
 ggml_dir=${FITNESS_GGML_DIR:-/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml}
 golden_timeout_s=${FITNESS_GOLDEN_TIMEOUT_S:-300}
+strata_dir=${FITNESS_STRATA_DIR:-/home/erik/Documents/gits/Strata}
 
 die() { printf 'fitness: %s\n' "$*" >&2; exit 2; }
 
@@ -188,6 +193,27 @@ golden_regen() {
 	printf '0'
 }
 
+# citations_bad: how many source citations name lines that are blank or missing (the list goes to
+# $work/citations.md), or null without Strata's checkout, where most citations cannot resolve.
+citations_bad() {
+	local bad
+	if [ ! -d "$strata_dir" ]; then
+		printf 'null'
+		return 0
+	fi
+	bad=$("$here/citations.sh" "$project" "$strata_dir" 2>/dev/null)
+	if [ -n "$bad" ]; then
+		{
+			printf '### Citations that point at no code (advisory)\n\n'
+			printf 'Each cites a line that is blank or past the end of every file it can name. '
+			printf 'Open the file, and cite the lines that hold what the sentence says.\n\n```\n'
+			head -n 30 <<<"$bad"
+			printf '```\n'
+		} >"$work/citations.md"
+	fi
+	grep -c . <<<"$bad" || true
+}
+
 main() {
 	[ $# -eq 2 ] || die "usage: run.sh <project-dir> <out-prefix>"
 	project=$(cd "$1" && pwd)
@@ -258,6 +284,9 @@ main() {
 	: >"$work/golden.md"
 	local golden_regen_ok
 	golden_regen_ok=$(golden_regen)
+	: >"$work/citations.md"
+	local citations_bad_count
+	citations_bad_count=$(citations_bad)
 
 	local manifest_hash analyzer_hash
 	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
@@ -281,14 +310,15 @@ main() {
 		--argjson fmt_ok "$fmt_ok" --argjson dependencies "$dependencies" \
 		--argjson inspect_real_ok "$inspect_real_ok" --argjson mutation_ok "$mutation_ok" \
 		--argjson fuzz_ok "$fuzz_ok" --argjson fuzz_edges "$fuzz_edges_count" \
-		--argjson golden_regen_ok "$golden_regen_ok" \
+		--argjson golden_regen_ok "$golden_regen_ok" --argjson citations_bad "$citations_bad_count" \
 		--rawfile build_log "$work/build.log" --rawfile test_log "$work/test.log" \
 		--rawfile fmt_log "$work/fmt.log" --arg root "$project/" \
 		--argjson tail "$log_tail_lines" \
 		-f "$here/evaluate.jq" >"$out.json"
 
 	{ jq -r -f "$here/markdown.jq" "$out.json" &&
-		cat "$work/inspect.md" "$work/fuzz.md" "$work/golden.md" "$work/mutation.md"; } |
+		cat "$work/inspect.md" "$work/fuzz.md" "$work/golden.md" "$work/citations.md" \
+			"$work/mutation.md"; } |
 		tee "$out.md"
 	[ "$(jq -r '.pass' "$out.json")" = "true" ]
 }

@@ -2653,5 +2653,18 @@ comment is right. Leave it as it is.)
 >   `hc_mix_test.zig:69-70`), and change the trailing `// one value per four bytes` to say what the
 >   guard now checks. The M3 goldens copy this loop, so a copied dead guard is worse than none.
 
+### From the humans (2026-11-26)
+
+- **The 9 citations `citations-bad` lists** (the fitness report's "Citations that point at no
+  code" section, `fitness/citations.sh`): each cites a blank line or a range that starts or ends
+  on one, e.g. `src/ops/delta_net.zig:43` cites `ops.cpp:1479-1488` where 1479 is blank and the
+  loop starts at 1480. Open each cited file, cite the lines that hold what the sentence says, and
+  fix every copy of the same citation in one edit (the generator's C, its README and the Zig test
+  pin the same sentence: regenerate). `citations_bad` is 0 at the end.
+- `src/quant/testing.zig:5-8` (T-067 proposal 3): "Every tensor these tests hand to
+  `dequantize_rows` is read back out of a whole GGUF built here and parsed by `gguf/file.zig`" is
+  false for the assembled tensors (rewritten `info.dimensions[0]`, windowed `data`). Say "The bytes
+  every test hands".
+
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
