@@ -1781,7 +1781,7 @@ name, its `op_id`, its embedded bytes and its expected length. Then:
 - `zig build test` passes with the same test count or more.
 
 ## T-093: `run.sh` writes the goldens into an output directory
-status: in-progress
+status: done
 
 Prerequisite for a `golden_regen_ok` fitness function (retros of T-077, T-062, T-084): a gate
 that regenerates every golden in a scratch directory and compares it with the committed tree.
@@ -2124,7 +2124,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2336,6 +2336,26 @@ comment is right. Leave it as it is.)
 >   dense_attn hc_mix`), which name the set a second time — nit 1's plant is exactly what adding a
 >   name to `ops_gen` alone produces. Say "a name in `ops_gen` and in the run loop of its framing",
 >   and drop the claim that `ops_gen` owns the count of the set.
+
+### Nits from T-093 (`run.sh` writes the goldens into an output directory)
+
+> - `tests/golden/gen/run.sh:15-18` — the header says "A run that stops in the middle therefore leaves
+>   its destination exactly as it found it". Measured false for a failure inside the copy step:
+>   `--out "$DIR"` where `$DIR/ops` is mode 000 exits 1 (`cp: cannot stat …/ops/.: Permission denied`,
+>   `run.sh: the copy into the destination failed`) **after** refreshing `$DIR/quant`: a stale 1-line
+>   `quant/README.md` became the generated 81-line one while `$DIR/ops` stayed stale. Say "a run that
+>   stops before the copy step leaves its destination exactly as it found it" — the wording :289-290
+>   already uses — since the next task (`golden_regen_ok`) will build on this guarantee.
+> - `tests/golden/gen/run.sh:28` — `gen='' # the phase this run is in; empty before the first one and
+>   after the last`: the second half is false. `gen` is set to `'the copy into the destination'` at :291
+>   and never cleared, so it is non-empty after the last phase — which is exactly what makes the trap
+>   name the copy step when `cp` fails (measured: P1's `run.sh: the copy into the destination failed`).
+>   Drop "and after the last", or clear it (`gen=''`) after the final `printf`.
+> - `tests/golden/gen/run.sh:35` — `[ $# -lt 2 ]` is not the emptiness guard the plan claims: `--out ""`
+>   passes it, so `dest=''`. Measured: the run does its full ~1.6 s of work and then dies at
+>   `mkdir: cannot create directory '/quant': Read-only file system` (exit 1) — as root, or on a host
+>   where `/` is writable, it would write the goldens into `/quant` and `/ops`. Fix in place:
+>   `if [ $# -lt 2 ] || [ -z "$2" ]; then` with the same message and exit 2, before any work.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
