@@ -1933,7 +1933,7 @@ before the statement-delete, limit, guard-swap, shift, mask and endian operators
 
 
 ## T-095: One list of golden test modules, and one case-record prefix
-status: todo
+status: in-progress
 
 Two pieces of the golden test area still have to be edited by hand for every new golden op, and
 the hotspot report shows it: `build.zig` changes together with `tests/golden/ops_test.zig` and
