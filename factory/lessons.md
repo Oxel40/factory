@@ -110,7 +110,8 @@
   (T-080's `vec.cpp:549`). A count in a comment is a claim about a set the change grows: grep the *phrase* in any number, not the number the base
   shows — it repeats across a golden table, and T-037 fixed the two reading "eight" and left "four" and "five" false. Name the set a count covers:
   "the eight .bin files of this directory" holds while "this run writes" is 21 (T-084). A quantifier (`both`, `every`, `differ only in`) goes false
-  the same way: T-051's three files "differ only in padding", starts 160, 160, 128. A *move* task's one new text is that shape: the `//!` header written
+  the same way: T-051's three files "differ only in padding", starts 160, 160, 128. So is a set named by what its members share: grep that builder's
+  call sites for what each expects (T-068's three named errors: two belong to another fixture). A *move* task's one new text is that shape: the `//!` header written
   to replace a section banner re-flows inherited prose, so a false quantifier already in the base banner ships into the new file (T-067's "Every tensor
   these tests hand to `dequantize_rows`", refuted by two hand-built `Tensor`s 300 lines below in the same fence). A guarantee stronger than the mechanism names what it detects: a
   64-bit checksum moves when a byte changes or two samples trade places, not "bit for bit" (T-027), and `indexOf(heading, text[0..found])` proves the
@@ -128,7 +129,10 @@
   the same plan prints (T-088's `// head 15 is the last head of the last token` under `rows[i*head_count + h]`: index 15 is head 15 of *token 0*, the
   last token's is 47). Where a task merges duplicated text, `diff` the copies first: they disagreed and both sides were false (T-091's "two billion"
   against "four billion"), and that diff lists the claims to measure. Cite only an artifact in the tree, or state the boundary the fixture gives: a
-  mean of squares of 336 225 has f32 ulp 0.03125, so no `epsilon` under ~0.0156 moves it (T-062's only nit). ## Implementer
+  mean of squares of 336 225 has f32 ulp 0.03125, so no `epsilon` under ~0.0156 moves it (T-062's only nit).
+- - - A named-file mutation pass costs ~15 s per mutant (each a fresh `zig build test`): **one** call over all named files with `MUTATION_BUDGET_S`
+  sized to it, never one per file — per-file reach comes from the generator (`analyzer --mutants <file>`, seconds). One pass per tree per role: the
+  plan's base-tree run already proves the suite kills them, so the implementer runs the shipped tree only (T-068: seven passes, 2 565 s of 6 052 s). ## Implementer
 - - - Write every test §Tests names, with its operand cases, before reporting, and run the mutation pass your prompt shows with the task's base (the
   round runs it again; a survivor you found is one already fixed, T-049). Never a whole-tree pass (the 900 s stall) nor one backgrounded with `nohup …
   &` and `sleep` polls: T-050 hit the 4800 s cap inside a `sleep 120`, the work done and no report. On a test-only diff that pass costs seconds
