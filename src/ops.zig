@@ -29,6 +29,7 @@ const conv1d_module = @import("ops/conv1d.zig");
 const delta_net_module = @import("ops/delta_net.zig");
 const attention_module = @import("ops/attention.zig");
 const hyper_module = @import("ops/hyper.zig");
+const ple_rows_module = @import("ops/ple_rows.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
@@ -45,6 +46,8 @@ pub const grouped_norm = hyper_module.grouped_norm; // one RMSNorm per stream
 pub const low_rank_activation = hyper_module.low_rank_activation; // silu of lo over hc
 pub const gate_and_mean = hyper_module.gate_and_mean; // gated mean of the streams
 pub const combine = hyper_module.combine; // a block's output back into every stream
+pub const ple_token_rows = ple_rows_module.token_rows; // one token's n-gram rows
+pub const PleParameters = ple_rows_module.Parameters; // the counts and arrays it hashes with
 
 test {
     _ = @import("ops/rms_norm.zig");
@@ -56,4 +59,5 @@ test {
     _ = @import("ops/delta_net.zig");
     _ = @import("ops/attention.zig");
     _ = @import("ops/hyper.zig");
+    _ = @import("ops/ple_rows.zig");
 }

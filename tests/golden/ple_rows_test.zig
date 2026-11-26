@@ -4,7 +4,8 @@
 //! `llm_graph_input_ple::set_input` (:1066-1127), "because ggml has no int64 and no xor"
 //! (:1038-1040). `tests/golden/gen/ple_rows.c` ports that loop and records its inputs; this file
 //! re-derives
-//! them in Zig from the metadata the file itself carries and compares every row.
+//! them in Zig from the metadata the file itself carries, hands them to the op of
+//! `src/ops/ple_rows.zig`, and compares every row that op writes.
 //!
 //! Four cases of one sequence each: one token, so both predecessors are missing; an EOS first and
 //! the token after it; a twelve-token sequence with an EOS in the middle and a repeated id; and one
@@ -22,6 +23,7 @@ const expectEqual = std.testing.expectEqual;
 const expectStringEqual = std.testing.expectEqualStrings;
 const sample = @import("sample.zig"); // the FNV-1a the other golden tests read their checksums with
 const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
+const ops = @import("ops"); // `build.zig` points this at `src/ops.zig`
 
 const ops_readme: []const u8 = @embedFile("ops/README.md");
 
@@ -208,38 +210,47 @@ fn i32_at(bytes: []const u8, index: u32) i32 {
     return std.mem.readInt(i32, bytes[index * 4 ..][0..4], .little);
 }
 
-/// The rows of `tokens`, in the order the reference writes its index array, `idx[i * n_heads +
-/// h_i]`
-/// of qwen4exp.cpp:1120. The window rule is :1099-1108 and the mixing and reduction are :1110-1122:
-/// the token itself, then its predecessors newest-first, everything at or before an EOS (and a
-/// predecessor the sequence does not have) reading as the EOS id; one mixed value per n-gram order,
-/// shared by `heads_per_ngram` heads; multiply before xor, and the modulo before the offset add.
-fn ple_rows(tokens: []const i32, rows: []i32) void {
-    assert(rows.len == tokens.len * head_count); // one row per head of every token
-    for (tokens, 0..) |token, index| {
-        var window: [ngram_size]i64 = undefined;
-        window[0] = token;
-        var cut = false;
-        var back: u32 = 1;
-        while (back < ngram_size) : (back += 1) {
-            const before: i64 = @as(i64, @intCast(index)) - @as(i64, back);
-            const prev: i64 = if (cut or before < 0) -1 else @intCast(tokens[@intCast(before)]);
-            cut = cut or prev < 0 or prev == @as(i64, @intCast(eos_token_id));
-            window[back] = if (cut) @intCast(eos_token_id) else prev;
-        }
-        var order: u32 = 2;
-        while (order <= ngram_size) : (order += 1) {
-            var mixed: u64 = @as(u64, @bitCast(window[0])) *% multipliers[0];
-            var j: u32 = 1;
-            while (j < order) : (j += 1) {
-                mixed ^= @as(u64, @bitCast(window[j])) *% multipliers[j];
-            }
-            var g: u32 = 0;
-            while (g < heads_per_ngram) : (g += 1) {
-                const head = (order - 2) * heads_per_ngram + g;
-                rows[index * head_count + head] = @intCast(mixed % head_vocab_sizes[head] +
-                    head_offsets[head]);
-            }
+/// The rows of `tokens` as the op of `src/ops/ple_rows.zig` makes them, in the order the reference
+/// writes its index array, `idx[i * n_heads + h_i]` of qwen4exp.cpp:1120. Every parameter is read
+/// out of the case's own metadata bytes, so a number that moved in the generator moves what the op
+/// is handed; the window rule (the token, then its predecessors newest-first, a missing one or an
+/// EOS and everything before it reading as the EOS id), the one mixed value per n-gram order shared
+/// by `heads_per_ngram` heads, the multiply before the xor and the modulo before the offset add are
+/// the op's, and what this file supplies is the case: the token at `index` is handed the `index`
+/// ids that stand before it, oldest first.
+fn ple_rows(item: PleCase, tokens: []const i32, rows: []i32) !void {
+    assert(rows.len == tokens.len * item.head_count); // one row per head of every token
+    var factors: [ple_ngram_size_max]u64 = undefined;
+    var offsets: [ple_head_count_max]u64 = undefined;
+    var vocab: [ple_head_count_max]u64 = undefined;
+    for (0..item.ngram_size) |n| factors[n] = u64_at(item.meta, @intCast(1 + n));
+    for (0..item.head_count) |head| {
+        const at: u32 = @intCast(1 + item.ngram_size + head);
+        offsets[head] = u64_at(item.meta, at); // the offsets, then the vocab sizes of the heads
+        vocab[head] = u64_at(item.meta, at + item.head_count);
+    }
+    const params = ops.PleParameters{
+        .ngram_size = item.ngram_size,
+        .heads_per_ngram = item.head_count / (item.ngram_size - 1), // the block the file prices
+        .eos_token_id = u64_at(item.meta, 0),
+        .multipliers = factors[0..item.ngram_size],
+        .head_offsets = offsets[0..item.head_count],
+        .head_vocab_sizes = vocab[0..item.head_count],
+    };
+    var made: [ple_head_count_max]u32 = undefined;
+    var ids: [case_token_max]u32 = undefined;
+    assert(tokens.len <= ids.len); // the file's longest case is what this array is sized for
+    for (tokens, 0..) |id, index| ids[index] = @bitCast(id); // the id pattern the generator wrote
+    for (0..tokens.len) |index| {
+        const before: u32 = @intCast(index); // the ids of the sequence that stand behind this one
+        try ops.ple_token_rows(
+            made[0..item.head_count],
+            ids[index],
+            ids[0..before],
+            params,
+        );
+        for (0..item.head_count) |head| {
+            rows[before * item.head_count + head] = @intCast(made[head]); // the row, as i32
         }
     }
 }
@@ -324,7 +335,7 @@ test "every row equals the row the Zig port of Strata's loop computes" {
         const count: u32 = token_counts[index];
         for (0..count) |token| tokens[token] = i32_at(item.tokens, @intCast(token));
         var rows: [case_token_max * head_count]i32 = undefined;
-        ple_rows(tokens[0..count], rows[0 .. count * head_count]);
+        try ple_rows(item, tokens[0..count], rows[0 .. count * head_count]);
         for (0..count * head_count) |row| {
             // The whole point of the golden: an M2 port measured bit-exact against these numbers.
             assert(rows[row] == i32_at(item.rows, @intCast(row)));

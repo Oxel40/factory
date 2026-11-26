@@ -1,0 +1,4 @@
+- 08:02:12Z started T-089: PLE n-gram row lookup reference op (branch factory/T-089-20261126T080205Z, base eab755d10624)
+- 09:11:18Z applied the plan's code: 3 applied, 0 not
+- 09:40:57Z round 1: fitness gates pass
+- 10:10:12Z round 1: evaluator verdict APPROVE
