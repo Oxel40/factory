@@ -4,15 +4,15 @@
   env` prints `lib_dir`) — guessed signatures cost whole rounds. Confirmed 0.17 gotchas: array repeat `**` is gone (use
   `@splat`); `@typeInfo` tags are lowercase (`.int`) and both `@"struct"` and `@"enum"` give `field_names`/`field_values`,
   never `.fields`; `*` and `+` trap on overflow (`panic: integer overflow`) instead of wrapping — a comment saying the
-  product "wraps to 92" is false (T-038's nit) — and a range whose start exceeds its end panics the same way, so `for
-  (1..n)` dies at `n <= 1`: bound such a loop with a `while` over an explicitly-sized index (T-010's sort);
+  product "wraps to 92" is false (T-038's nit) — and a range whose start exceeds its end panics too, so `for (1..n)` dies
+  at `n <= 1`: bound it with a `while` over an index (T-010's sort);
   `std.mem.readInt`/`writeInt` take `*const [N]u8` (from a slice: `raw[0..N]`); `std.BoundedArray` is
   gone — build a line with `std.fmt.bufPrint(&buf, …)`, which returns the slice (T-064 guessed
   `line.const()` and lost a round); at container scope write `comptime { assert(x); }`, not `comptime assert(x);`; a `for
   (a..b) |x|` variable is `usize`, so `for (2..(count + 1)) |n|` cannot reach a `u16` parameter without `@intCast`
   (T-018's §4 shipped that as a hard compile error). `zig fmt` wraps nothing (not a long call, a trailing comment or `//!`
   prose), so every line is as long as you typed it: keep them ≤ 98 columns by hand and give a long call's arguments named
-  locals (T-035 shipped 99-column grids and 100-column prose, exactly on the gate). A test binary writing to stderr makes
+  locals (T-035 shipped 99-column grids, exactly on the gate). A test binary writing to stderr makes
   `zig build test` print `failed command: … --listen=-` **while still exiting 0**: read the exit code, not that line
   (T-030).
 - - - Zig analyzes only what it references, so a `pub fn` nothing in the tree calls is never compiled (T-018's 148 lines
@@ -25,8 +25,7 @@
   whatever justification the plan appends — the independent range is the one the writes cannot reach (`for
   (dimensions[count..]) assert(dim == 1)`, T-005). Round-trips that re-decode with the primitives they just encoded check
   the std pair, not your layout; assert the literal bytes (`target[0] == 'G'`). In a test the independent thing is the
-  *fixture*: assert its shape (`assert(fits_size > capacity)` — T-007 round 2, the reason its
-  boundary case was checkable at all), and prefill a buffer that claim judges with a value the code cannot produce —
+  *fixture*: assert its shape (`assert(fits_size > capacity)`, T-007 round 2), and prefill a buffer that claim judges with a value the code cannot produce —
   `const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));`, a NaN no quant can make, marked `/// Test helper:` (T-031);
   under `@splat(0)` or `undefined` an unwritten slot matches the expected zero by luck. `assertion-density` is
   TigerStyle's 2.0 and fixed: never write a restatement to reach it, and delete the vacuous ones you find. The
@@ -44,49 +43,50 @@
   that says one guard runs *before* another. "Refused *before* the count is read" needs a buffer that stops after the
   element id, so the other guard errors differently. "Elements are not validated" needs data a validating implementation
   would reject (`@splat(0)` passes either way). Two guards on one input need an input that trips **both** and expects the
-  first guard's error: T-004 fed `row_bytes` only block-aligned over-limit counts, so moving `TooManyElements` below the
-  alignment check survived 42 tests. An input tripping one guard proves it too: a divide-first cap survives a
-  multiply-first mutant unless some case's true product fits the integer type (T-005). In a chain of guards, one both-guards input per *condition*, not per pair: T-008's
-  §4 covered `index < 1` against the capacity guard but not the sibling `index > count`, and moving it survived all 83
-  tests — a chain of n guards costs n−1 inputs tripping **two adjacent** guards and expecting the earlier one's error:
-  every junction §Tests leaves unpinned is a `guard-swap` mutant the tool plants (T-050 lost three; T-059 lost three more
-  to a §7 that pinned each count guard *alone*).
-- - - Each comparison in §4 needs a test that separates it from the *weakened* guard, not only the missing one: for every
-  guard the change adds or makes reachable, §Tests names the input that kills each weakening — direction flipped (`!=` to
-  `>`, needing a value on **each** side), the bound moved by one, an extra conjunct, the guard moved one slot along the
-  chain. A derived limit against its source (`length - data_start` against `length`, T-007: only a tensor that fits
-  `bytes` but not what is left after its offset separates them), one count against the other (fixtures break each symmetry
-  in **both** orders, and two same-typed arguments of one call need a fixture where they *differ*: at two shards
-  `shard_path(…, number, count)` has `number == count`, so its swap passed 215 tests), and a weakened bound at
-  its degenerate value (T-008's `index > count` survived as `index > count and count != 0`; T-048's `elements == 0`
-  because its only 0-element fixture also had `byte_count = 0`). A `>` to `>=` in a first-winner scan needs two elements
-  **tied at the winner** (`swiglu.bin`'s single 3-ulp element made T-062's `worst_index == 585` pin separate nothing, and
-  its §7 kill claim copied from `task.md` went false). An input far past a limit
-  pins nothing about where the limit sits: put cases on **both sides of the bound**, the other side *at* the bound and not
-  merely under it (T-059's 2 drained and 4 refused against `op_case_count_max = 3` left `walked == max - 1` alive), and
-  write the fixture's count as a **literal**, never `limit + 1` — a `limit` mutant moves guard and input together, so
-  that §7 item survived `op_aux_count_max = 129`. A *tolerance* bound set to the measurement it judges (an ulp limit)
-  is that mutant with its input built in — `worst >= ulp_max / 2` halves with `ulp_max + 1` — so pin it by equality to
-  the measured worst (T-082's survivor cost a round). A task's example input only *reaches* its guard; bound it yourself,
+  first guard's error (T-004 fed `row_bytes` only block-aligned over-limit counts, so moving `TooManyElements` below the
+  alignment check survived 42 tests). An input tripping one guard proves it too: a divide-first cap survives a
+  multiply-first mutant unless some case's true product fits the integer type (T-005). A chain of n guards costs n−1
+  inputs tripping **two adjacent** guards and expecting the earlier one's error: T-008's §4 covered `index < 1` against
+  the capacity guard but not the sibling `index > count`, and moving it survived all 83 tests. Every junction §Tests
+  leaves unpinned is a `guard-swap` mutant the tool plants (T-050 three; T-059 three more to a §7 pinning each alone).
+- - - Each comparison in §4 needs a test that separates it from the *weakened* guard, not only the missing one: for
+  every guard the change adds or makes reachable, §Tests names the input that kills each weakening — direction flipped
+  (`!=` to `>`, needing a value on **each** side), the bound moved by one, an extra conjunct, the guard moved one slot
+  along the chain. A derived limit against its source (`length - data_start` against `length`, T-007: only a tensor
+  that fits `bytes` but not what is left after its offset separates them), one count against the other (fixtures break
+  each symmetry in **both** orders, and two same-typed arguments of one call need a fixture where they *differ*: at
+  two shards `shard_path(…, number, count)` has `number == count`, so its swap passed 215 tests), and a weakened bound
+  at its degenerate value (T-008's `index > count` survived as `index > count and count != 0`; T-048's `elements == 0`
+  because its only 0-element fixture also had `byte_count = 0`). A `>` to `>=` in a first-winner scan needs two
+  elements **tied at the winner** (`swiglu.bin`'s single 3-ulp element made T-062's `worst_index == 585` pin separate
+  nothing, and its §7 kill claim copied from `task.md` went false). An input far past a limit pins nothing about where
+  the limit sits: put cases on **both sides of the bound**, the other side *at* the bound and not merely under it
+  (T-059's 2 drained and 4 refused against `op_case_count_max = 3` left `walked == max - 1` alive), and write the
+  fixture's count as a **literal**, never `limit + 1` — a `limit` mutant moves guard and input together, so that §7
+  item survived `op_aux_count_max = 129`. A *tolerance* bound set to the measurement it judges (an ulp limit) is that
+  mutant with its input built in — `worst >= ulp_max / 2` halves with `ulp_max + 1` — so pin it by equality to the
+  measured worst (T-082's survivor cost a round). A task's example input only *reaches* its guard; bound it yourself,
   and pin an arithmetic *order* (scale the sum once, not each term) at a count that is not a power of two: with
   `stream_count = 4` and `inverse = 1/4`, distributing the scale is bit-identical, so T-087's one surviving hand plant
   needed a 3-stream case to separate `16666667` from `16666668`.
 - - An assert on a value a caller can hand over turns a documented error into a panic (T-007's `tensor_data` asserts an
   alignment a hand-assembled `File` can violate, and `alignment == 0` divides by zero one line later): where a `pub fn`
   re-checks what `parse` guaranteed, re-check it with an error code and a test.
-- - - Nothing the plan declares may be inert: a constant no §4 code reads is dead code the implementer copies — check the
-  constants table against the code below it. Every literal the plan dictates is *output*: run one command that prints the
-  whole table (offsets, sizes, converted bit patterns) and paste its output verbatim, because a retyped paste is a new
-  claim (T-035 retyped a pasted `0x4040404`; T-027 got 2 of 13 hand-computed sizes wrong). A count *labelling* a pasted
-  block is a second owner of a fact no gate reads (T-052's §10.1 "38 lines" described 39): paste `wc -l` beside the fence,
-  and take every paste and measurement from the scratch state you last *built* — re-run the generator after the last patch
-  to its source, paste the file whole with a range recomputed at paste time (`sed -n "1,$(wc -l < $f)p"`, never a
-  remembered `431,602p`, T-050), and hash the bytes *that* run wrote: a stale paste reads as consistent, so no checker sees
-  it. §6's `Check:` lines are predictions too, each describing the tree *after* its step: run them in
+- - - Nothing the plan declares may be inert: a constant no §4 code reads, or a file-scope `const X = mod.X;` alias no
+  call in that file uses, is dead code the implementer copies — check the table *and* the alias lines against the code
+  below it (T-091's three "the shared three" alias comments left one alias unread in each of three files that use two).
+  Every literal the plan dictates is *output*: paste one command's output for the whole table (offsets, sizes,
+  converted bit patterns), never a retyped paste (T-035 retyped `0x4040404`; T-027 got 2 of 13 hand-computed sizes
+  wrong). A count *labelling* a pasted block is a second owner of a fact no gate reads (T-052's §10.1 "38 lines"
+  described 39): paste `wc -l` beside the fence,
+  and take every paste from the scratch state you last *built*: re-run the generator after the last patch to its source,
+  paste the file whole with the range recomputed at paste time (`sed -n "1,$(wc -l < $f)p"`, never a remembered
+  `431,602p`, T-050), and hash those bytes — a stale paste reads as consistent, so no checker sees it. §6's `Check:` lines are predictions too, each describing the tree *after* its step: run them in
   the scratch copy that already has the appendices applied and paste what they print (T-037's came out short; measure the metrics *last*); the base tree is only for a check that untouched text stays put,
-  and a cached `zig build test` makes an empty log a false 0, so re- run with a fresh `ZIG_LOCAL_CACHE_DIR`. Never dictate
-  text holding a forbidden string (T-025 dictated a comment containing `alignment_max == 4_096` while §7 required that
-  grep to return nothing). Where the plan gives a number two owners, only one is measured: T-031's §4.7 prose said `0x4000
+  and a cached `zig build test` makes an empty log a false 0, so re- run with a fresh `ZIG_LOCAL_CACHE_DIR`. Never dictate text a grep
+  rejects — the greps are a fixed set, `fitness/manifest.json`'s own patterns plus §7's (T-025 dictated a comment
+  containing `alignment_max == 4_096` while §7 required that grep to return nothing; T-091's appendices dictated the task
+  id `T-091` twice and lost a fitness re-run to `no-history-comments`). Where the plan gives a number two owners, only one is measured: T-031's §4.7 prose said `0x4000
   at 19..20` while its test wrote 18 and 19 — dictate such an index as arithmetic (`block * block_bytes + scale_bytes`) so
   the clash shows. So is a §7 item that restates operands its Appendix fence already holds: T-087's §7 disagreed with its
   own fence on 9 of 12 cases and the evaluator paid to audit the pairs — §7 names the case, the fence owns the operands.
@@ -94,7 +94,7 @@
   `@bitCast` and paste it, or drop the hex (T-080's `0x3E28_5107` names another f32 than the `0.164161116` beside it,
   whose bits are `0x3E28_19DA`).
 - A sweep task is defined by its *class*: run the *gate's own* grep (its `history_refs` patterns catch a paraphrase
-  `grep -rnE 'T-[0-9]{3}'` misses) over the tree before §3 and rule every hit (T-023 exempted the hit's own file).
+  `grep -rnE 'T-[0-9]{3}'` misses) over the tree before §3 and rule every hit. (T-023)
 - - - No harness proves anything until an input is shown *reaching* what it guards, and every gate stays green when none
   does. Copying an existing harness copies its guards, and one no input reaches is dead code mutation finds: when §5 says
   "copy its whole shape, do not import it", §7 must carry the template's *refusal tests* too, each with the case that
@@ -108,33 +108,33 @@
   system (T-025's `// the second tensor sits exactly at that start` for `const second_offset = dup_data_start;` — a
   tensor's `offset` is relative to `data_start`, and it cost the round). A superlative names the set it ranks and the two
   numbers that decide it (T-031's `[64]f32` "widest block format", while `tensor_type.zig` prices Q6_K at 256). A claim about what *another repo or another file*
-  contains, or a name the plan merely *uses*, is grepped here, never recalled: every path in §Assumptions/§Files/§Out-
+  contains is grepped here, never recalled: every path in §Assumptions/§Files/§Out-
   of-scope comes from `git ls-files`, every "edit this existing file" from reading the file at the task base (T-036). A `file:NNN` citation is that claim too: copy the number `grep -n` prints
   (T-035's were 4 lines off), and a comment naming *where* an input fails: feed it and quote the error (T-028's
-  `TruncatedSample`). The cited line must *write* the value the sentence states: T-080 wrote "`expert_groups` is 1
-  (`tests/golden/gen/ops.c:820`)" where :809 assigns 0, :820 only asserts `<= 1u`, and the golden README records
-  `expert_group_count: 0`. A corrected citation is a *token*: grep the wrong number over every file the plan dictates it into, because the same
+  `TruncatedSample`). The cited line must *write* the value the sentence states: T-080 cited `ops.c:820` for
+  "`expert_groups` is 1" where :809 assigns 0 and :820 only asserts `<= 1u`. A corrected citation is a *token*: grep the wrong number over every file the plan dictates it into, because the same
   sentence in two appendices is one claim (T-080 fixed `vec.cpp:549` in `src/` and shipped it in the test). A count in a
   comment is a claim about a set the change grows: grep the *phrase* in any number, not the number the base
   shows — it repeats across a golden table, and T-037's plan fixed the two
-  reading "eight" and left "four" and "five" false. Fix every copy in one edit or state it once where the set lives, and
+  reading "eight" and left "four" and "five" false. State it once where the set lives, and
   name the set a count covers: "the eight .bin files of this directory" holds while "this run writes" is 21 (T-084). A
   quantifier (`both`, `every`, `differ only in`) goes false the same way: T-051's three files "differ only in padding",
   starts 160, 160, 128. A guarantee stronger than the mechanism names what it detects: a
   64-bit checksum moves when a byte changes or two samples trade places, not "bit for bit" (T-027),
   and `indexOf(heading, text[0..found])` proves the heading comes *before* the value, not that the value sits in that
-  section (T-062's §4.1). No gate catches a wrong fact, so grep the plan for the noun inside each dictated comment; six
-  shapes are refuted by the plan itself, no scratch copy: an **order** claim against its line order and the §7 test names
-  citing those guards (T-058: "both refused before a byte of the tensor is priced" above its own test "the row price
-  before both"); a **digits** claim against the format string the same fence quotes ("seven significant digits" above
-  `%.6g`); a **because**-clause about the case *without* the flag, refuted by the appendix's own no-flag row; and the
-  **converse** of the premise a probe was chosen to stand for (T-063 dictated all three). The fifth is a **provenance**
-  clause naming a document no reader has (`// four variants of it measured in the plan` disagreed with the plan dictating
-  it, which records one plant, T-062). The sixth is a **ratio** whose two numbers sit in the same fence: `// the first row
-  is a thousand times the second` beside that fence's own `0.0011999995` and `1.1313708` says the inverse of what it
-  prints, and the pass that fixed ten other T-087 plan comments missed the one it could settle by dividing them. Cite
-  only an artifact in the tree, or state the boundary the fixture gives: a mean of squares of 336 225
-  has f32 ulp 0.03125, so no `epsilon` under ~0.0156 moves `mean + epsilon` (T-062's only nit). ## Implementer
+  section (T-062's §4.1). No gate catches a wrong fact, so grep the plan for the noun inside each dictated comment; seven
+  shapes are refuted by the plan itself, no scratch copy: an **order** claim against that fence's line order and §7's test
+  names (T-058's "both refused before a byte of the tensor is priced" above its own test "the row price before both"); a
+  **digits** claim against the format string the same fence quotes ("seven significant digits" above `%.6g`); a
+  **because**-clause about the case *without* the flag, refuted by the appendix's own no-flag row; the **converse** of the
+  premise a probe was chosen to stand for (T-063 dictated all three); a **provenance** clause naming a document no reader
+  has (T-062's `// four variants of it measured in the plan`, against a plan recording one plant); a **ratio** whose two
+  numbers sit in that same fence (`// the first row is a thousand times the second` beside its own `0.0011999995` and
+  `1.1313708`, T-087); and a **domain** claim — a distance over "any value of class C" is refuted by the *extreme* member of
+  C, often one the same file already computes (T-091's "over two billion steps from any finite value" beside its own
+  `ulp_order(-std.math.floatMax(f32))`, 8 388 608 apart). Where a task merges duplicated text, `diff` the copies first: they
+  disagreed and both sides were false (T-091's "two billion" against "four billion"), and that diff lists the claims to measure. Cite only an artifact in the tree, or state the boundary the fixture gives: a mean of squares of 336 225 has f32
+  ulp 0.03125, so no `epsilon` under ~0.0156 moves `mean + epsilon` (T-062's only nit). ## Implementer
 - - - Write every test §Tests names, with its operand cases, before reporting, and run the mutation pass your prompt shows
   with the task's base (the round runs it again; a survivor you found is one already fixed, T-049). Never a whole-tree
   pass (the 900 s stall) nor one backgrounded with `nohup … &` and `sleep` polls: T-050 hit the 4800 s cap inside a `sleep
