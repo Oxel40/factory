@@ -1839,7 +1839,7 @@ around the matvecs. They match T-086's stage boundaries, so each can be tested a
   `qwen4exp.cpp:331` says so), and 4 equal streams mix to that stream gated.
 
 ## T-088: Golden data for the PLE n-gram row lookup
-status: todo
+status: in-progress
 
 The model's per-layer embedding (PLE) gathers 16 rows per token from the 28.8 GB second shard.
 Which rows it gathers is pure integer arithmetic over the token ids: n-grams of the previous
