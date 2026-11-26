@@ -1906,7 +1906,7 @@ file.
 
 
 ## T-068: Kill or claim every surviving mutant in the GGUF cursor, header and tensor types
-status: in-progress
+status: done
 
 The `no-surviving-mutants` gate mutates only the lines a task changes. These files were written
 before the statement-delete, limit, guard-swap, shift, mask and endian operators existed
@@ -2360,7 +2360,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2620,6 +2620,16 @@ comment is right. Leave it as it is.)
 >   prints it), and this repo's own `tests/golden/ple_rows_test.zig:40` cites `:95` for the same
 >   formula. Change `:94` to `:95` in `src/ops/ple_rows.zig` (the wrong number also sits in
 >   `plan.md:14` and `plan.md:310`; do not copy it further).
+
+### Nits from T-068 (Kill or claim every surviving mutant in the GGUF cursor, header and tensor types)
+
+> - `src/gguf/model_files.zig:1138-1139` — the comment's error list is false about the set it names:
+>   `every other test that builds it asks open or a caller of it for an error (`MissingKey`,
+>   `FileNotFound`, `TensorOutOfBounds`)`. Only two other tests build the shared fixture —
+>   `src/cli/inspect.zig:264` expects `MissingKey`, and `src/cli/dequantize.zig:241`/`:249` expect
+>   `TensorNotFound` and `RowOutOfRange`. `FileNotFound` and `TensorOutOfBounds` (`:1106`, `:1116`)
+>   belong to the *split-shard* fixtures and to a test that never builds this one. Replace the
+>   parenthetical with `MissingKey`, `TensorNotFound`, `RowOutOfRange`.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
