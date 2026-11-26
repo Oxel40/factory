@@ -159,7 +159,10 @@ which names the problems.
   lost four. Mutant counts are not analyzer metrics, so they go in §Tests, not the block. And `tests`
   counts `test` declarations over all of `src/` and `tests/`, not what one `zig build test` step
   prints: T-035's §7 dictated "180 in the main step" for a step that runs 170, out of 185 declarations
-  over three steps. Its numbers come from the scratch-copy run and may not contradict §8: T-022's
+  over three steps. T-094 did it twice over — §6 step 6 and §7 item 1 both print `27/27 steps succeeded; 53/53 tests passed`
+  for a `zig build test --summary all` that says `549/549` cold and `27/27` warm, a number no tree ever printed, one Deviation
+  and one Notes paragraph each — and its block retyped the analyzer's float one digit wrong (`assert_density` `…19029` for the
+  printed `…19028`): paste the block off the scratch run. Its numbers come from the scratch-copy run and may not contradict §8: T-022's
   block said `tests: 227` for a plan adding 9 tests to 114. One key is unpredictable by nature:
   `fuzz_edges` is Zig's random-fuzzer edge count, and one scratch tree printed 615 while the three
   runs after it printed 618, 642 and 614 (T-055) — that bought an implementer's Deviations paragraph
@@ -361,7 +364,10 @@ which names the problems.
   same plan cited the fuzz step at `build.zig:156-176` (it is 27-40), the registration at `src/gguf.zig:44` (it is 21),
   and "`finish`'s two `catch unreachable` sites" in a file where `grep -c 'catch unreachable'` prints 0. The appendix
   derived all of it correctly, so only the prose was false — which is also why *how many sites a pattern has* is a
-  `grep -c`, never a recollection.
+  `grep -c`, never a recollection, and that grep runs over **every** file §3 names, not the two that came to mind first:
+  T-094's §4.3 listed 8 inert casts ("5 in `dense_attn_test.zig`, 3 in `gdn_step_test.zig`") while the base holds 13 across its
+  own three files, so Appendix C shipped four `@as(u32, @intCast(x))` over a `u32` `x` that §4.3's own rule orders deleted, and
+  the implementer had to apply the rule over the plan's fence.
 - Every assert in §4 must be able to fire: postconditions on ranges the writes cannot reach,
   fixture-shape claims in tests. The scratch-copy `fitness/run.sh` you already run now measures them
   (`no-vacuous-asserts`, gate, `no_increase` off 0 since T-023 cleared the tree: any new one fails

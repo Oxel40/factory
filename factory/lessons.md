@@ -105,7 +105,10 @@
   `data_start`, and it cost the round). A superlative names the set it ranks and the two numbers that decide it (T-031's `[64]f32`
   "widest block format", while `tensor_type.zig` prices Q6_K at 256). A claim about what *another repo or another file* contains is
   grepped here, never recalled: every path in §Assumptions/§Files/§Out-of-scope comes from `git ls-files`, every "edit this
-  existing file" from reading the file at the task base (T-036). A `file:NNN` citation is that claim too: copy the number `grep -n`
+  existing file" from reading the file at the task base (T-036). A §5 *template* named for a convention and a field §7 cites as
+  evidence are that claim too — grep the convention and the name in the file named (T-094 offered `conv1d_test.zig` as the
+  "`u32` for element counts" model, where it writes `window_values: u64`, and credited `dense_attn_test.zig` with a per-case
+  `input_checksum`: that file holds no `checksum` at all). A `file:NNN` citation is that claim too: copy the number `grep -n`
   prints (T-035's were 4 lines off), and the cited line must *write* the value the sentence states (T-080 cited `ops.c:820` for
   "`expert_groups` is 1" where :809 assigns 0 and :820 only asserts `<= 1u`); a comment naming *where* an input fails: feed it and
   quote the error (T-028's `TruncatedSample`). A corrected citation is a *token*: grep the wrong number over every file the plan
