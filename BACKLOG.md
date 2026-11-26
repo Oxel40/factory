@@ -1861,7 +1861,7 @@ and the row indices Strata computes for them. No weights are needed.
 - The README cites the source lines and every metadata value.
 
 ## T-089: PLE n-gram row lookup reference op
-status: todo
+status: in-progress
 
 The op behind T-088's golden. `src/ops/ple_rows.zig` computes the 16 row indices of one token
 from that token and the tokens before it, given the PLE parameters as a struct that the model
