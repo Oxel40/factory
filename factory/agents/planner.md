@@ -176,7 +176,10 @@ which names the problems.
   still leave the plan twice with **two** values, and the copy inside an appendix fence is the one pasted verbatim:
   T-083's Appendix D printed `zig_f32_exp_vs_glibc_expf=100`, §4 said 100, its Appendix A comment said 102, and that
   split turned the round's one nit into a three-way dispute no role could settle from the plan. After the last
-  appendix, `grep -n` each measured count over the plan and let the fence copy Appendix D's digits. And a count of a
+  appendix, `grep -n` each measured count over the plan and let the fence copy Appendix D's digits. For an Appendix A in
+  `git diff` form both count commands run on the tree *after* `patch -p1` into a pristine copy of the base: T-093 dictated a §3 row
+  and a §6 Check of `run.sh` 296 and `+63 −3` for the file its own Appendix B and the shipped tree measured at 295 and `+62 −3`, so
+  the plan's Check line failed against the plan's own output. And a count of a
   *delta between two implementations* belongs to the exact expressions compared (`@exp` on an `f32` against glibc
   `expf`), not to the topic: name them in the sentence, or the number can be neither re-derived nor refuted.
 - A dictated comment that explains *why* a flag or guard is needed states a fact about the case where it is
@@ -191,13 +194,18 @@ which names the problems.
   because the plan cited `vec.h` line numbers for three `ggml_v_expf` overloads and never compared their bodies — the
   `__m128` and `__m256` pairs take the same coefficients and differ only in FMA fusion (0 of 640 SwiGLU words move under
   `-mavx2 -mfma`), and only the `__m512` pair is another polynomial (3 move). A stated duration is the same claim: §6
-  said "about 30 s" cold where its own Appendix C measured 10.7 s and 22.9 s.
+  said "about 30 s" cold where its own Appendix C measured 10.7 s and 22.9 s; T-093's `2 675 ms cold` is 23 487 ms in a session with
+  no cached ggml objects, so name the cache state and the command that cleared it — the `golden_regen_ok` gate will use that figure
+  as its budget.
 - A §Tests list that names each guard once is not coverage when the change has two entry points or a guard on
   emptiness: three of T-059's seven survivors came from that. Its `cases->count == 0` guard survived because every §7
   truncation case fed a **non-empty** buffer to the single-case reader, so `OpCases::init`'s guard was never the one
   that refused, and a framing limit was never reached because §7 drove the whole buffer through `OpCase::read` while
   only the framing test walks `init` then `next`. When the change adds a reader with two entry points, name each
-  refusal **twice**, once per entry point, and give every `== 0` / empty-input guard the empty input as its own case.
+  refusal **twice**, once per entry point, and give every `== 0` / empty-input guard the empty input as its own case. A guard on an
+  argument *count* has that member too: `[ $# -lt 2 ]` accepts `--out ''`, so T-093's `--out ""` run did a full generator pass and
+  then tried to write the golden tree under `/` — §7 names the empty value beside the missing one, and the comment calling that guard
+  sufficient goes false with it.
   Write an over-limit fixture as a **literal**, never `limit + 1`: §7's `op_aux_count_max + 1` survived the mutant
   `op_aux_count_max = 129` because a limit mutant moves the guard and its input together. A **tolerance** bound set to
   the measurement it judges (an ulp limit copied from a sibling golden test) is that mutant with its input built in:

@@ -116,7 +116,8 @@
   `differ only in`) goes false the same way: T-051's three files "differ only in padding", starts 160, 160, 128. A guarantee stronger
   than the mechanism names what it detects: a 64-bit checksum moves when a byte changes or two samples trade places, not "bit for
   bit" (T-027), and `indexOf(heading, text[0..found])` proves the heading comes *before* the value, not that the value sits in that
-  (T-062's §4.1). No gate catches a wrong fact, so grep the plan for the noun inside each dictated comment; seven shapes are refuted
+  (T-062's §4.1); and a stage-then-copy guarantee covers only the steps *before* the copy, so "a run that stops in the middle leaves
+  its destination exactly as it found it" goes false when the copy itself fails (T-093's nit, refuted by a destination `chmod 000`). No gate catches a wrong fact, so grep the plan for the noun inside each dictated comment; seven shapes are refuted
   by the plan itself, no scratch copy: an **order** claim against that fence's line order and §7's test names (T-058's "both refused
   before a byte of the tensor is priced" above its own test "the row price before both"); a **digits** claim against the format
   string the same fence quotes ("seven significant digits" above `%.6g`); a **because**-clause about the case *without* the flag,
