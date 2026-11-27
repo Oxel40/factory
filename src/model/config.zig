@@ -1,6 +1,8 @@
 //! The model's hyperparameters: the `qwen4exp.*` keys named in `docs/ROADMAP.md`, read out of a
-//! parsed `gguf.File` into one `Config`, and the one question every later layer asks of them —
-//! is layer *n* a full-attention layer. Everything above this file gets its shapes from here, so
+//! parsed `gguf.File` into one `Config`, and the questions every later layer asks of them — which
+//! mixer layer *n* runs, a full-attention one or a DeltaNet one, and the scalars of the PLE block
+//! that turns a token window into the hashed n-gram embedding PLE injects. Everything above this
+//! file gets its shapes from here, so
 //! a wrong number here is a wrong shape everywhere: the reads are strict about types and the
 //! relations between the counts are checked as operating errors, never asserted.
 //!
@@ -23,6 +25,7 @@ const gguf_builder = @import("../gguf/builder.zig"); // test-only: the fixture w
 const gguf_metadata = @import("../gguf/metadata.zig");
 const gguf_tensor_info = @import("../gguf/tensor_info.zig"); // test-only: the padding rule
 const gguf_header = @import("../gguf/header.zig"); // test-only: the header's own width
+const ple_rows = @import("../ops/ple_rows.zig"); // the op that consumes two of the PLE counts
 
 const Value = gguf_metadata.Value;
 
@@ -37,6 +40,12 @@ pub const Error = error{
     HeadCountNotMultiple, // head_count not tiled by head_count_kv (including head_count_kv == 0)
     TooManyExperts, // expert_used_count > expert_count
     BlockCountNotMultiple, // block_count not tiled by full_attention_interval (including 0)
+    RecurrentLayersUnsupported, // the file lists its recurrent layers one by one
+    FullAttentionIntervalZero, // an interval that tiles no layer at all
+    PleConvKernelZero, // a PLE conv with no window reads no tap
+    PleEmbeddingLengthZero, // a PLE embedding with no width holds nothing
+    PleNgramSizeInvalid, // an n-gram length the PLE op does not implement
+    PleHeadCountInvalid, // a PLE head count outside what its op addresses
 };
 
 /// The only architecture this runtime runs (`docs/ROADMAP.md`). Every key below is this name plus
@@ -45,6 +54,44 @@ pub const architecture_name: []const u8 = "qwen4exp";
 
 /// The architecture key, the one key `from_metadata` reads that carries no architecture prefix.
 const key_general_architecture: []const u8 = "general.architecture";
+
+/// The key whose presence is the question "does this model have PLE layers at all". The list of
+/// layer indices under it is not read here, only whether the key is in the file, which is the same
+/// question the reference asks before it reads any of the scalars below it: it counts the array
+/// (`src/models/qwen4exp.cpp:69-70`) and reads the block only when the count is above zero.
+const key_ple_layers: []const u8 = "qwen4exp.ple.layers";
+
+/// The key that would name the recurrent layers one by one. The interval is the rule this runtime
+/// uses, and the reference lets this list win wherever both keys are present
+/// (`src/models/qwen4exp.cpp:128`), so a file that carries it is refused rather than half-read.
+const key_attention_recurrent_layers: []const u8 = "qwen4exp.attention.recurrent_layers";
+
+/// The two limits of the PLE op, named by the file that owns them: a `Config` whose PLE counts fall
+/// outside them describes a block this runtime cannot address.
+const ple_ngram_size_max: u32 = ple_rows.ngram_size_max;
+const ple_head_count_max: u32 = ple_rows.head_count_max;
+
+/// One PLE metadata key and the `Ple` field it fills, in read order. The order is what makes the
+/// fallback work: the optional row is the one the reference marks optional because "files written
+/// before this key fall back to the EOS token" (`src/models/qwen4exp.cpp:89-90`), and the fallback
+/// below substitutes the EOS id this very table reads one row above it.
+const Ple_key_read = struct {
+    field: []const u8,
+    key: []const u8,
+    optional: bool = false,
+};
+
+const ple_key_reads = [_]Ple_key_read{
+    .{ .field = "ngram_size", .key = "qwen4exp.ple.ngram_size" },
+    .{ .field = "heads_per_ngram", .key = "qwen4exp.ple.heads_per_ngram" },
+    .{ .field = "conv_kernel", .key = "qwen4exp.ple.conv_kernel" },
+    .{ .field = "eos_token_id", .key = "qwen4exp.ple.eos_token_id" },
+    .{ .field = "image_token_id", .key = "qwen4exp.ple.image_token_id", .optional = true },
+    .{
+        .field = "embedding_length_per_layer_input",
+        .key = "qwen4exp.embedding_length_per_layer_input", // the width of a PLE embedding
+    },
+};
 
 /// One metadata key and the `Config` field it fills. The pair is written as a row rather than
 /// inferred: `indexer_head_count` is `qwen4exp.attention.indexer.head_count`, and `hyper_connection
@@ -81,12 +128,39 @@ const key_reads = [_]Key_read{
     .{ .field = "indexer_head_count", .key = "qwen4exp.attention.indexer.head_count" },
     .{ .field = "indexer_key_length", .key = "qwen4exp.attention.indexer.key_length" },
     .{ .field = "indexer_top_k", .key = "qwen4exp.attention.indexer.top_k" },
+    // The PLE group's gate: the only row that does not name a `u32` or `f32` field, because the
+    // group is read behind this key's presence and its value is never looked at.
+    .{ .field = "ple", .key = key_ple_layers },
 };
+
+/// The PLE block: the n-gram hash that turns a token window into the hashed embedding PLE injects.
+/// The reference injects it at the layers the `qwen4exp.ple.layers` array names, and refuses a list
+/// of more than one (`src/models/qwen4exp.cpp:73-77`); this file reads only that array's presence,
+/// so the group is read for any file that carries the key. A file with no such key has no PLE at
+/// all, and this group is all zeroes; `head_count` is zero exactly then, because
+/// `check_ple_counts` refuses a declared block with no heads. Every count is bounded by what
+/// `src/ops/ple_rows.zig` addresses.
+pub const Ple = struct {
+    ngram_size: u32 = 0,
+    heads_per_ngram: u32 = 0,
+    conv_kernel: u32 = 0,
+    eos_token_id: u32 = 0,
+    image_token_id: u32 = 0,
+    embedding_length_per_layer_input: u32 = 0,
+    /// Derived, never read: `(ngram_size - 1) * heads_per_ngram`, which the reference derives the
+    /// same way (`src/models/qwen4exp.cpp:95`). Zero says the file declared no PLE block.
+    head_count: u32 = 0,
+};
+
+/// Which kind of mixer one layer runs — the two kinds the reference sets per layer in its
+/// `is_recr_impl` bitset (`src/models/qwen4exp.cpp:127-134`).
+pub const Layer_kind = enum { delta_net, attention };
 
 /// The hyperparameters of `architecture_name`, one field per row of `key_reads`, in field order.
 /// No defaults: a `Config` only ever comes out of `from_metadata`, which requires every key the
-/// table holds and runs `validate` over the three `u32` relations; nothing is derived, so every
-/// later layer reads exactly what the file declared.
+/// table holds and runs `validate` over the three `u32` relations. Nothing is derived except the
+/// PLE group's head count, whose two factors the file does declare, so every later layer reads
+/// what the file said.
 pub const Config = struct {
     block_count: u32,
     context_length: u32,
@@ -113,6 +187,8 @@ pub const Config = struct {
     indexer_head_count: u32,
     indexer_key_length: u32,
     indexer_top_k: u32,
+    /// The PLE block, read as one group; the `ple` row of `key_reads` carries its gate key.
+    ple: Ple,
 };
 
 /// The `Config` this file declares: architecture checked first, then one read per `Config` field
@@ -122,6 +198,7 @@ pub const Config = struct {
 /// is refused before any relation looks at it. Allocates nothing; `file.bytes` outlives the result.
 pub fn from_metadata(file: *const gguf.File) Error!Config {
     try check_architecture(file);
+    try check_recurrent_layers(file); // the interval is the only layer rule this runtime reads
     var config: Config = undefined;
     // Zig 0.17 gives the field names and the field types as two parallel arrays of `@typeInfo`.
     const info = @typeInfo(Config).@"struct";
@@ -133,8 +210,11 @@ pub fn from_metadata(file: *const gguf.File) Error!Config {
         // The field's own type picks the reader: `f32` goes to `get_f32`, every other field the
         // struct holds today is a count and goes to `get_u32`. A field of another type -- a future
         // array key such as a `[4]u32` -- is refused at the assignment below, where the value the
-        // reader hands back no longer fits the field, and that is where a new reader goes.
-        if (field_type == f32) {
+        // reader hands back no longer fits the field, and that is where a new reader goes. The one
+        // field that is neither is the `Ple` group: its row names the key that opens a whole block.
+        if (field_type == Ple) {
+            @field(&config, name) = try read_ple(file, read.key);
+        } else if (field_type == f32) {
             @field(&config, name) = try get_f32(file, read.key);
         } else {
             @field(&config, name) = try get_u32(file, read.key);
@@ -161,6 +241,77 @@ fn check_architecture(file: *const gguf.File) Error!void {
     if (!std.mem.eql(u8, name, architecture_name)) return error.UnsupportedArchitecture;
     assert(name.len == architecture_name.len); // Paired: only an exact match gets this far.
     assert(std.mem.eql(u8, architecture_name, "qwen4exp")); // The constant's value, as a literal.
+}
+
+/// A file that names its recurrent layers one by one is a file this runtime cannot honour: the
+/// interval is the rule here, and the reference lets the list override the interval wherever both
+/// are present (`src/models/qwen4exp.cpp:128`). The check runs after the architecture and
+/// before a single hyperparameter, so the refusal does not depend on the rest of the metadata.
+fn check_recurrent_layers(file: *const gguf.File) Error!void {
+    if (gguf.find_metadata(file, key_attention_recurrent_layers) != null) {
+        return error.RecurrentLayersUnsupported;
+    }
+    // The two presence checks of this file must look for two different keys, and both of them must
+    // name this architecture: change either constant and one of these two fires.
+    assert(!std.mem.eql(u8, key_attention_recurrent_layers, key_ple_layers));
+    assert(std.mem.startsWith(u8, key_attention_recurrent_layers, architecture_name ++ "."));
+}
+
+/// The PLE block, read only when the file declares PLE layers at all: `gate_key` is the key of the
+/// `ple` row of `key_reads`, and its own value is never read. Every key of the block is an integer;
+/// the reference reads the same six (`src/models/qwen4exp.cpp:85-91`) and turns every zero default
+/// into a rejection (`:92-93`), which is what `check_ple_lengths` and `check_ple_counts` do here.
+fn read_ple(file: *const gguf.File, gate_key: []const u8) Error!Ple {
+    var ple: Ple = std.mem.zeroes(Ple);
+    if (gguf.find_metadata(file, gate_key) == null) return ple; // a model with no PLE layers
+    inline for (ple_key_reads) |read| {
+        if (read.optional) {
+            // An absent key means a file written before the key existed; the EOS id read one row
+            // above is what the reference substitutes for it.
+            const image: ?Value = gguf.find_metadata(file, read.key);
+            if (image == null) {
+                @field(&ple, read.field) = ple.eos_token_id; // the row above, as the reference does
+            } else {
+                @field(&ple, read.field) = try get_u32(file, read.key);
+            }
+        } else {
+            @field(&ple, read.field) = try get_u32(file, read.key);
+        }
+    }
+    try check_ple_lengths(&ple);
+    ple.head_count = try check_ple_counts(ple.ngram_size, ple.heads_per_ngram);
+    // Postcondition: the block fits the op the layer will call -- the two limits the checks above
+    // each refused outside of.
+    assert(ple.ngram_size >= 2 and ple.ngram_size <= ple_ngram_size_max);
+    assert(ple.head_count <= ple_head_count_max); // Paired with the check that derived it.
+    return ple;
+}
+
+/// The two PLE lengths that cannot be zero: the conv window and the width of the embedding the
+/// block makes (`src/models/qwen4exp.cpp:92-93`, each a rejection naming its own key). A key the
+/// file leaves out is `MissingKey` from the read above, before either guard here.
+fn check_ple_lengths(ple: *const Ple) Error!void {
+    if (ple.conv_kernel == 0) return error.PleConvKernelZero;
+    if (ple.embedding_length_per_layer_input == 0) return error.PleEmbeddingLengthZero;
+    assert(ple.conv_kernel > 0); // Paired with the guard above.
+    // Paired with the other guard of this function.
+    assert(ple.embedding_length_per_layer_input > 0);
+}
+
+/// The PLE head count the two counts derive, `(ngram_size - 1) * heads_per_ngram`
+/// (`src/models/qwen4exp.cpp:95`), and the two bounds it has to land inside. The n-gram size is
+/// checked **before** the product: the reference derives first (`:95`) and bounds after (`:97`,
+/// `:100`), so there an n-gram of 0 wraps the subtraction into a huge count, where here the same
+/// subtraction would stop the process. The product is taken wide, so `heads_per_ngram` cannot
+/// overflow it either.
+fn check_ple_counts(ngram_size: u32, heads_per_ngram: u32) Error!u32 {
+    if (ngram_size < 2 or ngram_size > ple_ngram_size_max) return error.PleNgramSizeInvalid;
+    const heads: u64 = @as(u64, ngram_size - 1) * @as(u64, heads_per_ngram);
+    if (heads == 0 or heads > ple_head_count_max) return error.PleHeadCountInvalid;
+    const head_count: u32 = @intCast(heads);
+    assert(@as(u64, head_count) == heads); // Postcondition: the narrowing to `u32` lost nothing.
+    assert(heads % @as(u64, ngram_size - 1) == 0); // Invariant: the heads split into whole n-grams.
+    return head_count;
 }
 
 /// The `u32` under `key`, from any of the eight GGUF integer types. Guards in order: the key must
@@ -240,6 +391,18 @@ fn divides(count: u32, group: u32) bool {
     return groups * group == count; // Exact tiling, nothing left over.
 }
 
+/// Which kind of mixer `layer` runs: the same answer `is_full_attention` gives, as a value rather
+/// than a `bool`, and the same recurrence `(layer + 1) % full_attention_interval == 0`
+/// (`src/models/qwen4exp.cpp:128-133`). `layer` is a zero-based index, not a one-based count —
+/// the `+ 1` inside `is_full_attention` is what turns it into one. An interval of 0 is refused here
+/// rather than answered `.delta_net`, because `validate` rules it out of every `Config` this file
+/// hands back and an interval that tiles nothing has no kind to name.
+pub fn layer_kind(config: *const Config, layer: u32) Error!Layer_kind {
+    if (config.full_attention_interval == 0) return error.FullAttentionIntervalZero;
+    assert(config.full_attention_interval != 0); // Paired with the guard: 0 is never answered.
+    return if (is_full_attention(config, layer)) .attention else .delta_net;
+}
+
 /// Is `layer` one of the full-attention layers? Every `full_attention_interval`-th layer, going
 /// from one: layer 3 with interval 4, so the real model's 48 blocks hold 12 of them
 /// (`docs/ROADMAP.md`). The sum is one bit wider than `layer`, because `layer` may be
@@ -256,7 +419,8 @@ pub fn is_full_attention(config: *const Config, layer: u32) bool {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: a GGUF fixture with one entry per key of `key_reads` plus the architecture key, built
+// Tests: a GGUF fixture with one entry per key of `key_reads` and of `ple_key_reads`, plus the
+// architecture key, built
 // by this repository's own writer. Each test declares its own `fixture_buffer_bytes` buffer and
 // keeps it alive as long as it holds the `File`: `gguf.parse` copies no bytes, so every key and
 // string value it hands back is a view into that buffer.
@@ -271,10 +435,11 @@ const Spec = struct {
     value: Value,
 };
 
-/// The fixture's entries, in file order: `general.architecture` and one row per key of
-/// `key_reads`, holding the values dumped out of
+/// The fixture's entries, in file order: `general.architecture`, one row per key of `key_reads`,
+/// and one row per key of `ple_key_reads`, holding the values dumped out of
 /// `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf` — every one of them `uint32` or
-/// `float32` in the real file, as `docs/ROADMAP.md` records them.
+/// `float32` in the real file, as `docs/ROADMAP.md` records them. The two rows whose value here is
+/// not the value the real file holds are marked below.
 const fixture_specs = [_]Spec{
     .{ .key = "general.architecture", .value = .{ .string = "qwen4exp" } },
     .{ .key = "qwen4exp.block_count", .value = .{ .uint32 = 48 } },
@@ -302,6 +467,20 @@ const fixture_specs = [_]Spec{
     .{ .key = "qwen4exp.attention.indexer.head_count", .value = .{ .uint32 = 4 } },
     .{ .key = "qwen4exp.attention.indexer.key_length", .value = .{ .uint32 = 128 } },
     .{ .key = "qwen4exp.attention.indexer.top_k", .value = .{ .uint32 = 2_048 } },
+    // The gate of the PLE block. The real shard holds a one-element `int32` array there — the
+    // single layer index PLE is injected at, 1 — and this file reads only the key's presence, so
+    // what is written here stands for that presence.
+    .{ .key = "qwen4exp.ple.layers", .value = .{ .uint32 = 1 } },
+    .{ .key = "qwen4exp.ple.ngram_size", .value = .{ .uint32 = 3 } },
+    .{ .key = "qwen4exp.ple.heads_per_ngram", .value = .{ .uint32 = 8 } },
+    .{ .key = "qwen4exp.ple.conv_kernel", .value = .{ .uint32 = 4 } },
+    .{ .key = "qwen4exp.ple.eos_token_id", .value = .{ .uint32 = 248_044 } },
+    // The other row whose value here is not the real file's. What is written is the end-of-text id
+    // plus one, so the id read from this key and the id the fallback substitutes can never be
+    // mistaken for each other, and the fallback test leaves this key out to run the case the
+    // reference marks optional.
+    .{ .key = "qwen4exp.ple.image_token_id", .value = .{ .uint32 = 248_045 } },
+    .{ .key = "qwen4exp.embedding_length_per_layer_input", .value = .{ .uint32 = 160 } },
 };
 
 /// How to vary the fixture: drop one entry, or write a different value under one entry. Both name
@@ -312,6 +491,8 @@ const Fixture = struct {
     replacement: Value = .{ .uint32 = 0 },
     replaced_key2: ?[]const u8 = null, // a second key: two broken relations in one file
     replacement2: Value = .{ .uint32 = 0 },
+    added_key: ?[]const u8 = null, // a key the table above does not hold, written after its rows
+    added_value: Value = .{ .uint32 = 0 },
 };
 
 /// The fixture declares no tensors, so it has no data section: `finish` only pads.
@@ -319,7 +500,7 @@ const no_data: []const u8 = &.{};
 
 /// Scratch space for one fixture. Units: bytes. Larger than the file on purpose: `finish` returns
 /// the exact prefix, so the slack never reaches a test.
-const fixture_buffer_bytes: u64 = 1_536;
+const fixture_buffer_bytes: u64 = 2_048;
 
 /// Bytes of the fixture's GGUF header: magic 4, version 4, tensor count 8, entry count 8. Units:
 /// bytes -- the 24 `gguf/header.zig` declares as `header_size_bytes` and its `parse` reads.
@@ -375,8 +556,11 @@ comptime {
     // ... and to the nearest boundary, so the padding is never a whole extra step.
     assert(fixture_bytes - fixture_infos_end < gguf.alignment_default);
     // The fixture holds one entry per key this file reads, plus the architecture key: a row added
-    // to one table and not the other trips here rather than in every test below.
-    assert(fixture_entry_count == key_reads.len + 1);
+    // to one table and not the other trips here rather than in every test below. The `ple` row of
+    // `key_reads` names the gate key of the group, so the group's own keys count once more.
+    assert(fixture_entry_count == key_reads.len + 1 + ple_key_reads.len);
+    // The one row of `key_reads` that does not name a `u32` or `f32` field is the PLE gate.
+    assert(std.mem.eql(u8, key_reads[key_reads.len - 1].field, "ple"));
     for (key_reads) |read| {
         var found: bool = false;
         for (fixture_specs) |spec| {
@@ -441,8 +625,12 @@ fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
         if (matches(spec.key, fixture.omitted_key)) continue;
         entries += 1;
     }
-    // The drop is real exactly when a key was named: this is what a no-op omission would trip.
-    assert(entries == fixture_entry_count - @as(u64, @intFromBool(fixture.omitted_key != null)));
+    // The one key the table does not hold is one entry more than its rows.
+    entries += @as(u64, @intFromBool(fixture.added_key != null));
+    // The drop is real exactly when a key was named, and the one key the table does not hold is
+    // real exactly when it is named: this is what a no-op omission or addition would trip.
+    assert(entries == fixture_entry_count - @as(u64, @intFromBool(fixture.omitted_key != null)) +
+        @as(u64, @intFromBool(fixture.added_key != null)));
 
     var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 0, entries);
     for (fixture_specs) |spec| {
@@ -456,12 +644,19 @@ fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
         // sum below: a `spec_bytes` that misprices one tag moves this on that entry.
         assert(builder.position - before == spec_bytes(.{ .key = spec.key, .value = value }));
     }
+    if (fixture.added_key) |key| {
+        // A key the table above does not hold, written after its rows: the file this runtime has to
+        // refuse. Priced by the same function, so an addition moves the header's entry count too.
+        const at: u64 = builder.position;
+        try write_entry(&builder, key, fixture.added_value);
+        assert(builder.position - at == spec_bytes(.{ .key = key, .value = fixture.added_value }));
+    }
     // The promise `init` was given, counted independently above. The computed byte map —
     // `fixture_infos_end` of header and entries — only describes the unmodified fixture: dropping
     // an entry or writing a narrower value under one moves every entry after it.
     assert(builder.metadata_written == entries);
     const plain_file = fixture.omitted_key == null and fixture.replaced_key == null and
-        fixture.replaced_key2 == null; // the third key a test may rewrite, in a file of its own
+        fixture.replaced_key2 == null and fixture.added_key == null; // and the one key it adds
     if (plain_file) {
         assert(builder.position == fixture_infos_end);
     }
@@ -476,17 +671,19 @@ fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
 fn parse_fixture(allocator: std.mem.Allocator, buffer: []u8, fixture: Fixture) !gguf.File {
     const bytes: []const u8 = try build_fixture(buffer, fixture);
     const dropped: u64 = @as(u64, @intFromBool(fixture.omitted_key != null));
+    const added: u64 = @as(u64, @intFromBool(fixture.added_key != null)); // the one entry added
     assert(@as(u64, bytes.len) < fixture_buffer_bytes); // A prefix, never the whole buffer.
     const plain_bytes = fixture.omitted_key == null and fixture.replaced_key == null and
-        fixture.replaced_key2 == null;
+        fixture.replaced_key2 == null and fixture.added_key == null;
     if (plain_bytes) {
         // The unmodified fixture, byte for byte: `fixture_infos_end` of entries, then the padding
         // up to `fixture_bytes`.
         assert(@as(u64, bytes.len) == fixture_bytes);
     }
     const file: gguf.File = try gguf.parse(allocator, bytes);
-    // Every entry the header promised parsed, and exactly `dropped` of them were never written.
-    assert(@as(u64, file.entries.len) + dropped == fixture_entry_count);
+    // Every entry the header promised parsed: `dropped` of them were never written, and `added` of
+    // them are not in the table at all.
+    assert(@as(u64, file.entries.len) + dropped == fixture_entry_count + added);
     return file;
 }
 
@@ -614,9 +811,14 @@ test "row i of `key_reads` names field i of `Config`, and the fixture holds ever
     for (key_reads, info.field_names) |read, name| {
         try std.testing.expectEqualStrings(read.field, name); // the row names this field
         try std.testing.expectEqualStrings("qwen4exp.", read.key[0..9]); // and is this model's key
+        if (std.mem.eql(u8, read.field, "ple")) {
+            // The gate key, and nothing else: the group's six keys belong to `ple_key_reads`.
+            try std.testing.expectEqualStrings("qwen4exp.ple.layers", read.key);
+        }
     }
-    // The fixture holds exactly the keys this file reads, plus the architecture key.
-    try std.testing.expectEqual(key_reads.len + 1, fixture_specs.len); // derived, never typed in
+    // The fixture holds exactly the keys this file reads, plus the architecture key: the gate key
+    // in `key_reads` and the group's own keys in `ple_key_reads`.
+    try std.testing.expectEqual(key_reads.len + 1 + ple_key_reads.len, fixture_specs.len);
     for (key_reads) |read| {
         var found: bool = false;
         for (fixture_specs) |spec| {
@@ -624,10 +826,20 @@ test "row i of `key_reads` names field i of `Config`, and the fixture holds ever
         }
         try std.testing.expect(found); // every key asked for is in the fixture
     }
+    for (ple_key_reads) |read| {
+        var found: bool = false;
+        for (fixture_specs) |spec| {
+            if (std.mem.eql(u8, spec.key, read.key)) found = true;
+        }
+        try std.testing.expect(found); // the group's keys too, or its reader reads a missing key
+    }
     for (fixture_specs) |spec| {
         if (std.mem.eql(u8, spec.key, "general.architecture")) continue;
         var asked: bool = false;
         for (key_reads) |read| {
+            if (std.mem.eql(u8, read.key, spec.key)) asked = true;
+        }
+        for (ple_key_reads) |read| {
             if (std.mem.eql(u8, read.key, spec.key)) asked = true;
         }
         try std.testing.expect(asked); // and no row of the fixture asks for nothing
@@ -653,7 +865,12 @@ test "a row's price is its key, its type id and its value's own width" {
 }
 
 test "every key of the fixture's table is required: dropping any one is MissingKey" {
+    // Two rows of the table are not required: the gate key of the PLE block, whose *presence* is
+    // the question and whose value is never read, and the one key the reference marks optional.
+    // Both answers belong to the tests below, each naming the key it drops.
     for (fixture_specs) |spec| {
+        if (std.mem.eql(u8, spec.key, "qwen4exp.ple.layers")) continue;
+        if (std.mem.eql(u8, spec.key, "qwen4exp.ple.image_token_id")) continue;
         var buffer: [fixture_buffer_bytes]u8 = undefined;
         const bytes: []const u8 = try build_fixture(&buffer, .{ .omitted_key = spec.key });
         try std.testing.expect(@as(u64, bytes.len) < fixture_bytes); // the entry really vanished
@@ -1023,4 +1240,266 @@ test "is_full_attention does not divide by zero and does not overflow at maxInt(
 
     config.full_attention_interval = 3; // and 4_294_967_296 is not a multiple of 3
     try std.testing.expect(!is_full_attention(&config, std.math.maxInt(u32)));
+}
+
+/// Test helper: the `Config` the fixture answers when varied by `fixture`. The buffer ends inside:
+/// every field of `Config` is a number, so nothing in the answer views the fixture's bytes.
+fn config_of(fixture: Fixture) !Config {
+    var buffer: [fixture_buffer_bytes]u8 = undefined;
+    var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, fixture);
+    defer gguf.deinit(&file, std.testing.allocator);
+    return from_metadata(&file);
+}
+
+/// Test helper: the error the varied fixture answers. A fixture that builds a `Config` instead of
+/// answering fails here, so an expected error is an answer and not a crash on the way to it.
+fn expect_config_error(fixture: Fixture, expected: Error) !void {
+    try std.testing.expectError(expected, config_of(fixture));
+}
+
+test "the PLE scalars are read as a group, every one into its own field" {
+    const config: Config = try config_of(.{});
+
+    try std.testing.expectEqual(@as(u32, 3), config.ple.ngram_size);
+    try std.testing.expectEqual(@as(u32, 8), config.ple.heads_per_ngram);
+    try std.testing.expectEqual(@as(u32, 4), config.ple.conv_kernel);
+    try std.testing.expectEqual(@as(u32, 248_044), config.ple.eos_token_id);
+    // The fixture writes an id different from the EOS id, so the fallback of the test below can
+    // never pass in place of this read.
+    try std.testing.expectEqual(@as(u32, 248_045), config.ple.image_token_id);
+    try std.testing.expectEqual(@as(u32, 160), config.ple.embedding_length_per_layer_input);
+    // Derived from the two counts above, never read: `(3 - 1) * 8`. A reader that took a seventh
+    // key out of the file has no 16 to answer with.
+    try std.testing.expectEqual(@as(u32, 16), config.ple.head_count);
+}
+
+test "the image token id falls back to the EOS id, and only that one key is optional" {
+    const without_image: Config = try config_of(.{
+        .omitted_key = "qwen4exp.ple.image_token_id",
+    });
+    try std.testing.expectEqual(@as(u32, 248_044), without_image.ple.image_token_id);
+    try std.testing.expectEqual(without_image.ple.eos_token_id, without_image.ple.image_token_id);
+
+    // The other id of the pair is required: a fallback needs a value to fall back to, and the row
+    // above has no `optional` set, so an absent EOS id is a missing key, not a zero.
+    try expect_config_error(.{ .omitted_key = "qwen4exp.ple.eos_token_id" }, error.MissingKey);
+}
+
+test "a file with no PLE group leaves every field of it zero, keys and all" {
+    // Only the gate key is gone: the block's six other keys are still in this file, so a reader
+    // that went straight to them would answer 3, 8, 4, 248044, 248045, 160 -- and a head count
+    // derived from the first two of those. `head_count == 0` is the "no PLE" signal.
+    const config: Config = try config_of(.{ .omitted_key = "qwen4exp.ple.layers" });
+    try std.testing.expectEqual(std.mem.zeroes(Ple), config.ple);
+}
+
+test "the gate key is what opens the block: without it its keys are not read at all" {
+    // A non-integer under a PLE key is accepted once the gate is gone, because nothing behind the
+    // gate is read. The same replacement with the gate present is the test below, so the pair pins
+    // the gate before every read of the block.
+    const config: Config = try config_of(.{
+        .omitted_key = "qwen4exp.ple.layers",
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .bool = true },
+    });
+    try std.testing.expectEqual(std.mem.zeroes(Ple), config.ple);
+}
+
+test "a PLE key that is not an integer is InvalidValueType, before the zero checks beside it" {
+    // Two PLE keys hold a `bool` in one file. The n-gram read answers `InvalidValueType` first; a
+    // reader that asked the two zero questions before reading would answer `PleConvKernelZero`
+    // here, because the conv kernel it never read is still zero.
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .bool = true },
+        .replaced_key2 = "qwen4exp.ple.conv_kernel",
+        .replacement2 = .{ .bool = true },
+    }, error.InvalidValueType);
+}
+
+test "the conv kernel and the per-layer width are refused at zero, the conv kernel first" {
+    // Both zero in one file: the conv guard is the first of the two, so it is the answer.
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.conv_kernel",
+        .replacement = .{ .uint32 = 0 },
+        .replaced_key2 = "qwen4exp.embedding_length_per_layer_input",
+        .replacement2 = .{ .uint32 = 0 },
+    }, error.PleConvKernelZero);
+
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.conv_kernel",
+        .replacement = .{ .uint32 = 0 },
+    }, error.PleConvKernelZero); // the width still holds the fixture's own 160
+
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.embedding_length_per_layer_input",
+        .replacement = .{ .uint32 = 0 },
+    }, error.PleEmbeddingLengthZero); // the conv kernel still holds the fixture's own 4
+
+    // The other side of both bounds: one tap and one column are a window and an embedding.
+    const one: Config = try config_of(.{
+        .replaced_key = "qwen4exp.ple.conv_kernel",
+        .replacement = .{ .uint32 = 1 },
+        .replaced_key2 = "qwen4exp.embedding_length_per_layer_input",
+        .replacement2 = .{ .uint32 = 1 },
+    });
+    try std.testing.expectEqual(@as(u32, 1), one.ple.conv_kernel);
+    try std.testing.expectEqual(@as(u32, 1), one.ple.embedding_length_per_layer_input);
+}
+
+test "the n-gram size is refused outside 2..8, and its bound runs before the product" {
+    // The three refusals are written as literals, so moving a bound in `check_ple_counts` moves no
+    // input along with it. `0` is the n-gram whose subtraction would trap unguarded.
+    for ([_]u32{ 0, 1, 9 }) |ngram| {
+        try expect_config_error(.{
+            .replaced_key = "qwen4exp.ple.ngram_size",
+            .replacement = .{ .uint32 = ngram },
+        }, error.PleNgramSizeInvalid);
+    }
+
+    const two: Config = try config_of(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 2 }, // the lower bound, at it
+    });
+    try std.testing.expectEqual(@as(u32, 8), two.ple.head_count); // (2 - 1) * the fixture's 8
+
+    const wide: Config = try config_of(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 8 }, // the upper bound, at it
+    });
+    try std.testing.expectEqual(@as(u32, 8), wide.ple.ngram_size);
+    try std.testing.expectEqual(@as(u32, 56), wide.ple.head_count); // (8 - 1) * the fixture's 8
+}
+
+test "the head count is derived and bounded, after the n-gram bound" {
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.heads_per_ngram",
+        .replacement = .{ .uint32 = 0 },
+    }, error.PleHeadCountInvalid); // (3 - 1) * 0 heads
+
+    const one: Config = try config_of(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 2 },
+        .replaced_key2 = "qwen4exp.ple.heads_per_ngram",
+        .replacement2 = .{ .uint32 = 1 },
+    });
+    try std.testing.expectEqual(@as(u32, 1), one.ple.head_count); // (2 - 1) * 1, the smallest
+
+    const full: Config = try config_of(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 2 },
+        .replaced_key2 = "qwen4exp.ple.heads_per_ngram",
+        .replacement2 = .{ .uint32 = 64 }, // the upper bound, at it
+    });
+    try std.testing.expectEqual(@as(u32, 64), full.ple.head_count); // (2 - 1) * 64
+
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 2 },
+        .replaced_key2 = "qwen4exp.ple.heads_per_ngram",
+        .replacement2 = .{ .uint32 = 65 }, // one past the bound
+    }, error.PleHeadCountInvalid);
+
+    // Reachable only because the product is `u64`: `2 * 4_294_967_295` in `u32` would trap.
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.heads_per_ngram",
+        .replacement = .{ .uint32 = std.math.maxInt(u32) },
+    }, error.PleHeadCountInvalid); // (3 - 1) * 4_294_967_295
+}
+
+test "the two PLE bounds refuse each other's neighbour: n-gram before head count" {
+    // Both PLE counts broken in one file. The n-gram question comes first, so a file with n-gram 9
+    // and no heads answers `PleNgramSizeInvalid`; the heads-only refusal above cannot tell that
+    // order from the other way round.
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 9 },
+        .replaced_key2 = "qwen4exp.ple.heads_per_ngram",
+        .replacement2 = .{ .uint32 = 0 },
+    }, error.PleNgramSizeInvalid);
+
+    // An n-gram the count check refuses and a conv kernel the length check refuses, in one file:
+    // `check_ple_lengths` runs before `check_ple_counts`, so the conv kernel is the answer.
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 0 },
+        .replaced_key2 = "qwen4exp.ple.conv_kernel",
+        .replacement2 = .{ .uint32 = 0 },
+    }, error.PleConvKernelZero);
+}
+
+test "a file that names its recurrent layers is refused, before any key is read" {
+    // A key the fixture's table does not hold, added after its rows.
+    try expect_config_error(.{
+        .added_key = "qwen4exp.attention.recurrent_layers",
+        .added_value = .{ .uint32 = 3 },
+    }, error.RecurrentLayersUnsupported);
+
+    // The junction: `block_count` is missing in the same file. The check runs before the field
+    // walk, so the refusal is the answer and not the missing key's `MissingKey`.
+    try expect_config_error(.{
+        .added_key = "qwen4exp.attention.recurrent_layers",
+        .added_value = .{ .uint32 = 3 },
+        .omitted_key = "qwen4exp.block_count",
+    }, error.RecurrentLayersUnsupported);
+
+    // The value under the key is never looked at, so its type changes nothing.
+    try expect_config_error(.{
+        .added_key = "qwen4exp.attention.recurrent_layers",
+        .added_value = .{ .bool = false },
+    }, error.RecurrentLayersUnsupported);
+}
+
+test "layer_kind names the four-layer cycle" {
+    const four: Config = try config_of(.{
+        .replaced_key = "qwen4exp.block_count",
+        .replacement = .{ .uint32 = 4 }, // 4 tiles the fixture's interval 4
+    });
+    try std.testing.expectEqual(@as(u32, 4), four.block_count); // the cycle this array describes
+
+    const kinds = [_]Layer_kind{
+        .delta_net, .delta_net, .delta_net, .attention,
+    };
+    for (kinds, 0..) |expected, index| {
+        const layer: u32 = @intCast(index);
+        try std.testing.expectEqual(expected, try layer_kind(&four, layer));
+    }
+}
+
+test "layer_kind names the eight-layer cycle and the interval that tiles it twice" {
+    const eight: Config = try config_of(.{
+        .replaced_key = "qwen4exp.block_count",
+        .replacement = .{ .uint32 = 8 }, // 8 tiles the fixture's interval 4: attention at 3 and 7
+    });
+    try std.testing.expectEqual(@as(u32, 8), eight.block_count); // the cycle this array describes
+    const cycle = [_]Layer_kind{
+        .delta_net, .delta_net, .delta_net, .attention,
+        .delta_net, .delta_net, .delta_net, .attention,
+    };
+    for (cycle, 0..) |expected, index| {
+        const layer: u32 = @intCast(index);
+        try std.testing.expectEqual(expected, try layer_kind(&eight, layer));
+    }
+
+    const twice: Config = try config_of(.{
+        .replaced_key = "qwen4exp.full_attention_interval",
+        .replacement = .{ .uint32 = 2 }, // the fixture's 48 tiles 2: every other layer
+    });
+    try std.testing.expectEqual(@as(u32, 48), twice.block_count);
+    const alternating = [_]Layer_kind{
+        .delta_net, .attention, .delta_net, .attention,
+        .delta_net, .attention, .delta_net, .attention,
+    };
+    for (alternating, 0..) |expected, index| {
+        const layer: u32 = @intCast(index);
+        try std.testing.expectEqual(expected, try layer_kind(&twice, layer));
+    }
+
+    // Patched by hand, as the zero-interval test of `is_full_attention` does: `validate` keeps a
+    // zero interval out of every `Config` this file reads, and `layer_kind` has to answer the
+    // hand-made one at every layer index, not only at the first.
+    var zero: Config = try config_of(.{});
+    zero.full_attention_interval = 0;
+    try std.testing.expectError(error.FullAttentionIntervalZero, layer_kind(&zero, 0));
+    try std.testing.expectError(error.FullAttentionIntervalZero, layer_kind(&zero, 47));
 }
