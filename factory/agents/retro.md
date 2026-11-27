@@ -21,8 +21,10 @@ product.
 
 **You may edit only:**
 
-- `factory/lessons.md`: short, concrete lessons, tagged by role, each with its reason. Merge
-  and remove lessons rather than only appending; the file has a hard line limit.
+- `factory/lessons.md`: principles, tagged by role, each with one short example and the task
+  id of the run that shows it. Merge and remove lessons rather than only appending; the file has
+  a hard word limit, and a long line counts as much as many short ones. A lesson that has failed
+  three times is a gate proposal, not a longer paragraph.
 - The `Guidance` section of `factory/agents/*.md`. The `Contract` section is restored
   automatically if you touch it.
 - `fitness/manifest.json`, **tightening only** (the ratchet rule): lower a `<=` threshold,

@@ -266,6 +266,31 @@
       "gate": true
     },
     {
+      "id": "symbols-never-grow",
+      "description": "No new cited name that exists nowhere: `symbols_bad` (`fitness/symbols.sh`) counts the backticked names with an underscore in src/ and tests/ comments (`ggml_sgn`, `build_layer_attn_linear`) that no code of the project or of Strata's checkout holds, and may not exceed the last merged task's count. Ported code cites its source by file and function, so the function name is the claim to check (T-098 shipped `ggml_sign`; the function is `ggml_sgn`). Null without Strata's checkout, where it passes.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "symbols_bad",
+      "op": "no_increase",
+      "gate": true
+    },
+    {
+      "id": "line-citations-never-grow",
+      "description": "Ported code names its source by file and function, never by line number (docs/TIGER_STYLE.md): `line_citations` counts `path.ext:N` citations in the Zig sources of src/ and tests/ and may not exceed the last merged task's count. Line numbers go stale with every upstream edit and were the most common wrong fact in review (T-059 to T-098); the comment sweep tasks take the count to 0, and the retro then turns this into `<= 0`.",
+      "kind": ["atomic", "temporal", "static", "automated"],
+      "metric": "line_citations",
+      "op": "no_increase",
+      "gate": true
+    },
+    {
+      "id": "comment-ratio",
+      "description": "Share of non-blank Zig lines in src/ and tests/ that carry a comment. TigerStyle comments the non-obvious line, not every line; at 0.372 (2026-11-27) a third of all lines were comments, each a claim a reviewer must verify. Gate at the measured ceiling: the comment sweep tasks lower it, and the retro ratchets the threshold down to what they reach.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "comment_ratio",
+      "op": "<=",
+      "threshold": 0.38,
+      "gate": true
+    },
+    {
       "id": "fuzz-coverage",
       "description": "Edges the `zig build fuzz` run covered, from the last `Coverage:` line of its log: the one sign that the fuzz inputs reach the code they are meant to, where fuzz_ok only says nothing crashed (T-054's round 1 passed every gate at 1.19% coverage). Tracked, not gated: the count depends on how warm the corpus in the Zig cache is. Null without a fuzz step.",
       "kind": ["atomic", "triggered", "dynamic", "automated"],

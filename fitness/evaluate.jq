@@ -5,7 +5,8 @@
 # null when mutation does not apply), $fuzz_ok (1, 0, or null without a fuzz step), $fuzz_edges
 # (covered edges, or null), $golden_regen_ok (1, 0, or null where the goldens cannot be
 # regenerated), $citations_bad (citations of blank or missing lines, or null without Strata's
-# checkout), and the two hashes.
+# checkout), $symbols_bad (cited names no code holds, or null without the checkout),
+# $line_citations (`path:N` citations in Zig sources), $comment_ratio, and the two hashes.
 
 def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
 def rel: ltrimstr($root);
@@ -73,7 +74,8 @@ def offenders($metric; $threshold):
 ($analysis[0].summary + {
   build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies,
   inspect_real_ok: $inspect_real_ok, mutation_ok: $mutation_ok, fuzz_ok: $fuzz_ok,
-  fuzz_edges: $fuzz_edges, golden_regen_ok: $golden_regen_ok, citations_bad: $citations_bad
+  fuzz_edges: $fuzz_edges, golden_regen_ok: $golden_regen_ok, citations_bad: $citations_bad,
+  symbols_bad: $symbols_bad, line_citations: $line_citations, comment_ratio: $comment_ratio
 } + ($mutation[0]
   | {mutants_generated, mutants_planted, mutants_killed, mutants_survived, mutants_equivalent,
      mutants_invalid, mutation_score}

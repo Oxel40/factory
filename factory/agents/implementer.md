@@ -190,18 +190,11 @@ spent without being measured or evaluated.
   its report said the round "was cut at 4800s" while its own session shows 2414 s elapsed and the report written, 40
   minutes inside the cap. Run it the moment `zig build test` is green, before the first polish edit, and blame a stop
   only on what the orchestrator's note says, never on a budget you did not measure.
-- Correct a plan citation only with `grep -n` in hand. T-059's implementer "corrected" the plan's
-  `qwen4exp.cpp:824` to `:823` from a `sed -n '4290,4300p'` range counted by eye, and the number was already inside a
-  `printf` in `tests/golden/gen/ops.c`, so the wrong citation shipped as text in the generated
-  `tests/golden/ops/README.md`, which no test reads. A corrected citation is a *token*: after fixing it, grep the wrong
-  number over every file your change wrote. T-080's plan dictated `ggml-cpu/vec.cpp:549` into both appendices; the
-  implementer fixed the `src/ops/router.zig` copy with `grep -n` in hand and shipped the other in
-  `tests/golden/moe_router_test.zig:11`. The rule binds a citation *you* introduce in a rewrite as much as one you
-  correct, and an in-tree citation for the same line is evidence: when yours differs, print the line each number
-  holds (`sed -n '916p;917p' <ref>`) and quote both in the Deviation. T-083's Deviation 7 put a reshape at
-  `qwen4exp.cpp:916` against five `:917`s in `tests/golden/` that no plan line mentioned, and the clause dismissing
-  them ("`:917` is the `cb(...)` line") was itself off by one — :916 is `build_rs`, :917 the reshape, :918 the `cb`.
-  That one line was the round's only real nit, six rounds' worth of citation lessons and a checker proposal later.
+- Ported code names the reference file and function once, in its doc comment, never a line
+  number. Where the plan dictates a line-number citation, replace it with the function name and
+  say so under Deviations. `grep -rn` every symbol you name in the reference checkout first
+  (`symbols_bad` is a gate). Keep comments few: a doc comment per public declaration and a *why*
+  on non-obvious lines; drop a dictated comment you cannot verify rather than reword it.
 - Prose you add to that generator beyond its appendix is yours, and a generated document is judged on the bytes it
   prints: pass each `printf` the same constant the writer puts in the field that sentence describes, then add the
   needle that quotes the printed sentence. T-065 added a README paragraph whose second `%u` took `conv_head_channels`

@@ -87,8 +87,8 @@ covers the model's architecture, the milestones, and how testing works under res
 - **Reference implementations** to read and port from (MIT, never a build dependency):
   Strata at `/home/erik/Documents/gits/Strata`, and its ggml at
   `/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml/src` (`gguf.cpp`,
-  `ggml-quants.c`, `ggml-cpu/`). When you port code, cite the source file and function in a
-  comment.
+  `ggml-quants.c`, `ggml-cpu/`). When you port code, cite the source file and function once, in
+  its doc comment, and never a line number (`docs/TIGER_STYLE.md`).
 - **Tests never read the real model.** They build small synthetic inputs in memory, or use
   golden files under `tests/golden/`. Only CLI commands and holistic runs touch the real files.
 - Layout: one directory per area under `src/` (`gguf/`, `quant/`, `ops/`, `model/`), one

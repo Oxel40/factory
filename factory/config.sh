@@ -55,11 +55,14 @@ WATCH_INTERVAL_S=${WATCH_INTERVAL_S:-15}
 # pi alive to read that and go on.
 AGENT_MEMORY_MAX=${AGENT_MEMORY_MAX:-10G}
 AGENT_SWAP_MAX=${AGENT_SWAP_MAX:-2G}
-LESSONS_LINES_MAX=${LESSONS_LINES_MAX:-150}
-# The most words a retro may leave in each factory/agents/*.md. planner.md grew from 2,460 to
-# 9,098 words between 2026-11-20 and 2026-11-26, one retro rule at a time, most of them about
-# prose accuracy that cost no round; it sits at the cap, so a new rule must replace an old one.
-PROMPT_WORDS_MAX=${PROMPT_WORDS_MAX:-9100}
+# The most words a retro may leave in factory/lessons.md, and in each factory/agents/*.md. The
+# caps were 150 lines and 9,100 words until 2026-11-27: lessons.md met its line cap by merging
+# paragraphs into 2,400-column lines (4,856 words), and planner.md grew from 2,460 to 9,085 words
+# of case law, which slowed planning into timeouts. Both were distilled to principles (1,400 and
+# 1,700 words); a new rule must replace or merge an old one, and a lesson that keeps failing
+# becomes a gate proposal instead of a longer paragraph.
+LESSONS_WORDS_MAX=${LESSONS_WORDS_MAX:-1800}
+PROMPT_WORDS_MAX=${PROMPT_WORDS_MAX:-4000}
 # Free space needed on $FACTORY_STATE's disk before each iteration and each agent run. One task's
 # Zig cache and agent scratch reach ~20 GB: mutation testing rebuilds the product many times.
 DISK_FREE_MIN_GB=${DISK_FREE_MIN_GB:-25}

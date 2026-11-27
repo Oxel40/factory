@@ -2199,6 +2199,244 @@ wrong layer.
 - The report names the cause of each failure, with the measured ULP difference before and after.
 - No ULP limit changes.
 
+## T-119: `Config.validate` checks the PLE head count against the n-gram counts
+status: todo
+
+From T-109's review. `validate` bounds `ple.head_count` by the arrays' length but never checks it
+against the two counts it is derived from, `(ngram_size - 1) * heads_per_ngram`, so a hand-built
+`Config` can carry an inconsistent set (T-109's own baseline fixture does). T-100 to T-103 will
+index arrays by these counts and must be able to trust `validate`. Separately,
+`check_ple_head_ranges` is `pub` and asserts `head_count <= head_offsets.len`: a caller that
+reaches it without `validate` gets a panic instead of an error, the class T-109 set out to end.
+
+- `validate` refuses a PLE block whose `head_count` differs from
+  `(ngram_size - 1) * heads_per_ngram`, with an error of its own, after the `ngram_size` guard
+  (so the subtraction cannot underflow) and before any walk of the per-head arrays.
+- `check_ple_head_ranges` either answers `PleHeadCountInvalid` for a head count past the arrays'
+  length, or stops being `pub`. Choose by its callers (`grep -rn check_ple_head_ranges src`): if
+  nothing outside `config.zig` needs it, make it private.
+- Fix fixtures that carry an inconsistent set, so each states a real model shape.
+
+### Acceptance
+- A hand-built `Config` with `head_count` one more and one less than the derived count is refused
+  with the new error; one that matches passes. A `Config` with `ngram_size` 0 or 1 still answers
+  `PleNgramSizeInvalid`, not the new error.
+- No input reaches a panic in `check_ple_head_ranges`: either a test shows the error, or the
+  function is no longer `pub`.
+- `app inspect` on the real model is unchanged (`real-model-inspect` passes).
+
+## T-120: Move the weight binder's fixture and tests out of `src/model/weights.zig`
+status: todo
+
+`src/model/weights.zig` (1,543 lines) is the third hotspot, and `Binder.derived` is 69 lines
+against TigerStyle's fixed 70-line cap: the next tensor M3 prices will break that gate. Do for this
+file what T-108 did for `config.zig`.
+
+- Move the test fixture builders (`fix_*`) and the `test` blocks into
+  `src/model/weights_test.zig`, registered in `src/model.zig`'s test block, with shared helpers in
+  `src/model/testing.zig` where `config_test.zig` already keeps its own.
+- Split `derived` into named steps (for example one per group of tensors it prices) so that no
+  function is over 50 lines, without changing what it computes.
+- Move code without rewriting it: comments that move stay as they are (T-114 sweeps them).
+
+### Acceptance
+- `src/model/weights.zig` holds no `test` block and no `fix_*` function; the moved tests all run
+  (`tests` does not fall) and pass.
+- No function in `src/model/weights.zig` is longer than 50 lines.
+- Only `src/model/` and `src/model.zig` change; `app inspect` on the real model is unchanged.
+
+## T-112: Comments in `src/ops/`, part 1: fewer, and cite functions, not lines
+status: todo
+
+A third of the product's Zig lines are comments, and about 350 of them cite reference code by
+line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
+a claim someone must verify, and line numbers go stale. `docs/TIGER_STYLE.md` now says to comment
+the non-obvious line, not every line, and to cite ported code by file and function, never by line.
+This task brings the first half of `src/ops/` to that standard. Later work in this area copies its style.
+
+Files:
+- `src/ops/attention.zig`
+- `src/ops/conv1d.zig`
+- `src/ops/delta_net.zig`
+- `src/ops/delta_net_gates.zig`
+- `src/ops/hyper.zig`
+- `src/ops/l2_norm.zig`
+- `src/ops/norm_gated.zig`
+
+In each file:
+- Replace every `path:N` and `path:N-M` citation with the reference file and function, written
+  once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  before writing it.
+- Delete comments that narrate what the code plainly does, restate the reference line by line, or
+  restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
+  units, its source) and a line comment where the code cannot say *why*. Shorten what you keep.
+- A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
+  `fitness/symbols.sh` lists in these files.
+- Change no code: with comments stripped, every file is identical to the base.
+
+### Acceptance
+- `grep -cE '\.(c|cc|cpp|h|hpp|zig|py):[0-9]+' <file>` prints 0 for every file listed.
+- Comment-only lines (`grep -c '^[[:space:]]*//'`) across the listed files fall by at least half;
+  the report gives the before and after count per file.
+- No code changes: for each listed file, `sed -E 's#[[:space:]]*//.*##' <file> | grep .` is
+  identical at the base and after the change. No file outside the list changes.
+- Every gate passes; `comment_ratio` and `line_citations` fall.
+
+## T-113: Comments in `src/ops/`, part 2: fewer, and cite functions, not lines
+status: todo
+
+A third of the product's Zig lines are comments, and about 350 of them cite reference code by
+line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
+a claim someone must verify, and line numbers go stale. `docs/TIGER_STYLE.md` now says to comment
+the non-obvious line, not every line, and to cite ported code by file and function, never by line.
+This task brings the second half of `src/ops/` and its root to that standard. Later work in this area copies its style.
+
+Files:
+- `src/ops/matvec.zig`
+- `src/ops/ple_gate.zig`
+- `src/ops/ple_rows.zig`
+- `src/ops/rms_norm.zig`
+- `src/ops/rope.zig`
+- `src/ops/router.zig`
+- `src/ops/swiglu.zig`
+- `src/ops.zig`
+
+In each file:
+- Replace every `path:N` and `path:N-M` citation with the reference file and function, written
+  once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  before writing it.
+- Delete comments that narrate what the code plainly does, restate the reference line by line, or
+  restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
+  units, its source) and a line comment where the code cannot say *why*. Shorten what you keep.
+- A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
+  `fitness/symbols.sh` lists in these files.
+- Change no code: with comments stripped, every file is identical to the base.
+
+### Acceptance
+- `grep -cE '\.(c|cc|cpp|h|hpp|zig|py):[0-9]+' <file>` prints 0 for every file listed.
+- Comment-only lines (`grep -c '^[[:space:]]*//'`) across the listed files fall by at least half;
+  the report gives the before and after count per file.
+- No code changes: for each listed file, `sed -E 's#[[:space:]]*//.*##' <file> | grep .` is
+  identical at the base and after the change. No file outside the list changes.
+- Every gate passes; `comment_ratio` and `line_citations` fall.
+
+## T-114: Comments in `src/model/`: fewer, and cite functions, not lines
+status: todo
+
+A third of the product's Zig lines are comments, and about 350 of them cite reference code by
+line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
+a claim someone must verify, and line numbers go stale. `docs/TIGER_STYLE.md` now says to comment
+the non-obvious line, not every line, and to cite ported code by file and function, never by line.
+This task brings `src/model/` to that standard. Later work in this area copies its style.
+
+Files:
+- `src/model/config.zig`
+- `src/model/config_test.zig`
+- `src/model/testing.zig`
+- `src/model/weights.zig`
+- `src/model/weights_test.zig` (T-120 creates it)
+- `src/model.zig`
+
+In each file:
+- Replace every `path:N` and `path:N-M` citation with the reference file and function, written
+  once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  before writing it.
+- Delete comments that narrate what the code plainly does, restate the reference line by line, or
+  restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
+  units, its source) and a line comment where the code cannot say *why*. Shorten what you keep.
+- A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
+  `fitness/symbols.sh` lists in these files.
+- Change no code: with comments stripped, every file is identical to the base.
+
+### Acceptance
+- `grep -cE '\.(c|cc|cpp|h|hpp|zig|py):[0-9]+' <file>` prints 0 for every file listed.
+- Comment-only lines (`grep -c '^[[:space:]]*//'`) across the listed files fall by at least half;
+  the report gives the before and after count per file.
+- No code changes: for each listed file, `sed -E 's#[[:space:]]*//.*##' <file> | grep .` is
+  identical at the base and after the change. No file outside the list changes.
+- Every gate passes; `comment_ratio` and `line_citations` fall.
+
+## T-115: Comments in the golden test harness: fewer, and cite functions, not lines
+status: todo
+
+A third of the product's Zig lines are comments, and about 350 of them cite reference code by
+line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
+a claim someone must verify, and line numbers go stale. `docs/TIGER_STYLE.md` now says to comment
+the non-obvious line, not every line, and to cite ported code by file and function, never by line.
+This task brings the shared golden test harness and the first golden op tests to that standard. Later work in this area copies its style.
+
+Files:
+- `tests/golden/compare.zig`
+- `tests/golden/sample.zig`
+- `tests/golden/ops_test.zig`
+- `tests/golden/ops_table.zig`
+- `tests/golden/framing_test.zig`
+- `tests/golden/dense_attn_test.zig`
+- `tests/golden/gdn_step_test.zig`
+- `tests/golden/conv1d_test.zig`
+
+In each file:
+- Replace every `path:N` and `path:N-M` citation with the reference file and function, written
+  once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  before writing it.
+- Delete comments that narrate what the code plainly does, restate the reference line by line, or
+  restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
+  units, its source) and a line comment where the code cannot say *why*. Shorten what you keep.
+- A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
+  `fitness/symbols.sh` lists in these files.
+- Change no code: with comments stripped, every file is identical to the base.
+
+### Acceptance
+- `grep -cE '\.(c|cc|cpp|h|hpp|zig|py):[0-9]+' <file>` prints 0 for every file listed.
+- Comment-only lines (`grep -c '^[[:space:]]*//'`) across the listed files fall by at least half;
+  the report gives the before and after count per file.
+- No code changes: for each listed file, `sed -E 's#[[:space:]]*//.*##' <file> | grep .` is
+  identical at the base and after the change. No file outside the list changes.
+- Every gate passes; `comment_ratio` and `line_citations` fall.
+
+## T-116: Comments in the remaining golden op tests: fewer, and cite functions, not lines
+status: todo
+
+A third of the product's Zig lines are comments, and about 350 of them cite reference code by
+line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
+a claim someone must verify, and line numbers go stale. `docs/TIGER_STYLE.md` now says to comment
+the non-obvious line, not every line, and to cite ported code by file and function, never by line.
+This task brings the remaining golden op tests to that standard. Later work in this area copies its style.
+
+Files:
+- `tests/golden/hc_mix_test.zig`
+- `tests/golden/mrope_test.zig`
+- `tests/golden/router_test.zig`
+- `tests/golden/ple_rows_test.zig`
+- `tests/golden/matvec_test.zig`
+- `tests/golden/rms_norm_test.zig`
+- `tests/golden/swiglu_test.zig`
+- `tests/golden/dequantize_test.zig`
+
+In each file:
+- Replace every `path:N` and `path:N-M` citation with the reference file and function, written
+  once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  before writing it.
+- Delete comments that narrate what the code plainly does, restate the reference line by line, or
+  restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
+  units, its source) and a line comment where the code cannot say *why*. Shorten what you keep.
+- A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
+  `fitness/symbols.sh` lists in these files.
+- Change no code: with comments stripped, every file is identical to the base.
+
+### Acceptance
+- `grep -cE '\.(c|cc|cpp|h|hpp|zig|py):[0-9]+' <file>` prints 0 for every file listed.
+- Comment-only lines (`grep -c '^[[:space:]]*//'`) across the listed files fall by at least half;
+  the report gives the before and after count per file.
+- No code changes: for each listed file, `sed -E 's#[[:space:]]*//.*##' <file> | grep .` is
+  identical at the base and after the change. No file outside the list changes.
+- Every gate passes; `comment_ratio` and `line_citations` fall.
+
 ## T-099: `app forward --check`: run the model and compare it with the reference, layer by layer
 status: todo
 
@@ -2326,6 +2564,96 @@ Milestone M3. Port the head (`qwen4exp.cpp:445-455`):
   divergence of the softmaxes).
 - `app forward` without `--check` prints the top 10 tokens and their logits.
 - The plan states the wall time and peak memory of one forward pass, cold and warm.
+
+## T-117: Comments in `src/quant/`: fewer, and cite functions, not lines
+status: todo
+
+A third of the product's Zig lines are comments, and about 350 of them cite reference code by
+line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
+a claim someone must verify, and line numbers go stale. `docs/TIGER_STYLE.md` now says to comment
+the non-obvious line, not every line, and to cite ported code by file and function, never by line.
+This task brings `src/quant/` to that standard. Later work in this area copies its style.
+
+Files:
+- `src/quant.zig`
+- `src/quant/dequantize.zig`
+- `src/quant/float.zig`
+- `src/quant/iq2_s.zig`
+- `src/quant/iq3_s.zig`
+- `src/quant/iq3_xxs.zig`
+- `src/quant/iq4.zig`
+- `src/quant/iq_tables.zig`
+- `src/quant/k_quants.zig`
+- `src/quant/q2_0.zig`
+- `src/quant/q8_0.zig`
+- `src/quant/testing.zig`
+
+In each file:
+- Replace every `path:N` and `path:N-M` citation with the reference file and function, written
+  once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  before writing it.
+- Delete comments that narrate what the code plainly does, restate the reference line by line, or
+  restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
+  units, its source) and a line comment where the code cannot say *why*. Shorten what you keep.
+- A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
+  `fitness/symbols.sh` lists in these files.
+- Change no code: with comments stripped, every file is identical to the base.
+
+### Acceptance
+- `grep -cE '\.(c|cc|cpp|h|hpp|zig|py):[0-9]+' <file>` prints 0 for every file listed.
+- Comment-only lines (`grep -c '^[[:space:]]*//'`) across the listed files fall by at least half;
+  the report gives the before and after count per file.
+- No code changes: for each listed file, `sed -E 's#[[:space:]]*//.*##' <file> | grep .` is
+  identical at the base and after the change. No file outside the list changes.
+- Every gate passes; `comment_ratio` and `line_citations` fall.
+
+## T-118: Comments in `src/gguf/`, `src/cli/` and `src/main.zig`: fewer, and cite functions, not lines
+status: todo
+
+A third of the product's Zig lines are comments, and about 350 of them cite reference code by
+line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
+a claim someone must verify, and line numbers go stale. `docs/TIGER_STYLE.md` now says to comment
+the non-obvious line, not every line, and to cite ported code by file and function, never by line.
+This task brings `src/gguf/`, `src/cli/` and the area roots not swept yet to that standard. Later work in this area copies its style.
+
+Files:
+- `src/cli.zig`
+- `src/cli/dequantize.zig`
+- `src/cli/inspect.zig`
+- `src/cli/run.zig`
+- `src/gguf.zig`
+- `src/gguf/builder.zig`
+- `src/gguf/cursor.zig`
+- `src/gguf/file.zig`
+- `src/gguf/fuzz.zig`
+- `src/gguf/header.zig`
+- `src/gguf/metadata.zig`
+- `src/gguf/model_files.zig`
+- `src/gguf/tensor_info.zig`
+- `src/gguf/tensor_type.zig`
+- `src/gguf/testing.zig`
+- `src/main.zig`
+
+In each file:
+- Replace every `path:N` and `path:N-M` citation with the reference file and function, written
+  once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  before writing it.
+- Delete comments that narrate what the code plainly does, restate the reference line by line, or
+  restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
+  units, its source) and a line comment where the code cannot say *why*. Shorten what you keep.
+- A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
+  `fitness/symbols.sh` lists in these files.
+- Change no code: with comments stripped, every file is identical to the base.
+
+### Acceptance
+- `grep -cE '\.(c|cc|cpp|h|hpp|zig|py):[0-9]+' <file>` prints 0 for every file listed.
+- Comment-only lines (`grep -c '^[[:space:]]*//'`) across the listed files fall by at least half;
+  the report gives the before and after count per file.
+- No code changes: for each listed file, `sed -E 's#[[:space:]]*//.*##' <file> | grep .` is
+  identical at the base and after the change. No file outside the list changes.
+- Every gate passes; `comment_ratio` and `line_citations` fall.
 
 ## T-069: Kill or claim every surviving mutant in the GGUF metadata and tensor infos
 status: todo

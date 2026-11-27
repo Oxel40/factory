@@ -271,6 +271,13 @@ run_agent() {
 		agent_watch "$role" "$worktree" "$result" "$((timeout_s - (SECONDS - started)))" \
 			"$pid" "$sessions" "$marker" "$complete_fn" 0 || status=$?
 	fi
+	# Compactions are context running out: a role that ends without its artifact after two of them
+	# needs a smaller task or a split, not more time (T-108's planner compacted twice and left five
+	# appendices unwritten). COMPACTIONS_<ROLE> sums them over the attempt for factory/metrics.jsonl.
+	local compactions counter="COMPACTIONS_${role^^}"
+	compactions=$(session_compactions "$sessions" "$marker")
+	printf -v "$counter" '%s' "$((${!counter:-0} + compactions))"
+	[ "$compactions" -eq 0 ] || log "$role: its session compacted $compactions time(s)"
 	rm -f "$marker"
 	[ -n "${AGENT_TMPDIR:-}" ] || rm -rf "$tmp"
 	# An engine crash and a reply without a tool call both end pi on its own: its last line says which.
@@ -400,6 +407,13 @@ agent_watch() {
 session_bytes() {
 	find "$1" -maxdepth 1 -name '*.jsonl' -newer "$2" -printf '%s\n' 2>/dev/null |
 		awk '{ total += $1 } END { print total + 0 }'
+}
+
+# session_compactions SESSIONS MARKER: how many times the pi sessions written since MARKER was
+# touched compacted their context.
+session_compactions() {
+	find "$1" -maxdepth 1 -name '*.jsonl' -newer "$2" -print0 |
+		xargs -0 -r grep -h -c '"type":"compaction"' | awk '{ total += $1 } END { print total + 0 }'
 }
 
 # kill_group PID: stop pi and everything it spawned (it runs as its own session leader).

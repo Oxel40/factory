@@ -30,7 +30,14 @@
 #
 # `fitness/citations.sh` reads every `path:N[-M]` citation in src/ and tests/ against the project
 # and Strata's checkout: `citations_bad` counts those whose lines are blank or missing in every
-# file they can name, and the report lists them. Advisory: it is tracked, not gated.
+# file they can name, and the report lists them. `fitness/symbols.sh` does the same for the
+# function names comments cite: `symbols_bad` counts backticked names found in no code of the
+# project or of Strata's checkout.
+#
+# `line_citations` counts `path.ext:N` citations in the Zig sources of src/ and tests/: ported code
+# names its source by file and function, so the count only goes down. `comment_ratio` is the share
+# of non-blank Zig lines in src/ and tests/ that carry a comment (a whole-line comment or a trailing
+# one): TigerStyle comments the non-obvious line, not every line.
 #
 # The analyzer gets `build.zig` with `--build`: its `.zig` paths are the roots from which
 # `unreferenced_files` counts the files nothing reaches.
@@ -214,6 +221,57 @@ citations_bad() {
 	grep -c . <<<"$bad" || true
 }
 
+# symbols_bad: how many backticked names in comments exist in no code of the project or of
+# Strata's checkout (the list goes to $work/symbols.md), or null without the checkout.
+symbols_bad() {
+	local bad
+	if [ ! -d "$strata_dir" ]; then
+		printf 'null'
+		return 0
+	fi
+	bad=$("$here/symbols.sh" "$project" "$strata_dir" 2>/dev/null)
+	if [ -n "$bad" ]; then
+		{
+			printf '### Cited names that exist nowhere\n\n'
+			printf 'Each names, in a comment, a symbol no code of this project or of Strata holds. '
+			printf 'Grep the reference for the real name, or drop the name.\n\n```\n'
+			head -n 30 <<<"$bad"
+			printf '```\n'
+		} >"$work/symbols.md"
+	fi
+	grep -c . <<<"$bad" || true
+}
+
+# zig_sources: the Zig files of src/ and tests/, NUL-separated, tracked or new.
+zig_sources() {
+	(cd "$project" && git ls-files -z --cached --others --exclude-standard -- 'src/*.zig' \
+		'tests/*.zig')
+}
+
+# line_citations: how many `path.ext:N` citations the Zig sources of src/ and tests/ hold.
+line_citations() {
+	local pattern='[A-Za-z0-9_./-]+\.(c|cc|cpp|h|hpp|zig|py|cu|cuh|sh|metal):[0-9]+'
+	zig_sources | (cd "$project" && xargs -0 -r grep -ohE "$pattern" || true) | grep -c . || true
+}
+
+# comment_ratio: commented non-blank lines over non-blank lines in the Zig sources of src/ and
+# tests/, to three decimals. String literals are blanked first, so a `//` inside one is not a
+# comment; a `\\` multiline string line is code.
+comment_ratio() {
+	zig_sources | (cd "$project" && xargs -0 -r cat) | awk '
+		/^[[:space:]]*$/ { next }
+		{
+			lines++
+			text = $0
+			if (text ~ /^[[:space:]]*\\\\/) next
+			gsub(/"([^"\\]|\\.)*"/, "\"\"", text)
+			gsub(/\x27([^\x27\\]|\\.)*\x27/, "\x27\x27", text)
+			if (index(text, "//") > 0) commented++
+		}
+		END { if (lines == 0) print "null"; else printf "%.3f\n", commented / lines }
+	'
+}
+
 main() {
 	[ $# -eq 2 ] || die "usage: run.sh <project-dir> <out-prefix>"
 	project=$(cd "$1" && pwd)
@@ -287,6 +345,11 @@ main() {
 	: >"$work/citations.md"
 	local citations_bad_count
 	citations_bad_count=$(citations_bad)
+	: >"$work/symbols.md"
+	local symbols_bad_count line_citations_count comment_ratio_value
+	symbols_bad_count=$(symbols_bad)
+	line_citations_count=$(line_citations)
+	comment_ratio_value=$(comment_ratio)
 
 	local manifest_hash analyzer_hash
 	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
@@ -311,6 +374,9 @@ main() {
 		--argjson inspect_real_ok "$inspect_real_ok" --argjson mutation_ok "$mutation_ok" \
 		--argjson fuzz_ok "$fuzz_ok" --argjson fuzz_edges "$fuzz_edges_count" \
 		--argjson golden_regen_ok "$golden_regen_ok" --argjson citations_bad "$citations_bad_count" \
+		--argjson symbols_bad "$symbols_bad_count" \
+		--argjson line_citations "$line_citations_count" \
+		--argjson comment_ratio "$comment_ratio_value" \
 		--rawfile build_log "$work/build.log" --rawfile test_log "$work/test.log" \
 		--rawfile fmt_log "$work/fmt.log" --arg root "$project/" \
 		--argjson tail "$log_tail_lines" \
@@ -318,7 +384,7 @@ main() {
 
 	{ jq -r -f "$here/markdown.jq" "$out.json" &&
 		cat "$work/inspect.md" "$work/fuzz.md" "$work/golden.md" "$work/citations.md" \
-			"$work/mutation.md"; } |
+			"$work/symbols.md" "$work/mutation.md"; } |
 		tee "$out.md"
 	[ "$(jq -r '.pass' "$out.json")" = "true" ]
 }

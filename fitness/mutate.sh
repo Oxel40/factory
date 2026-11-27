@@ -33,6 +33,10 @@ state=${FACTORY_STATE:-$HOME/.local/state/factory}
 mutants_max=${MUTANTS_MAX:-400}
 mutant_timeout_min_s=${MUTANT_TIMEOUT_MIN_S:-60}
 mutation_budget_s=${MUTATION_BUDGET_S:-1200} # No mutant starts after this many seconds.
+# Concurrent build jobs per `zig build test`, or empty for one per core. An agent's session is
+# capped at 10 GB, and a cold build of the copy's 29 test binaries with LLVM on every core was
+# killed there (T-098), so the implementer's pass runs with 2.
+mutation_jobs=${MUTATION_JOBS:-}
 
 export GIT_OPTIONAL_LOCKS=0 # Read-only: never refresh the index of a worktree under review.
 
@@ -159,7 +163,8 @@ run_mutant() {
 	local mutant=$1 file status=0
 	file=$(jq -r '.file' <<<"$mutant")
 	apply_mutant "$mutant"
-	(cd "$tree" && timeout "$mutant_timeout_s" zig build test) >"$work/mutant.log" 2>&1 || status=$?
+	(cd "$tree" && timeout "$mutant_timeout_s" zig build test ${mutation_jobs:+-j"$mutation_jobs"}) \
+		>"$work/mutant.log" 2>&1 || status=$?
 	cp "$project/$file" "$tree/$file"
 	if [ "$status" -eq 0 ]; then
 		printf 'survived'
@@ -213,7 +218,7 @@ main() {
 	done
 
 	local started=$SECONDS
-	(cd "$tree" && zig build test) >"$work/baseline.log" 2>&1 ||
+	(cd "$tree" && zig build test ${mutation_jobs:+-j"$mutation_jobs"}) >"$work/baseline.log" 2>&1 ||
 		die "the tests fail without any mutant; mutation needs a green suite"
 	local baseline_s=$((SECONDS - started))
 	mutant_timeout_s=$((baseline_s * 3 > mutant_timeout_min_s ? baseline_s * 3 : mutant_timeout_min_s))

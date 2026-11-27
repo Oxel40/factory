@@ -76,6 +76,7 @@ question_answer() {
 ID='' TITLE='' STAMP='' RUN_REL='' WT='' BRANCH='' BASE=''
 OUTCOME='' REASON='' ROUNDS=0 QUESTION_FILE='' VERDICT=''
 SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0 PLANNER_ATTEMPTS=0 PLAN_PROBLEMS=null
+COMPACTIONS_PLANNER=0 COMPACTIONS_IMPLEMENTER=0 COMPACTIONS_EVALUATOR=0
 FITNESS_FAIL_ROUNDS=0 REVISE_ROUNDS=0 VIOLATIONS=0 STALLS=0 TIMEOUTS=0 FIRST_ROUND_PASS=false
 IMPLEMENTED=true IMPLEMENTER_RETRIES=0 EMPTY_ROUNDS=0 APPLIED='' SKIPPED=''
 
@@ -327,12 +328,47 @@ plan_problems() {
 		printf 'the ```fitness-prediction block is not a JSON object of numbers\n'
 		return 0
 	fi
+	prediction_problems "$plan" "$prediction"
 	known=$(tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics | keys' 2>/dev/null || true)
 	[ -n "$known" ] || return 0
 	unknown=$(jq -r --argjson known "$known" 'keys - $known | join(", ")' <<<"$prediction")
 	[ -z "$unknown" ] && return 0
 	printf 'fitness-prediction keys that the analyzer does not measure: %s ' "$unknown"
 	printf '(it measures: %s)\n' "$(jq -r 'join(", ")' <<<"$known")"
+}
+
+# prediction_problems PLAN PREDICTION: a `fitness-prediction` block that was not measured. The
+# base tree's `loc` and `tests` are the last row of fitness/history.jsonl (every merge appends one),
+# and a change never shrinks them below that by much: `tests-never-shrink` is a gate. T-098's block
+# predicted `loc` 7199 for a 27,735-line base, remembered from another task and labelled "Not
+# measured as of this writing", and the plan-vs-actual signal for that task became noise.
+prediction_problems() {
+	local plan=$1 prediction=$2 base metric predicted actual
+	base=$(tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics' 2>/dev/null || true)
+	if [ -n "$base" ]; then
+		for metric in loc tests; do
+			predicted=$(jq -r --arg m "$metric" '.[$m] // empty' <<<"$prediction")
+			actual=$(jq -r --arg m "$metric" '.[$m] // empty' <<<"$base")
+			[ -n "$predicted" ] && [ -n "$actual" ] || continue
+			# Half the base: a move or a deletion sweep may shrink `loc`, never by half.
+			if jq -e -n --argjson p "$predicted" --argjson a "$actual" '$p < $a / 2' >/dev/null; then
+				printf 'fitness-prediction `%s` %s is far below the base tree'"'"'s %s: ' \
+					"$metric" "$predicted" "$actual"
+				printf 'paste it from fitness/run.sh on your scratch copy with every appendix applied\n'
+			fi
+		done
+	fi
+	# The hedge sits on the block's own lines or the three above it; elsewhere in §8 a line may
+	# fairly say a metric such as `fuzz_edges` is not measured.
+	if awk '/^```fitness-prediction/ { if (recent ~ /not measured/) found = 1; inside = 1; next }
+		inside && /^```/ { inside = 0 }
+		inside && tolower($0) ~ /not measured/ { found = 1 }
+		{ recent = previous2 " " previous1 " " tolower($0); previous2 = previous1
+		  previous1 = tolower($0) }
+		END { exit !found }' "$plan"; then
+		printf 'the fitness-prediction block says it is "not measured": measure it on the scratch copy '
+		printf 'with every appendix applied, and paste the numbers\n'
+	fi
 }
 
 # appendix_problems PLAN: the problems of the plan's whole-file appendices, one per line. A
@@ -775,7 +811,7 @@ prompt_implementer() {
 		# while one command runs. The round's own run has the full budget.
 		printf 'Once they pass, plant mutants on every line you changed since the task began, '
 		printf 'one `zig build test` each, for at most %s s:\n\n```sh\n' "$((STALL_S * 2 / 3))"
-		printf 'MUTATION_BUDGET_S=%s timeout %s %s/fitness/mutate.sh . "$TMPDIR/mutation" %s\n```\n\n' \
+		printf 'MUTATION_JOBS=2 MUTATION_BUDGET_S=%s timeout %s %s/fitness/mutate.sh . "$TMPDIR/mutation" %s\n```\n\n' \
 			"$((STALL_S * 2 / 3))" "$((STALL_S - 60))" "$FACTORY_HOME" "$BASE"
 		printf 'Kill every survivor it lists, or claim a true equivalent as its report says. '
 		printf 'The round runs the same check after your report, with every mutant.\n\n'
@@ -1168,6 +1204,8 @@ record_metrics() {
 		--arg reason "$REASON" --argjson rounds "$ROUNDS" --arg date "$(date -u +%FT%TZ)" \
 		--argjson planner "$SECONDS_PLANNER" --argjson implementer "$SECONDS_IMPLEMENTER" \
 		--argjson evaluator "$SECONDS_EVALUATOR" --argjson first "$FIRST_ROUND_PASS" \
+		--argjson cp "$COMPACTIONS_PLANNER" --argjson ci "$COMPACTIONS_IMPLEMENTER" \
+		--argjson ce "$COMPACTIONS_EVALUATOR" \
 		--argjson fitness_fail "$FITNESS_FAIL_ROUNDS" --argjson revise "$REVISE_ROUNDS" \
 		--argjson violations "$VIOLATIONS" --argjson stalls "$STALLS" \
 		--argjson timeouts "$TIMEOUTS" --argjson planner_attempts "$PLANNER_ATTEMPTS" \
@@ -1178,6 +1216,7 @@ record_metrics() {
 			task: $task, attempt: $attempt, title: $title, date: $date, outcome: $outcome,
 			reason: $reason, rounds: $rounds,
 			seconds: {planner: $planner, implementer: $implementer, evaluator: $evaluator},
+			compactions: {planner: $cp, implementer: $ci, evaluator: $ce},
 			first_round_fitness_pass: $first, fitness_fail_rounds: $fitness_fail,
 			revise_rounds: $revise, path_violations: $violations, stalls: $stalls,
 			timeouts: $timeouts, planner_attempts: $planner_attempts, plan_problems: $plan_problems,
@@ -1208,7 +1247,8 @@ prompt_retro() {
 		printf 'kept the change local, as a backlog task under `## Proposals`.\n\n'
 		printf 'Metrics the analyzer already measures (for new fitness functions): %s.\n\n' "$metrics"
 		printf 'Write `%s/retro.md`. You may also edit `factory/lessons.md` ' "$RUN_REL"
-		printf '(at most %s lines), the Guidance section of `factory/agents/*.md` ' "$LESSONS_LINES_MAX"
+		printf '(at most %s words, by `wc -w`), the Guidance section of `factory/agents/*.md` ' \
+			"$LESSONS_WORDS_MAX"
 		printf '(each file at most %s words, by `wc -w`: to add a rule to a file at its limit, ' \
 			"$PROMPT_WORDS_MAX"
 		printf 'merge it into one it refines or remove one it makes redundant), '
@@ -1223,8 +1263,8 @@ enforce_retro() {
 	local retro_wt=$1 violations
 	enforce_paths retro "$retro_wt" "$RUN_REL/retro.md"
 	enforce_contracts "$retro_wt"
-	if [ "$(wc -l <"$retro_wt/factory/lessons.md")" -gt "$LESSONS_LINES_MAX" ]; then
-		printf 'factory/lessons.md (over %s lines)\n' "$LESSONS_LINES_MAX"
+	if [ "$(wc -w <"$retro_wt/factory/lessons.md")" -gt "$LESSONS_WORDS_MAX" ]; then
+		printf 'factory/lessons.md (over %s words)\n' "$LESSONS_WORDS_MAX"
 		g -C "$retro_wt" checkout --quiet HEAD -- factory/lessons.md
 	fi
 	local prompt

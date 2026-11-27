@@ -56,7 +56,14 @@ blocks approval) or by the **evaluator** (judgment).
 - **Comments are sentences** that explain *why*, not *what*. They describe the code as it is,
   not how it came to be: no task ids, review rounds, mutants or retro history in `src/`
   ("as of T-018", "the evaluator found", "counted, not derived"). That history lives in the run
-  journals and goes stale in code. Comment the non-obvious line, not every line.
+  journals and goes stale in code. Comment the non-obvious line, not every line: a doc comment
+  on each public declaration says what it is for, and a line comment explains a *why* the code
+  cannot. Every comment is a claim a reader must be able to trust, so write fewer, shorter ones.
+  *Fitness: `comment-ratio`.*
+- **Cite ported code by file and function, never by line number:** one doc-comment line such as
+  `Ported from ggml-cpu/ops.cpp, ggml_compute_forward_rms_norm_f32.` Line numbers go stale with
+  every upstream edit; a function name can be grepped. *Fitness: `line-citations-never-grow`,
+  `symbols-never-grow`.*
 - **Off-by-one:** `index` is 0-based, `count` is 1-based, `size` is in bytes. Keep them
   distinct in names and in arithmetic. Use `@divExact`, `@divFloor` or `@divTrunc` to show
   intent.
@@ -78,7 +85,8 @@ The evaluator judges what the fitness functions cannot:
 5. Names follow the naming rules above. Units are explicit.
 6. Tests cover the negative space: invalid input, limits, boundaries.
 7. Comments explain why, about the code as it is now. No commented-out code, no task or review
-   history, no comment that restates the line it sits on.
+   history, no comment that restates the line it sits on, no line-by-line narration of the
+   reference. Deleting a comment is a valid fix.
 
 ## Example
 
