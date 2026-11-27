@@ -2079,7 +2079,7 @@ Put them in `src/ops/`, one concern per file.
 - Each function cites the Strata line it ports.
 
 ## T-108: Move the config fixture and tests out of `src/model/config.zig`
-status: todo
+status: in-progress
 
 `src/model/config.zig` is the top hotspot of the last 20 tasks (3 tasks, 1,861 lines changed,
 2,383 lines now). Only about 600 of those lines are product code. From `const Spec = struct`
