@@ -63,7 +63,7 @@ const element_size_bytes_max: u64 = 8;
 const entry_size_min_bytes: u64 = 8 + 4 + 1;
 
 /// Length of an array's own header: element type id plus element count. Units: bytes.
-const array_header_size_bytes: u64 = 4 + 8;
+pub const array_header_size_bytes: u64 = 4 + 8;
 
 comptime {
     // The ids are the table in `docs/GGUF.md`, not an accident of declaration order.

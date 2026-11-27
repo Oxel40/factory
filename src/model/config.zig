@@ -46,6 +46,10 @@ pub const Error = error{
     PleEmbeddingLengthZero, // a PLE embedding with no width holds nothing
     PleNgramSizeInvalid, // an n-gram length the PLE op does not implement
     PleHeadCountInvalid, // a PLE head count outside what its op addresses
+    InvalidArrayElementType, // the array under an array key holds elements of another type
+    InvalidArrayLength, // the array's element count is not the count this key must hold
+    PleLayerOutOfRange, // a PLE layer index negative, or at or past `block_count`
+    PleHeadRangeInvalid, // a head's offset and size do not fit the row index the gather addresses
 };
 
 /// The only architecture this runtime runs (`docs/ROADMAP.md`). Every key below is this name plus
@@ -55,11 +59,20 @@ pub const architecture_name: []const u8 = "qwen4exp";
 /// The architecture key, the one key `from_metadata` reads that carries no architecture prefix.
 const key_general_architecture: []const u8 = "general.architecture";
 
-/// The key whose presence is the question "does this model have PLE layers at all". The list of
-/// layer indices under it is not read here, only whether the key is in the file, which is the same
-/// question the reference asks before it reads any of the scalars below it: it counts the array
-/// (`src/models/qwen4exp.cpp:69-70`) and reads the block only when the count is above zero.
+/// The key whose presence is the question "does this model have PLE layers at all".
+/// `from_metadata` asks only whether the key is in the file, and `read_ple` reads the one layer
+/// index it holds. The reference asks the same question before it reads any of the scalars below:
+/// it counts the array (`src/models/qwen4exp.cpp:69-70`) and enters the block only when the count
+/// is above zero.
 const key_ple_layers: []const u8 = "qwen4exp.ple.layers";
+
+/// The three PLE arrays the reference reads after the scalars: the rolling-hash multipliers, and
+/// the per-head offset and size of each head's hashed-embedding table. The reference reads them
+/// with its array reader, which compares the element count against the length it asked for
+/// (`src/llama-model-loader.cpp:375-381`); the length of each comes from a count read above it.
+const key_ple_layer_multipliers: []const u8 = "qwen4exp.ple.layer_multipliers";
+const key_ple_head_offsets: []const u8 = "qwen4exp.ple.head_offsets";
+const key_ple_head_vocab_sizes: []const u8 = "qwen4exp.ple.head_vocab_sizes";
 
 /// The key that would name the recurrent layers one by one. The interval is the rule this runtime
 /// uses, and the reference lets this list win wherever both keys are present
@@ -70,6 +83,32 @@ const key_attention_recurrent_layers: []const u8 = "qwen4exp.attention.recurrent
 /// outside them describes a block this runtime cannot address.
 const ple_ngram_size_max: u32 = ple_rows.ngram_size_max;
 const ple_head_count_max: u32 = ple_rows.head_count_max;
+
+/// How many sections `qwen4exp.rope.dimension_sections` holds. The reference reads it into a
+/// `std::array<int, 4>` and requires exactly that length
+/// (`src/llama-hparams.h:164`, `src/models/qwen4exp.cpp:31`). Units: sections.
+const rope_section_count: u32 = 4;
+
+/// How many layer indices `qwen4exp.ple.layers` may hold. The reference loops the array but refuses
+/// a second PLE layer (`src/models/qwen4exp.cpp:73-77`), so this runtime reads one. Units: layers.
+const ple_layer_count: u32 = 1;
+
+/// The largest row index the PLE gather can address. The reference narrows the file's `uint64`
+/// offset and size to a `uint32` row index and rejects a pair that does not fit
+/// (`src/models/qwen4exp.cpp:115-124`), so a pair has to stay inside a signed 32-bit range.
+/// Units: vocabulary rows.
+const ple_head_range_max: u64 = std.math.maxInt(i32);
+
+/// The element type an array key must declare for a field of Zig type `T`: `int32` for the two
+/// index arrays, `uint64` for the three value arrays. Any other element type is
+/// `InvalidArrayElementType`, never a conversion.
+fn array_element_type(comptime T: type) gguf_metadata.ValueType {
+    return switch (T) {
+        i32 => .int32,
+        u64 => .uint64,
+        else => @compileError("config reads int32 and uint64 arrays, not " ++ @typeName(T)),
+    };
+}
 
 /// One PLE metadata key and the `Ple` field it fills, in read order. The order is what makes the
 /// fallback work: the optional row is the one the reference marks optional because "files written
@@ -109,6 +148,7 @@ const key_reads = [_]Key_read{
     .{ .field = "attention_value_length", .key = "qwen4exp.attention.value_length" },
     .{ .field = "layer_norm_rms_epsilon", .key = "qwen4exp.attention.layer_norm_rms_epsilon" },
     .{ .field = "rope_dimension_count", .key = "qwen4exp.rope.dimension_count" },
+    .{ .field = "rope_dimension_sections", .key = "qwen4exp.rope.dimension_sections" },
     .{ .field = "rope_freq_base", .key = "qwen4exp.rope.freq_base" },
     .{ .field = "expert_count", .key = "qwen4exp.expert_count" },
     .{ .field = "expert_used_count", .key = "qwen4exp.expert_used_count" },
@@ -139,7 +179,9 @@ const key_reads = [_]Key_read{
 /// so the group is read for any file that carries the key. A file with no such key has no PLE at
 /// all, and this group is all zeroes; `head_count` is zero exactly then, because
 /// `check_ple_counts` refuses a declared block with no heads. Every count is bounded by what
-/// `src/ops/ple_rows.zig` addresses.
+/// `src/ops/ple_rows.zig` addresses. Every field defaults to zero: that is what a `Ple` assembled
+/// field by field carries, and the same starting point `read_ple` gives the struct before it reads
+/// any key.
 pub const Ple = struct {
     ngram_size: u32 = 0,
     heads_per_ngram: u32 = 0,
@@ -150,7 +192,30 @@ pub const Ple = struct {
     /// Derived, never read: `(ngram_size - 1) * heads_per_ngram`, which the reference derives the
     /// same way (`src/models/qwen4exp.cpp:95`). Zero says the file declared no PLE block.
     head_count: u32 = 0,
+    /// The one layer index the `qwen4exp.ple.layers` array holds, 0 when the file declares no PLE
+    /// block. The reference loops that array but refuses a second entry
+    /// (`src/models/qwen4exp.cpp:73-77`), and rejects an index outside `0 .. n_layer_all - 1`
+    /// (`:79-81`); `read_ple` does both, so this field is always a layer of this model.
+    layers: u32 = 0,
+    /// One entry per n-gram position: the multiplier of the rolling hash
+    /// (`src/models/qwen4exp.cpp:104,108`). Slots past `ngram_size` are zero.
+    layer_multipliers: [ple_ngram_size_max]u64 = @splat(0),
+    /// Per head: the first row of that head's hashed-embedding table, and how many rows it holds
+    /// (`src/models/qwen4exp.cpp:105-106`). The file holds both as `uint64`;
+    /// `check_ple_head_ranges` refuses a pair that does not fit the `int32` row index the gather
+    /// computes (`:115-124`), so a later op can narrow them without re-checking. Slots past
+    /// `head_count` are zero.
+    head_offsets: [ple_head_count_max]u64 = @splat(0),
+    head_vocab_sizes: [ple_head_count_max]u64 = @splat(0),
 };
+
+comptime {
+    // The two per-head fields hold one entry per head, alike in length, because both are sized to
+    // the same bound: the walk in `check_ple_head_ranges` reads them at one and the same index.
+    // The length is a fact of the field types, so the compiler checks it and no input can.
+    const no_ple: Ple = std.mem.zeroes(Ple);
+    assert(no_ple.head_offsets.len == no_ple.head_vocab_sizes.len);
+}
 
 /// Which kind of mixer one layer runs — the two kinds the reference sets per layer in its
 /// `is_recr_impl` bitset (`src/models/qwen4exp.cpp:127-134`).
@@ -171,6 +236,10 @@ pub const Config = struct {
     attention_value_length: u32,
     layer_norm_rms_epsilon: f32,
     rope_dimension_count: u32,
+    /// RoPE: the four dimension sections, the real shard's `int32` array `[11, 11, 10, 0]`
+    /// (`src/models/qwen4exp.cpp:31`). Their sum, 32, is half the `rope_dimension_count` of 64 this
+    /// file reads; the runtime that applies them is a later task, and nothing here checks that sum.
+    rope_dimension_sections: [rope_section_count]i32,
     rope_freq_base: f32,
     expert_count: u32,
     expert_used_count: u32,
@@ -200,6 +269,7 @@ pub fn from_metadata(file: *const gguf.File) Error!Config {
     try check_architecture(file);
     try check_recurrent_layers(file); // the interval is the only layer rule this runtime reads
     var config: Config = undefined;
+    const Rope_sections = [rope_section_count]i32; // the one array field of `Config` itself
     // Zig 0.17 gives the field names and the field types as two parallel arrays of `@typeInfo`.
     const info = @typeInfo(Config).@"struct";
     // Row `i` of the table belongs to field `i`. The walk is over the fields, so a struct field
@@ -213,7 +283,18 @@ pub fn from_metadata(file: *const gguf.File) Error!Config {
         // reader hands back no longer fits the field, and that is where a new reader goes. The one
         // field that is neither is the `Ple` group: its row names the key that opens a whole block.
         if (field_type == Ple) {
-            @field(&config, name) = try read_ple(file, read.key);
+            comptime {
+                // `read_ple` bounds the PLE layer index by `block_count`, and this walk is the read
+                // order, so the row that fills `block_count` has to come before the `ple` row.
+                assert(std.meta.fieldIndex(Config, "block_count").? < index);
+            }
+            @field(&config, name) = try read_ple(file, read.key, config.block_count);
+        } else if (field_type == Rope_sections) {
+            // The one array key outside the PLE block. Its length is the field's own, so a file
+            // with three or five sections is refused rather than half-read.
+            var sections: Rope_sections = undefined;
+            try get_int_array(file, read.key, i32, &sections, rope_section_count);
+            @field(&config, name) = sections;
         } else if (field_type == f32) {
             @field(&config, name) = try get_f32(file, read.key);
         } else {
@@ -261,7 +342,7 @@ fn check_recurrent_layers(file: *const gguf.File) Error!void {
 /// `ple` row of `key_reads`, and its own value is never read. Every key of the block is an integer;
 /// the reference reads the same six (`src/models/qwen4exp.cpp:85-91`) and turns every zero default
 /// into a rejection (`:92-93`), which is what `check_ple_lengths` and `check_ple_counts` do here.
-fn read_ple(file: *const gguf.File, gate_key: []const u8) Error!Ple {
+fn read_ple(file: *const gguf.File, gate_key: []const u8, block_count: u32) Error!Ple {
     var ple: Ple = std.mem.zeroes(Ple);
     if (gguf.find_metadata(file, gate_key) == null) return ple; // a model with no PLE layers
     inline for (ple_key_reads) |read| {
@@ -284,7 +365,92 @@ fn read_ple(file: *const gguf.File, gate_key: []const u8) Error!Ple {
     // each refused outside of.
     assert(ple.ngram_size >= 2 and ple.ngram_size <= ple_ngram_size_max);
     assert(ple.head_count <= ple_head_count_max); // Paired with the check that derived it.
+
+    // The four arrays, in the order the reference reads them
+    // (`src/models/qwen4exp.cpp:71,104-106`), each with the length its own count prices. The gate
+    // key is read again here, as the array it is: the check above only asked whether it exists.
+    var layers: [ple_layer_count]i32 = undefined; // the element type the real file carries
+    try get_int_array(file, gate_key, i32, &layers, ple_layer_count);
+    if (layers[0] < 0 or @as(i64, layers[0]) >= @as(i64, block_count)) {
+        return error.PleLayerOutOfRange; // the reference's own bound (`qwen4exp.cpp:79-81`)
+    }
+    ple.layers = @intCast(layers[0]); // both halves of the guard above ran first
+    assert(ple.layers < block_count); // Postcondition: the bound, in the field's own width.
+
+    const mult = &ple.layer_multipliers;
+    try get_int_array(file, key_ple_layer_multipliers, u64, mult, ple.ngram_size);
+    try get_int_array(file, key_ple_head_offsets, u64, &ple.head_offsets, ple.head_count);
+    try get_int_array(file, key_ple_head_vocab_sizes, u64, &ple.head_vocab_sizes, ple.head_count);
+    try check_ple_head_ranges(&ple);
     return ple;
+}
+
+/// The bound the PLE gather needs per head: a head with no rows, an offset past the row index, a
+/// size past it, or a pair whose sum passes it, names a table this runtime cannot address
+/// (`src/models/qwen4exp.cpp:115-124`, where the reference narrows both `uint64` to a `uint32` row
+/// index and rejects what does not fit, its size test at `:118` running before the sum at `:119`).
+/// Each half is bounded on its own before the sum is taken because `+` on a `u64` traps on
+/// overflow: a size past the bound answers this error rather than a panic. The bound is
+/// `ple_head_range_max` rather than `maxInt(u32)`: the row index is signed.
+fn check_ple_head_ranges(ple: *const Ple) Error!void {
+    // Precondition: the count the walk runs to is bounded by the number the fields' own length is
+    // sized to, one number named in two places -- `src/ops/ple_rows.zig` and `Ple` above.
+    assert(ple.head_count <= ple.head_offsets.len);
+    for (0..ple.head_count) |index| {
+        const offset: u64 = ple.head_offsets[index];
+        const size: u64 = ple.head_vocab_sizes[index];
+        if (size == 0 or offset > ple_head_range_max or size > ple_head_range_max or
+            offset + size > ple_head_range_max)
+        {
+            return error.PleHeadRangeInvalid; // Before any op addresses a row it cannot reach.
+        }
+    }
+}
+
+/// The `count` elements of type `T` under `key`, in file order, into the caller's slots. Guards
+/// in order: the key must exist, then it must hold an array, then the array's element type must be
+/// the one this key holds, then the element count must be exactly `count` -- the reference
+/// compares the length and refuses a mismatch rather than filling the first slots
+/// (`src/llama-model-loader.cpp:375-381`). Nothing is decoded before all four hold. A scalar under
+/// an array key is `InvalidValueType`, the answer the scalar readers give an array. The slots from
+/// `count` on are zeroed, so a caller that walks the whole field stops where the file stops.
+fn get_int_array(
+    file: *const gguf.File,
+    key: []const u8,
+    comptime T: type,
+    out: []T,
+    count: u64,
+) Error!void {
+    const value: Value = gguf.find_metadata(file, key) orelse return error.MissingKey;
+    if (value != .array) return error.InvalidValueType; // a scalar or a string under an array key
+    const array: gguf_metadata.Array = value.array;
+    if (array.element_type != array_element_type(T)) return error.InvalidArrayElementType;
+    if (array.count != count) return error.InvalidArrayLength; // neither more nor fewer elements
+    // Precondition: the field holds every element the count may carry. The bound comes from
+    // `src/ops/ple_rows.zig` and the field's length from `Ple` above, two owners of one number.
+    assert(count <= out.len);
+    // Precondition, from `parse_array`: a fixed-width array's payload is element width times its
+    // count, so every element slice below sits inside the file. The count guard above is what makes
+    // the payload's own length the length this call reads.
+    assert(array.bytes.len == @as(u64, count) * @as(u64, @sizeOf(T)));
+    for (out[0..count], 0..) |*slot, index| {
+        const at: u64 = index * @as(u64, @sizeOf(T));
+        slot.* = std.mem.readInt(T, array.bytes[at..][0..@sizeOf(T)], .little);
+    }
+    @memset(out[count..], 0); // the slots the file does not fill, so a whole-field walk stops
+}
+
+/// Does PLE inject at `layer`? Exactly the layer the `qwen4exp.ple.layers` array names, and no
+/// other: the reference sets its `is_ple_impl` bit for the layers of that array
+/// (`src/models/qwen4exp.cpp:78-83`) and `is_ple` answers from that bitset
+/// (`src/llama-hparams.cpp:277-283`), where an index at or past `n_layer_all` aborts the process.
+/// Here such an index answers false, and a file whose layer index is out of range never reaches
+/// this function: `read_ple` refuses it with `PleLayerOutOfRange`. A `Config` can be assembled by
+/// hand as well as by `from_metadata`, so nothing here asserts -- the shape of
+/// `is_full_attention`.
+pub fn injects_ple(config: *const Config, layer: u32) bool {
+    if (config.ple.head_count == 0) return false; // no PLE block: the marker `Ple`'s doc names
+    return layer == config.ple.layers;
 }
 
 /// The two PLE lengths that cannot be zero: the conv window and the width of the embedding the
@@ -467,10 +633,6 @@ const fixture_specs = [_]Spec{
     .{ .key = "qwen4exp.attention.indexer.head_count", .value = .{ .uint32 = 4 } },
     .{ .key = "qwen4exp.attention.indexer.key_length", .value = .{ .uint32 = 128 } },
     .{ .key = "qwen4exp.attention.indexer.top_k", .value = .{ .uint32 = 2_048 } },
-    // The gate of the PLE block. The real shard holds a one-element `int32` array there — the
-    // single layer index PLE is injected at, 1 — and this file reads only the key's presence, so
-    // what is written here stands for that presence.
-    .{ .key = "qwen4exp.ple.layers", .value = .{ .uint32 = 1 } },
     .{ .key = "qwen4exp.ple.ngram_size", .value = .{ .uint32 = 3 } },
     .{ .key = "qwen4exp.ple.heads_per_ngram", .value = .{ .uint32 = 8 } },
     .{ .key = "qwen4exp.ple.conv_kernel", .value = .{ .uint32 = 4 } },
@@ -483,6 +645,78 @@ const fixture_specs = [_]Spec{
     .{ .key = "qwen4exp.embedding_length_per_layer_input", .value = .{ .uint32 = 160 } },
 };
 
+/// One array row of the fixture: the key, and the file's own elements typed. They live in their
+/// own table because `Value`'s array payload is raw bytes, while the five array keys of the real
+/// file hold `int32` (the two index arrays) or `uint64` (the three value arrays) — and the element
+/// type of the row is exactly the thing `get_int_array`'s guard is about, so a row states it.
+const Array_spec = struct { key: []const u8, elements: Array_elements };
+const Array_elements = union(enum) {
+    int32_array: []const i32,
+    uint64_array: []const u64,
+};
+
+/// The five array rows, in the order the reader asks for them. Every value is the value shard 1 of
+/// `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf` holds there, read back with the
+/// product's own parser: four `int32` sections whose sum, 32, is half the `rope.dimension_count`
+/// above, one layer index, `ngram_size` multipliers, and `head_count` offsets and sizes.
+const array_specs = [_]Array_spec{
+    .{
+        .key = "qwen4exp.rope.dimension_sections",
+        .elements = .{ .int32_array = &.{ 11, 11, 10, 0 } },
+    },
+    .{ .key = "qwen4exp.ple.layers", .elements = .{ .int32_array = &.{1} } },
+    .{
+        .key = "qwen4exp.ple.layer_multipliers",
+        .elements = .{ .uint64_array = &.{
+            23_703_573_157_769,
+            20_109_073_645_365,
+            8_052_911_324_071,
+        } },
+    },
+    .{
+        .key = "qwen4exp.ple.head_offsets",
+        .elements = .{ .uint64_array = &.{
+            0,
+            20_000_003,
+            40_000_026,
+            60_000_059,
+            80_000_106,
+            100_000_165,
+            120_000_228,
+            140_000_297,
+            160_000_374,
+            180_000_455,
+            200_000_548,
+            220_000_655,
+            240_000_802,
+            260_000_955,
+            280_001_114,
+            300_001_275,
+        } },
+    },
+    .{
+        .key = "qwen4exp.ple.head_vocab_sizes",
+        .elements = .{ .uint64_array = &.{
+            20_000_003,
+            20_000_023,
+            20_000_033,
+            20_000_047,
+            20_000_059,
+            20_000_063,
+            20_000_069,
+            20_000_077,
+            20_000_081,
+            20_000_093,
+            20_000_107,
+            20_000_147,
+            20_000_153,
+            20_000_159,
+            20_000_161,
+            20_000_171,
+        } },
+    },
+};
+
 /// How to vary the fixture: drop one entry, or write a different value under one entry. Both name
 /// keys by literal string, and both are `null` in the default, which is the real model's file.
 const Fixture = struct {
@@ -493,14 +727,36 @@ const Fixture = struct {
     replacement2: Value = .{ .uint32 = 0 },
     added_key: ?[]const u8 = null, // a key the table above does not hold, written after its rows
     added_value: Value = .{ .uint32 = 0 },
+    // One row of `array_specs` written differently from the file: `broken_array_key` names the
+    // row and `broken_array` says how. Those are the ways an array can disagree with what the rest
+    // of the file declares -- the type its elements are, the count they must be, and the value of
+    // one element this runtime has to address.
+    broken_array_key: ?[]const u8 = null,
+    broken_array: Broken_array = .{ .element_count = 0 },
+    broken_array_key2: ?[]const u8 = null,
+    broken_array2: Broken_array = .{ .element_count = 0 },
 };
+
+/// How `broken_array_key`'s row differs from the file's. `element_at`'s value is `i64` so a test
+/// write a negative layer index as easily as a row index past the bound; the row's own type bounds
+/// it, asserted where the value is applied.
+const Broken_array = union(enum) {
+    wrong_element_type, // the count the key prices, at the other array type's width
+    element_type_at_count: u64, // that other type, at exactly this many elements
+    element_count: u64, // exactly this many elements, whatever the file's counts imply
+    element_at: Element_at, // the file's own elements, one of them rewritten
+};
+
+/// One element of an array row, named by index and rewritten to `value`. Units: elements, and the
+/// row's own integer type for the value.
+const Element_at = struct { index: u64, value: i64 };
 
 /// The fixture declares no tensors, so it has no data section: `finish` only pads.
 const no_data: []const u8 = &.{};
 
 /// Scratch space for one fixture. Units: bytes. Larger than the file on purpose: `finish` returns
 /// the exact prefix, so the slack never reaches a test.
-const fixture_buffer_bytes: u64 = 2_048;
+const fixture_buffer_bytes: u64 = 3_072;
 
 /// Bytes of the fixture's GGUF header: magic 4, version 4, tensor count 8, entry count 8. Units:
 /// bytes -- the 24 `gguf/header.zig` declares as `header_size_bytes` and its `parse` reads.
@@ -535,11 +791,143 @@ fn spec_row(key: []const u8) Spec {
     return found.?;
 }
 
-/// Where the fixture's entries end: the header plus one entry per row of `fixture_specs`, priced
-/// by `spec_bytes`. Add a row to the table and this moves with it. Units: bytes.
+/// Bytes one `array_specs` row costs `write_entry`: the row's key as `spec_bytes` prices it, plus
+/// the array's own head — the element type's 4-byte id and the 8-byte element count — and the
+/// elements at their own width. `metadata.zig`'s `array_header_size_bytes` is the same head seen
+/// from the reader's side. Units: bytes.
+fn array_spec_bytes(spec: Array_spec) u64 {
+    const elements: u64 = switch (spec.elements) {
+        .int32_array => |values| 4 * @as(u64, values.len),
+        .uint64_array => |values| 8 * @as(u64, values.len),
+    };
+    // A row with no elements still costs its key and the two heads: twelve bytes of array, the
+    // shape `builder.zig`'s own empty-array test writes.
+    return 8 + @as(u64, spec.key.len) + 4 + gguf_metadata.array_header_size_bytes + elements;
+}
+
+/// How many elements the fixture writes under `key`. The two index arrays are as long as the field
+/// they fill, whatever the file says; the three PLE value arrays are as long as the counts this
+/// fixture writes, because that is what a real file does -- the reference prices
+/// `layer_multipliers` at `ple_ngram_size` and the two per-head arrays at `ple_n_head`
+/// (`src/models/qwen4exp.cpp:104-106`). A test that moves a PLE count therefore moves their length
+/// with it, and reaches the guard it aims at instead of the length guard waiting behind it.
+/// Units: elements.
+fn array_element_count(key: []const u8, ngram_written: u64, head_count_written: u64) u64 {
+    if (std.mem.eql(u8, key, "qwen4exp.rope.dimension_sections")) return rope_section_count;
+    if (std.mem.eql(u8, key, "qwen4exp.ple.layers")) return ple_layer_count;
+    if (std.mem.eql(u8, key, "qwen4exp.ple.layer_multipliers")) return ngram_written;
+    return head_count_written; // the two per-head arrays, one element per derived head
+}
+
+/// The longest array row the fixture ever writes. A file whose PLE head count passes the bound
+/// is refused by `check_ple_counts` before its arrays are read, so no test needs a longer row, and
+/// this is what the scratch of `build_fixture` is sized to. Units: elements.
+const array_elements_max: u64 = ple_head_count_max;
+
+comptime {
+    // The two fixed-length rows of the table above fit the scratch `build_fixture` hands them.
+    // Both sides are constants, so the compiler checks this; the element count a call answers is
+    // the runtime number, and it is asserted where the row is written.
+    assert(rope_section_count <= array_elements_max);
+    assert(ple_layer_count <= array_elements_max);
+}
+
+/// Test helper: the value an element of a row of the wrong element type carries. Such a row's
+/// elements come from the scratch of the other width, which this row never wrote, so they are set
+/// to a value no row of `array_specs` holds: an element this fixture never wrote, told apart from
+/// one it did. The sweep in `array_elements_for` is what says neither marker is in the table.
+const fixture_unwritten_i32: i32 = std.math.maxInt(i32);
+const fixture_unwritten_u64: u64 = std.math.maxInt(u64);
+
+/// Test helper: the elements of `spec` as this fixture writes them -- the row's own values, its
+/// one repeated to reach `count` or its tail dropped to stop there, and `broken` rewriting the row
+/// the way the test asked. The two scratch arrays belong to the caller, because the slices this
+/// returns have to outlive the call that writes the entry.
+fn array_elements_for(
+    spec: Array_spec,
+    count: u64,
+    broken: ?Broken_array,
+    int32_scratch: []i32,
+    uint64_scratch: []u64,
+) Array_elements {
+    assert(count <= array_elements_max); // Precondition: a row the table bounds, or a test's count
+    // Precondition: the marker of the broken rows below marks an unwritten element only because no
+    // row of the table holds it -- a row that did would make an unwritten element look written.
+    for (array_specs) |row| {
+        switch (row.elements) {
+            .int32_array => |values| for (values) |value| assert(value != fixture_unwritten_i32),
+            .uint64_array => |values| for (values) |value| assert(value != fixture_unwritten_u64),
+        }
+    }
+    const at: ?Element_at = if (broken != null and broken.? == .element_at)
+        broken.?.element_at
+    else
+        null;
+    if (broken != null and
+        (broken.? == .wrong_element_type or broken.? == .element_type_at_count))
+    {
+        // The count the key prices, at the other array type's width: a file holding the right
+        // number of the wrong kind of element, and nothing else about it wrong. Its elements are
+        // the marker above: the two scratches serve every row of `array_specs` in turn, so the
+        // slots of this one hold another row's values unless they are set.
+        switch (spec.elements) {
+            .int32_array => {
+                @memset(uint64_scratch, fixture_unwritten_u64);
+                return .{ .uint64_array = uint64_scratch[0..count] };
+            },
+            .uint64_array => {
+                @memset(int32_scratch, fixture_unwritten_i32);
+                return .{ .int32_array = int32_scratch[0..count] };
+            },
+        }
+    }
+    return switch (spec.elements) {
+        .int32_array => |values| blk: {
+            assert(values.len >= 1); // Precondition: a row of the table has something to repeat
+            for (0..count) |index| {
+                int32_scratch[index] = values[@min(index, values.len - 1)];
+            }
+            if (at) |element| {
+                assert(element.index < count); // Precondition: the test names an element it holds
+                assert(element.value >= std.math.minInt(i32)); // both halves, or `@intCast` traps
+                assert(element.value <= std.math.maxInt(i32));
+                int32_scratch[element.index] = @intCast(element.value);
+            }
+            break :blk .{ .int32_array = int32_scratch[0..count] };
+        },
+        .uint64_array => |values| blk: {
+            assert(values.len >= 1); // Precondition: a row of the table has something to repeat
+            for (0..count) |index| {
+                uint64_scratch[index] = values[@min(index, values.len - 1)];
+            }
+            if (at) |element| {
+                assert(element.index < count); // Precondition: the test names an element it holds
+                assert(element.value >= 0); // Precondition: a `uint64` row from a signed value
+                uint64_scratch[element.index] = @intCast(element.value);
+            }
+            break :blk .{ .uint64_array = uint64_scratch[0..count] };
+        },
+    };
+}
+
+/// Test helper: the `uint32` the table itself holds under `key`, before any replacement. The two
+/// counts are read this way so the three value arrays are priced from the same table a test varies.
+fn table_u32(key: []const u8) u32 {
+    for (fixture_specs) |spec| {
+        if (!std.mem.eql(u8, spec.key, key)) continue;
+        assert(spec.value == .uint32); // Precondition: the row named is a `uint32` one
+        return spec.value.uint32;
+    }
+    unreachable; // Precondition: the caller names a key the table holds
+}
+
+/// Where the fixture's entries end: the header plus one entry per row of `fixture_specs` and of
+/// `array_specs`, priced by the two functions above. Add a row to either table and this moves with
+/// it. Units: bytes.
 const fixture_infos_end: u64 = blk: {
     var total: u64 = fixture_header_bytes;
     for (fixture_specs) |spec| total += spec_bytes(spec);
+    for (array_specs) |spec| total += array_spec_bytes(spec);
     break :blk total;
 };
 
@@ -547,8 +935,8 @@ const fixture_infos_end: u64 = blk: {
 /// bytes. `gguf_tensor_info.data_start` is the rounding rule `parse` uses and `finish` calls.
 const fixture_bytes: u64 = gguf_tensor_info.data_start(fixture_infos_end, gguf.alignment_default);
 
-/// Entries in the fixture: one per row of `fixture_specs`. Units: entries.
-const fixture_entry_count: u64 = fixture_specs.len;
+/// Entries in the fixture: one per row of `fixture_specs` and of `array_specs`. Units: entries.
+const fixture_entry_count: u64 = fixture_specs.len + array_specs.len;
 
 comptime {
     assert(fixture_infos_end < fixture_buffer_bytes); // The scratch space holds the entries.
@@ -557,19 +945,59 @@ comptime {
     assert(fixture_bytes - fixture_infos_end < gguf.alignment_default);
     // The fixture holds one entry per key this file reads, plus the architecture key: a row added
     // to one table and not the other trips here rather than in every test below. The `ple` row of
-    // `key_reads` names the gate key of the group, so the group's own keys count once more.
-    assert(fixture_entry_count == key_reads.len + 1 + ple_key_reads.len);
+    // `key_reads` names the gate key of the group, so the group's own keys count once more. The
+    // array rows under no read-table key are read inside `read_ple`, at a count that comes from
+    // another key.
+    assert(@as(u64, fixture_specs.len) == @as(u64, key_reads.len) + 1 +
+        @as(u64, ple_key_reads.len) - arrays_named_by_reads);
     // The one row of `key_reads` that does not name a `u32` or `f32` field is the PLE gate.
     assert(std.mem.eql(u8, key_reads[key_reads.len - 1].field, "ple"));
+    // The walks below price the two read tables against the two fixture tables, one key pair at a
+    // time: about 1 500 comptime branches, past the default quota of 1 000.
+    @setEvalBranchQuota(10_000);
     for (key_reads) |read| {
-        var found: bool = false;
-        for (fixture_specs) |spec| {
-            if (!std.mem.eql(u8, spec.key, read.key)) continue;
-            found = true;
-            break; // one match is the answer; the walk does not have to finish
-        }
-        assert(found); // every key `from_metadata` asks for is in the fixture
+        assert(has_fixture_key(read.key)); // every key `from_metadata` asks for is in the fixture
     }
+    for (ple_key_reads) |read| {
+        assert(has_fixture_key(read.key)); // and the same for the PLE group's keys
+    }
+    // Two of the array rows sit under keys a read table names: the RoPE sections row, and the PLE
+    // gate key, whose row in `key_reads` is the gate of the group. The rest are read inside
+    // `read_ple`, with a count that comes from another key, so they have no `Key_read` row.
+    assert(arrays_named_by_reads == 2); // which rows those are, not merely how many
+}
+
+/// Array rows whose key one of the two read tables names: the RoPE sections row, and the PLE gate
+/// key, whose `key_reads` row is the gate of the group. The rest are read inside `read_ple`, at a
+/// count that comes from another key, so they have no `Key_read` row of their own. Units: keys.
+const arrays_named_by_reads: u64 = blk: {
+    var count: u64 = 0;
+    for (array_specs) |spec| {
+        if (names_key(spec.key)) count += 1;
+    }
+    break :blk count;
+};
+
+/// Test helper: does one of the two fixture tables hold `key`?
+fn has_fixture_key(key: []const u8) bool {
+    for (fixture_specs) |spec| {
+        if (std.mem.eql(u8, spec.key, key)) return true;
+    }
+    for (array_specs) |spec| {
+        if (std.mem.eql(u8, spec.key, key)) return true;
+    }
+    return false;
+}
+
+/// Test helper: does one of the two read tables ask for `key`?
+fn names_key(key: []const u8) bool {
+    for (key_reads) |read| {
+        if (std.mem.eql(u8, read.key, key)) return true;
+    }
+    for (ple_key_reads) |read| {
+        if (std.mem.eql(u8, read.key, key)) return true;
+    }
+    return false;
 }
 
 /// Does the fixture name `name` with its optional key? `null` names nothing, so matches none.
@@ -579,8 +1007,9 @@ fn matches(name: []const u8, wanted: ?[]const u8) bool {
 }
 
 /// One fixture entry, whichever of the 13 `Value` tags it carries — which is what lets a test put
-/// any GGUF type under any key. Arrays are the one tag the fixture never uses: `Config` holds no
-/// array key, and the builder writes arrays of strings only.
+/// any GGUF type under any key, an array of the wrong element type or length included. The five
+/// array rows of `array_specs` go through `write_array_entry`; this function is the scalar half,
+/// and the `array` tag of `Value` is the one the fixture never builds by hand.
 fn write_entry(
     builder: *gguf_builder.Builder,
     key: []const u8,
@@ -605,17 +1034,34 @@ fn write_entry(
         .float64 => |v| try builder.add_f64(key, v),
         .bool => |v| try builder.add_bool(key, v),
         .string => |v| try builder.add_string(key, v),
-        .array => unreachable, // no `Config` key holds an array
+        .array => unreachable, // an array entry comes from `array_specs`, with its elements typed
     }
     assert(builder.position > before); // Something landed.
     // A key always costs its eight-byte length prefix and its bytes, and no value is zero bytes.
     assert(builder.position - before >= 8 + @as(u64, key.len));
 }
 
-/// The fixture's bytes: the entries of `fixture_specs` (minus `omitted_key`, with `replacement`
-/// under `replaced_key`), no tensor infos, padding to the default alignment, and no data section.
-/// The
-/// entry count is counted before `init` sees it, and again after, because `finish` asserts the
+/// Test helper: one row of `array_specs`, written with its elements' own width and type id. The
+/// break of `Fixture` goes through here too, which is how a test writes four-byte elements under
+/// a key whose count is sixteen, or sixteen elements under a key whose count is four.
+fn write_array_entry(
+    builder: *gguf_builder.Builder,
+    key: []const u8,
+    elements: Array_elements,
+) gguf_builder.Error!void {
+    const before: u64 = builder.position;
+    switch (elements) {
+        .int32_array => |values| try builder.add_int_array(key, i32, values),
+        .uint64_array => |values| try builder.add_int_array(key, u64, values),
+    }
+    // The price the byte map charges for this row, against what the writer really did.
+    assert(builder.position - before == array_spec_bytes(.{ .key = key, .elements = elements }));
+}
+
+/// The fixture's bytes: the entries of `fixture_specs` and `array_specs` (minus `omitted_key`, with
+/// `replacement` under `replaced_key`, `replacement2` under `replaced_key2`, and one `array_specs`
+/// row broken in place), no tensor infos, padding to the default alignment, and no data section.
+/// The entry count is counted before `init` sees it, and again after, because `finish` asserts the
 /// promise and an off-by-one here would abort the test rather than report it.
 fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
     assert(@as(u64, buffer.len) == fixture_buffer_bytes); // Precondition: sized scratch.
@@ -625,7 +1071,13 @@ fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
         if (matches(spec.key, fixture.omitted_key)) continue;
         entries += 1;
     }
-    // The one key the table does not hold is one entry more than its rows.
+    for (array_specs) |spec| {
+        if (matches(spec.key, fixture.omitted_key)) continue;
+        entries += 1;
+    }
+    // An array row broken in place still costs one entry either way, so the array half of
+    // `Fixture` never moves the count. The one key the two tables do not hold at all is one
+    // entry more than their rows.
     entries += @as(u64, @intFromBool(fixture.added_key != null));
     // The drop is real exactly when a key was named, and the one key the table does not hold is
     // real exactly when it is named: this is what a no-op omission or addition would trip.
@@ -633,17 +1085,28 @@ fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
         @as(u64, @intFromBool(fixture.added_key != null)));
 
     var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 0, entries);
+    // The table's own two PLE counts, until a replacement moves one: they price the three PLE
+    // value arrays, and a replacement moves them where it names one of the two keys.
+    var ngram_written: u64 = table_u32("qwen4exp.ple.ngram_size");
+    var heads_written: u64 = table_u32("qwen4exp.ple.heads_per_ngram");
     for (fixture_specs) |spec| {
         if (matches(spec.key, fixture.omitted_key)) continue;
         var value: Value = spec.value;
         if (matches(spec.key, fixture.replaced_key)) value = fixture.replacement;
         if (matches(spec.key, fixture.replaced_key2)) value = fixture.replacement2;
+        if (value == .uint32 and std.mem.eql(u8, spec.key, "qwen4exp.ple.ngram_size")) {
+            ngram_written = value.uint32;
+        }
+        if (value == .uint32 and std.mem.eql(u8, spec.key, "qwen4exp.ple.heads_per_ngram")) {
+            heads_written = value.uint32;
+        }
         const before: u64 = builder.position;
         try write_entry(&builder, spec.key, value);
         // The row's own price, checked against the writer entry by entry rather than only in the
         // sum below: a `spec_bytes` that misprices one tag moves this on that entry.
         assert(builder.position - before == spec_bytes(.{ .key = spec.key, .value = value }));
     }
+    try write_array_entries(&builder, fixture, ngram_written, heads_written);
     if (fixture.added_key) |key| {
         // A key the table above does not hold, written after its rows: the file this runtime has to
         // refuse. Priced by the same function, so an addition moves the header's entry count too.
@@ -656,11 +1119,62 @@ fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
     // an entry or writing a narrower value under one moves every entry after it.
     assert(builder.metadata_written == entries);
     const plain_file = fixture.omitted_key == null and fixture.replaced_key == null and
-        fixture.replaced_key2 == null and fixture.added_key == null; // and the one key it adds
+        fixture.replaced_key2 == null and fixture.broken_array_key == null and
+        fixture.broken_array_key2 == null and fixture.added_key == null; // and the key it adds
     if (plain_file) {
         assert(builder.position == fixture_infos_end);
     }
     return builder.finish(gguf.alignment_default, no_data);
+}
+
+/// Test helper: the `array_specs` rows, written after the scalar entries. Each row's length comes
+/// from the PLE counts as this fixture writes them, because that is what a real file does: the
+/// reference prices `layer_multipliers` at `ple_ngram_size` and the two per-head arrays at the
+/// head count it derives (`src/models/qwen4exp.cpp:104-106`). A test that moves one of those
+/// counts moves the array's length with it, and so reaches the guard it aims at instead of the
+/// length guard waiting behind it.
+fn write_array_entries(
+    builder: *gguf_builder.Builder,
+    fixture: Fixture,
+    ngram_written: u64,
+    heads_written: u64,
+) gguf_builder.Error!void {
+    // The product `check_ple_counts` derives, clamped because no fixture row is longer than the
+    // bound that check enforces: a file past it is refused before its arrays are read.
+    // `ngram_written == 0` cannot reach here -- the same check refuses it -- but the subtraction
+    // below would trap on it, and a helper of the fixture does not assume what the reader refuses.
+    var head_count_written: u64 = 0;
+    if (ngram_written != 0) {
+        head_count_written = @min((ngram_written - 1) * heads_written, array_elements_max);
+    }
+    var int32_scratch: [array_elements_max]i32 = undefined;
+    var uint64_scratch: [array_elements_max]u64 = undefined;
+    for (array_specs) |spec| {
+        if (matches(spec.key, fixture.omitted_key)) continue;
+        var count: u64 = array_element_count(spec.key, ngram_written, head_count_written);
+        var broken: ?Broken_array = null;
+        // Precondition: no row is broken two ways at once -- the two edits would fight over one
+        // entry, and the test would not know which one the file holds.
+        assert(fixture.broken_array_key == null or fixture.broken_array_key2 == null or
+            !std.mem.eql(u8, fixture.broken_array_key.?, fixture.broken_array_key2.?));
+        if (matches(spec.key, fixture.broken_array_key2)) {
+            broken = fixture.broken_array2;
+        }
+        if (matches(spec.key, fixture.broken_array_key)) {
+            broken = fixture.broken_array;
+            // A count the test states itself rather than the one the file's counts imply: the two
+            // sides of a length guard, each written as a literal count by the test that asks.
+            if (fixture.broken_array == .element_count) {
+                count = fixture.broken_array.element_count;
+            }
+            if (fixture.broken_array == .element_type_at_count) {
+                count = fixture.broken_array.element_type_at_count;
+            }
+        }
+        const elements: Array_elements =
+            array_elements_for(spec, count, broken, &int32_scratch, &uint64_scratch);
+        try write_array_entry(builder, spec.key, elements);
+    }
 }
 
 /// The fixture, built and parsed by `gguf.zig` itself, so `from_metadata` gets a real `File` and
@@ -674,7 +1188,8 @@ fn parse_fixture(allocator: std.mem.Allocator, buffer: []u8, fixture: Fixture) !
     const added: u64 = @as(u64, @intFromBool(fixture.added_key != null)); // the one entry added
     assert(@as(u64, bytes.len) < fixture_buffer_bytes); // A prefix, never the whole buffer.
     const plain_bytes = fixture.omitted_key == null and fixture.replaced_key == null and
-        fixture.replaced_key2 == null and fixture.added_key == null;
+        fixture.replaced_key2 == null and fixture.broken_array_key == null and
+        fixture.broken_array_key2 == null and fixture.added_key == null;
     if (plain_bytes) {
         // The unmodified fixture, byte for byte: `fixture_infos_end` of entries, then the padding
         // up to `fixture_bytes`.
@@ -713,17 +1228,16 @@ test "the parsed fixture's keys and values view the caller's own buffer" {
 test "the fixture's byte map moves with the fixture, and the helper's guard knows it" {
     // Both fixture helpers assert where the plain fixture's bytes end — `fixture_infos_end` of
     // header and entries, padded to `fixture_bytes` — and both switch that assert off for a
-    // modified fixture. Every modification the other tests make lands inside the same alignment
-    // window of the plain fixture, so a helper that asserted on a *modified* fixture still
-    // passed. These three shapes leave the window, so each one is an input a wrongly-timed
-    // byte-map assert panics on. Every expected length below is priced by `spec_bytes` from
-    // `fixture_specs`, so adding a row to the table moves the expectation with it.
+    // modified fixture. Each of the four shapes below moves the entries by a whole alignment step
+    // or more, so the padded file length moves with them and a helper that left its byte-map assert
+    // switched on for one of these panics. Every expected length below is priced from
+    // `fixture_specs` and `array_specs`, so adding a row to either table moves it too.
     const architecture: Spec = spec_row("general.architecture");
     const architecture_bytes: u64 = spec_bytes(architecture); // the row this test drops
 
     // A dropped key: `general.architecture` costs 8 + 20 key bytes + 4 type id + 8 + 8 value = 48
-    // bytes, so the entries stop 48 below `fixture_infos_end` and the file is that rounded up, one
-    // alignment step below the plain fixture. And a file with no architecture key misses a key.
+    // bytes, so the entries stop 48 below `fixture_infos_end` and the file is that rounded up, two
+    // alignment steps below the plain fixture. And a file with no architecture key misses a key.
     const dropped_infos_end: u64 = fixture_infos_end - architecture_bytes;
     const dropped_len: u64 = gguf_tensor_info.data_start(dropped_infos_end, gguf.alignment_default);
     var dropped_buffer: [fixture_buffer_bytes]u8 = undefined;
@@ -735,10 +1249,10 @@ test "the fixture's byte map moves with the fixture, and the helper's guard know
     try std.testing.expectError(error.MissingKey, from_metadata(&dropped)); // every key is required
 
     // A longer architecture name: the value grows from 16 bytes (a `u64` length plus "qwen4exp")
-    // to 37 (a length plus 29 bytes), so the entries end 21 bytes above the plain fixture's and the
+    // to 48 (a length plus 40 bytes), so the entries end 32 bytes above the plain fixture's and the
     // file is that rounded up, one alignment step *above* `fixture_bytes`. The name is still not
     // this runtime's.
-    const other_name: []const u8 = "qwen4exp-not-the-architecture"; // 29 bytes, 21 more
+    const other_name: []const u8 = "qwen4exp-not-the-architecture-and-longer"; // 40 bytes, 32 more
     const renamed: Spec = .{ .key = architecture.key, .value = .{ .string = other_name } };
     const longer_infos_end: u64 = fixture_infos_end - architecture_bytes + spec_bytes(renamed);
     const longer_len: u64 = gguf_tensor_info.data_start(longer_infos_end, gguf.alignment_default);
@@ -748,7 +1262,7 @@ test "the fixture's byte map moves with the fixture, and the helper's guard know
         .replacement = .{ .string = other_name },
     });
     defer gguf.deinit(&longer, std.testing.allocator);
-    try std.testing.expectEqual(longer_len, @as(u64, longer.bytes.len)); // the 21-byte growth
+    try std.testing.expectEqual(longer_len, @as(u64, longer.bytes.len)); // the 32-byte growth
     try std.testing.expectError(error.UnsupportedArchitecture, from_metadata(&longer));
 
     // The same move through the fixture's *second* replacement, which no other test combines with
@@ -761,6 +1275,23 @@ test "the fixture's byte map moves with the fixture, and the helper's guard know
     defer gguf.deinit(&second, std.testing.allocator);
     try std.testing.expectEqual(longer_len, @as(u64, second.bytes.len)); // the same length again
     try std.testing.expectError(error.UnsupportedArchitecture, from_metadata(&second));
+
+    // A broken array row in the fixture's *second* break slot, on its own. The derived head count
+    // prices this row, so writing its 16 sizes as `int32` rather than `uint64` takes away half a
+    // row: the entries stop 64 bytes below `fixture_infos_end` and the file is that rounded up,
+    // two alignment steps below `fixture_bytes`. The row now carries the wrong element type.
+    const head_count_of_fixture: u64 = (table_u32("qwen4exp.ple.ngram_size") - 1) *
+        table_u32("qwen4exp.ple.heads_per_ngram"); // the derived head count, (3 - 1) * 8
+    const halved_infos_end: u64 = fixture_infos_end - head_count_of_fixture * 4; // 8 bytes to 4
+    const halved_len: u64 = gguf_tensor_info.data_start(halved_infos_end, gguf.alignment_default);
+    var halved_buffer: [fixture_buffer_bytes]u8 = undefined;
+    var halved: gguf.File = try parse_fixture(std.testing.allocator, &halved_buffer, .{
+        .broken_array_key2 = key_ple_head_vocab_sizes,
+        .broken_array2 = .{ .wrong_element_type = {} },
+    });
+    defer gguf.deinit(&halved, std.testing.allocator);
+    try std.testing.expectEqual(halved_len, @as(u64, halved.bytes.len)); // half a row shorter
+    try std.testing.expectError(error.InvalidArrayElementType, from_metadata(&halved));
 }
 
 test "the real model's hyperparameters parse into every Config field" {
@@ -777,6 +1308,10 @@ test "the real model's hyperparameters parse into every Config field" {
     try std.testing.expectEqual(@as(u32, 256), config.attention_key_length);
     try std.testing.expectEqual(@as(u32, 256), config.attention_value_length);
     try std.testing.expectEqual(@as(u32, 64), config.rope_dimension_count);
+    try std.testing.expectEqual(@as(i32, 11), config.rope_dimension_sections[0]);
+    try std.testing.expectEqual(@as(i32, 11), config.rope_dimension_sections[1]);
+    try std.testing.expectEqual(@as(i32, 10), config.rope_dimension_sections[2]);
+    try std.testing.expectEqual(@as(i32, 0), config.rope_dimension_sections[3]);
     try std.testing.expectEqual(@as(u32, 512), config.expert_count);
     try std.testing.expectEqual(@as(u32, 10), config.expert_used_count);
     try std.testing.expectEqual(@as(u32, 640), config.expert_feed_forward_length);
@@ -818,20 +1353,18 @@ test "row i of `key_reads` names field i of `Config`, and the fixture holds ever
     }
     // The fixture holds exactly the keys this file reads, plus the architecture key: the gate key
     // in `key_reads` and the group's own keys in `ple_key_reads`.
-    try std.testing.expectEqual(key_reads.len + 1 + ple_key_reads.len, fixture_specs.len);
+    try std.testing.expectEqual(
+        @as(u64, key_reads.len) + 1 + @as(u64, ple_key_reads.len) - arrays_named_by_reads,
+        @as(u64, fixture_specs.len),
+    ); // the array rows a read table does not name are not in the scalar table
+
     for (key_reads) |read| {
-        var found: bool = false;
-        for (fixture_specs) |spec| {
-            if (std.mem.eql(u8, spec.key, read.key)) found = true;
-        }
-        try std.testing.expect(found); // every key asked for is in the fixture
+        // every key asked for is in one of the two fixture tables
+        try std.testing.expect(has_fixture_key(read.key));
     }
     for (ple_key_reads) |read| {
-        var found: bool = false;
-        for (fixture_specs) |spec| {
-            if (std.mem.eql(u8, spec.key, read.key)) found = true;
-        }
-        try std.testing.expect(found); // the group's keys too, or its reader reads a missing key
+        // the group's keys too, or its reader reads a key nobody wrote
+        try std.testing.expect(has_fixture_key(read.key));
     }
     for (fixture_specs) |spec| {
         if (std.mem.eql(u8, spec.key, "general.architecture")) continue;
@@ -1502,4 +2035,349 @@ test "layer_kind names the eight-layer cycle and the interval that tiles it twic
     zero.full_attention_interval = 0;
     try std.testing.expectError(error.FullAttentionIntervalZero, layer_kind(&zero, 0));
     try std.testing.expectError(error.FullAttentionIntervalZero, layer_kind(&zero, 47));
+}
+test "an array of the wrong element type is InvalidArrayElementType, whatever its length" {
+    // The two array guards and which one answers: this file holds the wrong *kind* of element at a
+    // count that is also wrong, 17 offsets where `head_count` prices 16, and the type guard sits
+    // in front of the length guard. The count-only cases below, each with the type the key holds,
+    // are what keep the pair from being one guard.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_head_offsets,
+        .broken_array = .{ .element_type_at_count = 17 },
+    }, error.InvalidArrayElementType);
+    // The same shape on the other key type: five sections where the field holds four, and each
+    // element is a `uint64` where the key holds `int32`.
+    try expect_config_error(.{
+        .broken_array_key = "qwen4exp.rope.dimension_sections",
+        .broken_array = .{ .element_type_at_count = 5 },
+    }, error.InvalidArrayElementType);
+}
+
+test "a row of the wrong element type holds elements this fixture never writes" {
+    // Every reader refuses a row of the wrong element type before it decodes one of its elements,
+    // so no error test sees these bytes. They are the file's own, read back from the parsed entry:
+    // the `qwen4exp.ple.head_offsets` row is a `uint64` one of 16 elements, and this file writes it
+    // as 16 `int32`, every one the marker -- not the offsets of the row it breaks, and not what the
+    // same scratch held for the `int32` rows written before it, the four sections and the one
+    // layer index.
+    var buffer: [fixture_buffer_bytes]u8 = undefined;
+    var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{
+        .broken_array_key = key_ple_head_offsets,
+        .broken_array = .wrong_element_type,
+    });
+    defer gguf.deinit(&file, std.testing.allocator);
+    const value: Value = gguf.find_metadata(&file, key_ple_head_offsets) orelse
+        return error.TestUnexpectedError; // the row is in the file; only its element type differs
+    const array: gguf_metadata.Array = switch (value) {
+        .array => |v| v,
+        else => return error.TestUnexpectedError, // an array row, written by `write_array_entry`
+    };
+    try std.testing.expectEqual(gguf_metadata.ValueType.int32, array.element_type);
+    try std.testing.expectEqual(@as(u64, 16), array.count); // the count this fixture prices
+    // 16 elements at the 4 bytes that the `int32` element type prices.
+    try std.testing.expectEqual(@as(u64, 16 * 4), @as(u64, array.bytes.len));
+    for (0..16) |index| {
+        const element: i32 = std.mem.readInt(i32, array.bytes[index * 4 ..][0..4], .little);
+        try std.testing.expectEqual(@as(i32, 2_147_483_647), element); // the unwritten marker
+    }
+}
+
+test "an array's element count is the one its key prices, and both sides refuse" {
+    // Every count below is a literal the test states, never the count the file's own scalars imply
+    // plus or minus one: moving a bound would move such an input with it, so only a stated count
+    // tells the two answers apart. The counts this fixture's scalars price are four sections, one
+    // layer, `ngram_size` 3 multipliers, and the derived `head_count` 16 per-head values.
+    try expect_config_error(.{
+        .broken_array_key = "qwen4exp.rope.dimension_sections",
+        .broken_array = .{ .element_count = 3 },
+    }, error.InvalidArrayLength);
+    try expect_config_error(.{
+        .broken_array_key = "qwen4exp.rope.dimension_sections",
+        .broken_array = .{ .element_count = 5 },
+    }, error.InvalidArrayLength);
+
+    // The reference's two refusals of `ple.layers`: "more than one element" and "zero elements".
+    // The empty one is refused here and not by the gate above, because the key's *presence* already
+    // opened the block: the entry exists, its array holds nothing, and the absence branch of the
+    // gate check never runs.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_layers,
+        .broken_array = .{ .element_count = 2 },
+    }, error.InvalidArrayLength);
+    try expect_config_error(.{
+        .broken_array_key = key_ple_layers,
+        .broken_array = .{ .element_count = 0 },
+    }, error.InvalidArrayLength);
+
+    // One element either side of the three multipliers, and of the sixteen per-head values. The
+    // two per-head keys share one count, so breaking only one of them pins the read of the other:
+    // a reader that asked for 16 offsets and 15 sizes would answer `InvalidArrayLength` for the
+    // second key here rather than the first.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_layer_multipliers,
+        .broken_array = .{ .element_count = 2 },
+    }, error.InvalidArrayLength);
+    try expect_config_error(.{
+        .broken_array_key = key_ple_layer_multipliers,
+        .broken_array = .{ .element_count = 4 },
+    }, error.InvalidArrayLength);
+    try expect_config_error(.{
+        .broken_array_key = key_ple_head_offsets,
+        .broken_array = .{ .element_count = 15 },
+    }, error.InvalidArrayLength);
+    try expect_config_error(.{
+        .broken_array_key = key_ple_head_vocab_sizes,
+        .broken_array = .{ .element_count = 17 },
+    }, error.InvalidArrayLength);
+
+    // One element short of a field's bound, and the bound itself: 64 offsets are `head_count_max`,
+    // which the fixture only writes when its two counts derive 64 heads. The counts below reach it,
+    // so this is a length at the bound and not a count outside it.
+    const wide: Config = try config_of(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 2 },
+        .replaced_key2 = "qwen4exp.ple.heads_per_ngram",
+        .replacement2 = .{ .uint32 = 64 }, // (2 - 1) * 64 heads, the bound
+    });
+    try std.testing.expectEqual(@as(u32, 64), wide.ple.head_count);
+    try std.testing.expectEqual(@as(u64, 20_000_171), wide.ple.head_vocab_sizes[15]);
+    try std.testing.expectEqual(@as(u64, 20_000_171), wide.ple.head_vocab_sizes[63]);
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 2 },
+        .replaced_key2 = "qwen4exp.ple.heads_per_ngram",
+        .replacement2 = .{ .uint32 = 64 },
+        .broken_array_key = key_ple_head_vocab_sizes,
+        .broken_array = .{ .element_count = 63 }, // one short of the count this file prices
+    }, error.InvalidArrayLength);
+}
+
+test "every array key the reader asks for is required: dropping it is MissingKey" {
+    // Four of the five array keys. The fifth, `qwen4exp.ple.layers`, is the gate of the whole PLE
+    // block: dropping it closes the block instead of missing a key, and the PLE tests above pin
+    // that answer for every field of it. The table walk of the missing-scalar test never sees these
+    // four rows, because array rows live in `array_specs`, not `fixture_specs`.
+    try expect_config_error(.{
+        .omitted_key = "qwen4exp.rope.dimension_sections",
+    }, error.MissingKey);
+    try expect_config_error(.{ .omitted_key = key_ple_layer_multipliers }, error.MissingKey);
+    try expect_config_error(.{ .omitted_key = key_ple_head_offsets }, error.MissingKey);
+    try expect_config_error(.{ .omitted_key = key_ple_head_vocab_sizes }, error.MissingKey);
+}
+
+test "an array key holding a scalar is InvalidValueType, not MissingKey" {
+    // The key is in the file and its entry is a scalar: the array row is dropped and the value
+    // written back under the same key, so one entry of a scalar type sits where `get_int_array`
+    // asks for `.array`. A reader that treated "not an array" as "absent" answers `MissingKey`
+    // here, and a caller cannot tell a wrong type from a missing key.
+    try expect_config_error(.{
+        .omitted_key = key_ple_head_offsets,
+        .added_key = key_ple_head_offsets,
+        .added_value = .{ .uint32 = 16 }, // the count the key prices, as a scalar instead
+    }, error.InvalidValueType);
+    try expect_config_error(.{
+        .omitted_key = "qwen4exp.rope.dimension_sections",
+        .added_key = "qwen4exp.rope.dimension_sections",
+        .added_value = .{ .bool = true },
+    }, error.InvalidValueType);
+    // The other junction of the same chain: a *string* is an array of one element to the reference,
+    // and this reader refuses every non-array alike.
+    try expect_config_error(.{
+        .omitted_key = key_ple_head_vocab_sizes,
+        .added_key = key_ple_head_vocab_sizes,
+        .added_value = .{ .string = "offsets" },
+    }, error.InvalidValueType);
+}
+
+test "the PLE counts are bounded before the arrays they price are read" {
+    // `ngram_size` 9 is one past `ple_ngram_size_max`, and the fixture prices each array's length
+    // from the count it writes, so this file carries nine multipliers where the field holds eight
+    // slots. A reader that filled the field before bounding the count would write past it; bounding
+    // first answers `PleNgramSizeInvalid` and never reaches the array.
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 9 },
+    }, error.PleNgramSizeInvalid);
+
+    // `heads_per_ngram` 0 derives `head_count` 0, so the fixture writes the two per-head arrays
+    // empty: the derived count is refused before their lengths are asked for, which is what keeps
+    // an empty per-head array from being the `InvalidArrayLength` answer instead.
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.heads_per_ngram",
+        .replacement = .{ .uint32 = 0 },
+    }, error.PleHeadCountInvalid);
+
+    // And the array length is not what bounds the counts: the same nine-element multiplier row
+    // under a legal `ngram_size` is the length answer, because the count guard sits in front.
+    try expect_config_error(.{
+        .replaced_key = "qwen4exp.ple.ngram_size",
+        .replacement = .{ .uint32 = 3 },
+        .broken_array_key = key_ple_layer_multipliers,
+        .broken_array = .{ .element_count = 9 },
+    }, error.InvalidArrayLength);
+}
+
+test "a PLE layer index names a layer of this model, on both sides of block_count" {
+    // The fixture's `block_count` is 48, so 47 is the last index the file can name.
+    const last: Config = try config_of(.{
+        .broken_array_key = key_ple_layers,
+        .broken_array = .{ .element_at = .{ .index = 0, .value = 47 } },
+    });
+    try std.testing.expectEqual(@as(u32, 47), last.ple.layers); // the accepted side, read back
+
+    // The other accepted end: 0 is a layer of this model too, so a guard that refused it alongside
+    // the negatives would answer `PleLayerOutOfRange` on this file. The block at layer 0 is a
+    // DeltaNet block, and the array puts the PLE block there.
+    const first: Config = try config_of(.{
+        .broken_array_key = key_ple_layers,
+        .broken_array = .{ .element_at = .{ .index = 0, .value = 0 } },
+    });
+    try std.testing.expectEqual(@as(u32, 0), first.ple.layers); // the layer index, read back
+    try std.testing.expect(injects_ple(&first, 0)); // and the block sits at the layer it names
+    try expect_config_error(.{
+        .broken_array_key = key_ple_layers,
+        .broken_array = .{ .element_at = .{ .index = 0, .value = 48 } },
+    }, error.PleLayerOutOfRange);
+
+    // The half an `int32` key alone never shows: the file's element is signed, and `-1` reads as
+    // 4_294_967_295 in the `u32` field -- past every model's layer count, and a value the
+    // reference's own `static_assert` never had to catch.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_layers,
+        .broken_array = .{ .element_at = .{ .index = 0, .value = -1 } },
+    }, error.PleLayerOutOfRange);
+
+    // Both range guards in one file, and which answers: the layer index is out of range *and* head
+    // 15's size is zero. The layer guard runs first, because it prices the layer the block belongs
+    // to before any head is looked at.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_layers,
+        .broken_array = .{ .element_at = .{ .index = 0, .value = 48 } },
+        .broken_array_key2 = key_ple_head_vocab_sizes,
+        .broken_array2 = .{ .element_at = .{ .index = 15, .value = 0 } },
+    }, error.PleLayerOutOfRange);
+    // The same file with the layer index back inside answers the head guard.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_layers,
+        .broken_array = .{ .element_at = .{ .index = 0, .value = 47 } },
+        .broken_array_key2 = key_ple_head_vocab_sizes,
+        .broken_array2 = .{ .element_at = .{ .index = 15, .value = 0 } },
+    }, error.PleHeadRangeInvalid);
+}
+
+test "a head's offset and row count fit the row index the gather addresses" {
+    // The reference's guard, over every element. The fixture's own sizes are ~2e7, so a pair can
+    // pass each half alone and fail the sum: offset 2_147_483_646 fits `int32`, and adding the
+    // fixture's size for head 7, 20_000_077, gives 2_167_483_723 -- past `maxInt(i32)`.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_head_offsets,
+        .broken_array = .{ .element_at = .{ .index = 7, .value = 2_147_483_646 } },
+    }, error.PleHeadRangeInvalid);
+
+    // The offset past the row index on its own, before any sum is taken.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_head_offsets,
+        .broken_array = .{ .element_at = .{ .index = 3, .value = 2_147_483_648 } },
+    }, error.PleHeadRangeInvalid);
+
+    // The pair exactly at the bound is accepted: the fixture's size for head 5 is 20_000_063, so
+    // offset 2_127_483_584 puts the sum at 2_147_483_647, `maxInt(i32)`. `>` instead of `>=` in the
+    // guard would refuse this file, and every other answer here stays green.
+    const at_bound: Config = try config_of(.{
+        .broken_array_key = key_ple_head_offsets,
+        .broken_array = .{ .element_at = .{ .index = 5, .value = 2_127_483_584 } },
+    });
+    try std.testing.expectEqual(@as(u64, 2_127_483_584), at_bound.ple.head_offsets[5]);
+
+    // A head with no rows: its offset is the fixture's own 180_000_455, so the offset and the sum
+    // both fit and only the zero half of the guard refuses. Dropping that conjunct survives every
+    // other case in this file.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_head_vocab_sizes,
+        .broken_array = .{ .element_at = .{ .index = 9, .value = 0 } },
+    }, error.PleHeadRangeInvalid);
+
+    // The size half at the bound, accepted: the fixture's offset for head 0 is 0, so a size of
+    // exactly `maxInt(i32)` sums to the bound. Widening that half to `>=` refuses this file, and
+    // the test below, where the same half answers before the sum would trap, is what keeps it from
+    // being a guard that only ever refuses.
+    const size_at_bound: Config = try config_of(.{
+        .broken_array_key = key_ple_head_vocab_sizes,
+        .broken_array = .{ .element_at = .{ .index = 0, .value = 2_147_483_647 } },
+    });
+    try std.testing.expectEqual(@as(u64, 2_147_483_647), size_at_bound.ple.head_vocab_sizes[0]);
+
+    // The last head is the one the guard has to reach, not only the first: this is the sixteenth of
+    // sixteen, so a walk that stopped one short of `head_count` would let it through.
+    try expect_config_error(.{
+        .broken_array_key = key_ple_head_vocab_sizes,
+        .broken_array = .{ .element_at = .{ .index = 15, .value = 0 } },
+    }, error.PleHeadRangeInvalid);
+
+    // The last head, accepted: the fixture's offset for head 15 is 300_001_275, and a size of
+    // 1_800_000_000 puts the sum at 2_100_001_275, inside the bound. The element is the sixteenth,
+    // so an accepted file shows the guard walked to it and the value came back in the field.
+    const extra: Config = try config_of(.{
+        .broken_array_key = key_ple_head_vocab_sizes,
+        .broken_array = .{ .element_at = .{ .index = 15, .value = 1_800_000_000 } },
+    });
+    try std.testing.expectEqual(@as(u64, 1_800_000_000), extra.ple.head_vocab_sizes[15]);
+    const short_of_range: Config = try config_of(.{});
+    try std.testing.expectEqual(@as(u64, 0), short_of_range.ple.head_vocab_sizes[16]);
+}
+
+test "injects_ple names exactly the layer the `ple.layers` array holds" {
+    const config: Config = try config_of(.{});
+    try std.testing.expect(injects_ple(&config, 1)); // the real shard's layer: PLE injects
+    try std.testing.expect(!injects_ple(&config, 0)); // below it
+    try std.testing.expect(!injects_ple(&config, 2)); // above it, a DeltaNet layer
+    try std.testing.expect(!injects_ple(&config, 47)); // the last layer of the fixture's model
+
+    // The layer the file names, read from the array and asked back: a reader that hard-coded 1, or
+    // left the field at its zero, answers differently at 47 and at 1.
+    const high: Config = try config_of(.{
+        .broken_array_key = key_ple_layers,
+        .broken_array = .{ .element_at = .{ .index = 0, .value = 47 } },
+    });
+    try std.testing.expect(injects_ple(&high, 47));
+    try std.testing.expect(!injects_ple(&high, 1));
+
+    // No PLE block at all: the gate key is gone, so every field of `Ple` is zero and no layer
+    // injects -- including layer 0, which is the index the zeroed field names.
+    const none: Config = try config_of(.{ .omitted_key = key_ple_layers });
+    try std.testing.expect(!injects_ple(&none, 0));
+    try std.testing.expect(!injects_ple(&none, 1));
+}
+
+test "a PLE head size past the row index is refused before that sum is taken" {
+    // The fixture cannot express this pair: `Element_at.value` is `i64`, so the largest size a
+    // broken row can carry is `maxInt(i64)`, and the bound plus that still fits a `u64` -- that sum
+    // would not trap. The call goes to the guard directly, the way the test below goes to the array
+    // reader. The offset is at the bound and the size is `maxInt(u64)`, the pair whose sum would
+    // trap: without the size half of the guard, `offset + size` is a `u64` overflow and the answer
+    // is `panic: integer overflow`, not the `PleHeadRangeInvalid` the test asks for.
+    var ple: Ple = .{};
+    // A `Ple` assembled field by field starts where `read_ple` starts: every field at zero, the
+    // three array fields included, which is the answer a file with no PLE block gives back.
+    try std.testing.expectEqual(std.mem.zeroes(Ple), ple);
+    ple.head_count = 1;
+    ple.head_offsets[0] = ple_head_range_max; // `maxInt(i32)`, the bound itself
+    ple.head_vocab_sizes[0] = std.math.maxInt(u64); // past any bound the sum could hold
+    try std.testing.expectError(error.PleHeadRangeInvalid, check_ple_head_ranges(&ple));
+}
+
+test "an array read zeroes the caller's slots past the elements the file holds" {
+    // `read_ple` zeroes the whole `Ple` struct before it asks for any array, so no fixture shows
+    // what this reader does with the slots past an array's count. This call hands it a field full
+    // of a value the fixture's rows never hold, and asks for the fixture's three multiplier rows
+    // out of the eight slots the field has.
+    var buffer: [fixture_buffer_bytes]u8 = undefined;
+    var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{});
+    defer gguf.deinit(&file, std.testing.allocator);
+    var slots: [ple_ngram_size_max]u64 = @splat(std.math.maxInt(u64));
+    try get_int_array(&file, key_ple_layer_multipliers, u64, &slots, 3);
+    try std.testing.expectEqual(@as(u64, 23_703_573_157_769), slots[0]);
+    try std.testing.expectEqual(@as(u64, 20_109_073_645_365), slots[1]);
+    try std.testing.expectEqual(@as(u64, 8_052_911_324_071), slots[2]);
+    for (slots[3..]) |slot| try std.testing.expectEqual(@as(u64, 0), slot); // the five others
 }

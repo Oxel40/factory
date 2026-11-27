@@ -154,8 +154,13 @@ pub const Builder = struct {
             i64 => .{ .value_type = .int64, .bits = u64 },
             else => @compileError("add_int writes GGUF integers, not " ++ @typeName(T)),
         };
-        assert(@sizeOf(field.bits) == @sizeOf(T)); // Same width: the bitcast cannot change size.
-        assert(@typeInfo(field.bits).int.signedness == .unsigned); // What `put_int` truncates.
+        // Both facts are properties of the type `T` picked the switch above, so the compiler
+        // settles them: `@bitCast` below takes only equal-width operands, and no value can bring a
+        // width the type id does not name.
+        comptime {
+            assert(@sizeOf(field.bits) == @sizeOf(T)); // Same width: the bitcast keeps the bits.
+            assert(@typeInfo(field.bits).int.signedness == .unsigned); // What `put_int` truncates.
+        }
         try self.put_entry_head(key, field.value_type);
         try self.put_int(field.bits, @bitCast(value)); // Signedness only; the bits are the value.
     }
@@ -179,9 +184,59 @@ pub const Builder = struct {
         try self.put_int(u64, @bitCast(value)); // the same rule, one width up
     }
 
+    /// A metadata entry whose value is an array of fixed-width integers: the entry head, then the
+    /// array's own twelve-byte head (element type id, then element count), then every element at
+    /// its own width. The mirror of `metadata.zig`'s `parse_array`, which reads that head and then
+    /// skips `count * width` bytes without decoding them. `T` picks the type id from the same table
+    /// `add_int` uses, and the count written is `elements.len`, so a call cannot state a count its
+    /// bytes contradict. As in `add_string_array` below, there is deliberately no `array_count_max`
+    /// check: a caller runs out of buffer long before 1 << 24 elements fit.
+    pub fn add_int_array(
+        self: *Builder,
+        key: []const u8,
+        comptime T: type,
+        elements: []const T,
+    ) Error!void {
+        const field: struct { value_type: ValueType, bits: type } = switch (T) {
+            u8 => .{ .value_type = .uint8, .bits = u8 },
+            i8 => .{ .value_type = .int8, .bits = u8 },
+            u16 => .{ .value_type = .uint16, .bits = u16 },
+            i16 => .{ .value_type = .int16, .bits = u16 },
+            u32 => .{ .value_type = .uint32, .bits = u32 },
+            i32 => .{ .value_type = .int32, .bits = u32 },
+            u64 => .{ .value_type = .uint64, .bits = u64 },
+            i64 => .{ .value_type = .int64, .bits = u64 },
+            else => @compileError("add_int_array writes integer arrays, not " ++ @typeName(T)),
+        };
+        // Same width as `add_int`: the bitcast below cannot change the element's size. The switch
+        // above picks both types from `T`, so the compiler checks this and no element can bring a
+        // width the type id does not name.
+        comptime {
+            assert(@sizeOf(field.bits) == @sizeOf(T));
+        }
+        const element_id: u32 = @backingInt(field.value_type);
+        try self.put_entry_head(key, .array);
+        const head: u64 = self.position; // where the array's own head starts
+        try self.put_int(u32, element_id);
+        try self.put_int(u64, @intCast(elements.len));
+        var element_bytes: u64 = 0;
+        for (elements) |element| {
+            // signedness only; the bits written are the element's own
+            try self.put_int(field.bits, @bitCast(element));
+            element_bytes += @sizeOf(T); // each element carries its own width and no prefix
+        }
+        // Both postconditions sit on bytes just written: the element id's low byte is the head
+        // byte, so an id written after the count would land elsewhere, and the cursor sits at
+        // twelve bytes past the array's head plus one width per element.
+        assert(self.buffer[head] == @as(u8, @truncate(element_id)));
+        assert(self.position == head + 12 + element_bytes);
+    }
+
     /// A metadata entry whose value is an array of strings: the entry head, then the array's own
-    /// twelve-byte head (element type id, then count), then every element. There is deliberately
-    /// no `array_count_max` check: a caller runs out of buffer long before 1 << 24 elements fit.
+    /// twelve-byte head (element type id, then count), then every element. The array of integers
+    /// is `add_int_array` above; this one takes `[]const []const u8` and refuses every other
+    /// element type when it is compiled. There is deliberately no `array_count_max` check: a
+    /// caller runs out of buffer long before 1 << 24 elements fit.
     pub fn add_string_array(
         self: *Builder,
         key: []const u8,
@@ -515,6 +570,72 @@ test "an empty string array takes twelve bytes and parses back as zero elements"
     try std.testing.expectEqual(@as(u64, 0), entry.value.array.count);
     try std.testing.expectEqual(@as(u64, 0), entry.value.array.bytes.len);
     try std.testing.expectEqual(@as(u64, 54), cursor.position); // the head was still consumed
+}
+
+test "add_int_array writes an int32 array the parsers read back with its type and count" {
+    var buffer: [512]u8 = undefined;
+    var builder: Builder = try Builder.init(&buffer, 0, 1);
+    // the real shard's `qwen4exp.rope.dimension_sections`
+    const sections = [_]i32{ 11, 11, 10, 0 };
+    try builder.add_int_array("qwen4exp.rope.dimension_sections", i32, &sections);
+    const file: []const u8 = try builder.finish(example_alignment, &.{});
+    var cursor: Cursor = .{ .bytes = file, .position = gguf_header.header_size_bytes };
+    const entry = try gguf_metadata.parse_entry(&cursor);
+    try std.testing.expectEqualStrings("qwen4exp.rope.dimension_sections", entry.key);
+    const array = entry.value.array; // the entry the parser read back
+    try std.testing.expectEqual(@as(u64, 4), array.count);
+    try std.testing.expectEqual(ValueType.int32, array.element_type);
+    try std.testing.expectEqual(@as(u64, 16), array.bytes.len); // four elements at four bytes
+    var elements: Cursor = .{ .bytes = array.bytes, .position = 0 };
+    for (sections) |section| try std.testing.expectEqual(section, try elements.read_i32());
+    // The head is the sixteen bytes between the key and the elements: the entry's own type id,
+    // then the array's 4-byte element id and its 8-byte count. The key is 32 bytes, so the
+    // entry's type id sits right after it.
+    const head_at: u64 = gguf_header.header_size_bytes + 8 + 32;
+    try std.testing.expectEqual(@as(u8, 9), file[head_at]); // the entry holds an array ...
+    try std.testing.expectEqual(@as(u8, 5), file[head_at + 4]); // ... of int32s ...
+    try std.testing.expectEqual(@as(u8, 4), file[head_at + 8]); // ... four of them ...
+    try std.testing.expectEqual(@as(u8, 11), file[head_at + 16]); // ... and the first is 11
+    try std.testing.expectEqual(@as(u64, 96), @as(u64, file.len)); // 24 + 8 + 32 + 4 + 12 + 16
+}
+
+test "add_int_array writes one uint64 element, and an empty array is an array of count zero" {
+    var buffer: [512]u8 = undefined;
+    var builder: Builder = try Builder.init(&buffer, 0, 2);
+    const one = [_]u64{23_703_573_157_769}; // the real shard's first `ple.layer_multipliers`
+    try builder.add_int_array("m", u64, &one);
+    try builder.add_int_array("e", u64, &.{});
+    const file: []const u8 = try builder.finish(example_alignment, &.{});
+    var cursor: Cursor = .{ .bytes = file, .position = gguf_header.header_size_bytes };
+    const filled = (try gguf_metadata.parse_entry(&cursor)).value.array;
+    const empty = (try gguf_metadata.parse_entry(&cursor)).value.array;
+    try std.testing.expectEqual(@as(u64, 1), filled.count);
+    try std.testing.expectEqual(@as(u64, 8), filled.bytes.len); // one element, at its own width
+    try std.testing.expectEqual(ValueType.uint64, filled.element_type);
+    try std.testing.expectEqual(
+        @as(u64, 23_703_573_157_769),
+        std.mem.readInt(u64, filled.bytes[0..8], .little),
+    );
+    try std.testing.expectEqual(@as(u64, 0), empty.count); // the writer writes what it is handed;
+    try std.testing.expectEqual(@as(u64, 0), empty.bytes.len); // the reader decides what it means
+}
+
+test "add_int_array lands in a buffer of its exact size, and a byte less is BufferFull" {
+    // 24 header + 8 + 1 key + 4 type id + 12 array head + 2 x 4 elements = 57 bytes.
+    var full: [57]u8 = undefined;
+    var tight: [56]u8 = @splat(0xa5);
+    const elements = [_]i32{ 1, -2 };
+    var builder: Builder = try Builder.init(&full, 0, 1);
+    try builder.add_int_array("k", i32, &elements);
+    try std.testing.expectEqual(@as(u64, 57), builder.position); // the whole entry, no slack
+    var short_builder: Builder = try Builder.init(&tight, 0, 1);
+    const short = short_builder.add_int_array("k", i32, &elements);
+    try std.testing.expectError(Error.BufferFull, short);
+    // 24 + 8 + 1 + 4 of entry head, 12 of array head, and the first element: the second one's four
+    // bytes are the refused write, and nothing after 53 was consumed.
+    try std.testing.expectEqual(@as(u64, 53), short_builder.position);
+    try std.testing.expectEqual(@as(u8, 0xa5), tight[53]); // the refused write copied nothing
+    try std.testing.expectEqual(@as(u8, 1), tight[49]); // the element that fit is little-endian
 }
 
 test "a file with no entries and no tensors is a header, padding and the data" {
