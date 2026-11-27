@@ -2078,6 +2078,127 @@ Put them in `src/ops/`, one concern per file.
   inputs (no overflow).
 - Each function cites the Strata line it ports.
 
+## T-108: Move the config fixture and tests out of `src/model/config.zig`
+status: todo
+
+`src/model/config.zig` is the top hotspot of the last 20 tasks (3 tasks, 1,861 lines changed,
+2,383 lines now). Only about 600 of those lines are product code. From `const Spec = struct`
+(line ~599) to the end, it is the synthetic-GGUF fixture (`fixture_specs`, `array_specs`,
+`Fixture`, `build_fixture`, `write_entry`, `write_array_entries`, `parse_fixture`, the byte-map
+constants) and the tests built on it. Every task that adds a config key regenerates the whole
+file: T-107's plan reproduced 2,164 lines to add about 220. This is the same move T-067 made for
+quant.
+
+- Move the fixture to `src/model/testing.zig`, a file only tests import, as
+  `src/quant/testing.zig` and `src/gguf/testing.zig` do. Its helpers keep (or get) their
+  `/// Test helper` comments, so the mutation tool leaves them alone.
+- Move the tests that use the fixture to `src/model/config_test.zig`. Tests that need no fixture
+  may stay next to the code they test; the planner decides which, and says why.
+- Register both files in `src/model.zig`'s test block.
+- Move the code; do not rewrite it. Every test keeps its name and its body. The test-only imports
+  of `config.zig` (`gguf_builder`, `gguf_tensor_info`, `gguf_header`) move with it.
+- A private name the tests need becomes `pub` in `config.zig`, and only that.
+- Do not touch `src/model/weights.zig`; its own fixture is a later task.
+
+### Acceptance
+- `zig build test` passes with the same `tests` count as the base.
+- `src/model/config.zig` is at most 700 lines and holds no `test` block that uses the fixture,
+  and no fixture declaration.
+- A mutation run of the file, `fitness/mutate.sh . "$TMPDIR/m" HEAD src/model/config.zig`, plants
+  no mutant in fixture code and leaves no unclaimed survivor.
+- Only `src/model/`, `src/model.zig` and `tests/equivalent_mutants.jsonl` change.
+
+## T-109: One `Config.validate` that every consumer of a `Config` can rely on
+status: todo
+
+`Config` is documented as a plain struct a caller may build by hand (`config.zig:33`), but its
+range checks run only inside `from_metadata`: the PLE head ranges (`check_ple_head_ranges`), the
+PLE lengths and counts, and the three relations of the private `validate`. So every consumer that
+indexes an array by a config count, or multiplies counts into a dimension, has to repeat those
+guards or panic. T-097's `Binder.derived()` (`src/model/weights.zig`) repeated part of them, and
+both nits of its approval are the part it missed. Measured at T-097's base: a hand-built `Config`
+with PLE `head_count = 100` panics with `index out of bounds: index 64, len 64`, and
+`head_offsets[0] = maxInt(u64)` panics with `integer overflow`. The MoE, DeltaNet and PLE tasks
+ahead (T-100 to T-103) all consume a `Config`, so settle this before them.
+
+- Make `pub fn validate(config: *const Config) Error!void` the one place every relation and range
+  of a `Config` is checked: the three relations it checks today, plus every check
+  `from_metadata`'s helpers make on values after they are read (PLE head count against the array
+  lengths, head ranges, ngram size, PLE layer index against `block_count`). Checks of the file's
+  shape (a missing key, a wrong type, a value no `u32` holds) stay where they are.
+- `from_metadata` calls it last, as now, so a `Config` it returns has passed it.
+- `weights.zig`'s binder calls `validate` before `derived()` prices anything, and drops each guard
+  of its own that `validate` now covers. It keeps `dimension_range` and `product`: those price a
+  tensor, which is the binder's concern.
+- Every operating error stays an error; no new `@intCast` on a config count without a guard
+  before it.
+
+### Acceptance
+- Tests build a `Config` by hand (no GGUF), call `validate`, and get the named error, never a panic,
+  for each check: the two measured inputs above, PLE `head_count` one past the arrays, a head
+  range whose sum wraps `u64`, a PLE layer at `block_count`, and each of today's three relations.
+  A valid hand-built `Config` passes.
+- `derived()` on a `Config` that `validate` refuses is never reached in the binder; a test shows
+  the binder answering `validate`'s error.
+- The two T-097 nits in T-090 (`ple_dim` and `ple_conv_kernel` priced with a bare `@intCast`) are
+  fixed by this task; say so in the report, and T-090 drops them.
+- Only `src/model/` and `tests/equivalent_mutants.jsonl` change.
+
+## T-110: Fix the nine bad source citations
+status: todo
+
+`fitness/citations.sh . /home/erik/Documents/gits/Strata` reports 9 bad citations, all of them
+older than the gate that now stops the count rising (`citations-never-grow`). Fixing them brings
+that gate's floor to 0, so every later bad citation fails it.
+
+```
+src/ops/delta_net.zig:43             ggml/src/ggml-cpu/ops.cpp:1479-1488   line 1479 is blank
+src/ops/hyper.zig:15                 qwen4exp.cpp:284                      line 284 is blank
+src/ops/ple_rows.zig:39              src/models/qwen4exp.cpp:94            line 94 is blank
+src/ops/rope.zig:119                 ops.cpp:6063-6080                     line 6080 is blank
+tests/golden/gdn_step_test.zig:173   ggml/src/ggml-cpu/ops.cpp:1479-1488   line 1479 is blank
+tests/golden/gen/dense_attn.c:334    ggml/src/ggml-cpu/ops.cpp:5645-5683   line 5645 is blank
+tests/golden/gen/dense_attn.c:549    ggml/src/ggml-cpu/ops.cpp:5645-5657   line 5645 is blank
+tests/golden/gen/gdn_step.c:100      src/models/qwen4exp.cpp:912-913       line 912 is blank
+tests/golden/ops/README.md:428       ggml/src/ggml-cpu/ops.cpp:5645-5657   line 5645 is blank
+```
+
+For each one, read the cited lines and the sentence that cites them, and point the citation at the
+lines that say what the sentence claims. Where a short name (`ops.cpp`, `qwen4exp.cpp`) matches two
+files in the reference trees, write the longer path that names one. Change nothing but citations:
+if a sentence turns out to be false, fix the sentence too and say so in the report.
+
+### Acceptance
+- `fitness/citations.sh` reports `bad 0`, and `citations_bad` is 0.
+- The report lists each citation before and after, with the line the new one points at.
+- Only comment and Markdown lines change; `tests/golden/gen/*.c` changes leave the golden files
+  byte-identical (`golden-regen` passes).
+
+## T-111: Find why `hc_mix_test` fails in ReleaseSafe
+status: todo
+
+T-107's retro measured `zig build test -Doptimize=ReleaseSafe` failing at that task's base:
+`hc_mix_test`'s golden comparison is off by up to 5 ULP against its ±1 limit. The same test passes
+in Debug, which is all the fitness gates run. The golden values come from ggml's CPU code, so a
+mode that changes our float results (fused multiply-add, vectorized reduction order, a different
+`exp`) means either the op is not computing what ggml computes, or the bound only holds by luck in
+Debug. Later tasks will run the model in ReleaseFast, where the same drift would look like a
+wrong layer.
+
+- Reproduce it at this task's base, in ReleaseSafe and ReleaseFast. Name every golden test that
+  fails in either mode, not only `hc_mix_test`.
+- Find the cause for each: which operation's result differs between modes, and why (a fused
+  `@mulAdd` the optimizer forms, a reduction it reorders, a library function it swaps).
+- Fix it so the op computes the same arithmetic in every mode, as ggml's scalar path does (for
+  example, an explicit order of operations, or `@setFloatMode(.strict)` in that function), without
+  loosening any ULP limit. If a limit truly has to change, stop and ask in
+  `factory/questions/T-111.md` with the measurements.
+
+### Acceptance
+- `zig build test` passes in Debug, ReleaseSafe and ReleaseFast. The report quotes all three.
+- The report names the cause of each failure, with the measured ULP difference before and after.
+- No ULP limit changes.
+
 ## T-099: `app forward --check`: run the model and compare it with the reference, layer by layer
 status: todo
 
@@ -2766,6 +2887,15 @@ comment is right. Leave it as it is.)
 >   failed at `:106` before that range check was reached — so it restates a weaker bound on a value the
 >   line above already fixes bit-exactly. Delete it, or restate it against a quantity the pins do not
 >   already fix.
+
+### From the humans (2026-11-27, T-106 retro proposal 3)
+
+> - The doc comment of `fixture_specs` (`src/model/config.zig`, or `src/model/testing.zig` after
+>   T-108) says the fixture's values are "every one of them `uint32` or `float32` in the real
+>   file". Two are not: `general.architecture` is a string, and `qwen4exp.ple.layers` is
+>   `array<int32>`. Say "every one of them but `general.architecture`, a string, and
+>   `qwen4exp.ple.layers`, `array<int32>` there". The T-097 nits on `ple_dim`, `ple_conv_kernel`
+>   and `ple_rows_min` belong to T-109: drop them here once T-109 is done.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
