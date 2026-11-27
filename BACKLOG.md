@@ -2109,7 +2109,7 @@ quant.
 - Only `src/model/`, `src/model.zig` and `tests/equivalent_mutants.jsonl` change.
 
 ## T-109: One `Config.validate` that every consumer of a `Config` can rely on
-status: todo
+status: in-progress
 
 `Config` is documented as a plain struct a caller may build by hand (`config.zig:33`), but its
 range checks run only inside `from_metadata`: the PLE head ranges (`check_ple_head_ranges`), the
