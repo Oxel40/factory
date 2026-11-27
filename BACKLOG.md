@@ -2079,7 +2079,7 @@ Put them in `src/ops/`, one concern per file.
 - Each function cites the Strata line it ports.
 
 ## T-108: Move the config fixture and tests out of `src/model/config.zig`
-status: in-progress
+status: done
 
 `src/model/config.zig` is the top hotspot of the last 20 tasks (3 tasks, 1,861 lines changed,
 2,383 lines now). Only about 600 of those lines are product code. From `const Spec = struct`
@@ -2519,7 +2519,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2896,6 +2896,22 @@ comment is right. Leave it as it is.)
 >   `array<int32>`. Say "every one of them but `general.architecture`, a string, and
 >   `qwen4exp.ple.layers`, `array<int32>` there". The T-097 nits on `ple_dim`, `ple_conv_kernel`
 >   and `ple_rows_min` belong to T-109: drop them here once T-109 is done.
+
+### Nits from T-108 (Move the config fixture and tests out of `src/model/config.zig`)
+
+> - `src/model/config_test.zig:1-6` — the header says "every one builds a metadata-only GGUF with the
+>   fixture of `testing.zig`, parses it with `gguf/file.zig`" and "Each test declares its own
+>   `fixture_buffer_bytes` buffer"; both are false for 2 of the 41 tests in the file: `:185` ("row i
+>   of `key_reads` names field i of `Config`, and the fixture holds every key") compares the two
+>   tables through `has_fixture_key`/`arrays_named_by_reads` and builds no GGUF, and `:1198` ("a PLE
+>   head size past the row index is refused before that sum is taken") hands a hand-assembled `Ple`
+>   to `check_ple_head_ranges` and never reaches `from_metadata`. Verified by scanning each of the 41
+>   bodies for `parse_fixture`/`build_fixture`/`config_of`/`expect_config_error`: 39 hit, 2 do not.
+>   Scope the quantifier instead of deleting the sentence, e.g. "all but two tests build a
+>   metadata-only GGUF …; those two ask about the fixture's tables, or about a `Ple` assembled by
+>   hand." This fix contradicts plan-authored text — plan.md:1061 and plan.md:1064 (Appendix B's
+>   fence) under §9's "no comment is re-flowed except the two `config.zig` header lines" — so the
+>   follow-up task must say it is amending that sentence.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
