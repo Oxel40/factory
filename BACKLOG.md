@@ -1992,7 +1992,7 @@ No new field and no new metadata key in this task.
 - `app inspect` on the real model prints exactly what it prints today.
 
 ## T-106: Layer kinds and the PLE scalars in the model configuration
-status: in-progress
+status: done
 
 Milestone M3. Needs T-096. Add to `Config` what the layers need beyond what it reads today (it
 already has the MoE, DeltaNet, hyper-connection and attention sizes):
