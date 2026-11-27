@@ -2059,7 +2059,7 @@ binding only resolves offsets.
 - No `std.mem.eql` chain over names in a hot path: names are resolved once, at bind time.
 
 ## T-098: The layers' glue ops: L2 norm, gated RMSNorm, softplus and the sigmoid gates
-status: todo
+status: in-progress
 
 Milestone M3. The small elementwise steps the layers need between the M2 ops. Port each from
 Strata, operation for operation, with the epsilon in the same place:
