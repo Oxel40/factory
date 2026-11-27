@@ -6,4 +6,5 @@
 
 test {
     _ = @import("model/config.zig");
+    _ = @import("model/weights.zig");
 }

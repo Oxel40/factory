@@ -1,0 +1,7 @@
+- 09:02:23Z started T-097: Bind a layer's weights by name (branch factory/T-097-20261127T090217Z, base 28a700969359)
+- 10:32:26Z planner attempt 1 wrote an incomplete plan: cites Appendix A, but no heading has it; cites Appendix B, but no heading has it
+- 10:35:18Z applied the plan's code: 2 applied, 0 not
+- 11:35:14Z round 1: fitness gates pass
+- 12:04:14Z round 1: evaluator verdict REVISE
+- 12:52:19Z round 2: fitness gates pass
+- 13:19:20Z round 2: evaluator verdict APPROVE
