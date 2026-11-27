@@ -229,6 +229,12 @@ spent without being measured or evaluated.
   gate). A dead line is not a density token: pin every copied field the way the sibling does
   (`gdn_step_test.zig:429` compares `measured_ulp[case_index]` with `report.worst_ulp`) and replace the dead inequality
   with the per-case equality its comment states (`values * 4 == last_byte - first_byte - 16`).
+- When feedback names a guard or range check that one line is missing, the finding is the **family**: grep every
+  assignment to that value in the function and guard them all in the same round, and treat your own previous round's
+  `## Concerns` entry that names the same hazard as part of the item, not as a note. T-097's round 2 wrapped the
+  `conv_columns` sum in `dimension_range` and left `ple_dim` and `ple_conv_kernel` priced by a bare `@intCast` — the
+  one pricing path with no range guard, named in its own round-1 Concerns — and that line came back as the APPROVE's
+  nit, where no role is obliged to fix it.
 - A hand-plant's restore point is a `$TMPDIR` copy of the file, never `git checkout --`: in this sandbox it exits
   non-zero and leaves every edit in the working tree. T-064 round 2 believed five plants had been reverted while all
   five were still live, so four of that pass's "killed" results were cumulative and its report's evidence came from a

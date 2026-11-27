@@ -84,28 +84,30 @@ which names the problems.
   `grep -n '§' plan.md`, confirming every section your text cites has a **body** — a heading whose next
   non-blank line is a heading is an empty one, and a body filed under the *next* appendix's heading is
   the same failure. So is a named appendix the text cites but never writes (T-054 named "Appendix A"
-  eight times and never appended it; the implementer wrote 411 lines from §4's signatures instead of
-  pasting the measured 265), and a section whose body is still a placeholder such as `- draft` (T-040's
-  attempt 2 left §2–§9 that way). The orchestrator checks these, but run the two cheap greps yourself over what
+  eight times; the implementer wrote 411 lines from §4's signatures), and a body still the placeholder `- draft`
+  (T-040's attempt 2 left §2–§9 that way). The orchestrator checks these, but run the two cheap greps yourself over what
   is on disk, because its appendix rule is satisfied by the name appearing in *any* heading: `grep -o
   'Appendix [A-Z0-9]\+' plan.md | sort -u` beside `grep -n '^## Appendix' plan.md`, and every `§N.M` you cite
-  beside a heading of that exact number (a flat §2 has no §2.2). The checker's citation pattern is `§[0-9]+(\.[0-9]+)*`,
-  so a §Tests item is cited as `§7 item 11`, never `§7.11` (T-079, T-082 and T-077 each lost an attempt to that form,
-  always beside a real gap). The plan is not finished until the *last* appendix it cites is on disk: T-056's attempt 1 stopped after Appendix B
-  with C unwritten and only a stray `§2.2` got the plan rejected, so a 30-minute retry bought back what one `grep` finds. An
+  beside a heading of that exact number (a flat §2 has no §2.2). Cite a §Tests item as `§7 item 11`, never `§7.11`:
+  the checker's pattern is `§[0-9]+(\.[0-9]+)*`, and three lost attempts carried that form beside a real gap. The plan is not finished until
+  the *last* appendix it cites is on disk (T-056 stopped after Appendix B; a stray `§2.2` was its only complaint). An
   appendix's fenced block is that file's *bytes*, blank lines included: append the output of
   `cat "$scratch/file.zig"`, never retyped text, then re-count the fence in the plan you wrote (`awk` the block
   out of `plan.md` into `wc -l`) so it equals the heading's `(N lines`, §3's table and §6's `wc -l` Check —
   T-060 wrote 61 in all three and pasted 55. For a block *appended* to an existing file the base is a
   fourth owner: the fence count must equal §3's `+N` **and** `Check_after − wc -l (base)`, and the pasted range
-  is `base+1..end`, never a line number remembered from the scratch tree. T-058's Appendix D is "lines 837–1069
-  of the measured file" over an 833-line base: 233 fenced lines against a §3 row of `+236`, and the three lost
-  lines are the blank and the two `@import("ops")` consts the block needs to compile — the implementer invented
-  their wording. The same count goes stale the other
-  way, when the appendix grows after §3/§6/§8 were written from a shorter draft: T-065's Appendix B.1 holds 508 fenced
-  lines while §3's row, §6's `wc -l` Check and §8 kept the draft's `320` — an unreachable Check and a
-  `fitness-prediction` wrong on every size metric. After the last appendix lands, re-derive those three numbers from the
-  fence.
+  is `base+1..end`, never a line number remembered from the scratch tree. T-058's Appendix D pasted the wrong
+  233-line range of an 833-line base against a §3 row of `+236`, and the implementer invented the three lines the
+  block needed to compile. The same counts go stale the other way, when the fence grows after §3/§6/§8 were
+  written from a shorter draft (T-065: 508 fenced lines, three owners still saying `320`): after the last appendix
+  lands, re-derive all three from the fence.
+- A fixture that hands a **name** to a struct field pins nothing while a twin pair shares one stored shape: T-097's
+  binder asserted `info.name` for 6 of its 63 bound fields and stored `attn_k`/`attn_v` alike, so swapping the two
+  name literals in the binder — and the two `hc_attn`/`hc_ffn` tags — survived every gate, and no mutant operator
+  reaches a pairing (the operators are the list at the head of `fitness/analyzer/src/mutants.zig`). §Tests walks one
+  whole bound block's `@typeInfo(S).@"struct".field_names` against that struct's fixture table, and the fixture
+  separates each twin pair wherever the format allows (`attention_value_length != attention_key_length`); where the
+  checkpoint really does store a pair alike, that name walk is the only pin.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are
@@ -138,9 +140,9 @@ which names the problems.
   fill §8, take each kill's mechanism from the run's own `killed_by=` field: `killed_by=compilation`
   (an unused capture) is the compiler, not a test, and §8 crediting a test with it is a false claim —
   T-057's §8 credited the `unwritten` prefill for a statement-delete that never compiled, and its
-  planner spent ~30 of its 80 minutes on three such passes for that one sentence. Nor do §6 Steps assign a
-  mutant run to the implementer: T-009's step 7 did, and its implementer ran 32 mutants — the
-  slowest implement so far — to find two cases the plan should simply have named in §Tests.
+  planner spent ~30 of its 80 minutes on three such passes for that one sentence. Nor do §6 Steps assign a mutant
+  run to the implementer (T-009's step 7: 32 mutants, the slowest implement so far, for two cases §Tests should
+  simply have named).
 - Never put a whole-tree mutation run in §6 Steps, and never name a report file for the
   implementer to write. A mutation pass over all of `src/` runs ~500 s with the worktree diff
   unchanged — that is the watchdog's stall (900 s, status 3) — and the implementer may write only
@@ -172,8 +174,7 @@ which names the problems.
   outlived the plan. Print the column with `awk` over the two pasted literals and paste what it gives.
   T-026's §3 promised "126 changed lines (63 removed, 63
   added)" from GNU `diff`'s changed-line *pairs* while `git diff --numstat` reports 64/64 for the
-  same edit; the implementer spent a Deviations paragraph and the evaluator a conformance paragraph
-  on the artifact, and a §6 step calling any other count "a mistake" read as a real deviation. One measured count can
+  same edit — the command's artifact, and a §6 step calling any other count "a mistake" read as a real deviation. One measured count can
   still leave the plan twice with **two** values, and the copy inside an appendix fence is the one pasted verbatim:
   T-083's Appendix D printed `zig_f32_exp_vs_glibc_expf=100`, §4 said 100, its Appendix A comment said 102, and that
   split turned the round's one nit into a three-way dispute no role could settle from the plan. After the last
@@ -185,28 +186,23 @@ which names the problems.
   `expf`), not to the topic: name them in the sentence, or the number can be neither re-derived nor refuted.
 - A dictated comment that explains *why* a flag or guard is needed states a fact about the case where it is
   absent, so write it from the appendix row that measured that absent case and never extend a probe's chosen
-  premise to its converse. T-063 measured nine rows of compiler macros and still dictated three false reasons for its
-  own flags: "zig cc otherwise targets the machine that runs it" (its row 1: the default target defines no wider macro
-  at all), "a compiler that defines `__AMX*__` was told to target a CPU by name" (row F *picked* `-march=sapphirerapids`
-  to stand for that case; `-mamx-tile` alone defines it), and "`-mno-sse3` drops `__SSE3__` and with it `__SSSE3__`,
-  `__SSE4_1__` and `__SSE4_2__"` — four names for the five its own row 3 lists. Each is one grep over a block the plan
-  already pasted. A claim that two things *differ* is that claim one level up: diff the two bodies or paste the measured
-  delta, never just their names. "each pair is a different polynomial, and each moves every output word" went out
-  because the plan cited `vec.h` line numbers for three `ggml_v_expf` overloads and never compared their bodies — the
-  `__m128` and `__m256` pairs take the same coefficients and differ only in FMA fusion (0 of 640 SwiGLU words move under
-  `-mavx2 -mfma`), and only the `__m512` pair is another polynomial (3 move). A stated duration is the same claim: §6
+  premise to its converse. T-063 measured nine rows of compiler macros and still dictated false reasons for its
+  own flags ("zig cc otherwise targets the machine that runs it", where its own row 1 defines no wider macro at all;
+  row F *picked* `-march=sapphirerapids` to stand for "a compiler that defines `__AMX*__` was told to target a CPU by
+  name"). Each is one grep over a block the plan already pasted. A claim that two things *differ* is that claim one
+  level up: diff the two bodies or paste the measured delta, never just their names — the plan cited `vec.h` line
+  numbers for three `ggml_v_expf` overloads whose `__m128` and `__m256` bodies take the same coefficients (0 of 640
+  SwiGLU words move under `-mavx2 -mfma`), and only the `__m512` pair is another polynomial (3 move). A stated duration is the same claim: §6
   said "about 30 s" cold where its own Appendix C measured 10.7 s and 22.9 s; T-093's `2 675 ms cold` is 23 487 ms in a session with
   no cached ggml objects, so name the cache state and the command that cleared it — the `golden_regen_ok` gate will use that figure
   as its budget.
 - A §Tests list that names each guard once is not coverage when the change has two entry points or a guard on
   emptiness: three of T-059's seven survivors came from that. Its `cases->count == 0` guard survived because every §7
   truncation case fed a **non-empty** buffer to the single-case reader, so `OpCases::init`'s guard was never the one
-  that refused, and a framing limit was never reached because §7 drove the whole buffer through `OpCase::read` while
-  only the framing test walks `init` then `next`. When the change adds a reader with two entry points, name each
+  that refused, and the framing limit was never reached because §7 drove the whole buffer through `OpCase::read`. When the change adds a reader with two entry points, name each
   refusal **twice**, once per entry point, and give every `== 0` / empty-input guard the empty input as its own case. A guard on an
-  argument *count* has that member too: `[ $# -lt 2 ]` accepts `--out ''`, so T-093's `--out ""` run did a full generator pass and
-  then tried to write the golden tree under `/` — §7 names the empty value beside the missing one, and the comment calling that guard
-  sufficient goes false with it.
+  argument *count* has that member too: `[ $# -lt 2 ]` accepts `--out ''`, so T-093's `--out ""` run did a full generator
+  pass and tried to write the golden tree under `/` — §7 names the empty value beside the missing one.
   Write an over-limit fixture as a **literal**, never `limit + 1`: §7's `op_aux_count_max + 1` survived the mutant
   `op_aux_count_max = 129` because a limit mutant moves the guard and its input together. A **tolerance** bound set to
   the measurement it judges (an ulp limit copied from a sibling golden test) is that mutant with its input built in:
@@ -214,27 +210,31 @@ which names the problems.
   them, and it was T-082's lone survivor and its whole extra round. Dictate the equality the siblings already hold —
   `expectEqual(mrope_ulp_max, worst_of_both)`, `assert(gdn_ulp_max == measured_worst)` — never a slack pin, and say in
   §Tests that the bound *is* the measured worst. Give every header field a
-  non-zero, asymmetric fixture value too: the fixture's `op_id` is `op_id_mrope = 0`, which reads the same `.big` as
-  `.little`, so the `endian` mutant at `sample.zig:325` survived a whole framing test suite.
+  non-zero, asymmetric fixture value too: `op_id_mrope = 0` reads the same `.big` as
+  `.little`, so the `endian` mutant at `sample.zig:325` survived a whole framing suite.
 - One guard written once and read at four indices is **four** guards: `sector % 3 == k and sector <
   3 * claims[k]` over `k = 0..3` (an IMROPE interleave) needs a fixture that leaves *that* index's own claim
-  empty, so §7's `sections` literals differ in **which** entry is zero, not only in how many are. T-079 pinned
-  `k = 0` and `k = 1` and its §8 claimed the caps' weakenings are "reached by §7.2's four distinct fixture
-  positions" without checking which index each literal zeroes: the evaluator's plant — delete
-  `and sector < 3 * claims[2]` outright — left `zig build test` at 23/23 and exit 0, while the same deletion at
-  the other arms failed 2 and 1 tests. The tool hides this: it plants `boundary` per arm, two of those three provably equivalent,
-  so a claim about the *bound* says nothing about the *conjunct* beside it. Dead code inside a fence is the same shape: a diagnostic block is
-  unreachable when the walk above it already refuses on that condition — T-079's
-  `if (report.worst_ulp > mrope_ulp_max) print …` sits below `try_report`'s `assert(within_ulp_bound(…))`, so it
-  can never run and §8's promise about it is false. Trace each dictated block's guard from the bytes the same
+  empty, so §7's `sections` literals differ in **which** entry is zero, not only in how many are. T-079's §8 claimed
+  the caps' weakenings are "reached by §7.2's four distinct fixture positions" without checking which index each
+  literal zeroes: deleting `and sector < 3 * claims[2]` left `zig build test` at 23/23 and exit 0, while the same
+  deletion at the other arms failed 2 and 1 tests. The tool hides this: it plants `boundary` per arm, two provably equivalent,
+  so a claim about the *bound* says nothing about the *conjunct* beside it. Dead code inside a fence is the same shape: a
+  diagnostic block is unreachable when the walk above it already refuses on that condition (T-079's
+  `if (report.worst_ulp > mrope_ulp_max) print …` sits below `try_report`'s `assert(within_ulp_bound(…))`, so §8's
+  promise about it is false). Trace each dictated block's guard from the bytes the same
   fence holds; move the check after the print or drop the block. A *copied sibling* re-imports the defect the last
-  retro named: T-080's Appendix B dictated that same unreachable print into a fourth golden test because three others still hold it — when §Tests says "copy that golden test's shape",
-  trace every `if` the copy brings, and grep the tree for the block before copying it.
+  retro named: T-080's Appendix B dictated that same unreachable print into a fourth golden test because three others
+  still hold it — when §Tests says "copy that golden test's shape", trace every `if` the copy brings.
 - The appendix fence is the single owner of the code it holds; §Design and §Tests prose that *restates* that code drifts
   from it. T-080's plan contradicted its own fences in four places and `plan_problems` said 0: §4.2's `top_k` signature,
   front-swap algorithm and pre/postconditions are not what Appendix A ships; §4.3's two asserts are not Appendix A's;
   §7.5 promised "the fixture's own shape is asserted: `logits[9] == logits[10]` …" which neither the fence nor the file
-  writes; §4.4's prose said three guards above a listing of four. Before you stop, `grep -F` every expression your prose
+  writes; §4.4's prose said three guards above a listing of four; §4.3's prose said `dimension_range` runs on "every
+  config count" `derived()` copies while its own fence range-checked the factors of the `conv_columns` sum but not the
+  sum, and priced two counts by a bare `@intCast`; and it said `ple_rows_min` "needs no error set" because `config.zig`
+  refused the head sums — a refusal only `from_metadata` runs, so a hand-assembled `Config` panicked at index 64 of a
+  64-slot array. List the fence's assignments to the set a quantifier names, and re-check what a public struct's
+  consumer may assume. Before you stop, `grep -F` every expression your prose
   quotes — a signature with its argument order, an `assert(...)`, a comparison §Tests says a fixture makes — against the
   fenced blocks, and fix the prose or the fence. Where §Tests promises an assert the fence omits, put it *in* the fence:
   it is a fixture-shape assert, the kind the house lesson requires, and a fence that loses it ships a fixture nothing
@@ -289,10 +289,10 @@ which names the problems.
   moment the command that measured it returns, and re-run that paste after every later patch so the fence is
   rewritten whole — the plan is what survives the timeout and `$TMPDIR` is not (T-008, T-058, T-061, T-086: all with no
   `plan.md`).
-  **There is no draft copy:** every write and every `cat >>` goes to the path your prompt names, never to a
-  `$TMPDIR/plan/plan.md` you mean to copy over at the end. That draft bought T-097 nothing (463 correct lines
-  at minute 37 of 90; both attempts timed out), because only the file at the result path arms the orchestrator's
-  early stop, its document checks and its `plan-attempt-1.md` fallback.
+  **There is no draft copy:** every write and every `cat >>` goes to the path your prompt names — a
+  `$TMPDIR/plan/plan.md` you mean to copy over buys nothing, because only the file at the result path arms the early
+  stop, the document checks and the `plan-attempt-1.md` fallback (T-097: 463 correct lines at minute 37 of 90, both
+  attempts timed out).
   Writing the plan costs minutes, not hours: T-086's attempt 2 put 2,079 lines on disk in three.
 - The plan is the *file*, not your reply: call the write tool, then stop. Nothing you *say* counts
   as evidence either. T-006 attempt 1 emitted the plan as chat text and claimed "plan written"
@@ -323,8 +323,8 @@ which names the problems.
   planner pasted §5's two complete code blocks (207 and 299 lines), then *stopped on its own* at
   2836 s believing the code was the end — status 0, no timeout, no stall — and left §5.2, §5.3, §5.4,
   §6, §7, §8 and §9 unwritten while §3 cited "Exact diff in §5.3" and §5.1.2's own heading said "see
-  §7". Nothing was lost from the product (one round, 71/71 mutants killed), but the implementer had to
-  reconstruct two file diffs from §3's prose and one stale comment survived into a nits task. Pasting
+  §7". The product survived (one round, 71/71 mutants killed); the implementer reconstructed two file
+  diffs from §3's prose. Pasting
   the whole validated file is what earns those one-round approvals: keep doing it, one appended block at
   a time (the rule is in the second bullet above). And keep §4's signatures
   plus §7's literals enough to write the file on their own, so a lost paste costs the implementer some
@@ -525,9 +525,11 @@ which names the problems.
 - A dictated `expectError` is a claim about the callee: cite that callee's own `return error.X` line, grepped in the
   file at the task base. T-064's §7.12 and Appendix B both dictate `expectError(error.UnknownOp,
   sample.OpCases.init(bytes, other_id))`, and `OpCases.init` (`tests/golden/sample.zig:383-385`) returns only
-  `TruncatedOpCase`, for an empty buffer — the dictated test can never pass, and the implementer had to invent the
-  form that does (`read_op_case(header, other_id)`, then `walk.next()`). An error no `return` produces is an
-  unfalsifiable test, the same defect as an assert that cannot fire.
+  `TruncatedOpCase`, for an empty buffer — the dictated test can never pass, and the implementer invented the form
+  that does. An error no `return` produces is an unfalsifiable test. So is the case that *reaches* it: T-097's §7
+  dictated a `MissingTensor` case naming `output.weight` (its absence *is* the tied-output path) and an overflow case `ssm_state_size = gguf_tensor_info.element_count_max`, a 2^45 constant assigned to
+  a `u32` field — it cannot compile. Build each refusal case from the path that returns its error, and check every
+  dictated literal against the type that receives it.
 - A document the program *prints* is judged on its printed bytes, and nothing measures them: `tests/golden/ops/README.md`
   is `tests/golden/gen/ops.c`'s stdout, the mutation tool plants no C, and a needle list of paths and call names pins no
   number. So each `%u` in a dictated `printf` must be the same constant the writer of the matching field passes (check
