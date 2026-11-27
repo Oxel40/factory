@@ -50,6 +50,12 @@ spent without being measured or evaluated.
   passes and no `src/` line is wrong. Verdict lists, tables, survivor explanations — all of it goes
   in that one report.
 - Run `zig build test` after each step, not only at the end. Small steps fail in small ways.
+- No gate compiles a mode other than the default, so the shipping modes are your check to run: `timeout 900 zig build
+  -Doptimize=ReleaseFast` and `-Doptimize=ReleaseSmall`, in a `$TMPDIR` copy. T-107's plan dictated three `Ple` field
+  defaults as `if (std.debug.runtime_safety) @splat(0) else @compileError("… unset")`: Debug and ReleaseSafe built and
+  both shipping modes failed — and `std.debug.runtime_safety` is false in exactly the modes that ship, so it can never
+  spell "you must fill this field"; a plain `= @splat(0)` does. `zig build test -Doptimize=ReleaseSafe` already fails at
+  the base (`hc_mix_test`'s golden ulp drift), so measure a base copy in the same mode before blaming your diff.
 - A diagnostic goes in a copy of the tree under `$TMPDIR`, never in the worktree: anything you write there is
   in the diff and judged by every gate. T-049's round 1 left a 38-line `tests/golden/probe.zig` that nothing
   imported, and that alone failed `fmt_ok`, put `line_length_max` at 117 and `usize_count` at 3; round 2
@@ -57,7 +63,11 @@ spent without being measured or evaluated.
   `zig build test`, which is incremental — not `zig run --dep quant -Mroot=tests/… -Mquant=src/…`: that
   re-links the whole area, and T-049's call never came back inside `STALL_S` (900 s), so the round ended
   status 3 with no report and was judged on a diff whose `zig build test` failed. A killed session leaves
-  whatever is on disk, so keep `zig build test` exit 0 between steps.
+  whatever is on disk, so keep `zig build test` exit 0 between steps. The same watchdog killed T-107's round 2 over a
+  *reasonable* command with no `timeout` of its own — `zig build test -Doptimize=ReleaseFast`, a cold optimize mode
+  compiling every test binary with LLVM — after 43 minutes of correct fixes, leaving no report and making the evaluator
+  diff the round against the plan itself. Every build takes `timeout N` (AGENTS.md); and when the gates are green, the
+  report is what survives, so write it before starting a probe no gate asked for.
 - In the report, a claim about what a command printed is judged exactly like a claim about the code: paste
   the output. A negative claim needs the whole object — one `jq '.summary.history_refs_first_line'` returning
   `null` made T-029's report say the field was null "in both the `summary` and the per-file record", and it

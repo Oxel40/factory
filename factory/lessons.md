@@ -27,7 +27,7 @@
   can see; these shapes it cannot see stay a judgment: a guard restated a few lines above; a fact the enclosing loop's length gives above it; an
   assert that a `for (ids) |id|` variable lies in the array its predicate scans (T-064's `is_kept(ids, id)`); an argument precondition no fixture in
   the suite can reach (its justification named a *hypothetical* input); an assert on a `*const [N]T` parameter's length, whose type already fixes it
-  (T-037's `signs.len`, three files: fix the family): assert a length only on a dynamic slice. Byte arithmetic belongs on the bytes the writer built
+  (T-037's `signs.len`, three files: fix the family): assert a length only on a dynamic slice, and put a fact the compiler can refuse — two container-scope constants compared, a `.len` equality over two fixed-length arrays, `@sizeOf` of fixed types, a runtime `for` over a const table — in `comptime { … }` (T-107, four nits in one file). Byte arithmetic belongs on the bytes the writer built
   (`position`, a returned slice's `len`), never on the constants that define it. And a fixture's keys are literal strings, not the `key_*` constants
   the code reads: shared constants make a typo agree on both sides (T-009); and a fixture *parameter* the output is blind to — perturb it in scratch,
   and where nothing changes (T-056's `rms_norm_epsilon`, 100×), pin it to the artifact's own record (its README's `Epsilon:` line). ## Planner

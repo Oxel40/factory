@@ -64,15 +64,17 @@ which names the problems.
 ## Guidance (the retro improves this section)
 
 - `task.md` is the whole task: open it before anything else and open your report with its
-  `## T-0NN: <title>` line copied verbatim; every question must quote that file. T-026's planner
-  never read it. It planned a task that appears in no prompt, no `BACKLOG.md` and no commit
-  ("the design's name for a unit of compiled work", 354 nodes, `docs/design/organon-k27m3p/`),
-  spent 13 minutes proving that phantom absent, and blocked the round on it — while the correct
-  plan for the real task sat ready in the same report as its appendix 8. A question quoting words
-  that are not in `task.md` is a question about a task you invented: re-read the file.
+  `## T-0NN: <title>` line copied verbatim; every question must quote that file. T-026's planner never read it and
+  planned a phantom task ("the design's name for a unit of compiled work", 354 nodes), spending 13 minutes proving it
+  absent and blocking the round. A question quoting words that are not in `task.md` is a question about a task you
+  invented: re-read the file.
 - Put that title line on disk with a command, never by typing it: build the head of the file as
   `{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF' … } > <run>/plan.md` — the path your prompt
   names, never a draft under `$TMPDIR`.
+- An appendix heading is parsed, not read: `appendix_extract` in `factory/iterate.sh` registers one only as
+  `Appendix A: <path in backticks> (whole file, N lines)` — after the letter a `:`, `—` or `-`, never a period; the
+  path ends `.zig`/`.c`/`.h`; nothing follows it but ` (`. T-107 wrote `Appendix C. src/model/config.zig, the whole
+  file …`: checks passed, 1 of 3 appendices applied, the implementer typed 2 906 lines.
 - Never generate the whole plan in one `write` call: the model's output limit cuts that call off
   mid-plan, silently, and you go on working without noticing. Write §1–§9, the `fitness-prediction`
   block included, in a first call well before minute 30, then append each long code block with its
@@ -88,24 +90,21 @@ which names the problems.
   is on disk, because its appendix rule is satisfied by the name appearing in *any* heading: `grep -o
   'Appendix [A-Z0-9]\+' plan.md | sort -u` beside `grep -n '^## Appendix' plan.md`, and every `§N.M` you cite
   beside a heading of that exact number (a flat §2 has no §2.2). The checker's citation pattern is `§[0-9]+(\.[0-9]+)*`,
-  so a §Tests item is cited as `§7 item 11`, never `§7.11`: that bad form appears in three of the last five plan
-  rejections (T-079 four items, T-082 two, T-077 one), always beside a real gap, and each cost a second planner
-  attempt. The plan is not finished until the *last* appendix it cites is on disk: T-056's attempt 1 stopped after Appendix B
+  so a §Tests item is cited as `§7 item 11`, never `§7.11` (T-079, T-082 and T-077 each lost an attempt to that form,
+  always beside a real gap). The plan is not finished until the *last* appendix it cites is on disk: T-056's attempt 1 stopped after Appendix B
   with C unwritten and only a stray `§2.2` got the plan rejected, so a 30-minute retry bought back what one `grep` finds. An
   appendix's fenced block is that file's *bytes*, blank lines included: append the output of
   `cat "$scratch/file.zig"`, never retyped text, then re-count the fence in the plan you wrote (`awk` the block
   out of `plan.md` into `wc -l`) so it equals the heading's `(N lines`, §3's table and §6's `wc -l` Check —
-  T-060 wrote 61 in all three and pasted 55, so the implementer spent a Deviation adding six blank lines back
-  and the evaluator a paragraph judging that choice. For a block *appended* to an existing file the base is a
+  T-060 wrote 61 in all three and pasted 55. For a block *appended* to an existing file the base is a
   fourth owner: the fence count must equal §3's `+N` **and** `Check_after − wc -l (base)`, and the pasted range
   is `base+1..end`, never a line number remembered from the scratch tree. T-058's Appendix D is "lines 837–1069
   of the measured file" over an 833-line base: 233 fenced lines against a §3 row of `+236`, and the three lost
   lines are the blank and the two `@import("ops")` consts the block needs to compile — the implementer invented
-  their wording, and §6.5's `wc -l 1069` was only reachable once they existed. The same count goes stale the other
-  way, when the appendix grows after §3/§6/§8 were written from a shorter draft: T-065's Appendix B.1 heading and fence
-  hold 508 lines while §3's row, §6's `wc -l` Check and §8's arithmetic all kept the draft's `320`, so that Check was
-  unreachable and every `fitness-prediction` number that depends on the file's size was off (`loc` 16174 predicted,
-  16366 measured; `fn_lines_max` 51 against 48). After the last appendix lands, re-derive those three numbers from the
+  their wording. The same count goes stale the other
+  way, when the appendix grows after §3/§6/§8 were written from a shorter draft: T-065's Appendix B.1 holds 508 fenced
+  lines while §3's row, §6's `wc -l` Check and §8 kept the draft's `320` — an unreachable Check and a
+  `fitness-prediction` wrong on every size metric. After the last appendix lands, re-derive those three numbers from the
   fence.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
@@ -270,22 +269,26 @@ which names the problems.
   every band from the case's own parameter table (`n_rot: 64`). The same holds for a comment that lists a reference's
   parameters and names their order — grep the prototype, and say whose order it is (the README line "the nine
   parameters of that call, in its order" lists the generator's fields, not `ggml_rope_multi`'s `n_dims, n_ctx,
-  n_ctx_orig`).
+  n_ctx_orig`). A **guard** lifted from the reference is the same claim: paste its `if (...)` lines under your ported
+  guard and count conjuncts. T-107's `check_ple_head_ranges` dropped `head_vocab_sizes[h] > INT32_MAX`,
+  the conjunct the reference puts *before* the sum (`qwen4exp.cpp:116-119`), so a hostile shard answered
+  `panic: integer overflow` where the product must answer an error — and the dictated doc comment claimed "the sum is
+  taken in `u64`, so the addition cannot wrap", the one sentence that would have shown the missing bound.
 - Wall clock, not difficulty, is what kills a plan: your prompt gives your time limit. Read
   `date -u +%s` when you start and write a complete `plan.md` by the middle of it, marking the
   checks you have not run yet `not run`; then improve it with further writes. That midpoint write is **not
-  conditional on the scratch tree**: the event that usually triggers it, `zig build test` green, simply never
-  arrives on a task that does not go green inside the budget. T-096's two attempts (5,400 s each) grew
+  conditional on the scratch tree**: `zig build test` green, the event that usually triggers it, never arrives on a task
+  that does not go green inside the budget. T-096's two attempts (5,400 s each) grew
   `src/model/config.zig` 912 → 1,951 lines and re-pinned four hand-written counts, and died with
   `plan.md` never opened: 10,818 s for nothing. So size the task *before* the first scratch patch — the
   contract's ~300-line split signal is readable off `task.md` itself (T-096 names ~20 fields, 3 array keys, a
   new GGUF int-array writer and a per-layer predicate, which is two tasks), and `NEEDS_GUIDANCE` proposing the
-  split costs 15 minutes where building the one task cost 3 hours. A second `compaction` in one session is the
-  same signal seen from the inside: the session is out of room, which is why attempt 2 spent its first 50 minutes
-  re-deriving what attempt 1 had already built in the same `$TMPDIR`. Append each appendix with `cat >>` the
+  split costs 15 minutes where building the one task cost 3 hours. A second `compaction` in one session is the same
+  signal from the inside: attempt 2 spent its first 50 minutes re-deriving what attempt 1 had already built in the same
+  `$TMPDIR`. Append each appendix with `cat >>` the
   moment the command that measured it returns, and re-run that paste after every later patch so the fence is
-  rewritten whole — the plan is what survives the timeout and `$TMPDIR` is not (T-008's 664-line design, T-058's
-  292/292 scratch tree, T-061's `block.zig` patched twenty times, T-086's 151 calls: all with no `plan.md`).
+  rewritten whole — the plan is what survives the timeout and `$TMPDIR` is not (T-008, T-058, T-061, T-086: all with no
+  `plan.md`).
   **There is no draft copy:** every write and every `cat >>` goes to the path your prompt names, never to a
   `$TMPDIR/plan/plan.md` you mean to copy over at the end. That draft bought T-097 nothing (463 correct lines
   at minute 37 of 90; both attempts timed out), because only the file at the result path arms the orchestrator's
@@ -409,18 +412,16 @@ which names the problems.
   a bound the constants satisfy by luck.
 - Which code produced a **golden artifact** is a measured claim, not a premise you inherit from the task
   text: reproduce the artifact's bytes from each candidate in the scratch copy you already have, and paste
-  how many of its words each one matches. T-057's §2, §4.1 and C.3 repeated the task's account that the
-  SwiGLU golden came from the C `expf`, and dictated it into three comments; the 640 output words of
-  `tests/golden/ops/swiglu.bin` are ggml's SSE2 `ggml_v_expf`/`ggml_v_silu` polynomial's — 0 differ, against
-  70 differing (worst 116 ulps) for glibc `expf` — so the task's fallback ("port the polynomial if the bound
-  is exceeded") rests on a false premise and that port would be bit-exact. A probe that already walks those
+  how many of its words each one matches. T-057 dictated into three comments that the SwiGLU golden came from the C
+  `expf`; the 640 words of `tests/golden/ops/swiglu.bin` are ggml's SSE2 `ggml_v_expf`/`ggml_v_silu` polynomial's — 0
+  differ, against 70 (worst 116 ulps) for glibc `expf` — so the task's fallback port was unnecessary and bit-exact. A probe that already walks those
   values is one candidate expression away from the number, and a wrong one outlives the round in the
   comments you dictated. The same claim one step earlier — *which branch of the reference the record reproduces* — is
   settled by the guard line, quoted: T-086's plan dictated that the fused `ggml_dsv4_hc_*` nodes have "no reference in
   this repository" (23 `dsv4_hc` hits under `ggml-cpu/`; the branch sits behind `cparams.fused_dsv4_hc_* && il >= 0`, and
   case 1 hands `il = -1`), and that silu and sigmoid "go through the vectorised path" (silu has the `__SSE2__` branch at
-  `ggml-cpu/vec.cpp:390-393`; sigmoid is the scalar `op_sigmoid` at `ggml-cpu/unary-ops.cpp:31-33`) — four of the six
-  false sentences that run's implementer re-derived, and the ulp constants the tests pin by equality move with that path.
+  `ggml-cpu/vec.cpp:390-393`; sigmoid is the scalar `op_sigmoid`) — four of that run's six false sentences, and the ulp
+  constants the tests pin move with the path.
 - A fact about what a **tool answers** is measured by asking that tool in this session, on the finished
   scratch copy — the error set the compiler *infers*, and every command line the plan tells someone to run.
   T-037's §2 and §3 ordered "`dequantize`'s error set shrinks to `error{ SizeMismatch }`", which is

@@ -122,6 +122,12 @@ One sharp lesson beats five vague ones.
   say so and change no prompt for it.
   The planner's half is durable: the seed write is the head of §1–§9, never its own write, and a lost paste
   is reported as a gap, not papered over.
+- Audit `plan_files_applied` in `metrics.jsonl` against the plan's appendix count, and when it is smaller, run
+  `appendix_extract`'s awk (it lives in `factory/iterate.sh`) over the committed `plan.md`: a heading that awk cannot
+  parse is *never* applied, and the implementer then types that file out again. T-107 wrote `## Appendix C.
+  src/model/config.zig, the whole file …` — a period after the letter, path unquoted — so 1 of 3 appendices landed and
+  2 906 lines of its implementer's 6 431 s were decode. That is a heading-grammar lesson for the planner plus an
+  orchestrator proposal, not a role's diligence.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
   `factory/lessons.md` told the evaluator that `run_fitness` never sets `FITNESS_MUTATION_BASE` long
   after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran
