@@ -127,7 +127,11 @@ One sharp lesson beats five vague ones.
   parse is *never* applied, and the implementer then types that file out again. T-107 wrote `## Appendix C.
   src/model/config.zig, the whole file …` — a period after the letter, path unquoted — so 1 of 3 appendices landed and
   2 906 lines of its implementer's 6 431 s were decode. That is a heading-grammar lesson for the planner plus an
-  orchestrator proposal, not a role's diligence.
+  orchestrator proposal, not a role's diligence. Same awk, other direction: when a report calls one of the plan's
+  counts wrong, count it in the fence yourself. For a whole-file appendix that fence *is* the tree for a
+  `grep -c`/`wc -l`, and T-109's three `wc -l` predictions matched their fences exactly (609/1520/1533) while its §6
+  hand-computed `grep -c '^test ' … -> 42` for a fence holding 53 — a plan-side error no `plan_problems` rule sees,
+  so it goes under Proposals as that comparison, not as a lesson.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
   `factory/lessons.md` told the evaluator that `run_fitness` never sets `FITNESS_MUTATION_BASE` long
   after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran
