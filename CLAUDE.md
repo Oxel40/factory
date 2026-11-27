@@ -10,8 +10,9 @@ What we own (the factory may not change it): task order and text, the orchestrat
 (`factory/*.sh`), the `Contract` sections of `factory/agents/*.md`, the analyzer
 (`fitness/analyzer/`), and loosening of fitness thresholds.
 
-- The factory host is `ssh -p 25522 erik@217.27.186.206`. The loop runs in tmux session
-  `factory`; its state, logs and `status.md` are in `~/.local/state/factory/`.
+- Steering sessions run **on** the factory host (Arch-Beast, also `ssh -p 25522 erik@217.27.186.206`
+  from elsewhere): read its state and tmux directly, never ssh to it. The loop runs in tmux session
+  `factory` from this same checkout, so keep the tree clean (edit in a scratch clone); its state, logs and `status.md` are in `~/.local/state/factory/`.
 - The factory talks to us only through git (`factory/questions/`, `factory/proposals/`,
   run journals) and ntfy. It has a deploy key, no GitHub API access.
 - Test orchestrator changes on the host with `FACTORY_OFFLINE=1 factory/run.sh --once` in a

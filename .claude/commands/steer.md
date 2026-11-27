@@ -16,7 +16,8 @@ functions, answers to its questions, and changes to the orchestrator itself.
      file pairs that change together across areas), and `change_locality` in the last 10 lines
      of `factory/metrics.jsonl` (files and areas each task touched).
    - Live status and work in progress:
-     `ssh -p 25522 erik@217.27.186.206 'cat ~/.local/state/factory/status.md; tail -n 30 ~/.local/state/factory/factory.log'`
+     `cat ~/.local/state/factory/status.md; tail -n 30 ~/.local/state/factory/factory.log` (this
+     session runs on the factory host; do not ssh)
      and `git ls-remote origin 'refs/heads/factory/*'`.
 3. **Report** briefly: what the factory is doing now, what got merged since last time, the
    factory's own fitness (approval rate, rounds to approval, stalls and timeouts, plan
