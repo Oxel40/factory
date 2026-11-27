@@ -50,13 +50,16 @@ comptime {
 
 /// Why a binding stopped. Each one is reachable from a real file or a real config: a name the
 /// checkpoint does not write, a tensor whose shape is not the config's, a shape the config prices
-/// outside what a tensor can hold, and a PLE layer that is also a full-attention layer.
+/// outside what a tensor can hold, and a PLE layer that is also a full-attention layer. The set
+/// carries `model/config.zig`'s refusals too, because `derived` runs that file's `validate` over
+/// the config before it prices a shape from it, and a config that fails it is refused with the
+/// name of the count that failed, not with a binder's own.
 pub const Error = error{
     MissingTensor,
     WrongShape,
     ShapeOutOfRange,
     PleLayerIsAttention,
-};
+} || model_config.Error;
 
 /// What the last lookup refused, filled by `refuse` and read by the caller that reports the error.
 /// `expected` is the shape the config priced; `found` is the shape the file stored, or all zeros
@@ -198,6 +201,11 @@ pub const Derived = struct {
     /// The first dimension of `per_layer_token_embd.weight`: the row width the config's
     /// `embedding_length_per_layer_input` prices. The mix's own `blk.N.ple_*` tensors are `hc_dim`
     /// wide instead — in the real checkpoint 160 against 10 240 — so the two never trade places.
+    /// A PLE block whose conv kernel or per-layer width is 0 is refused by the config's own
+    /// `validate`, so neither price below is a window of no taps or a stream of no columns; a
+    /// config that declares no PLE block at all -- the group `read_ple` leaves at zero -- prices
+    /// neither of them, and so what `dimension_range` refuses for a block that has heads is a count
+    /// past what a stored dimension can hold, never one of these two zeros.
     ple_dim: u64,
     ple_conv_kernel: u64,
     ple_rows_min: u64,
@@ -306,14 +314,18 @@ pub const Binder = struct {
         return self.lookup(layer, leaf, dims, 1);
     }
 
-    /// The dimensions the names are priced from. Refuses a count the config holds outside the range
-    /// a stored dimension can hold (`ShapeOutOfRange`), which covers every product of two counts
-    /// and the conv sum of two products too large for one: the guard is the same one
-    /// `gguf/tensor_info.zig` prices a tensor's element count with, so a config that cannot be
-    /// priced never reaches a lookup. A PLE head count past the two arrays the head sums come from
-    /// is refused the same way, before anything indexes them.
+    /// The dimensions the names are priced from. `model/config.zig`'s `validate` runs before the
+    /// first price below: it is the one place a `Config`'s relations and ranges are checked, and it
+    /// reaches a `Config` assembled by hand, which is what `ple_rows_min` walks. Its refusals carry
+    /// their own names. Then this refuses a count that is a valid config number but no valid
+    /// dimension (`ShapeOutOfRange`), which covers every product of two counts and the conv sum of
+    /// two products too large for one: the guard is the same one `gguf/tensor_info.zig` prices a
+    /// tensor's element count with, so a config that cannot be priced never reaches a lookup.
     pub fn derived(self: *const Binder) Error!Derived {
         const config: *const Config = self.config;
+        // Every count priced below comes out of this config, and `ple_rows_min` walks the two
+        // per-head arrays at `head_count`, so the config's own bounds run before a price does.
+        try model_config.validate(config);
         var out: Derived = .{
             .n_embd = 0,
             .hc = 0,
@@ -367,12 +379,14 @@ pub const Binder = struct {
         out.value_dim = try product(out.state_size, out.time_step_rank);
         // The sum of two stored dimensions, so past what one dimension can hold on its own.
         out.conv_columns = try dimension_range(try product(2, key_dim) + out.value_dim);
-        out.ple_dim = @intCast(config.ple.embedding_length_per_layer_input);
-        out.ple_conv_kernel = @intCast(config.ple.conv_kernel);
-        // A hand-assembled `Config` can name more heads than the two per-head arrays hold; the
-        // walk below indexes them, so the count is refused here.
-        if (config.ple.head_count > config.ple.head_offsets.len) return error.ShapeOutOfRange;
-        out.ple_rows_min = try ple_rows_min(config);
+        // The two PLE counts price a dimension only for a config that declares a PLE block: a file
+        // with no `qwen4exp.ple.layers` key leaves the group all zero, `validate` skips its PLE
+        // guards at that zero head count, and `dimension_range` refuses a dimension of no elements.
+        if (config.ple.head_count != 0) {
+            out.ple_dim = try dimension_range(config.ple.embedding_length_per_layer_input);
+            out.ple_conv_kernel = try dimension_range(config.ple.conv_kernel);
+        }
+        out.ple_rows_min = ple_rows_min(config);
         assert(out.ple_rows_min >= 1 or config.ple.head_count == 0); // the head walk found its rows
         return out;
     }
@@ -674,20 +688,27 @@ fn product(a: u64, b: u64) Error!u64 {
 
 /// The least number of rows `per_layer_token_embd.weight` can hold: the highest
 /// `head_offsets[h] + head_vocab_sizes[h]` over the heads the config declares. Units: rows. The
-/// reference gathers by that same sum (`src/models/qwen4exp.cpp:116-119`). The caller has refused
-/// a head count past the two arrays; a pair whose sum leaves the range a stored dimension can hold
-/// is refused here, summed in `u128` and guarded before anything adds it in `u64`.
-fn ple_rows_min(config: *const Config) Error!u64 {
+/// reference takes its maximum over that same sum (`src/models/qwen4exp.cpp:175`). It prices no
+/// error of its own: the caller has run `model/config.zig`'s `validate`, which bounds `head_count`
+/// by the length of the two arrays walked here and each half of the pair, and their sum, by
+/// `model_config.ple_head_range_max` -- the `comptime` block below is what makes that bound
+/// sufficient for the addition.
+fn ple_rows_min(config: *const Config) u64 {
     var least: u64 = 0;
     var head: u64 = 0;
     while (head < config.ple.head_count) : (head += 1) {
-        const sum: u128 = @as(u128, config.ple.head_offsets[head]) +
-            @as(u128, config.ple.head_vocab_sizes[head]);
-        if (sum > gguf_tensor_info.element_count_max) return error.ShapeOutOfRange;
-        const last: u64 = @intCast(sum);
-        if (last > least) least = last;
+        const sum: u64 = config.ple.head_offsets[head] + config.ple.head_vocab_sizes[head];
+        if (sum > least) least = sum;
     }
     return least;
+}
+
+comptime {
+    // Two `ple_head_range_max` halves sum inside a `u64`, and the bound sits inside the range a
+    // stored dimension may hold: what `model/config.zig`'s `validate` guarantees of every head is
+    // what lets `ple_rows_min` add and price without a guard of its own.
+    assert(2 * model_config.ple_head_range_max < std.math.maxInt(u64));
+    assert(model_config.ple_head_range_max < gguf_tensor_info.element_count_max);
 }
 
 // --------------------------------------------------------------------------- fixtures
@@ -1225,7 +1246,10 @@ test "a tied output binds token_embd twice and says so" {
 
 test "a config with no PLE heads binds no per-layer table" {
     var config: Config = fix_config();
-    config.ple.head_count = 0; // the marker `model/config.zig`'s `Ple` doc names for no PLE block
+    // A file with no `qwen4exp.ple.layers` key leaves the whole group at the zeros `read_ple`
+    // returns before it reads a single PLE key, and `validate` reads that zero head count as the
+    // marker for a model with no PLE block: `Ple`'s doc names it and `injects_ple` reads it.
+    config.ple = std.mem.zeroes(model_config.Ple);
     var buffer: [fix_buffer_bytes]u8 = undefined;
     var data: [fix_data_bytes]u8 = @splat(0xff); // no binding reads a byte of this
     var files_array: ModelFiles = .{};
@@ -1434,7 +1458,34 @@ test "a config that prices a dimension no tensor can hold is refused" {
     try std.testing.expectError(error.ShapeOutOfRange, conv_past_binder.derived());
 }
 
-test "a PLE head table that cannot be priced is refused" {
+test "a PLE block of no taps or no width is refused before it is priced at zero" {
+    var no_shards: ModelFiles = .{}; // `ModelFiles{}` is a valid model of no tensors
+
+    // A PLE block with no conv window or no per-layer width is refused by `model/config.zig`'s
+    // `validate`, naming the field that is zero, before either count is priced into a shape.
+    var no_taps: Config = fix_config();
+    no_taps.ple.conv_kernel = 0;
+    var taps_binder: Binder = Binder.init(&no_shards, &no_taps);
+    try std.testing.expectError(error.PleConvKernelZero, taps_binder.derived());
+
+    var no_width: Config = fix_config();
+    no_width.ple.embedding_length_per_layer_input = 0;
+    var width_binder: Binder = Binder.init(&no_shards, &no_width);
+    try std.testing.expectError(error.PleEmbeddingLengthZero, width_binder.derived());
+
+    // Both counts now go through `dimension_range` with every other count, so the widest `u32` a
+    // config can hold is priced as itself -- inside what a stored dimension can hold -- and a tap
+    // count of 7 is 7 taps, not a number the price changed.
+    var wide: Config = fix_config();
+    wide.ple.embedding_length_per_layer_input = std.math.maxInt(u32);
+    wide.ple.conv_kernel = 7;
+    var wide_binder: Binder = Binder.init(&no_shards, &wide);
+    const priced: Derived = try wide_binder.derived();
+    try std.testing.expectEqual(@as(u64, std.math.maxInt(u32)), priced.ple_dim);
+    try std.testing.expectEqual(@as(u64, 7), priced.ple_conv_kernel);
+}
+
+test "a PLE head table the config refuses is never priced" {
     var no_shards: ModelFiles = .{}; // `ModelFiles{}` is a valid model of no tensors
 
     // `model/config.zig` stores the two arrays the sums come from at `ple_head_count_max` slots,
@@ -1450,28 +1501,43 @@ test "a PLE head table that cannot be priced is refused" {
     const priced: Derived = try full_binder.derived();
     try std.testing.expectEqual(@as(u64, 637), priced.ple_rows_min);
 
-    // One head past those two arrays: the walk would read rows the config never stored.
+    // One head past those two arrays: the head walk in `ple_rows_min` would index a slot neither
+    // array holds.
+    // `model/config.zig`'s `validate` answers this one, and not `ShapeOutOfRange`, because the
+    // count that indexes an array is the config's business, not the price's.
     var past_arrays: Config = full_heads;
     past_arrays.ple.head_count = 65;
     var past_binder: Binder = Binder.init(&no_shards, &past_arrays);
-    try std.testing.expectError(error.ShapeOutOfRange, past_binder.derived());
+    try std.testing.expectError(error.PleHeadCountInvalid, past_binder.derived());
 
-    // A pair whose sum leaves the range one stored dimension can hold: added in `u64` it would
-    // overflow, so the sum is guarded before anything adds it.
+    // The same config through the binder's own entry point: the refusal arrives with the config's
+    // name for it, and no tensor was named, so `derived` priced nothing.
+    const refused: Fix_answer = try fix_bind_layer(fix_all, &past_arrays, 0);
+    try std.testing.expectEqual(@as(?Error, error.PleHeadCountInvalid), refused.reason);
+    try std.testing.expectEqualStrings("", refused.trace.name_of()); // no lookup happened
+
+    // A pair whose sum would overflow the `u64` it is added in: each half is bounded before the
+    // sum is taken, in the config's own check, and that is the answer the binder passes on.
     var wrapped: Config = fix_config();
     wrapped.ple.head_count = 1;
     wrapped.ple.head_offsets[0] = std.math.maxInt(u64);
     wrapped.ple.head_vocab_sizes[0] = 1;
     var wrapped_binder: Binder = Binder.init(&no_shards, &wrapped);
-    try std.testing.expectError(error.ShapeOutOfRange, wrapped_binder.derived());
+    try std.testing.expectError(error.PleHeadRangeInvalid, wrapped_binder.derived());
 
-    // The same pair one row short of that range, summing to exactly the range: a guard of `>=` on
-    // that sum would refuse a config whose table is not one row too large.
+    // The same pair one row short of the row index the gather addresses, summing to exactly that
+    // bound: a guard of `>=` there would refuse a config whose table is not one row too large.
     var at_rows: Config = fix_config();
     at_rows.ple.head_count = 1;
-    at_rows.ple.head_offsets[0] = gguf_tensor_info.element_count_max - 1;
+    at_rows.ple.head_offsets[0] = model_config.ple_head_range_max - 1;
     at_rows.ple.head_vocab_sizes[0] = 1;
     var rows_binder: Binder = Binder.init(&no_shards, &at_rows);
     const rows: Derived = try rows_binder.derived();
-    try std.testing.expectEqual(gguf_tensor_info.element_count_max, rows.ple_rows_min);
+    try std.testing.expectEqual(model_config.ple_head_range_max, rows.ple_rows_min);
+
+    // One row past it, and the price is refused before the walk that would add it.
+    var past_rows: Config = at_rows;
+    past_rows.ple.head_offsets[0] = model_config.ple_head_range_max;
+    var past_rows_binder: Binder = Binder.init(&no_shards, &past_rows);
+    try std.testing.expectError(error.PleHeadRangeInvalid, past_rows_binder.derived());
 }

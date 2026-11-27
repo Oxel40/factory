@@ -219,10 +219,12 @@ comptime {
 pub const Layer_kind = enum { delta_net, attention };
 
 /// The hyperparameters of `architecture_name`, one field per row of `key_reads`, in field order.
-/// No defaults: a `Config` only ever comes out of `from_metadata`, which requires every key the
-/// table holds and runs `validate` over the three `u32` relations. Nothing is derived except the
-/// PLE group's head count, whose two factors the file does declare, so every later layer reads
-/// what the file said.
+/// No defaults: a `Config` of a real model only ever comes out of `from_metadata`, which requires
+/// every key the table holds and runs `validate` over the relations and ranges below. A `Config`
+/// assembled by hand is the same plain struct, so its holder owes that same `validate` call to
+/// every consumer that indexes an array by one of these counts or prices a dimension from one.
+/// Nothing is derived except the PLE group's head count, whose two factors the file does declare,
+/// so every later layer reads what the file said.
 pub const Config = struct {
     block_count: u32,
     context_length: u32,
@@ -298,7 +300,7 @@ pub fn from_metadata(file: *const gguf.File) Error!Config {
             @field(&config, name) = try get_u32(file, read.key);
         }
     }
-    try validate(&config);
+    try validate(&config); // the one place a `Config`'s counts are bounded
     // Postcondition: the walk read one key for every row of the table, in field order.
     assert(info.field_names.len == key_reads.len);
     // Reaching here means every row of the table and the architecture key were found in the file.
@@ -366,6 +368,8 @@ fn read_ple(file: *const gguf.File, gate_key: []const u8, block_count: u32) Erro
     // The four arrays, in the order the reference reads them
     // (`src/models/qwen4exp.cpp:71,104-106`), each with the length its own count prices. The gate
     // key is read again here, as the array it is: the check above only asked whether it exists.
+    // The two per-head ranges are not checked here: `validate` takes the whole `Config`, which is
+    // where every consumer of one can rely on them, and it reaches a hand-assembled `Config` too.
     var layers: [ple_layer_count]i32 = undefined; // the element type the real file carries
     try get_int_array(file, gate_key, i32, &layers, ple_layer_count);
     if (layers[0] < 0 or @as(i64, layers[0]) >= @as(i64, block_count)) {
@@ -378,7 +382,6 @@ fn read_ple(file: *const gguf.File, gate_key: []const u8, block_count: u32) Erro
     try get_int_array(file, key_ple_layer_multipliers, u64, mult, ple.ngram_size);
     try get_int_array(file, key_ple_head_offsets, u64, &ple.head_offsets, ple.head_count);
     try get_int_array(file, key_ple_head_vocab_sizes, u64, &ple.head_vocab_sizes, ple.head_count);
-    try check_ple_head_ranges(&ple);
     return ple;
 }
 
@@ -388,7 +391,10 @@ fn read_ple(file: *const gguf.File, gate_key: []const u8, block_count: u32) Erro
 /// index and rejects what does not fit, its size test at `:118` running before the sum at `:119`).
 /// Each half is bounded on its own before the sum is taken because `+` on a `u64` traps on
 /// overflow: a size past the bound answers this error rather than a panic. The bound is
-/// `ple_head_range_max` rather than `maxInt(u32)`: the row index is signed.
+/// `ple_head_range_max` rather than `maxInt(u32)`: the row index is signed. `validate` runs this
+/// over the whole `Config`, so a `Config` assembled by hand is bounded the same way as one read
+/// out of a file; the caller has bounded `head_count` by the two fields' own length, which is what
+/// the assert below is paired with.
 pub fn check_ple_head_ranges(ple: *const Ple) Error!void {
     // Precondition: the count the walk runs to is bounded by the number the fields' own length is
     // sized to, one number named in two places -- `src/ops/ple_rows.zig` and `Ple` above.
@@ -531,15 +537,39 @@ fn get_f32(file: *const gguf.File, key: []const u8) Error!f32 {
     return number;
 }
 
-/// Checks the three relations every `Config` must satisfy. All operating errors, never
-/// assertions: a `Config` from a corrupt file is bad input, and the caller has to be told which
-/// relation broke.
-fn validate(config: *const Config) Error!void {
+/// Every relation and range a `Config` must satisfy, in the one place they are checked. All
+/// operating errors, never assertions: a `Config` from a corrupt file is bad input, and a caller
+/// that assembles one by hand can put any number in it, so a consumer that indexes an array by a
+/// config count, or multiplies counts into a dimension, relies on this having run. Guards in
+/// order: the three `u32` relations first, because a `Config` that declares no PLE block returns
+/// at its zero head count and still has to satisfy them; then the PLE group, whose zero head count
+/// is the marker `injects_ple` reads for a model with no PLE block at all -- `read_ple` zeroes the
+/// whole group in that case, so a block with no heads has no range of its own left to bound.
+/// `from_metadata` calls this last, over the `Config` it read; the bounds `read_ple` sets on its
+/// own numbers are the same ones earlier, because the counts there price the length of the array
+/// read after them.
+pub fn validate(config: *const Config) Error!void {
     if (!divides(config.head_count, config.head_count_kv)) return error.HeadCountNotMultiple;
     if (config.expert_used_count > config.expert_count) return error.TooManyExperts;
     if (!divides(config.block_count, config.full_attention_interval)) {
         return error.BlockCountNotMultiple;
     }
+    const ple: *const Ple = &config.ple;
+    if (ple.head_count == 0) return; // no PLE block: the marker every consumer reads
+    try check_ple_lengths(ple);
+    // The n-gram length the PLE op implements, and the length `layer_multipliers` holds slots for.
+    if (ple.ngram_size < 2 or ple.ngram_size > ple_ngram_size_max) {
+        return error.PleNgramSizeInvalid;
+    }
+    // The head count indexes the two per-head arrays, so it is bounded by their own length before
+    // any walk of them runs.
+    if (ple.head_count > ple.head_offsets.len) return error.PleHeadCountInvalid;
+    if (ple.layers >= config.block_count) return error.PleLayerOutOfRange; // a layer of this model
+    try check_ple_head_ranges(ple);
+    // Postcondition: the two arrays a consumer indexes by `head_count` hold the slots it names.
+    assert(ple.head_count <= ple.head_offsets.len);
+    assert(ple.layers < config.block_count); // Paired with the guard, in the field's own width.
+    assert(ple.ngram_size <= ple.layer_multipliers.len); // the other array these counts price
 }
 
 /// Does `group` tile `count` exactly? The zero guard comes first **because it divides next**:

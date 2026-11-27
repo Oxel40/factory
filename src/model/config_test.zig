@@ -24,6 +24,8 @@ const layer_kind = config_module.layer_kind;
 const is_full_attention = config_module.is_full_attention;
 const get_int_array = config_module.get_int_array;
 const check_ple_head_ranges = config_module.check_ple_head_ranges;
+const validate = config_module.validate; // the function every test in the block below calls
+const ple_head_count_max = config_module.ple_head_count_max;
 const key_ple_layers = config_module.key_ple_layers;
 const key_ple_layer_multipliers = config_module.key_ple_layer_multipliers;
 const key_ple_head_offsets = config_module.key_ple_head_offsets;
@@ -1226,4 +1228,293 @@ test "an array read zeroes the caller's slots past the elements the file holds" 
     try std.testing.expectEqual(@as(u64, 20_109_073_645_365), slots[1]);
     try std.testing.expectEqual(@as(u64, 8_052_911_324_071), slots[2]);
     for (slots[3..]) |slot| try std.testing.expectEqual(@as(u64, 0), slot); // the five others
+}
+
+// --------------------------------------------------------------- a Config built without a file
+
+/// Test helper: a `Config` assembled field by field, with no GGUF behind it — the shape `Config`'s
+/// own doc allows a caller to build, and the only way a count outside what `validate` bounds can
+/// reach a consumer that indexes an array by it or prices a dimension from it. The answer is
+/// `Error!Config` so that the `try validate` at the end of this helper is the precondition that the
+/// baseline passes every check its tests below break one at a time. The two counts every guard
+/// compares are different numbers here: 6 blocks tiled by an interval of 3, 4 attention heads over
+/// 2 KV heads, 5 experts of which 2 are used, and a PLE block of 6 heads over n-grams of 4,
+/// injected at layer 5, the last block.
+fn hand_config() Error!Config {
+    var config: Config = std.mem.zeroes(Config);
+    config.block_count = 6;
+    config.context_length = 32;
+    config.embedding_length = 8;
+    config.head_count = 4;
+    config.head_count_kv = 2;
+    config.attention_key_length = 4;
+    config.attention_value_length = 6;
+    config.layer_norm_rms_epsilon = 0.00001;
+    config.rope_dimension_count = 4;
+    config.rope_freq_base = 10000.0;
+    config.expert_count = 5;
+    config.expert_used_count = 2;
+    config.expert_feed_forward_length = 5;
+    config.expert_shared_feed_forward_length = 5;
+    config.full_attention_interval = 3;
+    config.ssm_conv_kernel = 2;
+    config.ssm_state_size = 2;
+    config.ssm_group_count = 2;
+    config.ssm_time_step_rank = 3;
+    config.ssm_inner_size = 6;
+    config.hyper_connection_count = 4;
+    config.hyper_connection_low_rank = 2;
+    config.indexer_head_count = 2;
+    config.indexer_key_length = 2;
+    config.indexer_top_k = 4;
+    config.ple.ngram_size = 4;
+    config.ple.heads_per_ngram = 3; // the count `read_ple` would derive 6 heads from
+    config.ple.conv_kernel = 2;
+    config.ple.embedding_length_per_layer_input = 16;
+    config.ple.head_count = 6;
+    config.ple.layers = 5; // the last of the 6 blocks, one below `block_count`
+    config.ple.layer_multipliers = @splat(1);
+    config.ple.head_offsets = @splat(7); // every head starts at row 7 ...
+    config.ple.head_vocab_sizes = @splat(4); // ... and holds 4 rows, so its pair ends at row 11
+    try validate(&config); // Precondition: the baseline passes every guard broken below
+    return config;
+}
+
+/// Test helper: `validate`'s answer for a hand-assembled config, expected to be `expected`. The one
+/// pin of this helper is the refusal test that opens the block below.
+fn expect_refuses(config: Config, expected: Error) !void {
+    try std.testing.expectError(expected, validate(&config));
+}
+
+test "a hand-assembled Config passes validate, and the refusal helper reports another error" {
+    const base: Config = try hand_config();
+    try validate(&base); // the baseline a file could have written
+    try std.testing.expectEqual(@as(u32, 6), base.ple.head_count); // the count the gate reads
+    try std.testing.expect(injects_ple(&base, 5)); // ... at the last of the 6 blocks
+    try std.testing.expect(!injects_ple(&base, 4)); // and at no other
+
+    // Every refusal test below routes through `expect_refuses`, so the helper is pinned once, the
+    // way `src/gguf/fuzz.zig:1512` pins its comparison helpers: a config that answers nothing must
+    // come back as a failed expectation, not as a pass. The same helper on a config refused with
+    // the name it was handed is the accepted side.
+    var past: Config = base;
+    past.ple.head_count = 65;
+    const accepted: Error!void = validate(&base);
+    const missed: anyerror!void = std.testing.expectError(error.TooManyExperts, accepted);
+    try std.testing.expectError(error.TestExpectedError, missed);
+    try expect_refuses(past, error.PleHeadCountInvalid);
+}
+
+test "a hand-assembled Config with no PLE block passes validate with the whole group zero" {
+    // `read_ple` zeroes the whole `Ple` for a file with no `qwen4exp.ple.layers` key, so a caller
+    // that assembles the same model writes the same zeros: no range of them is left to bound.
+    var none: Config = try hand_config();
+    none.ple.ngram_size = 0;
+    none.ple.heads_per_ngram = 0;
+    none.ple.conv_kernel = 0;
+    none.ple.embedding_length_per_layer_input = 0;
+    none.ple.head_count = 0;
+    none.ple.layers = 0;
+    none.ple.layer_multipliers = @splat(0);
+    none.ple.head_offsets = @splat(0);
+    none.ple.head_vocab_sizes = @splat(0);
+    try validate(&none);
+    try std.testing.expect(!injects_ple(&none, 0)); // the zero layer index injects nothing either
+
+    // The zero head count is read first, so the rest of the group is not looked at: this config
+    // carries a layer index past its own block count, an n-gram of no positions and offsets past
+    // any row index, and is still accepted, because it declares no PLE block.
+    var absent: Config = try hand_config();
+    absent.ple.head_count = 0;
+    absent.ple.ngram_size = 0;
+    absent.ple.layers = 9; // past the 6 blocks
+    absent.ple.head_offsets = @splat(std.math.maxInt(u64));
+    absent.ple.head_vocab_sizes = @splat(0);
+    try validate(&absent);
+}
+
+test "the PLE head count is bounded by the length of the two arrays it indexes" {
+    // The array's own length, at it: `ple_head_count_max` is what `head_offsets` and
+    // `head_vocab_sizes` are declared with, so 64 heads is the most the walk can read.
+    var full: Config = try hand_config();
+    full.ple.head_count = ple_head_count_max;
+    try validate(&full);
+
+    // One head past those two arrays, and 100 heads, the count a caller of `bind_model` can hand
+    // over today: the walk would read past the end of both arrays, so the count is refused before
+    // the walk starts, not by it.
+    for ([_]u32{ 65, 100 }) |heads| {
+        var past: Config = full;
+        past.ple.head_count = heads;
+        try expect_refuses(past, error.PleHeadCountInvalid);
+    }
+}
+
+test "a PLE head pair is bounded before its sum, at the bound and past it" {
+    // The pair that ends exactly at the row index the gather addresses: `ple_head_range_max` minus
+    // one, plus one row. A guard of `>=` on that sum refuses this config, which is not one row too
+    // large.
+    var at: Config = try hand_config();
+    at.ple.head_offsets[0] = ple_head_range_max - 1;
+    at.ple.head_vocab_sizes[0] = 1;
+    try validate(&at);
+
+    // One row past it, and each half past it on its own: the offset and the size are separate
+    // conjuncts, so a guard that lost one of them is caught by the other config.
+    var past_offset: Config = at;
+    past_offset.ple.head_offsets[0] = ple_head_range_max;
+    try expect_refuses(past_offset, error.PleHeadRangeInvalid);
+
+    var past_size: Config = at;
+    past_size.ple.head_vocab_sizes[0] = std.math.maxInt(u64);
+    try expect_refuses(past_size, error.PleHeadRangeInvalid);
+
+    // The pair whose sum wraps a `u64`: each half is bounded before the addition, so the answer is
+    // an error rather than the `panic: integer overflow` an unguarded `offset + size` gives.
+    var wrapped: Config = at;
+    wrapped.ple.head_offsets[0] = std.math.maxInt(u64);
+    try expect_refuses(wrapped, error.PleHeadRangeInvalid);
+
+    // A head of no rows, refused by that conjunct alone: its offset, and its sum with a zero size,
+    // both sit inside the bound. This is the pair that leaves `ple_rows_min` with no row at all.
+    var empty: Config = try hand_config();
+    empty.ple.head_vocab_sizes[0] = 0;
+    try expect_refuses(empty, error.PleHeadRangeInvalid);
+}
+
+test "the PLE layer index is bounded by block_count, at it and past it" {
+    const last: Config = try hand_config(); // layer 5 of 6 blocks, accepted by the baseline
+    try validate(&last);
+
+    var at_count: Config = last;
+    at_count.ple.layers = 6; // `block_count` itself: the array of blocks has no slot 6
+    try expect_refuses(at_count, error.PleLayerOutOfRange);
+
+    var past: Config = last;
+    past.ple.layers = 9;
+    try expect_refuses(past, error.PleLayerOutOfRange);
+}
+
+test "the PLE n-gram size is refused outside the range the op implements, at both bounds" {
+    // Literals, so moving `ple_ngram_size_max` moves no input along with it. `0` is the n-gram
+    // whose count the op's own subtraction would trap on.
+    for ([_]u32{ 0, 1, 9 }) |ngram| {
+        var outside: Config = try hand_config();
+        outside.ple.ngram_size = ngram;
+        try expect_refuses(outside, error.PleNgramSizeInvalid);
+    }
+    for ([_]u32{ 2, 8 }) |ngram| { // both bounds, at them
+        var inside: Config = try hand_config();
+        inside.ple.ngram_size = ngram;
+        try validate(&inside);
+    }
+}
+
+test "a PLE block with no conv taps or no per-layer width is refused, the taps first" {
+    var no_taps: Config = try hand_config();
+    no_taps.ple.conv_kernel = 0;
+    try expect_refuses(no_taps, error.PleConvKernelZero);
+
+    var no_width: Config = try hand_config();
+    no_width.ple.embedding_length_per_layer_input = 0;
+    try expect_refuses(no_width, error.PleEmbeddingLengthZero);
+
+    // Both zero in one config: the conv guard is the first of the two, so it is the answer.
+    var neither: Config = try hand_config();
+    neither.ple.conv_kernel = 0;
+    neither.ple.embedding_length_per_layer_input = 0;
+    try expect_refuses(neither, error.PleConvKernelZero);
+
+    // The other side of both bounds: one tap and one column are a window and an embedding.
+    var thin: Config = try hand_config();
+    thin.ple.conv_kernel = 1;
+    thin.ple.embedding_length_per_layer_input = 1;
+    try validate(&thin);
+}
+
+test "attention heads the KV heads do not tile are refused at each end and at a divisor of 0" {
+    var uneven: Config = try hand_config();
+    uneven.head_count = 5; // 2 KV heads tile no whole number of them
+    try expect_refuses(uneven, error.HeadCountNotMultiple);
+
+    var wider_kv: Config = try hand_config();
+    wider_kv.head_count_kv = 3; // 3 KV heads tile no whole number of the 4 heads
+    try expect_refuses(wider_kv, error.HeadCountNotMultiple);
+
+    var no_kv: Config = try hand_config();
+    no_kv.head_count_kv = 0; // a divisor of 0 tiles nothing, and divides nothing
+    try expect_refuses(no_kv, error.HeadCountNotMultiple);
+
+    var exact: Config = try hand_config();
+    exact.head_count = 6;
+    exact.head_count_kv = 3;
+    try validate(&exact);
+}
+
+test "more experts used than the model holds is refused, the equal count is not" {
+    var too_many: Config = try hand_config();
+    too_many.expert_used_count = 6; // one past the model's 5
+    try expect_refuses(too_many, error.TooManyExperts);
+
+    var all: Config = try hand_config();
+    all.expert_used_count = 5; // the count itself: using every expert is the model's business
+    try validate(&all);
+}
+
+test "block_count not tiled by the full-attention interval is refused, an interval of 0 too" {
+    var uneven: Config = try hand_config();
+    uneven.block_count = 7; // the interval of 3 tiles no whole number of blocks
+    try expect_refuses(uneven, error.BlockCountNotMultiple);
+
+    var no_interval: Config = try hand_config();
+    no_interval.full_attention_interval = 0;
+    try expect_refuses(no_interval, error.BlockCountNotMultiple);
+
+    var one_interval: Config = try hand_config();
+    one_interval.full_attention_interval = 6; // one interval covering all 6 blocks
+    try validate(&one_interval);
+}
+
+test "the three relations run before the PLE group, whichever of them breaks" {
+    // Each config breaks a relation and two PLE guards at once, so an answer from the PLE group
+    // shows the relations moved below it.
+    var heads_and_ple: Config = try hand_config();
+    heads_and_ple.head_count = 5;
+    heads_and_ple.ple.head_count = 100;
+    heads_and_ple.ple.conv_kernel = 0;
+    try expect_refuses(heads_and_ple, error.HeadCountNotMultiple);
+
+    var experts_and_ple: Config = try hand_config();
+    experts_and_ple.expert_used_count = 6;
+    experts_and_ple.ple.ngram_size = 9;
+    try expect_refuses(experts_and_ple, error.TooManyExperts);
+
+    var tiling_and_ple: Config = try hand_config();
+    tiling_and_ple.block_count = 7;
+    tiling_and_ple.ple.layers = 9;
+    try expect_refuses(tiling_and_ple, error.BlockCountNotMultiple);
+}
+
+test "the PLE guards refuse each other's neighbour, in the order validate runs them" {
+    // Four junctions, one per pair of adjacent guards. Each config trips two guards and expects
+    // the earlier one's error, which is the only input that tells the two orders apart.
+    var lengths_and_ngram: Config = try hand_config();
+    lengths_and_ngram.ple.conv_kernel = 0;
+    lengths_and_ngram.ple.ngram_size = 9;
+    try expect_refuses(lengths_and_ngram, error.PleConvKernelZero);
+
+    var ngram_and_heads: Config = try hand_config();
+    ngram_and_heads.ple.ngram_size = 9;
+    ngram_and_heads.ple.head_count = 100;
+    try expect_refuses(ngram_and_heads, error.PleNgramSizeInvalid);
+
+    var heads_and_layer: Config = try hand_config();
+    heads_and_layer.ple.head_count = 100;
+    heads_and_layer.ple.layers = 6; // `block_count`: refused by the layer guard, if it ran
+    try expect_refuses(heads_and_layer, error.PleHeadCountInvalid);
+
+    var layer_and_ranges: Config = try hand_config();
+    layer_and_ranges.ple.layers = 6;
+    layer_and_ranges.ple.head_vocab_sizes[0] = 0; // refused by the range walk, if it ran
+    try expect_refuses(layer_and_ranges, error.PleLayerOutOfRange);
 }
