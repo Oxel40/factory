@@ -2109,7 +2109,7 @@ quant.
 - Only `src/model/`, `src/model.zig` and `tests/equivalent_mutants.jsonl` change.
 
 ## T-109: One `Config.validate` that every consumer of a `Config` can rely on
-status: in-progress
+status: done
 
 `Config` is documented as a plain struct a caller may build by hand (`config.zig:33`), but its
 range checks run only inside `from_metadata`: the PLE head ranges (`check_ple_head_ranges`), the
@@ -2519,7 +2519,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2912,6 +2912,22 @@ comment is right. Leave it as it is.)
 >   hand." This fix contradicts plan-authored text — plan.md:1061 and plan.md:1064 (Appendix B's
 >   fence) under §9's "no comment is re-flowed except the two `config.zig` header lines" — so the
 >   follow-up task must say it is amending that sentence.
+
+### Nits from T-109 (One `Config.validate` that every consumer of a `Config` can rely on)
+
+> - `src/model/config_test.zig:1271` — `config.ple.heads_per_ngram = 3; // the count `read_ple` would
+>   derive 6 heads from` is false, and is copied from `plan.md:2164`. `check_ple_counts` derives
+>   `(ngram_size - 1) * heads_per_ngram` (`src/model/config.zig:478`), and this fixture's
+>   `ngram_size` is 4, so 3 derives **9** heads, not the 6 the helper sets two lines below: the
+>   baseline config is not one `read_ple` could produce, while its comment says it is. Set
+>   `heads_per_ngram = 2` (`(4-1)*2 = 6`, comment kept true) — I applied exactly that in the scratch
+>   copy and `zig build test` exits 0 with no other test touched — or drop the derive claim.
+> - `tests/equivalent_mutants.jsonl:22` — the claimed-equivalent reason says
+>   "`ple_rows_min` seeds least to `maxInt(u64)`". It does not: `src/model/weights.zig:697` is
+>   `var least: u64 = 0;`, and the bound argument that follows (no sum reaches the seed) is not what
+>   makes the mutant equivalent. Rewrite the reason to the argument that does hold: in a running-max
+>   walk, `least = sum` when `sum == least` writes the value already there, so no config answers
+>   differently; keep the file's one-line JSONL shape and append in place of that line.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
