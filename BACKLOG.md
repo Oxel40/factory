@@ -2037,7 +2037,7 @@ tests, beside `add_string_array`. The parser already reads arrays.
 - `app inspect`'s output does not change.
 
 ## T-097: Bind a layer's weights by name
-status: todo
+status: in-progress
 
 Milestone M3. Add `src/model/weights.zig`: typed structs whose fields are the tensors one layer
 uses, each an `ops.Tensor` view into the memory-mapped shards. Resolve them by name (`blk.N.*`)
