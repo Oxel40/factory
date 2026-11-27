@@ -51,7 +51,7 @@
     },
     {
       "id": "assertion-density",
-      "description": "TigerStyle: average of at least 2 assertions per function (functions of 5+ lines; vacuous when there are none). Fixed: the metric counts asserts, not meaningful ones, so a higher bar rewards asserts that restate the code; the evaluator judges whether they are meaningful.",
+      "description": "TigerStyle: average of at least 2 assertions per function (functions of 5+ lines; vacuous when there are none). An assertion is an `assert(` call or a `std.testing.expect*` call (`testing.expectEqual(`, or a bare `expect(` through a `std.testing` alias), which is what a test helper asserts with. Fixed: the metric counts asserts, not meaningful ones, so a higher bar rewards asserts that restate the code; the evaluator judges whether they are meaningful.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "assert_density",
       "op": ">=",

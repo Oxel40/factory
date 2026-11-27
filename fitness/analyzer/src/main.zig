@@ -401,6 +401,10 @@ fn analyze_function(
             asserts += 1;
             continue;
         }
+        if (is_testing_expect(tree, token)) {
+            asserts += 1;
+            continue;
+        }
         const call = call_at(tree, name_token, token, caller, unit) orelse continue;
         if (collection.calls.items.len == calls_max) return error.TooManyCalls;
         try collection.calls.append(arena, call);
@@ -416,6 +420,24 @@ fn analyze_function(
         .asserts = asserts,
         .recursive = false, // Set by mark_recursion once every file is parsed.
     };
+}
+
+/// Whether `token` calls one of `std.testing`'s `expect*` functions: `testing.expectEqual(`, or a
+/// bare `expect(` / `expectError(` through a file's `const expect = std.testing.expect;` alias. In
+/// a test helper these are its assertions: a fixture function that checks its input with
+/// `try std.testing.expect(...)` asserts as much as one that calls `assert`, and counting only
+/// `assert` charged every such helper zero (T-106 retro, proposal 4: density 2.08 to 2.007 over
+/// twelve tasks of test fixtures). A snake_case helper of our own (`expect_config_error`) is not
+/// one: it is a call, and its own body is counted.
+fn is_testing_expect(tree: *const Ast, token: Ast.TokenIndex) bool {
+    assert(tree.tokenTag(token) == .identifier);
+    const name = tree.tokenSlice(token);
+    if (!std.mem.startsWith(u8, name, "expect")) return false;
+    if (name.len > "expect".len and !std.ascii.isUpper(name["expect".len])) return false;
+    if (tree.tokenTag(token - 1) != .period) return true;
+    assert(token >= 2); // A period is never the first token of a function body.
+    if (tree.tokenTag(token - 2) != .identifier) return false;
+    return std.mem.eql(u8, tree.tokenSlice(token - 2), "testing");
 }
 
 /// The call whose callee name is `token`, when it can be resolved without types: a bare call,
@@ -913,6 +935,25 @@ test "analyze_function counts asserts and detects direct recursion" {
     try std.testing.expectEqual(@as(usize, 1), functions.len);
     try std.testing.expectEqual(@as(u32, 1), functions[0].asserts);
     try std.testing.expect(functions[0].recursive);
+}
+
+test "analyze_function counts std.testing expect calls as asserts, and not helpers named expect_" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn check(n: u32) !void {
+        \\    try std.testing.expect(n < 10);
+        \\    try testing.expectEqual(@as(u32, 1), n);
+        \\    try expectError(error.A, f(n));
+        \\    try expect_config_error(n);
+        \\    try other.expect(n);
+        \\    try expectation(n);
+        \\}
+    ;
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"x.zig"}, &.{source});
+    const functions = collection.functions.items;
+    try std.testing.expectEqual(@as(usize, 1), functions.len);
+    try std.testing.expectEqual(@as(u32, 3), functions[0].asserts);
 }
 
 test "analyze_function excludes nested methods from the outer function" {
