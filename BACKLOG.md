@@ -2015,7 +2015,7 @@ Only the keys this task reads: no array reader, no builder change.
   model shows attention at layers 3, 7, ..., 47 and DeltaNet everywhere else (36 layers).
 
 ## T-107: The model configuration's array keys, and where PLE injects
-status: in-progress
+status: done
 
 Milestone M3. Needs T-106. Read the array-valued keys Strata reads (`qwen4exp.cpp:31` and
 `:64-125`), checked when read:
@@ -2398,7 +2398,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2703,6 +2703,32 @@ comment is right. Leave it as it is.)
   `dequantize_rows` is read back out of a whole GGUF built here and parsed by `gguf/file.zig`" is
   false for the assembled tensors (rewritten `info.dimensions[0]`, windowed `data`). Say "The bytes
   every test hands".
+
+### Nits from T-107 (The model configuration's array keys, and where PLE injects)
+
+> - `src/model/config.zig:875`: the marker prefill is pinned in only one of its two directions.
+>   Deleting `@memset(uint64_scratch, fixture_unwritten_u64);` from the `.int32_array` branch leaves
+>   `zig build test` at exit 0 (measured this session, copy with warm cache), so an `int32` row broken
+>   to `uint64` — `qwen4exp.rope.dimension_sections` or `qwen4exp.ple.layers` — still carries another
+>   row's leftovers, which is the very non-determinism round 1's nit 3 was raised about. Do: extend
+>   the test at `:2056` (or a sibling that shares its body) with a second `parse_fixture` using
+>   `.broken_array_key = "qwen4exp.rope.dimension_sections"`, `.broken_array = .wrong_element_type`,
+>   and assert the parsed array's element type is `int64`, its count is `4`, its payload is `4 * 8`
+>   bytes, and each of its four elements read back as `18446744073709551615`
+>   (`std.math.maxInt(u64)`), so both `@memset`s are pinned.
+> - `src/model/config.zig:2300-2303`: the comment assigns the two tests the wrong jobs. It says "the
+>   test below … is what keeps it from being a guard that only ever refuses", but the test below
+>   (`:2352`) is a *refusal* case — what shows the `size >` half ever fires. What shows the half does
+>   not over-refuse is this case at `:2304`, which is exactly what a `>=` widening trips (measured:
+>   that mutant fails `'a head's offset and row count fit the row index the gather addresses'`).
+>   Do: split the sentence — this file pins "the half does not refuse at the bound", the test at
+>   `:2352` pins "the half refuses before the sum traps".
+> - `src/model/config.zig:856-860`: the sweep asserting that no `array_specs` row holds either marker
+>   runs at runtime over a compile-time table, so no test can pin it — deleting the whole loop leaves
+>   `zig build test` at exit 0 (measured). That is the same class of fact this round moved into
+>   `comptime { … }` at `:827-833` and `:216-218`. Do: move it to a `comptime { for (array_specs) … }`
+>   block directly under `fixture_unwritten_i32` / `fixture_unwritten_u64` (`:839-840`), which keeps
+>   the check and stops asserting at runtime what the compiler can refuse.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
