@@ -90,12 +90,8 @@ which names the problems.
   beside a heading of that exact number (a flat §2 has no §2.2). The checker's citation pattern is `§[0-9]+(\.[0-9]+)*`,
   so a §Tests item is cited as `§7 item 11`, never `§7.11`: that bad form appears in three of the last five plan
   rejections (T-079 four items, T-082 two, T-077 one), always beside a real gap, and each cost a second planner
-  attempt — T-082's two attempts took 6439 s, the second writing its missing Appendix B and rewording those two
-  citations. T-056's
-  attempt 1 stopped after Appendix B with
-  Appendix C unwritten — 183 lines of `build.zig`, `src/main.zig` and `tests/golden/ops_test.zig` wiring that §3,
-  §4.3 and §6 cite — and only the stray `§2.2` citation got the plan rejected, so a 30-minute retry bought back
-  what one `grep` at the end finds. The plan is not finished until the *last* appendix it cites is on disk. An
+  attempt. The plan is not finished until the *last* appendix it cites is on disk: T-056's attempt 1 stopped after Appendix B
+  with C unwritten and only a stray `§2.2` got the plan rejected, so a 30-minute retry bought back what one `grep` finds. An
   appendix's fenced block is that file's *bytes*, blank lines included: append the output of
   `cat "$scratch/file.zig"`, never retyped text, then re-count the fence in the plan you wrote (`awk` the block
   out of `plan.md` into `wc -l`) so it equals the heading's `(N lines`, §3's table and §6's `wc -l` Check —
@@ -114,7 +110,11 @@ which names the problems.
 - Prefer the smallest design that satisfies the task. The implementer follows specs closely and
   copies templates well; it handles open-ended decisions poorly.
 - Spell out arithmetic and state that changes over time (counts, indexes, ownership). Those are
-  where the implementer makes mistakes.
+  where the implementer makes mistakes. Before you dictate a literal, grep its *value* among `pub const` in the tree: a
+  number that already has an owner, typed a second time, is the bug the task is about. T-096's plan wrote
+  `const fixture_header_bytes: u64 = 24;` into a test while `src/gguf/header.zig:34` owns `header_size_bytes: u64` — in the
+  task titled "one table, not four pinned counts", fixed by the implementer's import. Name the existing constant, or say why
+  the copy is independent.
 - Zig 0.17 APIs differ from older Zig. Check `AGENTS.md` and the standard library source before
   naming a std function in the plan.
 - Build the plan before writing it: compile the design sketch in a scratch copy of the repo under
@@ -151,23 +151,21 @@ which names the problems.
   that one reverted line failed a round whose every gate passed — no evaluator ran, and a second
   implementer round (~35 min) changed no source line. §9 may forbid the *whole-tree* pass, never the pass
   your prompt shows: T-049's §9 "No mutation run, `tests/equivalent_mutants.jsonl` out of scope" contradicts
-  the role's contract, which orders that run and names that file for a survivor it cannot kill.
+  the role's contract, which orders that run and names that file for a survivor it cannot kill. And §9 is graded against your
+  own fences: grep each name a §9 line bans through the plan's fenced blocks. T-096's §9 bans `@setEvalBranchQuota` while
+  Appendix A ships `@setEvalBranchQuota(100_000);`, leaving the implementer to choose which half to obey.
 - `fitness-prediction` keys are analyzer metric names, and a key it does not measure is recorded as
   `null` and buys nothing: take them from `jq -r '.metrics | keys[]' <any round-N/fitness.json>` (the
   `metric` fields of `fitness/manifest.json` are a safe subset; `loc`, never `loc_src`; `asserts`, never `assert_count`,
-  which cost T-077's attempt 1 a rejected document). T-035 wrote
-  `alloc_sites` and `todo` for `allocation_sites` and `todo_count` and lost 2 of its 9 keys; T-022
-  lost four. Mutant counts are not analyzer metrics, so they go in §Tests, not the block. And `tests`
+  which cost T-077's attempt 1 a rejected document; T-035 and T-022 lost keys to the same typo). Mutant counts are not analyzer
+  metrics, so they go in §Tests, not the block. And `tests`
   counts `test` declarations over all of `src/` and `tests/`, not what one `zig build test` step
-  prints: T-035's §7 dictated "180 in the main step" for a step that runs 170, out of 185 declarations
-  over three steps. T-094 did it twice over — §6 step 6 and §7 item 1 both print `27/27 steps succeeded; 53/53 tests passed`
-  for a `zig build test --summary all` that says `549/549` cold and `27/27` warm, a number no tree ever printed, one Deviation
-  and one Notes paragraph each — and its block retyped the analyzer's float one digit wrong (`assert_density` `…19029` for the
+  prints: T-035's §7 dictated "180 in the main step" for a step that runs 170. T-094 did it twice over — §6 step 6 and §7 item 1 both print `27/27 steps succeeded; 53/53 tests passed`
+  for a `zig build test --summary all` that says `549/549` cold and `27/27` warm, a number no tree ever printed — and its block retyped the analyzer's float one digit wrong (`assert_density` `…19029` for the
   printed `…19028`): paste the block off the scratch run. Its numbers come from the scratch-copy run and may not contradict §8: T-022's
   block said `tests: 227` for a plan adding 9 tests to 114. One key is unpredictable by nature:
   `fuzz_edges` is Zig's random-fuzzer edge count, and one scratch tree printed 615 while the three
-  runs after it printed 618, 642 and 614 (T-055) — that bought an implementer's Deviations paragraph
-  and an evaluator paragraph for noise. Leave it out of the block; §8 may say it tracks.
+  runs after it printed 618, 642 and 614 (T-055) — that bought two report paragraphs for noise. Leave it out of the block; §8 may say it tracks.
 - A count the plan dictates is the output of one named command, and it must be the command the
   implementer and the evaluator will run. A column *derived* from the other columns of the same table row is
   output too: T-058's §4.3 `|measured − figure|` column was hand-computed and wrong on all five rows by 10²–10³
@@ -225,15 +223,13 @@ which names the problems.
   `k = 0` and `k = 1` and its §8 claimed the caps' weakenings are "reached by §7.2's four distinct fixture
   positions" without checking which index each literal zeroes: the evaluator's plant — delete
   `and sector < 3 * claims[2]` outright — left `zig build test` at 23/23 and exit 0, while the same deletion at
-  the other arms failed 2 and 1 tests. The tool hides this: it plants `boundary` `<` → `<=` per arm, and two of
-  those three were provably equivalent by a residue argument, so an equivalence claim about the *bound* says
-  nothing about the *conjunct* beside it. Dead code inside a fence is the same shape: a diagnostic block is
+  the other arms failed 2 and 1 tests. The tool hides this: it plants `boundary` per arm, two of those three provably equivalent,
+  so a claim about the *bound* says nothing about the *conjunct* beside it. Dead code inside a fence is the same shape: a diagnostic block is
   unreachable when the walk above it already refuses on that condition — T-079's
   `if (report.worst_ulp > mrope_ulp_max) print …` sits below `try_report`'s `assert(within_ulp_bound(…))`, so it
   can never run and §8's promise about it is false. Trace each dictated block's guard from the bytes the same
   fence holds; move the check after the print or drop the block. A *copied sibling* re-imports the defect the last
-  retro named: T-080's Appendix B dictated that same unreachable print into `tests/golden/moe_router_test.zig:109`
-  because `rope_test.zig:134` and `swiglu_test.zig:81` still hold it — when §Tests says "copy that golden test's shape",
+  retro named: T-080's Appendix B dictated that same unreachable print into a fourth golden test because three others still hold it — when §Tests says "copy that golden test's shape",
   trace every `if` the copy brings, and grep the tree for the block before copying it.
 - The appendix fence is the single owner of the code it holds; §Design and §Tests prose that *restates* that code drifts
   from it. T-080's plan contradicted its own fences in four places and `plan_problems` said 0: §4.2's `top_k` signature,
@@ -334,10 +330,8 @@ which names the problems.
   and prose that cites the appendix's lines; §7 keeps each test's name and the fact it pins — never a
   second body or a second fixture. Only the scratch copy is measured, so a sketch written before it is a
   guess that stays in the plan: T-036's §4 mapped a `qs` byte to `group_indices * pair + scales_index`,
-  took the 9th index bit from `indices[byte_index] >> 1` and quoted ggml as
-  `((qh[qs_index/8] << (7 - 2*ib)) & 0x100) | (qs[qs_index] >> 1)` — ggml's line is
-  `qs[2*l+1] | ((qh[0] << (7-2*l)) & 256)` (`ggml-quants.c:2623`), the *next* byte — and read the pair's
-  two signs from `element + 1` where ggml masks `signs[l]` with `kmask_iq2xs[j]`. The appendix's file had
+  took the 9th index bit from the wrong byte (`ggml-quants.c:2623` is the *next* byte) and read the pair's two signs from
+  `element + 1` where ggml masks `signs[l]` with `kmask_iq2xs[j]`. The appendix's file had
   all of it right. Two versions of one mapping in one plan is one bad copy-paste from a wrong port, and
   the golden test is what finds it out.
 - Four comment shapes keep shipping false; the scratch copy settles two of them, and the plan itself
@@ -476,7 +470,10 @@ which names the problems.
   lands in the tool's `did not compile` count and no test kills it. T-081's §4 named that `comptime` pin and its §7 then
   claimed a `state_values` mutant "makes `conv1d`'s own `state.len == channels * state_columns` fire" — the comptime assert
   trips first, and the evaluator had to rule that argument unusable. Write "the build rejects it", or name the literal a
-  test does move.
+  test does move. A claim about **what the tool plants** is that same kind of claim: its operators are the list at the head of
+  `fitness/analyzer/src/mutants.zig` (boundary, negate, logic, boolean, arithmetic, operand, guard-delete, guard-swap, limit,
+  shift, shift-amount, mask, endian, statement-delete) and none of them touches a `switch` prong, so T-096's §4 "the mutation
+  tool moves a prong (`=> 4` -> `=> 2`)" described the evaluator's hand plant, not the tool's.
 - A whole-file appendix must *parse*: `awk` its fenced block out of `plan.md` into `$TMPDIR` and run
   `zig ast-check` on it before you stop. The same sweep catches a paste that wrote one line twice — `uniq -d`
   the non-blank lines of the block: T-085's Appendix A opened with its header sentence on its line 1 and its
@@ -489,11 +486,9 @@ which names the problems.
   seconds): the mutation pass and every Zig gate are blind to C, so an unchecked generator is the one part of a golden
   round no gate reads. And the fence must be the **whole** file. A §3 row reading `new, ~430 lines` beside a 106-line
   fence is a plan that dictates a seventh of the change and hands the rest to a capped round to invent, so write that
-  file in the scratch tree, compile it there, and paste `cat`. T-084 dictated 184 fenced lines for a change that shipped
-  1,770, and its Appendix A said out loud "Not compiled in this session - §6 steps 1 and 3 compile and run it": the run
-  took 4 rounds, two 4800 s implementer timeouts and 14,759 s of implementer wall clock to write the other ~1,500 lines,
-  and round 2's four gate failures (fmt, 110 columns, 6 vacuous asserts, a surviving mutant) were all in invented code.
-  T-077, the same golden-data shape with 6,584 fenced lines across 18 appendices, was approved in one round. Never write
+  file in the scratch tree, compile it there, and paste `cat`. T-084 dictated 184 fenced lines for a change that shipped 1,770
+  and its Appendix A admitted "Not compiled in this session": 4 rounds, two 4800 s implementer timeouts, and round 2's four
+  gate failures all in invented code. T-077, the same golden-data shape with 6,584 fenced lines, was approved in one round. Never write
   that sentence: an appendix nobody compiled is a bug list delivered to a role with a clock. §6 then *runs* the generator
   (`bash tests/golden/gen/run.sh`, `wc -c` the new `.bin`) before any step writes README prose or Zig constants, because
   those restate its bytes.
@@ -540,11 +535,9 @@ which names the problems.
   T-065's README stated `{2, 128, 512, 128}` for a header its own generator wrote `(2, 512, 512, 128)`: every gate was
   green, the plan's 14 needles all matched, and the round went to that one argument; the APPROVE's nit is the class
   unfinished, three counts and the table row still unpin. And a needle pins *presence*, not **order**, so a §7 claim that
-  reordering the generator runs breaks a test needs a step whose bytes the reorder changes. T-077's §7 item 7 claimed the
-  per-file FNV-1a tests catch "a second `matvec` run in the wrong place in `run.sh`'s order" and item 8 that the README
-  test "fails if `--accuracy` runs before the SwiGLU row": that re-run writes byte-identical `.bin` bytes and every README
-  needle survives the move, so the implementer measured `zig build test` exit 0 with the README differing at byte 6148, and
-  pinned the order itself with one assert over three heading offsets it added to Appendix L. Dictate that assert in the
+  reordering the generator runs breaks a test needs a step whose bytes the reorder changes. T-077's §7 claimed the per-file FNV-1a
+  tests catch "a second `matvec` run in the wrong place in `run.sh`'s order": that re-run writes byte-identical `.bin` bytes, so the
+  implementer measured `zig build test` exit 0 with the README moved at byte 6148. Dictate that assert in the
   fence — an order in printed text is pinned by comparing the offsets of its headings.
 - A step that moves a limit rewrites every place the *old* value is stated: grep the digits it replaces
   (`grep -rn '\b128\b'`) over each file its appendices touch, and make every hit a `+` line. A number left as diff

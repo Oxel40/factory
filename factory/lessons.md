@@ -22,8 +22,8 @@
   just encoded check the std pair, not your layout; assert the literal bytes (`target[0] == 'G'`). In a test the independent thing is the *fixture*:
   assert its shape (`assert(fits_size > capacity)`, T-007 round 2), and prefill a buffer that claim judges with a value the code cannot produce —
   `const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));`, a NaN no quant can make, marked `/// Test helper:` (T-031); under `@splat(0)` or
-  `undefined` an unwritten slot matches the expected zero by luck. `assertion-density` is TigerStyle's 2.0 and fixed: never write a restatement to
-  reach it, and delete the vacuous ones you find. The `no-vacuous-asserts` gate (`fitness/analyzer/src/vacuous.zig`) fails the round on any new one it
+  `undefined` an unwritten slot matches the expected zero by luck. Never write a restatement to reach TigerStyle's fixed
+  2.0 assert density. The `no-vacuous-asserts` gate (`fitness/analyzer/src/vacuous.zig`) fails the round on any new one it
   can see; these shapes it cannot see stay a judgment: a guard restated a few lines above; a fact the enclosing loop's length gives above it; an
   assert that a `for (ids) |id|` variable lies in the array its predicate scans (T-064's `is_kept(ids, id)`); an argument precondition no fixture in
   the suite can reach (its justification named a *hypothetical* input); an assert on a `*const [N]T` parameter's length, whose type already fixes it
@@ -56,9 +56,8 @@
   A task's example input only *reaches* its guard; bound it yourself, and pin an arithmetic *order* (scale the sum once, not each term) at a count
   that is not a power of two: with `stream_count = 4` and `inverse = 1/4`, distributing the scale is bit-identical, so T-087's one surviving hand
   plant needed a 3-stream case to separate `16666667` from `16666668`.
-- - An assert on a value a caller can hand over turns a documented error into a panic (T-007's `tensor_data` asserts an alignment a hand-assembled
-  `File` can violate, and `alignment == 0` divides by zero one line later): where a `pub fn` re-checks what `parse` guaranteed, re-check it with an
-  error code and a test.
+- - An assert on a value a caller can hand over turns a documented error into a panic (T-007's `tensor_data` asserts an alignment a hand-assembled `File`
+  can violate, and `alignment == 0` divides by zero one line later): where a `pub fn` re-checks what `parse` guaranteed, re-check it with an error code and a test.
 - - - Nothing the plan declares may be inert: a constant no §4 code reads, or a file-scope `const X = mod.X;` alias no call in that file uses, is dead
   code the implementer copies — check the table *and* the alias lines against the code below it (T-091's three "the shared three" alias comments left
   one alias unread in each of three files that use two). Every literal the plan dictates is *output*: paste one command's output for the whole table
@@ -82,7 +81,8 @@
   `{x:0>8}` of `@bitCast` and paste it, or drop the hex (T-080's `0x3E28_5107` names another f32 than the `0.164161116` beside it: `0x3E28_19DA`).
   An appendix fence is graded *code*, not a quote: `zig ast-check` it and `awk 'length > 100'` it before the plan is saved, because the orchestrator applies it verbatim and the fixed gates then fail on the plan's own commit (T-095's Appendix A shipped two 101-column comment lines; `plan_problems` said 0 and the round opened by repairing them).
 - A sweep task is defined by its *class*: run the *gate's own* grep (its `history_refs` patterns catch a paraphrase `grep -rnE 'T-[0-9]{3}'` misses)
-  over the tree before §3 and rule every hit. (T-023)
+  over the tree before §3 and rule every hit (T-023). A task that *enumerates* its instances is a sweep too: T-096 named "four pinned counts", its §2
+  listed those four, and grep of the *shape* — a bare two-digit count in a comment, in every file in scope — found a fifth that goes false when a field is added.
 - - - No harness proves anything until an input is shown *reaching* what it guards, and every gate stays green when none does. Copying an existing
   harness copies its guards, and one no input reaches is dead code mutation finds: when §5 says "copy its whole shape, do not import it", §7 must
   carry the template's *refusal tests* too, each with the case that trips it (T-030's three unreachable refusals cost two later tasks whole cycles).
@@ -106,15 +106,16 @@
   and `:1110-1122` for one that starts at 1112, one wrong range copied into four places) — and the cited line must *write* the value the sentence
   states (T-080 cited `ops.c:820` for "`expert_groups` is 1" where :809 assigns 0 and :820 only asserts `<= 1u`) — and where this repo already cites
   that reference line elsewhere, grep the *formula* here first: T-089 dictated `qwen4exp.cpp:94` (a blank line) for a formula its own
-  `ple_rows_test.zig:40` cites at `:95`); a comment naming *where* an input fails: feed it and quote the error (T-028's `TruncatedSample`). A
+  `ple_rows_test.zig:40` cites at `:95`); a comment naming *where* an input fails: feed it and quote the error the build prints (T-028's
+  `TruncatedSample`; T-096's postcondition comment described an assert a short table trips, where `non-matching for loop lengths` fails the build). A
   corrected citation is a *token*: grep the wrong number over every file the plan dictates it into — the same sentence in two appendices is one claim
   (T-080's `vec.cpp:549`). A count in a comment is a claim about a set the change grows: grep the *phrase* in any number, not the number the base
   shows — it repeats across a golden table, and T-037 fixed the two reading "eight" and left "four" and "five" false. Name the set a count covers:
   "the eight .bin files of this directory" holds while "this run writes" is 21 (T-084). A quantifier (`both`, `every`, `differ only in`) goes false
   the same way: T-051's three files "differ only in padding", starts 160, 160, 128. So is a set named by what its members share: grep that builder's
-  call sites for what each expects (T-068's three named errors: two belong to another fixture). A *move* task's one new text is that shape: the `//!` header written
-  to replace a section banner re-flows inherited prose, so a false quantifier already in the base banner ships into the new file (T-067's "Every tensor
-  these tests hand to `dequantize_rows`", refuted by two hand-built `Tensor`s 300 lines below in the same fence). A guarantee stronger than the mechanism names what it detects: a
+  call sites for what each expects (T-068's three named errors: two belong to another fixture). In a *move* task the one new
+  text is that shape: a `//!` header re-flows the base banner's prose, so a quantifier already false in the banner ships into
+  the new file (T-067's "Every tensor these tests hand to `dequantize_rows`"). A guarantee stronger than the mechanism names what it detects: a
   64-bit checksum moves when a byte changes or two samples trade places, not "bit for bit" (T-027), and `indexOf(heading, text[0..found])` proves the
   heading comes *before* the value, not that the value sits in that (T-062's §4.1); and a stage-then-copy guarantee covers only the steps *before* the
   copy, so "a run that stops in the middle leaves its destination exactly as it found it" goes false when the copy itself fails (T-093's nit, refuted
@@ -130,21 +131,20 @@
   the same plan prints (T-088's `// head 15 is the last head of the last token` under `rows[i*head_count + h]`: index 15 is head 15 of *token 0*, the
   last token's is 47). Where a task merges duplicated text, `diff` the copies first: they disagreed and both sides were false (T-091's "two billion"
   against "four billion"), and that diff lists the claims to measure. Cite only an artifact in the tree, or state the boundary the fixture gives: a
-  mean of squares of 336 225 has f32 ulp 0.03125, so no `epsilon` under ~0.0156 moves it (T-062's only nit). Two more shapes the plan settles by itself: a comment that **quotes a tool message** is pasted from the command that prints it, never paraphrased (T-095 dictated `error: file exists in modules 'quant' and 'ops'`; the build prints `'ops' and 'quant'`), and a base comment that still holds is kept word-for-word — rewriting it authors a new claim (T-095's Appendix F turned `// one value per four bytes` into a false sentence about which case the count covers; the implementer restored the base text). §9's exclusions are written last and cover *prose*: grep the name the change removes or re-points over the whole tree, not only the files its appendices touch, because a comment in an untouched file describes the state the change ended — T-095 re-pointed every golden module's `quant` import at `src/ops.zig` and left `// build.zig points this at src/quant.zig` standing in three §9-forbidden files, so the implementer edited forbidden files and the diff ran 12 product paths where §3 said "no other file changes".
-- - - A named-file mutation pass costs ~15 s per mutant (each a fresh `zig build test`): **one** call over all named files with `MUTATION_BUDGET_S`
-  sized to it, never one per file — per-file reach comes from the generator (`analyzer --mutants <file>`, seconds). One pass per tree per role: the
-  plan's base-tree run already proves the suite kills them, so the implementer runs the shipped tree only (T-068: seven passes, 2 565 s of 6 052 s). ## Implementer
-- - - Write every test §Tests names, with its operand cases, before reporting, and run the mutation pass your prompt shows with the task's base (the
-  round runs it again; a survivor you found is one already fixed, T-049). Never a whole-tree pass (the 900 s stall) nor one backgrounded with `nohup …
-  &` and `sleep` polls: T-050 hit the 4800 s cap inside a `sleep 120`, the work done and no report. On a test-only diff that pass costs seconds
-  (T-082: 7 mutants, 8 s): round 1 left it out and one survivor cost round 2. ## Evaluator
-- - - Read the tool's Mutation section in `round-N/fitness.json` before judging: `run_fitness` runs a pass every round on the task base, and
-  hand-planting only covers the lines you thought of (T-010: "12 killed" while its 13th survived). It plants on changed `src/`/`tests/` lines
-  *outside* test blocks, `comptime` blocks, `/// Test helper` bodies and any line holding an `assert(` (T-083: six shape asserts deleted, 387/387
-  green), plus `golden-byte` mutants on changed golden files — so an all-test diff plants only on container-scope constants (T-061: 6), and a diff of
-  declarations only plants *nothing* (T-092: 0 planted, `no-surviving-mutants` passed on nothing); the rest is your judgment. Plant what it cannot
-  reach: a corpus entry that never parses as its unit, a flipped byte of a golden `.bin` (T-028), a deleted comparison call inside a test body, or a
-  comparison *helper* neutered to `expectEqual(x, x)`, which takes every check routing through it down (T-061). On a byte-for-byte *move* of test code it
-  plants almost nothing (T-067: 1 in a 915-line diff, 6 invalid), so plant the move: delete the area root's `_ = @import(...)` registration and count the
-  tests that stop compiling, swap the two offsets the fixture writer passes, drop one `defer` inside a `test` block. Every survivor needs a verdict: a
-  missing test (name the input that kills it) or an equivalent mutant (say why no test can tell, e.g. a mutant of a test's own comparison).
+  mean of squares of 336 225 has f32 ulp 0.03125, so no `epsilon` under ~0.0156 moves it (T-062's only nit). Two more shapes the plan settles by itself: a comment that **quotes a tool message** is pasted from the command that prints it, never paraphrased (T-095 dictated `error: file exists in modules 'quant' and 'ops'`; the build prints `'ops' and 'quant'`), and a base comment that still holds is kept word-for-word — rewriting it authors a new claim (T-095's Appendix F turned `// one value per four bytes` into a false sentence about which case the count covers; the implementer restored the base text). §9's exclusions are written last and cover *prose*: grep the name the change removes or re-points over the whole tree, not only the files its appendices touch, because a comment in an untouched file describes the state the change ended — T-095 re-pointed every golden module's `quant` import at `src/ops.zig` and left `// build.zig points this at src/quant.zig` standing in three §9-forbidden files, so the implementer edited forbidden files and the diff ran 12 product paths where §3 said "no other file changes". ## Implementer
+- - - Write every test §Tests names, with its operand cases, before reporting, and run the mutation pass your prompt shows, once, with the task's base
+  (the round runs it again; a survivor you found is one already fixed, T-049): ~15 s per mutant, so **one** call over all named files with
+  `MUTATION_BUDGET_S` sized to it, never one per file (per-file reach comes from `analyzer --mutants <file>`, seconds), and never a second pass over a
+  tree the plan's base-tree run already proved (T-068: seven passes, 2 565 s of 6 052 s). Never a whole-tree pass (the 900 s stall) nor one backgrounded
+  with `nohup … &` and `sleep` polls: T-050 hit the 4800 s cap inside a `sleep 120`, the work done and no report. On a test-only diff that pass costs
+  seconds (T-082: 7 mutants, 8 s): round 1 left it out and one survivor cost round 2. ## Evaluator
+- - - Read the tool's Mutation section in `round-N/fitness.json` before judging: `run_fitness` runs a pass every round on the task base, and hand-planting
+  only covers the lines you thought of (T-010: "12 killed" while its 13th survived). It plants on changed `src/`/`tests/` lines *outside* test blocks,
+  `comptime` blocks, `/// Test helper` bodies and any line holding an `assert(` (T-083: six shape asserts deleted, 387/387 green), plus `golden-byte`
+  mutants on changed golden files — so an all-test diff plants only on container-scope constants (T-061: 6), and a diff of declarations only plants
+  *nothing* (T-092: 0 planted, `no-surviving-mutants` passed on nothing); the rest is your judgment. Plant what it cannot reach: a corpus entry that never
+  parses as its unit, a flipped byte of a golden `.bin` (T-028), a deleted comparison call inside a test body, or a comparison *helper* neutered to
+  `expectEqual(x, x)`, which takes every check routing through it down (T-061). On a byte-for-byte *move* of test code it plants almost nothing (T-067: 1
+  in a 915-line diff, 6 invalid), so plant the move: delete the area root's `_ = @import(...)` registration and count the tests that stop compiling, swap
+  the two offsets the fixture writer passes, drop one `defer` inside a `test` block. Every survivor needs a verdict: a missing test (name the input that
+  kills it) or an equivalent mutant (say why no test can tell, e.g. a mutant of a test's own comparison).

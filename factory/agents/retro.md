@@ -181,3 +181,8 @@ One sharp lesson beats five vague ones.
   not a fourth paragraph. A `## Notes` bullet that names a false line and then *declines* to nit it (T-067: a new `//!` header sentence, one word
   wrong, weighed and kept) is still a line in the tree, and `nits_followup` reads only `## Nits` — so its exact one-word fix goes under Proposals, or no
   mechanism ever carries it.
+- A plan claim about **what the mutation tool will catch** is read off the tool, not the report: the operators are the list at
+  the head of `fitness/analyzer/src/mutants.zig`, and it moves no `switch` prong and nothing inside a `test` body (T-096's §4
+  promised "the mutation tool moves a prong (`=> 4` -> `=> 2`)"; only the evaluator's hand plant did). Same for a §6 `Check:`
+  line the plan labels measured: `git apply --numstat` and `wc -l` over its own fences costs seconds and was off by three
+  lines in both files (1031 against 1028), which is what makes `plan_files_applied: 2` worth auditing.
