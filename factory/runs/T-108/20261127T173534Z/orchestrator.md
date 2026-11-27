@@ -1,0 +1,5 @@
+- 17:35:41Z started T-108: Move the config fixture and tests out of `src/model/config.zig` (branch factory/T-108-20261127T173534Z, base f548bffcb671)
+- 18:20:43Z planner attempt 1 wrote an incomplete plan: cites Appendix A, but no heading has it; cites Appendix B, but no heading has it; cites Appendix C, but no heading has it; cites Appendix D, but no heading has it; cites Appendix E, but no heading has it
+- 18:30:20Z applied the plan's code: 5 applied, 0 not
+- 18:49:19Z round 1: fitness gates pass
+- 19:11:20Z round 1: evaluator verdict APPROVE
