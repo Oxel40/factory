@@ -259,10 +259,11 @@
     },
     {
       "id": "citations-never-grow",
-      "description": "No new unresolvable citation: `citations_bad` may not exceed the last merged task's count (9 through T-096 and T-106, every one of them pre-existing debt in files no recent task touched). The advisory row above keeps the trend; this gate stops it rising, because a dictated `path:N` on a blank line or off the end is the class the retros named ten times (T-059, T-079, T-080, T-083, T-087, T-088, T-089, T-091, T-094, T-095) and the checker only got built. The concrete list is in the report's citation section. Null without Strata's checkout, where it passes.",
+      "description": "Zero unresolvable citations, always: `citations_bad` was 9 through T-106 (pre-existing debt in files no recent task touched) and T-110 took it to 0, so the ratchet is now a hard zero rather than a comparison with the last merged count. A dictated `path:N` on a blank line or off the end is the class the retros named ten times (T-059, T-079, T-080, T-083, T-087, T-088, T-089, T-091, T-094, T-095) and the checker only got built. The concrete list is in the report's citation section. Null without Strata's checkout, where it passes.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "citations_bad",
-      "op": "no_increase",
+      "op": "<=",
+      "threshold": 0,
       "gate": true
     },
     {

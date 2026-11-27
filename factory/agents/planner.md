@@ -114,6 +114,10 @@ to principles: the run journals under `factory/runs/` hold the stories.
 - The fence is the single owner of its code. Before you stop, `grep -F` every expression your prose
   quotes (a signature, an `assert(...)`, a comparison) against the fences, and fix whichever is
   wrong. A behavior your prose states must be what the fence does.
+- A §7 or §9 line that calls a citation `verified` or `leave it alone` is a measurement claim: paste
+  the line it names beside it, or write `not read`. Both of T-110's §9 exemptions were false
+  (`qwen4exp.cpp:916` named for the reshape, which is `:917`; `:34,36` mapping `group_count` to the
+  `INNER_SIZE` read, which is `:37`) and outlived the task as a follow-up.
 - §9 is checked against your own fences: grep each name a §9 line bans through them. §9 may forbid
   a whole-tree mutation pass, never the pass your prompt shows the implementer; never name a file
   for the implementer to write outside `src/ tests/ bench/ build.zig build.zig.zon` and its report.
@@ -138,6 +142,12 @@ to principles: the run journals under `factory/runs/` hold the stories.
 - Dictate as few as the code needs: doc comments on public declarations and a *why* on non-obvious
   lines. Ported code names the reference file and function once, never a line number, and you
   grep that symbol in the checkout before dictating it.
+- A cited range and the reference text quoted beside it come from one `awk 'NR>=a && NR<=b'` of the
+  file the citation names, and they are written *once*: Strata's copies are not the upstream file
+  you remember. T-110's §7 quoted six reference lines and counts its identical `ops.cpp` and
+  qwen4exp.cpp copies do not hold (a `#ifdef __FAST_MATH__` sum where the tree has `row_sum`), and
+  its §4 table gave `1483-1487` where its own appendices gave `1483-1486` — six Deviations and a
+  round spent judging the plan against itself.
 - Every comment you dictate is a claim the implementer copies verbatim. Each number, count,
   quantifier, order or position in one is checked against the fence it sits in, or measured in
   scratch, before the plan is saved. If you cannot check it, leave it out.
