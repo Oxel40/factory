@@ -2015,7 +2015,7 @@ Only the keys this task reads: no array reader, no builder change.
   model shows attention at layers 3, 7, ..., 47 and DeltaNet everywhere else (36 layers).
 
 ## T-107: The model configuration's array keys, and where PLE injects
-status: todo
+status: in-progress
 
 Milestone M3. Needs T-106. Read the array-valued keys Strata reads (`qwen4exp.cpp:31` and
 `:64-125`), checked when read:
