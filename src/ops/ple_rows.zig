@@ -36,7 +36,7 @@ const row_index_max: u64 = 2_147_483_647;
 /// borrowed for the call only: the caller owns their bytes and this op writes nothing into
 /// them. Their lengths are the counts named here: `multipliers` holds `ngram_size` factors and
 /// each head array holds the `(ngram_size - 1) * heads_per_ngram` entries `ple_n_heads` counts
-/// (`src/models/qwen4exp.cpp:94`, and the loader checks the three array lengths against them at
+/// (`src/models/qwen4exp.cpp:95`, and the loader checks the three array lengths against them at
 /// :104-106).
 pub const Parameters = struct {
     ngram_size: u32, // `qwen4exp.ple.ngram_size`, in 2 .. ngram_size_max

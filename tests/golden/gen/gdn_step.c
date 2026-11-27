@@ -96,8 +96,10 @@ static float state_after[step_state_elements];
 static uint8_t step_context_buffer[step_context_bytes];
 
 /* The model's four recurrent widths, read from the metadata the way the model reads them at
-   src/models/qwen4exp.cpp:33-37. `inner_size` is asserted equal to state_size x time_step_rank,
-   which is the state element count the model allocates at src/models/qwen4exp.cpp:912-913. */
+   src/models/qwen4exp.cpp:33-37. `inner_size` is asserted equal to state_size x time_step_rank
+   at src/models/qwen4exp.cpp:878, where `head_v_dim` (:872) is state_size and `num_v_heads`
+   (:871) is time_step_rank. The state is its own shape: head_v_dim x head_v_dim per value
+   head, the reshape at src/models/qwen4exp.cpp:917. */
 struct step_shape {
     uint32_t state_size;     /* one side of the square state, and one head of q, k and v */
     uint32_t group_count;    /* key heads of the full layer */

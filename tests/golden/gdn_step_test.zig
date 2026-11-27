@@ -170,7 +170,7 @@ fn rederive_head(
     var sums: [head_size]f32 = undefined;
     // `sum_rows(mul(mul(s, exp(g)), k))` of delta-net-base.cpp:339-345: the decay is its own
     // tensor, and `ggml_sum_rows` adds dimension 0 in that order with dst at element
-    // `column + head_size*head` (ggml/src/ggml-cpu/ops.cpp:1479-1488), so `column` indexes
+    // `column + head_size*head` (ggml/src/ggml-cpu/ops.cpp:1483-1486), so `column` indexes
     // dimension 1 and `row` dimension 0 of the state.
     for (0..head_size) |c| {
         const column: u32 = @intCast(c); // the readers above take a u32 element index

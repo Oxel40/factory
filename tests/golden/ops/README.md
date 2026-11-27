@@ -425,7 +425,7 @@ live because a row with a visible key has a finite maximum.
 
 The recorded arithmetic is the softmax of one thread at the SSE2 baseline these bytes
 are made on: the kernel copies the scores, scales by `kq_scale` and adds the mask
-(ggml/src/ggml-cpu/ops.cpp:5645-5657), takes the row maximum with `ggml_vec_max_f32`
+(ggml/src/ggml-cpu/ops.cpp:5646-5657), takes the row maximum with `ggml_vec_max_f32`
 (:5667-5668), and `ggml_vec_soft_max_f32` (:5675) at the SSE2 branch
 (ggml/src/ggml-cpu/vec.cpp:552-567) works four keys at a time through the `ggml_v_expf`
 polynomial and adds their four values into a `double` sum, with the tail past a

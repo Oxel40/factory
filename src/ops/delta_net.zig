@@ -40,7 +40,7 @@ const expectEqual = std.testing.expectEqual;
 /// at `src/models/qwen4exp.cpp:916`, and a cell of a block sits at `row + column * head_size`:
 /// `column` is the dimension the output reads (`o[column]`) and `row` the dimension both sums run
 /// over -- the layout `tests/golden/gdn_step_test.zig` measured of the recorded bytes, and what
-/// `ggml_sum_rows` (`ggml/src/ggml-cpu/ops.cpp:1479-1488`) reduces.
+/// `ggml_sum_rows` (`ggml/src/ggml-cpu/ops.cpp:1483-1486`) reduces.
 ///
 /// `q` and `k` hold `head_size` elements per key head, `v` holds `head_size` per value head, and
 /// `g` and `beta` one gate each: the views at `src/models/qwen4exp.cpp:931,937,943` and the gate

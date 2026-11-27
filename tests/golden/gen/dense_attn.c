@@ -331,7 +331,7 @@ static int measure_head_map(uint32_t * reads) {
 }
 
 /* The reference: plain f32 dots, and the softmax recipe of
-   ggml/src/ggml-cpu/ops.cpp:5645-5683 -- scale the scores (:5647), add `slope*mask[i]` with
+   ggml/src/ggml-cpu/ops.cpp:5646-5683 -- scale the scores (:5647), add `slope*mask[i]` with
    `slope` 1.0 (:5655), take the row maximum (:5667-5668), `expf(score - max)` into the weights and
    their sum as a `double` (:5675), `1.0/sum` in that `double` and one conversion to f32 through
    the `float` parameter of `ggml_vec_scale_f32` (:5682-5683) -- then the `kqv` dot and the gate.
@@ -546,7 +546,7 @@ static void print_attn_readme(const struct model * model, const struct attn_shap
            (double) attn_draw_scale, (double) attn_mask_read, (double) attn_mask_hidden);
     printf("\nThe recorded arithmetic is the softmax of one thread at the SSE2 baseline these bytes\n"
            "are made on: the kernel copies the scores, scales by `kq_scale` and adds the mask\n"
-           "(ggml/src/ggml-cpu/ops.cpp:5645-5657), takes the row maximum with `ggml_vec_max_f32`\n"
+           "(ggml/src/ggml-cpu/ops.cpp:5646-5657), takes the row maximum with `ggml_vec_max_f32`\n"
            "(:5667-5668), and `ggml_vec_soft_max_f32` (:5675) at the SSE2 branch\n"
            "(ggml/src/ggml-cpu/vec.cpp:552-567) works four keys at a time through the `ggml_v_expf`\n"
            "polynomial and adds their four values into a `double` sum, with the tail past a\n"

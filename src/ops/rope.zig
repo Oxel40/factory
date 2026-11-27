@@ -116,10 +116,11 @@ pub fn mrope(
     }
 }
 
-/// ggml's `rotate_pairs` (`ops.cpp:6063-6080`) for one pair of one token: the one cosine and the
-/// one sine of that pair applied to the same two dimensions of every head of the operand, which
-/// is the kernel reading its per-token `cache` once per head (`ops.cpp:6183-6212`). The two
-/// products are ggml's, in ggml's order and unfused, as the generator compiled them.
+/// ggml's `rotate_pairs` (`third_party/llama.cpp/ggml/src/ggml-cpu/ops.cpp:6063-6079`) for one
+/// pair of one token: the one cosine and the one sine of that pair applied to the same two
+/// dimensions of every head of the operand, which is the kernel reading its per-token `cache`
+/// once per head (`ops.cpp:6183-6212`). The two products are ggml's, in ggml's order and
+/// unfused, as the generator compiled them.
 fn rotate_pair(
     out: []f32,
     x: []const f32,

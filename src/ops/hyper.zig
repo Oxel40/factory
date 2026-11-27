@@ -12,8 +12,8 @@
 //! matvecs, exactly as the graph orders them.
 //!
 //! `xn`, the normed streams, is what the graph hands to the down and the inject projections
-//! (`qwen4exp.cpp:284` and :316) and what the mean reads back (:298), so it is an operand of the
-//! mean step and not something this file recomputes.
+//! (`third_party/llama.cpp/src/models/qwen4exp.cpp:285` and :316) and what the mean reads back
+//! (:298), so it is an operand of the mean step and not something this file recomputes.
 //!
 //! The arithmetic is the recorded graph's, and the `exp` of its `sigmoid` and `silu` is the one
 //! thing that cannot match bit for bit. `ggml_scale`, `ggml_mul`, `ggml_add` and the RMSNorm's own
