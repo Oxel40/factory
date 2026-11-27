@@ -66,8 +66,8 @@
   — both sides are `wc -l` output, the before side `git show <base>:path | wc -l` (T-092's said 683 and 337 for files holding 625 and 591, and its
   header's base commit `16047e2` is no object in this repo: paste `git rev-parse --short HEAD` into that header, never a remembered hash). And take
   every paste from the scratch state you last *built*: re-run the generator after the last patch, recompute the range at paste time (`sed -n "1,$(wc
-  -l < $f)p"`, never a remembered `431,602p`, T-050), and hash those bytes — a stale paste reads as consistent. §6's `Check:` lines are predictions
-  too, each describing the tree *after* its step: run them in the scratch copy that already has the appendices applied and paste what they print
+  -l < $f)p"`, never a remembered `431,602p`, T-050), and hash those bytes — a stale paste reads as consistent. A retry that only *appends* fences inherits the head's stale counts, so re-derive §3's line counts, §4's pasted sweeps and §6's `git diff --numstat` from the fences it just wrote (T-108: the head
+  said 585 lines, 15 `pub`, `15 1813` and printed `rope_section_count: u64`, its fences and the tree 582, 13, `13 1814` and `u32` — seven deviations). §6's `Check:` lines are predictions too, each describing the tree *after* its step: run them in the scratch copy that already has the appendices applied and paste what they print
   (T-037's came out short; measure the metrics *last*); the base tree is only for a check that untouched text stays put, and a cached `zig build test`
   makes an empty log a false 0, so re-run with a fresh `ZIG_LOCAL_CACHE_DIR`. Once the orchestrator has applied the plan's appendices
   (`plan_files_applied`), `HEAD` *is* the changed tree: a dictated `git show HEAD:path` then diffs the moved file against itself and `mutate.sh … HEAD`
@@ -115,7 +115,7 @@
   the same way: T-051's three files "differ only in padding", starts 160, 160, 128. So is a set named by what its members share: grep that builder's
   call sites for what each expects (T-068's three named errors: two belong to another fixture). In a *move* task the one new
   text is that shape: a `//!` header re-flows the base banner's prose, so a quantifier already false in the banner ships into
-  the new file (T-067's "Every tensor these tests hand to `dequantize_rows`"). A guarantee stronger than the mechanism names what it detects: a
+  the new file (T-067's "Every tensor these tests hand to `dequantize_rows`"); and a `//!` header written *fresh* for that new file is the same claim about the *moved* set, whose members the plan's own fence holds — grep every `test` body in that block for the calls the sentence names and write the exceptions into it (T-108's `config_test.zig`: "every one builds a metadata-only GGUF … Each test declares its own `fixture_buffer_bytes` buffer", 39 of 41 true, false for the one comparing the two read tables and the one handed a hand-built `Ple` to `check_ple_head_ranges`), because a §9 that freezes the moved comments leaves no other hand to fix it. A guarantee stronger than the mechanism names what it detects: a
   64-bit checksum moves when a byte changes or two samples trade places, not "bit for bit" (T-027), and `indexOf(heading, text[0..found])` proves the
   heading comes *before* the value, not that the value sits in that (T-062's §4.1); and a stage-then-copy guarantee covers only the steps *before* the
   copy, so "a run that stops in the middle leaves its destination exactly as it found it" goes false when the copy itself fails (T-093's nit, refuted
