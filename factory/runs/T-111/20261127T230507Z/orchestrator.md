@@ -1,0 +1,4 @@
+- 23:05:14Z started T-111: Find why `hc_mix_test` fails in ReleaseSafe (branch factory/T-111-20261127T230507Z, base a28039e52b86)
+- 23:35:50Z planner attempt 1 produced no plan (status 1: exited on its own: the engine stopped unexpectedly (exit code -6); the next request restarts it)
+- 23:59:27Z planner attempt 2 produced no plan (status 3: idle for 900 s)
+- 23:59:28Z not approved: the planner produced no plan
