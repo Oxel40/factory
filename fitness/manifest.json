@@ -258,6 +258,14 @@
       "gate": false
     },
     {
+      "id": "citations-never-grow",
+      "description": "No new unresolvable citation: `citations_bad` may not exceed the last merged task's count (9 through T-096 and T-106, every one of them pre-existing debt in files no recent task touched). The advisory row above keeps the trend; this gate stops it rising, because a dictated `path:N` on a blank line or off the end is the class the retros named ten times (T-059, T-079, T-080, T-083, T-087, T-088, T-089, T-091, T-094, T-095) and the checker only got built. The concrete list is in the report's citation section. Null without Strata's checkout, where it passes.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "citations_bad",
+      "op": "no_increase",
+      "gate": true
+    },
+    {
       "id": "fuzz-coverage",
       "description": "Edges the `zig build fuzz` run covered, from the last `Coverage:` line of its log: the one sign that the fuzz inputs reach the code they are meant to, where fuzz_ok only says nothing crashed (T-054's round 1 passed every gate at 1.19% coverage). Tracked, not gated: the count depends on how warm the corpus in the Zig cache is. Null without a fuzz step.",
       "kind": ["atomic", "triggered", "dynamic", "automated"],
