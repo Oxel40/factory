@@ -2145,7 +2145,7 @@ ahead (T-100 to T-103) all consume a `Config`, so settle this before them.
 - Only `src/model/` and `tests/equivalent_mutants.jsonl` change.
 
 ## T-110: Fix the nine bad source citations
-status: in-progress
+status: done
 
 `fitness/citations.sh . /home/erik/Documents/gits/Strata` reports 9 bad citations, all of them
 older than the gate that now stops the count rising (`citations-never-grow`). Fixing them brings
@@ -2847,7 +2847,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3256,6 +3256,28 @@ comment is right. Leave it as it is.)
 >   makes the mutant equivalent. Rewrite the reason to the argument that does hold: in a running-max
 >   walk, `least = sum` when `sum == least` writes the value already there, so no config answers
 >   differently; keep the file's one-line JSONL shape and append in place of that line.
+
+### Nits from T-110 (Fix the nine bad source citations)
+
+> - `src/ops/delta_net.zig:40` — the sentence Appendix A edited still says "the reshape at
+>   `src/models/qwen4exp.cpp:916`", but 916 is `ggml_tensor * state =
+>   build_rs(inp, ssm_states_all, hparams.n_embd_s(), n_seqs);`; the reshape is
+>   `:917 ggml_reshape_4d(ctx0, state, head_v_dim, head_v_dim, num_v_heads, n_seqs)`, which this very
+>   commit cites correctly at `tests/golden/gen/gdn_step.c:102`. Change `:916` to `:917`. Pre-existing
+>   at the base (`git show 5af92f3:src/ops/delta_net.zig | sed -n 40p`); `plan.md:298-299` (§9) names it as a citation to
+>   leave alone -- "`src/models/qwen4exp.cpp:916` … stay as the base has them - they resolve, and their
+>   lines were read" -- and `plan.md:229` (§7 item 9) lists it among the citations "verified where they
+>   are cited"; both are refuted by the line itself. Measured:
+>   `citations.sh` reports `bad 0` both before and after the plant (my P3), so no gate can see it.
+> - `tests/golden/gen/gdn_step.c:45` — "`ssm.group_count` for the key heads and
+>   `ssm.time_step_rank` for the value heads (src/models/qwen4exp.cpp:34,36)" maps `group_count` to
+>   34, but 34 is `ml.get_key(LLM_KV_SSM_INNER_SIZE, hparams.ssm_d_inner);`; `group_count` is read at
+>   `:37` (`LLM_KV_SSM_GROUP_COUNT, hparams.ssm_n_group`), as this tree's own
+>   `tests/golden/ops/README.md:252` already records ("group_count: `16` … read at
+>   src/models/qwen4exp.cpp:37"). Change the pair to `:37,36`. Lines 44-45 are a plain comment, not a
+>   `printf` argument, so regenerating leaves every golden byte identical. Pre-existing at the base
+>   (`git show 5af92f3:tests/golden/gen/gdn_step.c | sed -n '44,45p'`), invisible to the gate
+>   (P2/P3 above).
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
