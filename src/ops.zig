@@ -38,6 +38,10 @@ const delta_net_module = @import("ops/delta_net.zig");
 const attention_module = @import("ops/attention.zig");
 const hyper_module = @import("ops/hyper.zig");
 const ple_rows_module = @import("ops/ple_rows.zig");
+const l2_norm_module = @import("ops/l2_norm.zig");
+const norm_gated_module = @import("ops/norm_gated.zig");
+const delta_net_gates_module = @import("ops/delta_net_gates.zig");
+const ple_gate_module = @import("ops/ple_gate.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
@@ -56,6 +60,12 @@ pub const gate_and_mean = hyper_module.gate_and_mean; // gated mean of the strea
 pub const combine = hyper_module.combine; // a block's output back into every stream
 pub const ple_token_rows = ple_rows_module.token_rows; // one token's n-gram rows
 pub const PleParameters = ple_rows_module.Parameters; // the counts and arrays it hashes with
+// The glue of the layer: the norms and gates that sit between the ops above.
+pub const l2_norm = l2_norm_module.l2_norm; // q and k at unit Euclidean length
+pub const norm_gated = norm_gated_module.norm_gated; // norm, weight, and a sigmoid gate
+pub const beta_gate = delta_net_gates_module.beta_gate; // the step's write strength
+pub const decay_gate = delta_net_gates_module.decay_gate; // the step's decay gate
+pub const ple_gate = ple_gate_module.ple_gate; // the PLE product's sqrt-magnitude gate
 
 pub const dequantize = dequantize_module.dequantize;
 pub const kmask_iq2xs = iq_tables_module.kmask_iq2xs;
@@ -75,4 +85,8 @@ test {
     _ = @import("ops/attention.zig");
     _ = @import("ops/hyper.zig");
     _ = @import("ops/ple_rows.zig");
+    _ = @import("ops/l2_norm.zig");
+    _ = @import("ops/norm_gated.zig");
+    _ = @import("ops/delta_net_gates.zig");
+    _ = @import("ops/ple_gate.zig");
 }
