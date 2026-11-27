@@ -2037,7 +2037,7 @@ tests, beside `add_string_array`. The parser already reads arrays.
 - `app inspect`'s output does not change.
 
 ## T-097: Bind a layer's weights by name
-status: in-progress
+status: done
 
 Milestone M3. Add `src/model/weights.zig`: typed structs whose fields are the tensors one layer
 uses, each an `ops.Tensor` view into the memory-mapped shards. Resolve them by name (`blk.N.*`)
@@ -2398,7 +2398,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2729,6 +2729,28 @@ comment is right. Leave it as it is.)
 >   `comptime { … }` at `:827-833` and `:216-218`. Do: move it to a `comptime { for (array_specs) … }`
 >   block directly under `fixture_unwritten_i32` / `fixture_unwritten_u64` (`:839-840`), which keeps
 >   the check and stops asserting at runtime what the compiler can refuse.
+
+### Nits from T-097 (Bind a layer's weights by name)
+
+> - `src/model/weights.zig:370-371` and `:376`: two counts in `derived()` still skip the range guard,
+>   and one postcondition assert is reachable from a hand-assembled `Config`. Measured in the scratch
+>   copy: with `config.ple.conv_kernel = 0` (same for `embedding_length_per_layer_input = 0`)
+>   `derived()` succeeds with `ple_conv_kernel = 0` and `bind_layer(0)` answers `error.WrongShape`
+>   (`PROBE bind_layer(0) with ple.conv_kernel=0 answers error.WrongShape`), while the doc comment
+>   this change rewrote says a config outside the range a stored dimension can hold "never reaches a
+>   lookup"; with `head_count = 1`, `head_offsets[0] = 0`, `head_vocab_sizes[0] = 0`, `derived()`
+>   panics at `assert(out.ple_rows_min >= 1 or config.ple.head_count == 0)` (`panic: reached
+>   unreachable code`, 337/338 with that one crash). Both are pre-existing at the round-1 tree, but
+>   the round's new guard is exactly this hazard class. Fix in one place: price the two `@intCast`
+>   counts through `dimension_range` (its own bound is already `value < 1`), and refuse `sum == 0`
+>   with `ShapeOutOfRange` in `ple_rows_min` beside the existing `sum > element_count_max` guard, so
+>   `:376` cannot be reached by any config.
+> - `src/model/weights.zig:676`: the comment cites `src/models/qwen4exp.cpp:116-119` for "the
+>   reference gathers by that same sum", but those lines are the *refusal* (`head_vocab_sizes[h] ==
+>   0`, `head_offsets[h] + head_vocab_sizes[h] > INT32_MAX`, which `src/model/config.zig:399-407`
+>   ports). The max over that same sum is at `:175` (`ple_rows = std::max(ple_rows, (int64_t)
+>   hparams.ple_head_offsets[h] + hparams.ple_head_vocab_sizes[h]);`) and the row gather at `:1121`.
+>   Cite `:175` for the sum the function computes.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
