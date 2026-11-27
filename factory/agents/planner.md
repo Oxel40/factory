@@ -161,12 +161,11 @@ which names the problems.
   which cost T-077's attempt 1 a rejected document; T-035 and T-022 lost keys to the same typo). Mutant counts are not analyzer
   metrics, so they go in §Tests, not the block. And `tests`
   counts `test` declarations over all of `src/` and `tests/`, not what one `zig build test` step
-  prints: T-035's §7 dictated "180 in the main step" for a step that runs 170. T-094 did it twice over — §6 step 6 and §7 item 1 both print `27/27 steps succeeded; 53/53 tests passed`
-  for a `zig build test --summary all` that says `549/549` cold and `27/27` warm, a number no tree ever printed — and its block retyped the analyzer's float one digit wrong (`assert_density` `…19029` for the
-  printed `…19028`): paste the block off the scratch run. Its numbers come from the scratch-copy run and may not contradict §8: T-022's
-  block said `tests: 227` for a plan adding 9 tests to 114. One key is unpredictable by nature:
-  `fuzz_edges` is Zig's random-fuzzer edge count, and one scratch tree printed 615 while the three
-  runs after it printed 618, 642 and 614 (T-055) — that bought two report paragraphs for noise. Leave it out of the block; §8 may say it tracks.
+  prints: T-035's §7 dictated "180 in the main step" for a step that runs 170, and T-094's §6 and §7 quoted a `53/53 tests passed` line no tree prints; its block
+  retyped the analyzer's float one digit wrong (`…19029` for the printed `…19028`). Paste the block off the scratch run — off the tree that already holds every
+  appendix — and never over a remembered base, which is the one fiction no checker sees: T-098 hedged it, "Not measured as of this writing", on a base `loc` of
+  7199 for a 27 735-line tree, and the factory recorded `plan_prediction: 7199` against an actual 28 454. It may not contradict §8 (T-022's block said
+  `tests: 227` for a plan adding 9 tests to 114). `fuzz_edges` is Zig's random edge count (615, 618, 642, 614 in T-055): leave it out; §8 may say it tracks.
 - A count the plan dictates is the output of one named command, and it must be the command the
   implementer and the evaluator will run. A column *derived* from the other columns of the same table row is
   output too: T-058's §4.3 `|measured − figure|` column was hand-computed and wrong on all five rows by 10²–10³
