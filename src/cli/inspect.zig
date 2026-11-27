@@ -129,18 +129,50 @@ fn count_tensors(model: *const ModelFiles) u64 {
     return total;
 }
 
-/// Every `Config` field, one per line, as `name = value`. The names come from the struct itself,
-/// so a field added to `Config` is printed without editing this function — and the count below
-/// says it was printed.
+/// The `Config` fields `app inspect` prints, one line each, in the order the report prints
+/// them. The list, not the struct, is the report's contract: a field added to `Config` later
+/// -- `dual_hidden_size`, or an array key such as a `[4]u32` -- reaches the report only when a
+/// row is added here, so `fitness/holistic/inspect.expected` does not move when the struct
+/// grows.
+const config_print_fields = [_][]const u8{
+    "block_count",
+    "context_length",
+    "embedding_length",
+    "head_count",
+    "head_count_kv",
+    "attention_key_length",
+    "attention_value_length",
+    "layer_norm_rms_epsilon",
+    "rope_dimension_count",
+    "rope_freq_base",
+    "expert_count",
+    "expert_used_count",
+    "expert_feed_forward_length",
+    "expert_shared_feed_forward_length",
+    "full_attention_interval",
+    "ssm_conv_kernel",
+    "ssm_state_size",
+    "ssm_group_count",
+    "ssm_time_step_rank",
+    "ssm_inner_size",
+    "hyper_connection_count",
+    "hyper_connection_low_rank",
+    "indexer_head_count",
+    "indexer_key_length",
+    "indexer_top_k",
+};
+
+/// One line per row of `config_print_fields`, as `name = value`. The number of `Config` fields is
+/// not what this counts, so the report is the list and nothing else.
 fn print_config(out: *Writer, config: *const Config) !void {
     var printed: u8 = 0; // units: lines
-    inline for (@typeInfo(Config).@"struct".field_names) |name| {
-        // `{d}` is decimal for `u32` and for `f32`: a field of any other type is a format error
-        // at compile time, never a line printed wrong.
+    inline for (config_print_fields) |name| {
+        // `{d}` is decimal for `u32` and for `f32`, and `@field` refuses a row naming no `Config`
+        // field at compile time: a line cannot be printed for a field the struct does not have.
         try out.print("{s} = {d}\n", .{ name, @field(config, name) });
         printed += 1;
     }
-    assert(printed == 25); // the 25 hyperparameters of `docs/ROADMAP.md`, counted as printed
+    assert(printed == config_print_fields.len); // every row of the list reached the writer
 }
 
 /// The report's tensor-type table: GiB with two decimals, largest first.
@@ -162,7 +194,7 @@ pub fn inspect(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !void
     var model: ModelFiles = try gguf_model.open(io, allocator, path);
     defer gguf_model.close(&model, io); // unmaps every shard, whatever the printing does
     assert(model.shard_count >= 1); // Postcondition of `open`: it never hands back no shards.
-    // The 26 entries of this model are in the first shard, and `open` puts shard 1 in slot 0.
+    // The keys `from_metadata` reads are in the first shard, and `open` puts shard 1 in slot 0.
     const config: Config = try model_config.from_metadata(&model.files[0]);
 
     var buffer: [4096]u8 = undefined;
@@ -480,16 +512,17 @@ test "the report prints GiB with two decimals and the sorted order" {
     written.deinit(std.testing.allocator);
 }
 
-test "the report prints every Config field, in the order the struct declares them" {
+test "the report prints the fields the list names, in the order the list names them" {
     // The fixture is the whole `Config`, with two fields set to values that print differently from
     // the rest: a `u32` of 48 and an `f32` of 0.5. `{d}` prints an `f32` zero as `0` and 0.5 as
-    // `0.5`, so these 25 lines are what the function writes, name for name.
+    // `0.5`, so the block below is exactly what the function writes, name for name. It is the
+    // report's contract: a `Config` field the list does not name never appears in the report.
     var config: Config = std.mem.zeroes(Config);
     config.block_count = 48; // the first field, and the only non-zero `u32`
     config.layer_norm_rms_epsilon = 0.5; // the only non-zero `f32`
 
     var captured: std.ArrayList(u8) = .empty;
-    try captured.ensureTotalCapacity(std.testing.allocator, 1024); // room for 25 short lines
+    try captured.ensureTotalCapacity(std.testing.allocator, 1024); // room for the report
     var out: Writer = Writer.fromArrayList(&captured);
     try print_config(&out, &config);
     var written: std.ArrayList(u8) = Writer.toArrayList(&out);

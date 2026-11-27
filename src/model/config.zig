@@ -1,4 +1,4 @@
-//! The model's hyperparameters: the 25 `qwen4exp.*` keys of `docs/ROADMAP.md`, read out of a
+//! The model's hyperparameters: the `qwen4exp.*` keys named in `docs/ROADMAP.md`, read out of a
 //! parsed `gguf.File` into one `Config`, and the one question every later layer asks of them —
 //! is layer *n* a full-attention layer. Everything above this file gets its shapes from here, so
 //! a wrong number here is a wrong shape everywhere: the reads are strict about types and the
@@ -6,8 +6,8 @@
 //!
 //! `general.architecture` is checked **before** any hyperparameter is read, because a file for
 //! another architecture may hold these same keys with meanings that do not apply here: refusing
-//! has to come first, not after 25 keys happened to parse. `general.architecture` is the only key
-//! of the 26 that is not prefixed with `qwen4exp.` (`docs/GGUF.md`, "Metadata").
+//! has to come first, not after the hyperparameter keys happened to parse. The architecture key is
+//! the only one read here that carries no `qwen4exp.` prefix (`docs/GGUF.md`, "Metadata").
 //!
 //! Integer keys may hold any of the eight GGUF integer types — the format does not fix which, and
 //! this repository has seen the same key written `uint32` by one writer and `int32` by another —
@@ -21,6 +21,8 @@ const assert = std.debug.assert;
 const gguf = @import("../gguf/file.zig");
 const gguf_builder = @import("../gguf/builder.zig"); // test-only: the fixture writer
 const gguf_metadata = @import("../gguf/metadata.zig");
+const gguf_tensor_info = @import("../gguf/tensor_info.zig"); // test-only: the padding rule
+const gguf_header = @import("../gguf/header.zig"); // test-only: the header's own width
 
 const Value = gguf_metadata.Value;
 
@@ -41,42 +43,50 @@ pub const Error = error{
 /// a dot, which is why the name is a constant rather than a literal inside `check_architecture`.
 pub const architecture_name: []const u8 = "qwen4exp";
 
-/// The architecture key, the one of the 26 that carries no architecture prefix.
+/// The architecture key, the one key `from_metadata` reads that carries no architecture prefix.
 const key_general_architecture: []const u8 = "general.architecture";
 
-// The 25 hyperparameter keys, spelled exactly as `docs/ROADMAP.md` names them. Each is read once,
-// by name, into the field of the same name.
-const key_block_count: []const u8 = "qwen4exp.block_count";
-const key_context_length: []const u8 = "qwen4exp.context_length";
-const key_embedding_length: []const u8 = "qwen4exp.embedding_length";
-const key_head_count: []const u8 = "qwen4exp.attention.head_count";
-const key_head_count_kv: []const u8 = "qwen4exp.attention.head_count_kv";
-const key_attention_key_length: []const u8 = "qwen4exp.attention.key_length";
-const key_attention_value_length: []const u8 = "qwen4exp.attention.value_length";
-const key_layer_norm_rms_epsilon: []const u8 = "qwen4exp.attention.layer_norm_rms_epsilon";
-const key_rope_dimension_count: []const u8 = "qwen4exp.rope.dimension_count";
-const key_rope_freq_base: []const u8 = "qwen4exp.rope.freq_base";
-const key_expert_count: []const u8 = "qwen4exp.expert_count";
-const key_expert_used_count: []const u8 = "qwen4exp.expert_used_count";
-const key_expert_feed_forward_length: []const u8 = "qwen4exp.expert_feed_forward_length";
-const key_expert_shared_feed_forward_length: []const u8 =
-    "qwen4exp.expert_shared_feed_forward_length";
-const key_full_attention_interval: []const u8 = "qwen4exp.full_attention_interval";
-const key_ssm_conv_kernel: []const u8 = "qwen4exp.ssm.conv_kernel";
-const key_ssm_state_size: []const u8 = "qwen4exp.ssm.state_size";
-const key_ssm_group_count: []const u8 = "qwen4exp.ssm.group_count";
-const key_ssm_time_step_rank: []const u8 = "qwen4exp.ssm.time_step_rank";
-const key_ssm_inner_size: []const u8 = "qwen4exp.ssm.inner_size";
-const key_hyper_connection_count: []const u8 = "qwen4exp.hyper_connection.count";
-const key_hyper_connection_low_rank: []const u8 = "qwen4exp.hyper_connection.low_rank";
-const key_indexer_head_count: []const u8 = "qwen4exp.attention.indexer.head_count";
-const key_indexer_key_length: []const u8 = "qwen4exp.attention.indexer.key_length";
-const key_indexer_top_k: []const u8 = "qwen4exp.attention.indexer.top_k";
+/// One metadata key and the `Config` field it fills. The pair is written as a row rather than
+/// inferred: `indexer_head_count` is `qwen4exp.attention.indexer.head_count`, and `hyper_connection
+/// .count` is `hyper_connection_count`, so no rule turns one name into the other. `from_metadata`
+/// reads one row per `Config` field, in field order; a field with no row here is a compile error.
+const Key_read = struct { field: []const u8, key: []const u8 };
 
-/// The hyperparameters of `architecture_name`, one field per key, in key order. No defaults: a
-/// `Config` only ever comes out of `from_metadata`, which requires all 25 keys and runs
-/// `validate` over the three `u32` relations; nothing is derived, so every later layer reads
-/// exactly what the file declared.
+const key_reads = [_]Key_read{
+    .{ .field = "block_count", .key = "qwen4exp.block_count" },
+    .{ .field = "context_length", .key = "qwen4exp.context_length" },
+    .{ .field = "embedding_length", .key = "qwen4exp.embedding_length" },
+    .{ .field = "head_count", .key = "qwen4exp.attention.head_count" },
+    .{ .field = "head_count_kv", .key = "qwen4exp.attention.head_count_kv" },
+    .{ .field = "attention_key_length", .key = "qwen4exp.attention.key_length" },
+    .{ .field = "attention_value_length", .key = "qwen4exp.attention.value_length" },
+    .{ .field = "layer_norm_rms_epsilon", .key = "qwen4exp.attention.layer_norm_rms_epsilon" },
+    .{ .field = "rope_dimension_count", .key = "qwen4exp.rope.dimension_count" },
+    .{ .field = "rope_freq_base", .key = "qwen4exp.rope.freq_base" },
+    .{ .field = "expert_count", .key = "qwen4exp.expert_count" },
+    .{ .field = "expert_used_count", .key = "qwen4exp.expert_used_count" },
+    .{ .field = "expert_feed_forward_length", .key = "qwen4exp.expert_feed_forward_length" },
+    .{
+        .field = "expert_shared_feed_forward_length",
+        .key = "qwen4exp.expert_shared_feed_forward_length",
+    },
+    .{ .field = "full_attention_interval", .key = "qwen4exp.full_attention_interval" },
+    .{ .field = "ssm_conv_kernel", .key = "qwen4exp.ssm.conv_kernel" },
+    .{ .field = "ssm_state_size", .key = "qwen4exp.ssm.state_size" },
+    .{ .field = "ssm_group_count", .key = "qwen4exp.ssm.group_count" },
+    .{ .field = "ssm_time_step_rank", .key = "qwen4exp.ssm.time_step_rank" },
+    .{ .field = "ssm_inner_size", .key = "qwen4exp.ssm.inner_size" },
+    .{ .field = "hyper_connection_count", .key = "qwen4exp.hyper_connection.count" },
+    .{ .field = "hyper_connection_low_rank", .key = "qwen4exp.hyper_connection.low_rank" },
+    .{ .field = "indexer_head_count", .key = "qwen4exp.attention.indexer.head_count" },
+    .{ .field = "indexer_key_length", .key = "qwen4exp.attention.indexer.key_length" },
+    .{ .field = "indexer_top_k", .key = "qwen4exp.attention.indexer.top_k" },
+};
+
+/// The hyperparameters of `architecture_name`, one field per row of `key_reads`, in field order.
+/// No defaults: a `Config` only ever comes out of `from_metadata`, which requires every key the
+/// table holds and runs `validate` over the three `u32` relations; nothing is derived, so every
+/// later layer reads exactly what the file declared.
 pub const Config = struct {
     block_count: u32,
     context_length: u32,
@@ -105,49 +115,36 @@ pub const Config = struct {
     indexer_top_k: u32,
 };
 
-/// The `Config` this file declares: architecture checked first, then the 25 reads in field order,
-/// then the relations between them. The function owns no check of its own — every guard lives in
-/// the helper it belongs to, so the order of the guards is the order of the calls here: a wrong
-/// architecture answers before a missing key is noticed, and a value no `u32` holds is refused
-/// before any relation looks at it. Allocates nothing; `file.bytes` outlives the result.
+/// The `Config` this file declares: architecture checked first, then one read per `Config` field
+/// in field order, then the relations between them. The function owns no check of its own — every
+/// guard lives in the helper it belongs to, so the order of the guards is the order of the calls
+/// here: a wrong architecture answers before a missing key is noticed, and a value no `u32` holds
+/// is refused before any relation looks at it. Allocates nothing; `file.bytes` outlives the result.
 pub fn from_metadata(file: *const gguf.File) Error!Config {
     try check_architecture(file);
-    // The longest of the 25 reads: its key constant and its field name do not fit on one line, so
-    // it is named here and the literal below stays inside the column limit.
-    const shared_feed_forward: u32 = try get_u32(file, key_expert_shared_feed_forward_length);
-
-    const config: Config = .{
-        .block_count = try get_u32(file, key_block_count),
-        .context_length = try get_u32(file, key_context_length),
-        .embedding_length = try get_u32(file, key_embedding_length),
-        .head_count = try get_u32(file, key_head_count),
-        .head_count_kv = try get_u32(file, key_head_count_kv),
-        .attention_key_length = try get_u32(file, key_attention_key_length),
-        .attention_value_length = try get_u32(file, key_attention_value_length),
-        .layer_norm_rms_epsilon = try get_f32(file, key_layer_norm_rms_epsilon),
-        .rope_dimension_count = try get_u32(file, key_rope_dimension_count),
-        .rope_freq_base = try get_f32(file, key_rope_freq_base),
-        .expert_count = try get_u32(file, key_expert_count),
-        .expert_used_count = try get_u32(file, key_expert_used_count),
-        .expert_feed_forward_length = try get_u32(file, key_expert_feed_forward_length),
-        .expert_shared_feed_forward_length = shared_feed_forward,
-        .full_attention_interval = try get_u32(file, key_full_attention_interval),
-        .ssm_conv_kernel = try get_u32(file, key_ssm_conv_kernel),
-        .ssm_state_size = try get_u32(file, key_ssm_state_size),
-        .ssm_group_count = try get_u32(file, key_ssm_group_count),
-        .ssm_time_step_rank = try get_u32(file, key_ssm_time_step_rank),
-        .ssm_inner_size = try get_u32(file, key_ssm_inner_size),
-        .hyper_connection_count = try get_u32(file, key_hyper_connection_count),
-        .hyper_connection_low_rank = try get_u32(file, key_hyper_connection_low_rank),
-        .indexer_head_count = try get_u32(file, key_indexer_head_count),
-        .indexer_key_length = try get_u32(file, key_indexer_key_length),
-        .indexer_top_k = try get_u32(file, key_indexer_top_k),
-    };
+    var config: Config = undefined;
+    // Zig 0.17 gives the field names and the field types as two parallel arrays of `@typeInfo`.
+    const info = @typeInfo(Config).@"struct";
+    // Row `i` of the table belongs to field `i`. The walk is over the fields, so a struct field
+    // with no row is an out-of-bounds row -- a compile error, never an `undefined` field -- and the
+    // test below names each row's field to catch a row put at the wrong index.
+    inline for (info.field_names, info.field_types, 0..) |name, field_type, index| {
+        const read: Key_read = key_reads[index];
+        // The field's own type picks the reader: `f32` goes to `get_f32`, every other field the
+        // struct holds today is a count and goes to `get_u32`. A field of another type -- a future
+        // array key such as a `[4]u32` -- is refused at the assignment below, where the value the
+        // reader hands back no longer fits the field, and that is where a new reader goes.
+        if (field_type == f32) {
+            @field(&config, name) = try get_f32(file, read.key);
+        } else {
+            @field(&config, name) = try get_u32(file, read.key);
+        }
+    }
     try validate(&config);
-    // A field added without a read, or a read without a field, trips the first; the second is the
-    // arithmetic of the contract: reaching here means 25 keys plus the architecture were found.
-    assert(@typeInfo(Config).@"struct".field_names.len == 25);
-    assert(file.entries.len >= 26);
+    // Postcondition: the walk read one key for every row of the table, in field order.
+    assert(info.field_names.len == key_reads.len);
+    // Reaching here means every row of the table and the architecture key were found in the file.
+    assert(file.entries.len >= key_reads.len + 1);
     return config;
 }
 
@@ -259,24 +256,25 @@ pub fn is_full_attention(config: *const Config, layer: u32) bool {
 }
 
 // ---------------------------------------------------------------------------
-// Tests: a GGUF fixture with the real model's 26 entries, built by this repository's own writer.
-// Each test declares its own `fixture_buffer_bytes` buffer and keeps it alive as long as it holds
-// the `File`: `gguf.parse` copies no bytes, so every key and string value it hands back is a view
-// into that buffer.
+// Tests: a GGUF fixture with one entry per key of `key_reads` plus the architecture key, built
+// by this repository's own writer. Each test declares its own `fixture_buffer_bytes` buffer and
+// keeps it alive as long as it holds the `File`: `gguf.parse` copies no bytes, so every key and
+// string value it hands back is a view into that buffer.
 // ---------------------------------------------------------------------------
 
 /// One metadata entry of the fixture: the key as a **literal**, and the value to write under it.
-/// The literals are deliberate. Sharing `key_*` constants between this table and the reads above
-/// would move a typo in a constant to both sides at once, and every test below would still pass
-/// while the real file's keys went unread.
+/// The literals are deliberate. Sharing `key_reads` between this table and the reads above would
+/// move a typo in a row to both sides at once, and every test below would still pass while the
+/// real file's keys went unread. The comptime block below is what keeps the two tables aligned.
 const Spec = struct {
     key: []const u8,
     value: Value,
 };
 
-/// The 26 entries, in file order: `general.architecture` and the 25 keys, holding the values
-/// dumped out of `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf` — every one of them
-/// `uint32` or `float32` in the real file, as `docs/ROADMAP.md` records them.
+/// The fixture's entries, in file order: `general.architecture` and one row per key of
+/// `key_reads`, holding the values dumped out of
+/// `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf` — every one of them `uint32` or
+/// `float32` in the real file, as `docs/ROADMAP.md` records them.
 const fixture_specs = [_]Spec{
     .{ .key = "general.architecture", .value = .{ .string = "qwen4exp" } },
     .{ .key = "qwen4exp.block_count", .value = .{ .uint32 = 48 } },
@@ -323,18 +321,71 @@ const no_data: []const u8 = &.{};
 /// the exact prefix, so the slack never reaches a test.
 const fixture_buffer_bytes: u64 = 1_536;
 
-/// Where the 26 entries end: 24 header + 1178 entry bytes. Units: bytes.
-const fixture_infos_end: u64 = 1_202;
+/// Bytes of the fixture's GGUF header: magic 4, version 4, tensor count 8, entry count 8. Units:
+/// bytes -- the 24 `gguf/header.zig` declares as `header_size_bytes` and its `parse` reads.
+const fixture_header_bytes: u64 = gguf_header.header_size_bytes;
 
-/// The whole fixture: `fixture_infos_end` rounded up to `gguf.alignment_default`. Units: bytes.
-const fixture_bytes: u64 = 1_216;
+/// Bytes one `fixture_specs` row costs `write_entry`: the key's 8-byte length prefix and its
+/// bytes, the value's 4-byte type id, and the value at its own width — the eight integers at
+/// theirs, `bool` at 1, a string as its 8-byte length plus its bytes. The `array` tag is the one
+/// the fixture never writes and `write_entry` refuses, so it is refused here too. The price is
+/// checked entry by entry against what the writer really did, in `build_fixture`. Units: bytes.
+fn spec_bytes(spec: Spec) u64 {
+    const value: u64 = switch (spec.value) {
+        .uint8, .int8, .bool => 1,
+        .uint16, .int16 => 2,
+        .uint32, .int32, .float32 => 4,
+        .uint64, .int64, .float64 => 8,
+        .string => |v| 8 + @as(u64, v.len),
+        .array => unreachable, // no `Config` key holds an array, here or in `write_entry`
+    };
+    assert(value >= 1); // no GGUF value is zero bytes, so no entry is only its key
+    return 8 + @as(u64, spec.key.len) + 4 + value;
+}
 
-/// Entries in the fixture: `general.architecture` plus the 25 keys. Units: entries.
-const fixture_entry_count: u64 = 26;
+/// Test helper: the `fixture_specs` row written under `key`, so a test that drops or lengthens
+/// that one entry takes its size from the table instead of typing a byte count by hand.
+fn spec_row(key: []const u8) Spec {
+    var found: ?Spec = null;
+    for (fixture_specs) |spec| {
+        if (std.mem.eql(u8, spec.key, key)) found = spec;
+    }
+    assert(found != null); // Precondition: the caller names a key the table holds
+    return found.?;
+}
+
+/// Where the fixture's entries end: the header plus one entry per row of `fixture_specs`, priced
+/// by `spec_bytes`. Add a row to the table and this moves with it. Units: bytes.
+const fixture_infos_end: u64 = blk: {
+    var total: u64 = fixture_header_bytes;
+    for (fixture_specs) |spec| total += spec_bytes(spec);
+    break :blk total;
+};
+
+/// The whole fixture: `fixture_infos_end` rounded up to the alignment `finish` pads to. Units:
+/// bytes. `gguf_tensor_info.data_start` is the rounding rule `parse` uses and `finish` calls.
+const fixture_bytes: u64 = gguf_tensor_info.data_start(fixture_infos_end, gguf.alignment_default);
+
+/// Entries in the fixture: one per row of `fixture_specs`. Units: entries.
+const fixture_entry_count: u64 = fixture_specs.len;
 
 comptime {
-    assert(fixture_entry_count == fixture_specs.len); // The count the header will declare.
-    assert(fixture_infos_end < fixture_buffer_bytes); // And the scratch space holds it.
+    assert(fixture_infos_end < fixture_buffer_bytes); // The scratch space holds the entries.
+    assert(fixture_bytes >= fixture_infos_end); // Padded up, never down ...
+    // ... and to the nearest boundary, so the padding is never a whole extra step.
+    assert(fixture_bytes - fixture_infos_end < gguf.alignment_default);
+    // The fixture holds one entry per key this file reads, plus the architecture key: a row added
+    // to one table and not the other trips here rather than in every test below.
+    assert(fixture_entry_count == key_reads.len + 1);
+    for (key_reads) |read| {
+        var found: bool = false;
+        for (fixture_specs) |spec| {
+            if (!std.mem.eql(u8, spec.key, read.key)) continue;
+            found = true;
+            break; // one match is the answer; the walk does not have to finish
+        }
+        assert(found); // every key `from_metadata` asks for is in the fixture
+    }
 }
 
 /// Does the fixture name `name` with its optional key? `null` names nothing, so matches none.
@@ -377,13 +428,13 @@ fn write_entry(
     assert(builder.position - before >= 8 + @as(u64, key.len));
 }
 
-/// The fixture's bytes: the 26 entries (minus `omitted_key`, with `replacement` under
-/// `replaced_key`), no tensor infos, padding to the default alignment, and no data section. The
+/// The fixture's bytes: the entries of `fixture_specs` (minus `omitted_key`, with `replacement`
+/// under `replaced_key`), no tensor infos, padding to the default alignment, and no data section.
+/// The
 /// entry count is counted before `init` sees it, and again after, because `finish` asserts the
 /// promise and an off-by-one here would abort the test rather than report it.
 fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
     assert(@as(u64, buffer.len) == fixture_buffer_bytes); // Precondition: sized scratch.
-    assert(fixture_specs.len == fixture_entry_count); // The table is the count, not the constant.
 
     var entries: u64 = 0;
     for (fixture_specs) |spec| {
@@ -399,11 +450,15 @@ fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
         var value: Value = spec.value;
         if (matches(spec.key, fixture.replaced_key)) value = fixture.replacement;
         if (matches(spec.key, fixture.replaced_key2)) value = fixture.replacement2;
+        const before: u64 = builder.position;
         try write_entry(&builder, spec.key, value);
+        // The row's own price, checked against the writer entry by entry rather than only in the
+        // sum below: a `spec_bytes` that misprices one tag moves this on that entry.
+        assert(builder.position - before == spec_bytes(.{ .key = spec.key, .value = value }));
     }
-    // The promise `init` was given, counted independently above. The absolute byte map — 1_202
-    // bytes of entries — only describes the unmodified fixture: dropping an entry or writing a
-    // narrower value under one moves every entry after it.
+    // The promise `init` was given, counted independently above. The computed byte map —
+    // `fixture_infos_end` of header and entries — only describes the unmodified fixture: dropping
+    // an entry or writing a narrower value under one moves every entry after it.
     assert(builder.metadata_written == entries);
     const plain_file = fixture.omitted_key == null and fixture.replaced_key == null and
         fixture.replaced_key2 == null; // the third key a test may rewrite, in a file of its own
@@ -425,7 +480,8 @@ fn parse_fixture(allocator: std.mem.Allocator, buffer: []u8, fixture: Fixture) !
     const plain_bytes = fixture.omitted_key == null and fixture.replaced_key == null and
         fixture.replaced_key2 == null;
     if (plain_bytes) {
-        // The unmodified fixture, byte for byte: 1_202 of entries plus the padding to 1_216.
+        // The unmodified fixture, byte for byte: `fixture_infos_end` of entries, then the padding
+        // up to `fixture_bytes`.
         assert(@as(u64, bytes.len) == fixture_bytes);
     }
     const file: gguf.File = try gguf.parse(allocator, bytes);
@@ -458,34 +514,44 @@ test "the parsed fixture's keys and values view the caller's own buffer" {
 }
 
 test "the fixture's byte map moves with the fixture, and the helper's guard knows it" {
-    // Both fixture helpers assert where the plain fixture's bytes end — 1_202 of entries, padded
-    // to 1_216 — and both switch that assert off for a modified fixture. Every modification the
-    // other tests make lands inside the same 32-byte padding window (1_185..1_216), so a helper
-    // that asserted on a *modified* fixture still passed. These three shapes leave the window, so
-    // each one is an input a wrongly-timed byte-map assert panics on.
+    // Both fixture helpers assert where the plain fixture's bytes end — `fixture_infos_end` of
+    // header and entries, padded to `fixture_bytes` — and both switch that assert off for a
+    // modified fixture. Every modification the other tests make lands inside the same alignment
+    // window of the plain fixture, so a helper that asserted on a *modified* fixture still
+    // passed. These three shapes leave the window, so each one is an input a wrongly-timed
+    // byte-map assert panics on. Every expected length below is priced by `spec_bytes` from
+    // `fixture_specs`, so adding a row to the table moves the expectation with it.
+    const architecture: Spec = spec_row("general.architecture");
+    const architecture_bytes: u64 = spec_bytes(architecture); // the row this test drops
 
     // A dropped key: `general.architecture` costs 8 + 20 key bytes + 4 type id + 8 + 8 value = 48
-    // bytes, so the entries stop at 1_202 - 48 = 1_154 and the file at 1_184, one alignment step
-    // below the plain fixture. And a file with no architecture key misses a key.
+    // bytes, so the entries stop 48 below `fixture_infos_end` and the file is that rounded up, one
+    // alignment step below the plain fixture. And a file with no architecture key misses a key.
+    const dropped_infos_end: u64 = fixture_infos_end - architecture_bytes;
+    const dropped_len: u64 = gguf_tensor_info.data_start(dropped_infos_end, gguf.alignment_default);
     var dropped_buffer: [fixture_buffer_bytes]u8 = undefined;
     var dropped: gguf.File = try parse_fixture(std.testing.allocator, &dropped_buffer, .{
         .omitted_key = "general.architecture",
     });
     defer gguf.deinit(&dropped, std.testing.allocator);
-    try std.testing.expectEqual(@as(u64, 1_184), @as(u64, dropped.bytes.len)); // 1_154 rounded up
-    try std.testing.expectError(error.MissingKey, from_metadata(&dropped)); // all 26 are required
+    try std.testing.expectEqual(dropped_len, @as(u64, dropped.bytes.len)); // 48 bytes shorter
+    try std.testing.expectError(error.MissingKey, from_metadata(&dropped)); // every key is required
 
     // A longer architecture name: the value grows from 16 bytes (a `u64` length plus "qwen4exp")
-    // to 37 (a length plus 29 bytes), so the entries end at 1_202 + 21 = 1_223 and the file at
-    // 1_248, one alignment step *above* the plain fixture. The name is still not this runtime's.
+    // to 37 (a length plus 29 bytes), so the entries end 21 bytes above the plain fixture's and the
+    // file is that rounded up, one alignment step *above* `fixture_bytes`. The name is still not
+    // this runtime's.
     const other_name: []const u8 = "qwen4exp-not-the-architecture"; // 29 bytes, 21 more
+    const renamed: Spec = .{ .key = architecture.key, .value = .{ .string = other_name } };
+    const longer_infos_end: u64 = fixture_infos_end - architecture_bytes + spec_bytes(renamed);
+    const longer_len: u64 = gguf_tensor_info.data_start(longer_infos_end, gguf.alignment_default);
     var longer_buffer: [fixture_buffer_bytes]u8 = undefined;
     var longer: gguf.File = try parse_fixture(std.testing.allocator, &longer_buffer, .{
         .replaced_key = "general.architecture",
         .replacement = .{ .string = other_name },
     });
     defer gguf.deinit(&longer, std.testing.allocator);
-    try std.testing.expectEqual(@as(u64, 1_248), @as(u64, longer.bytes.len)); // 1_223 rounded up
+    try std.testing.expectEqual(longer_len, @as(u64, longer.bytes.len)); // the 21-byte growth
     try std.testing.expectError(error.UnsupportedArchitecture, from_metadata(&longer));
 
     // The same move through the fixture's *second* replacement, which no other test combines with
@@ -496,7 +562,7 @@ test "the fixture's byte map moves with the fixture, and the helper's guard know
         .replacement2 = .{ .string = other_name },
     });
     defer gguf.deinit(&second, std.testing.allocator);
-    try std.testing.expectEqual(@as(u64, 1_248), @as(u64, second.bytes.len)); // one step above
+    try std.testing.expectEqual(longer_len, @as(u64, second.bytes.len)); // the same length again
     try std.testing.expectError(error.UnsupportedArchitecture, from_metadata(&second));
 }
 
@@ -538,7 +604,55 @@ test "the real model's hyperparameters parse into every Config field" {
     try std.testing.expectEqual(@as(u32, 0x4B18_9680), freq_bits);
 }
 
-test "each of the 26 keys is required: dropping any one of them is MissingKey" {
+test "row i of `key_reads` names field i of `Config`, and the fixture holds every key" {
+    // The read walk pairs row `i` of the table with field `i` of the struct, so a row put at the
+    // wrong index reads the neighbouring key into the wrong field. Nothing at compile time joins
+    // `Key_read.field` to the struct -- the walk reads `read.key`, never `read.field` -- so these
+    // name comparisons are what a misnamed or misplaced row trips.
+    const info = @typeInfo(Config).@"struct";
+    try std.testing.expectEqual(info.field_names.len, key_reads.len); // one row per field, no spare
+    for (key_reads, info.field_names) |read, name| {
+        try std.testing.expectEqualStrings(read.field, name); // the row names this field
+        try std.testing.expectEqualStrings("qwen4exp.", read.key[0..9]); // and is this model's key
+    }
+    // The fixture holds exactly the keys this file reads, plus the architecture key.
+    try std.testing.expectEqual(key_reads.len + 1, fixture_specs.len); // derived, never typed in
+    for (key_reads) |read| {
+        var found: bool = false;
+        for (fixture_specs) |spec| {
+            if (std.mem.eql(u8, spec.key, read.key)) found = true;
+        }
+        try std.testing.expect(found); // every key asked for is in the fixture
+    }
+    for (fixture_specs) |spec| {
+        if (std.mem.eql(u8, spec.key, "general.architecture")) continue;
+        var asked: bool = false;
+        for (key_reads) |read| {
+            if (std.mem.eql(u8, read.key, spec.key)) asked = true;
+        }
+        try std.testing.expect(asked); // and no row of the fixture asks for nothing
+    }
+}
+
+test "a row's price is its key, its type id and its value's own width" {
+    // Three prices pinned by a literal and not by the table: a `bool`, an `int64` and a 3-byte
+    // string, each under the one-byte key "k" -- 8 bytes of key length, the key's own byte, a
+    // value's 4-byte type id, and the value at 1, 8 and 8+3 bytes. `build_fixture` checks the same
+    // function against the writer for every row the fixture writes, entry by entry.
+    try std.testing.expectEqual(@as(u64, 14), spec_bytes(.{ .key = "k", .value = .{
+        .bool = true,
+    } })); // 8 length prefix + 1 key byte + 4 type id + 1 for a `bool`
+    try std.testing.expectEqual(@as(u64, 21), spec_bytes(.{ .key = "k", .value = .{
+        .int64 = -1,
+    } })); // 8 + 1 + 4 + 8 for an `int64`
+    try std.testing.expectEqual(@as(u64, 24), spec_bytes(.{ .key = "k", .value = .{
+        .string = "abc",
+    } })); // 8 + 1 + 4 + 8 length + 3 bytes of name
+    // The fixture's own first row: "general.architecture" is 20 bytes, the value an 8-byte name.
+    try std.testing.expectEqual(@as(u64, 48), spec_bytes(spec_row("general.architecture")));
+}
+
+test "every key of the fixture's table is required: dropping any one is MissingKey" {
     for (fixture_specs) |spec| {
         var buffer: [fixture_buffer_bytes]u8 = undefined;
         const bytes: []const u8 = try build_fixture(&buffer, .{ .omitted_key = spec.key });
@@ -553,8 +667,8 @@ test "each of the 26 keys is required: dropping any one of them is MissingKey" {
 
 test "a wrong architecture is UnsupportedArchitecture, before the missing key beside it is read" {
     for ([_][]const u8{ "llama", "qwen4exp2", "Qwen4exp", "qwen4exp ", "" }) |name| {
-        // `block_count` is dropped in the same file: an implementation that read the 25 keys
-        // would answer `MissingKey` here, and the ordering of the guards would be untested.
+        // `block_count` is dropped in the same file: an implementation that read every
+        // hyperparameter key first would answer `MissingKey`, leaving the guard order untested.
         var buffer: [fixture_buffer_bytes]u8 = undefined;
         var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{
             .omitted_key = "qwen4exp.block_count",

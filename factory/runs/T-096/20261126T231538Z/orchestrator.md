@@ -1,0 +1,4 @@
+- 23:15:44Z started T-096: Adding a `Config` field changes one table, not four pinned counts (branch factory/T-096-20261126T231538Z, base 6edd85665c92)
+- 00:10:20Z applied the plan's code: 2 applied, 0 not
+- 00:37:44Z round 1: fitness gates pass
+- 00:59:30Z round 1: evaluator verdict APPROVE
