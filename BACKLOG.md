@@ -2059,7 +2059,7 @@ binding only resolves offsets.
 - No `std.mem.eql` chain over names in a hot path: names are resolved once, at bind time.
 
 ## T-098: The layers' glue ops: L2 norm, gated RMSNorm, softplus and the sigmoid gates
-status: in-progress
+status: done
 
 Milestone M3. The small elementwise steps the layers need between the M2 ops. Port each from
 Strata, operation for operation, with the epsilon in the same place:
@@ -2398,7 +2398,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -2751,6 +2751,21 @@ comment is right. Leave it as it is.)
 >   ports). The max over that same sum is at `:175` (`ple_rows = std::max(ple_rows, (int64_t)
 >   hparams.ple_head_offsets[h] + hparams.ple_head_vocab_sizes[h]);`) and the row gather at `:1121`.
 >   Cite `:175` for the sum the function computes.
+
+### Nits from T-098 (The layers' glue ops: L2 norm, gated RMSNorm, softplus and the sigmoid gates)
+
+> - `src/ops/l2_norm.zig:98-100,108` — in the row-of-four test, the hand-arithmetic list "each answer
+>   is x/5.477226: 0.18257418, 0.36514836, 0.54772256, 0.73029672" matches no quantity the sentence
+>   names for two of its four values: the pinned f32 prints `0.18257418, 0.36514837, 0.5477226,
+>   0.73029673` (probe of `l2_norm` itself, Debug), the exact `x/sqrt(30)` is `0.18257419, 0.36514837,
+>   0.54772256, 0.73029674`, and the divisor the sentence writes, `5.477226`, gives `0.18257417,
+>   0.36514834, 0.54772252, 0.73029669` (python). Element 3 quotes the exact value and element 1 the
+>   f32, while `0.36514836` and `0.73029672` match neither. Quote the four printed f32 values (or
+>   write the divisor as `sqrt(30)` and use the exact list). Same test: `try expect(out[3] > 0.73 and
+>   out[3] < 0.731);` (`:108`) cannot fire once the exact pins at `:105-106` pass — my divisor-5 plant
+>   failed at `:106` before that range check was reached — so it restates a weaker bound on a value the
+>   line above already fixes bit-exactly. Delete it, or restate it against a quantity the pins do not
+>   already fix.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
