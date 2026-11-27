@@ -222,15 +222,16 @@ backlog_check() {
 # agent's $TMPDIR and survives the run, so a retry finds the scratch work of the attempt before
 # it; the caller removes it.
 #
-# When AGENT_NUDGE_S is set and the result file still does not exist that many seconds in, the
-# agent is stopped and its own session resumed (`pi --session`) with AGENT_NUDGE_PROMPT as the next
+# When AGENT_NUDGE_S is set and that many seconds in the result file does not exist, or COMPLETE_FN
+# finds it unfinished and it has not changed for NUDGE_QUIET_S, the agent is stopped and its own
+# session resumed (`pi --session`) with the output of `AGENT_NUDGE_FN RESULT_FILE` as the next
 # user message, for the rest of TIMEOUT_S. The agent keeps its context and its scratch work; only
 # the order changes. T-096 and T-097: two planners each ran 2 x 5,400 s building and testing code
 # in $TMPDIR, through three compactions per attempt, and never wrote plan.md, though "write a
 # complete plan by the middle of your time" was in the prompt; a prompt cannot see the clock.
 AGENT_LOG=''
 AGENT_NUDGE_S=''
-AGENT_NUDGE_PROMPT=''
+AGENT_NUDGE_FN=''
 run_agent() {
 	local role=$1 worktree=$2 result=$3 timeout_s=$4 mode=$5 prompt_file=$6 complete_fn=${7:-}
 	assert test -d "$worktree"
@@ -265,7 +266,7 @@ run_agent() {
 			sort -n | tail -n 1 | cut -d' ' -f2-)
 		log "$role: no result after ${AGENT_NUDGE_S}s; resuming its session with the nudge"
 		status=0
-		agent_launch "${launch[@]}" "$AGENT_NUDGE_PROMPT" --session "$session"
+		agent_launch "${launch[@]}" "$("$AGENT_NUDGE_FN" "$result")" --session "$session"
 		pid=$AGENT_PID
 		agent_watch "$role" "$worktree" "$result" "$((timeout_s - (SECONDS - started)))" \
 			"$pid" "$sessions" "$marker" "$complete_fn" 0 || status=$?
@@ -329,7 +330,8 @@ engine_probe() {
 
 # agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID SESSIONS MARKER [COMPLETE_FN [NUDGE_S]]: the
 # watchdog behind run_agent. With NUDGE_S above 0 it returns 4 when NUDGE_S have passed, the
-# session has started, and the result does not exist yet: run_agent resumes the session.
+# session has started, and the result does not exist yet, or is unfinished and has not changed for
+# NUDGE_QUIET_S (a planner appending an appendix is left alone): run_agent resumes the session.
 #
 # Progress is the session growing: pi appends to its session file under SESSIONS each time a
 # reply ends or a tool call returns. A role is stopped when it has been idle for STALL_S (one
@@ -370,8 +372,10 @@ agent_watch() {
 				break
 			fi
 		fi
-		if [ "$nudge_s" -gt 0 ] && [ ! -e "$result" ] && [ "$session_size" -gt 0 ] &&
-			[ $((SECONDS - started)) -ge "$nudge_s" ]; then
+		if [ "$nudge_s" -gt 0 ] && [ "$session_size" -gt 0 ] &&
+			[ $((SECONDS - started)) -ge "$nudge_s" ] &&
+			{ [ ! -e "$result" ] || { [ -s "$result" ] && [ "$whole" = false ] &&
+				[ $((SECONDS - written_at)) -ge "$NUDGE_QUIET_S" ]; }; }; then
 			status=4
 			break
 		fi

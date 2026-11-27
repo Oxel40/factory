@@ -155,10 +155,10 @@ plan_phase() {
 		started=$SECONDS
 		status=0
 		PLANNER_ATTEMPTS=$attempt
-		AGENT_NUDGE_S=$PLAN_NUDGE_S AGENT_NUDGE_PROMPT=$(planner_nudge)
+		AGENT_NUDGE_S=$PLAN_NUDGE_S AGENT_NUDGE_FN=planner_nudge
 		task_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" \
 			plan_complete || status=$?
-		AGENT_NUDGE_S='' AGENT_NUDGE_PROMPT=''
+		AGENT_NUDGE_S='' AGENT_NUDGE_FN=''
 		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started))
 		[ "$status" -eq 0 ] && ! plan_names_task "$plan" && status=$status_wrong_task
 		if [ "$status" -eq 0 ]; then
@@ -189,6 +189,7 @@ plan_phase() {
 		fi
 		retry=$(planner_retry_reason "$attempt" "$status" "$problems")
 	done
+	[ -s "$plan" ] || plan_harvest "$plan" "$AGENT_TMPDIR"
 	rm -rf "$AGENT_TMPDIR"
 	if [ ! -s "$plan" ]; then
 		OUTCOME=failed REASON="the planner produced no plan"
@@ -355,6 +356,13 @@ appendix_problems() {
 	while IFS=$'\t' read -r index name path language lines; do
 		case $index in
 		new) continue ;;
+		unparsed)
+			printf 'line %s, heading `%s`, names a code file in a form the orchestrator cannot ' \
+				"$name" "$path"
+			printf 'read, so its code is not applied: write it as '
+			printf '``## Appendix X: `path/file.zig` (whole file, N lines)``\n'
+			continue
+			;;
 		said)
 			printf 'line %s says "not compiled in this session": compile what you dictate, ' "$name"
 			printf 'in the scratch tree, and paste what compiled\n'
@@ -454,16 +462,43 @@ appendix_extract() {
 			sub(/^#+[ \t]+/, "", title)
 			if (title ~ /^Appendix /) appendices = 1
 			else if ($0 ~ /^##[ \t]/) appendices = 0
-			if (match(title, /^Appendix [A-Z0-9.]+[ \t]*(:|—|-)[ \t]*`?[A-Za-z0-9_.\/-]+\.(zig|c|h)`?([ \t(,;:]|$)/)) {
+			# T-107 wrote `## Appendix C. src/model/config.zig, the whole file ...`: a period
+			# after the letter and no separator. That heading went unread and the implementer
+			# typed its 2,164 lines out again.
+			if (match(title, /^Appendix [A-Z0-9]+(\.[0-9]+)*\.?[ \t]*((:|—|-)[ \t]*)?`?[A-Za-z0-9_.\/-]+\.(zig|c|h)`?([ \t(,;:.]|$)/)) {
 				path = title
-				sub(/^Appendix [A-Z0-9.]+[ \t]*(:|—|-)[ \t]*`?/, "", path)
-				sub(/[` \t(,;:].*/, "", path)
-				match(title, /^Appendix [A-Z0-9.]+/)
+				sub(/^Appendix [A-Z0-9]+(\.[0-9]+)*\.?[ \t]*((:|—|-)[ \t]*)?`?/, "", path)
+				sub(/[` \t(,;:]+.*/, "", path)
+				sub(/\.$/, "", path)
+				match(title, /^Appendix [A-Z0-9]+(\.[0-9]+)*/)
 				name = substr(title, 1, RLENGTH)
 				whole = tolower(title) ~ /whole file/
 				fences = 0
 				language = ""
 				lines = 0
+			} else if (title ~ /^Appendix / && tolower(title) ~ /whole (file|of)/ &&
+				title ~ /[A-Za-z0-9_\/-]\.(zig|c|h)([^A-Za-z0-9]|$)/) {
+				# A whole file is what plan_apply writes: T-080 and T-089 wrote "the whole of
+				# `path`" and "the whole file `path`", and their implementers retyped them.
+				rest = title
+				found = 0
+				while (match(rest, /[A-Za-z0-9_.\/-]*[A-Za-z0-9_\/-]\.(zig|c|h)([^A-Za-z0-9]|$)/)) {
+					candidate = substr(rest, RSTART, RLENGTH)
+					sub(/[^A-Za-z0-9]$/, "", candidate)
+					if (!found || candidate != path) found++
+					path = candidate
+					rest = substr(rest, RSTART + RLENGTH)
+				}
+				if (found == 1) {
+					match(title, /^Appendix [A-Z0-9]+(\.[0-9]+)*/)
+					name = substr(title, 1, RLENGTH)
+					whole = 1
+					fences = 0
+					language = ""
+					lines = 0
+				} else {
+					print "unparsed\t" NR "\t" title
+				}
 			}
 			next
 		}
@@ -557,9 +592,39 @@ plan_complete() {
 	plan_names_task "$1" && [ -z "$(plan_problems "$1")" ]
 }
 
+# plan_harvest PLAN TMPDIR: when both attempts end without PLAN, take the largest plan*.md the
+# planner wrote in its $TMPDIR that names the task. T-096 and T-097 each ended 10,800 s of work, a
+# 463-line plan among it, with no plan.md, and the plan phase deleted it.
+plan_harvest() {
+	local plan=$1 tmp=$2 candidate
+	[ -d "$tmp" ] || return 0
+	while IFS= read -r candidate; do
+		plan_names_task "$candidate" || continue
+		cp "$candidate" "$plan"
+		note "the planner wrote no plan.md; took \`${candidate#"$tmp"/}\` from its \$TMPDIR ($(wc -l <"$candidate") lines)"
+		return 0
+	done < <(find "$tmp" -maxdepth 3 -type f -iname 'plan*.md' -printf '%s %p\n' 2>/dev/null |
+		sort -rn | cut -d' ' -f2-)
+}
+
 # planner_retry_reason ATTEMPT STATUS [PROBLEMS]: why that attempt failed, for the next prompt.
-# planner_nudge: the next user message of a planner that has no plan.md at PLAN_NUDGE_S.
+# planner_nudge RESULT: the next user message of a planner that at PLAN_NUDGE_S has no plan.md, or
+# one plan_problems finds incomplete (T-097: sections 1-9 on disk at 45 minutes, both appendices
+# unwritten at the 5,400 s cap).
 planner_nudge() {
+	local plan=$1 problems
+	if [ -s "$plan" ]; then
+		problems=$(plan_problems "$plan")
+		[ -n "$problems" ] || problems='its first heading does not name the task in task.md'
+		printf 'The orchestrator here. %s s of your %s s are gone and `%s/plan.md` is not ' \
+			"$PLAN_NUDGE_S" "$TIMEOUT_PLANNER_S" "$RUN_REL"
+		printf 'finished yet:\n\n%s\n\n' "$(sed 's/^/- /' <<<"$problems")"
+		printf 'Write what is missing now, before any other command, with `cat >>`: the appendices '
+		printf 'are the code of your scratch tree exactly as it stands. Then use the time left to '
+		printf 'measure and refine the file. A plan with a gap goes to the implementer; a missing '
+		printf 'appendix means the implementer writes that code from your prose.\n'
+		return 0
+	fi
 	printf 'The orchestrator here. %s s of your %s s are gone and `%s/plan.md` does not exist. ' \
 		"$PLAN_NUDGE_S" "$TIMEOUT_PLANNER_S" "$RUN_REL"
 	printf 'Write it now, before any other command: every section of your contract, from what you '

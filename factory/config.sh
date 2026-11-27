@@ -36,6 +36,9 @@ TIMEOUT_IMPLEMENTER_S=${TIMEOUT_IMPLEMENTER_S:-4800}
 # write the plan now from what it has (lib.sh run_agent). 0 disables. T-096 and T-097 each spent
 # 2 x TIMEOUT_PLANNER_S building code in $TMPDIR and wrote no plan.
 PLAN_NUDGE_S=${PLAN_NUDGE_S:-$((TIMEOUT_PLANNER_S / 2))}
+# An unfinished plan is nudged only once it has stood still this long: a planner appending a
+# whole-file appendix writes for minutes between changes.
+NUDGE_QUIET_S=${NUDGE_QUIET_S:-600}
 # 3600, not 2400: T-040's evaluator did 36 minutes of measured work and was stopped four minutes
 # short of its verdict. An evaluator that hangs is now stopped by STALL_S, not by this.
 TIMEOUT_EVALUATOR_S=${TIMEOUT_EVALUATOR_S:-3600}
