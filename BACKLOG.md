@@ -2145,7 +2145,7 @@ ahead (T-100 to T-103) all consume a `Config`, so settle this before them.
 - Only `src/model/` and `tests/equivalent_mutants.jsonl` change.
 
 ## T-110: Fix the nine bad source citations
-status: todo
+status: in-progress
 
 `fitness/citations.sh . /home/erik/Documents/gits/Strata` reports 9 bad citations, all of them
 older than the gate that now stops the count rising (`citations-never-grow`). Fixing them brings
