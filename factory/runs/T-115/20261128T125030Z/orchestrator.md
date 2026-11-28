@@ -1,0 +1,2 @@
+- 12:50:37Z started T-115: Comments in the golden test harness: fewer, and cite functions, not lines (branch factory/T-115-20261128T125030Z, base 6fd5b655f929)
+- 13:05:09Z not approved: the planner needs guidance
