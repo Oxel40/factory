@@ -2284,7 +2284,7 @@ In each file:
 - Every gate passes; `comment_ratio` and `line_citations` fall.
 
 ## T-113: Comments in `src/ops/`, part 2: fewer, and cite functions, not lines
-status: in-progress
+status: done
 
 A third of the product's Zig lines are comments, and about 350 of them cite reference code by
 line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
@@ -2847,7 +2847,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3334,6 +3334,23 @@ comment is right. Leave it as it is.)
 >   so it is the one false claim the sweep did not reach. Replace it with what is true and checkable: the
 >   op takes the reference's expressions and order (dot in element order, scale then mask, row maximum,
 >   `ggml_float` sum, `ggml_vec_mad_f32`, sigmoid last), not ggml's bits.
+
+### Nits from T-113 (Comments in `src/ops/`, part 2: fewer, and cite functions, not lines)
+
+> - `src/ops/swiglu.zig:22-23` — the new doc clause "and finite operands give no NaN and no infinity"
+>   is false as written: with `gate = 1e38`, `up = 1e38` (both finite) the product is `+inf`
+>   (measured: `silu=1e38`, `product=inf`). The base sentence was hedged ("no input of any case
+>   produces a NaN or an infinity while the operands are finite"); re-hedge it to the fixtures
+>   ("no case below yields a NaN or an infinity") or delete the clause.
+> - `src/ops/ple_gate.zig:59-60` — "both past the 1.0 a saturating gate stops at" is false:
+>   `sigmoid(4) = 0x3F7B6541` (0.982) and `sigmoid(9) = 0x3F7FF7EA` (0.99988) are both *below* 1.0,
+>   and a sigmoid never passes it. Say "both nearer 1.0 than the pair the test asserts", or drop the
+>   clause; the two hex values are fine.
+> - `src/model/weights_test.zig:813` — the only line citation in the tree that points into the swept
+>   files, and this diff made it stale: it reads "which `src/ops/ple_rows.zig:27` prices at 64", but
+>   line 27 is now `pub const Parameters = struct {` (`head_count_max` sits at :35). Re-point it to
+>   "`head_count_max` of `src/ops/ple_rows.zig`". It is outside the task's file list, and the task's
+>   sweep grep is confined to the listed files, so it needs its own change rather than this round's.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
