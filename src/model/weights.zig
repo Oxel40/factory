@@ -1,17 +1,9 @@
-//! Bind a layer's weights by name.
-//!
-//! A model block is found by name, never by index: a `qwen4exp` checkpoint writes 16
-//! hyper-connection and FFN tensors for every block, 9 more DeltaNet tensors for a recurrent
-//! block, 10 more attention and indexer tensors for a full-attention block, and 6 PLE tensors for
-//! the block the PLE config injects at. This file turns those names and `model/config.zig` into a
-//! struct of `gguf/model_files.zig` tensor views: every name is looked up, and its four stored
-//! dimensions are compared with the shape the config prices. No tensor byte is read on the way —
-//! the views handed back are the shard's own bytes, bounded by `gguf/file.zig`'s `check_data`.
-//!
-//! A shape mismatch is an error, never a fallback: the config and the tensor table disagree, and
-//! no number read out of that pair means anything. `Binder.trace` names the tensor that failed and
-//! the layer it was looked for at, because the parsed table holds every name of the model and the
-//! one that is wrong has to be findable.
+//! Bind a layer's weights by name. A model block is found by name, never by index: every
+//! `blk.<n>.*` and model-level name is looked up in the parsed tensor table, and its four stored
+//! dimensions compared with the shape `model/config.zig` prices. No tensor byte is read on the way.
+//! A shape mismatch is an error, never a fallback, and `Binder.trace` names the tensor that failed
+//! and the layer it was looked for at. Ported from src/models/qwen4exp.cpp,
+//! `llama_model_qwen4exp::load_arch_tensors`.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -25,11 +17,9 @@ const Config = model_config.Config;
 const ModelFiles = gguf_model_files.ModelFiles;
 const Tensor = gguf_model_files.Tensor;
 
-/// One tensor's stored shape, the four slots a GGUF tensor info holds. Units: elements. A slot
-/// this runtime does not use stays 1, which is what the real checkpoint writes there.
+/// One tensor's stored shape, the four slots a GGUF tensor info holds; an unused slot stays 1.
 pub const Dims = [gguf_tensor_info.dimension_count_max]u64;
 
-/// Room for one tensor name. Units: bytes. `name_of` builds into this and the trace copies it out.
 const name_bytes_max: u64 = 64;
 
 /// Every per-block name sits behind this prefix; a model-level name does not.
@@ -39,19 +29,16 @@ const layer_prefix: []const u8 = "blk.";
 pub const layer_none: u32 = std.math.maxInt(u32);
 
 comptime {
-    // The buffer holds the longest name `name_of` can build: the prefix, the ten digits a `u32`
-    // layer index can write, the dot, and the longest per-block name of the table below.
+    // Sized for the longest name `name_of` can build, and small enough to sit inside one Binder.
     assert(name_bytes_max > layer_prefix.len + 10 + 1 + "ffn_gate_inp_shexp.weight".len);
     assert(name_bytes_max > "per_layer_token_embd.weight".len); // the longest model-level name
     assert(name_bytes_max <= 4096); // a buffer inside one Binder, not a heap allocation
 }
 
-/// Why a binding stopped. Each one is reachable from a real file or a real config: a name the
-/// checkpoint does not write, a tensor whose shape is not the config's, a shape the config prices
-/// outside what a tensor can hold, and a PLE layer that is also a full-attention layer. The set
-/// carries `model/config.zig`'s refusals too, because `derived` runs that file's `validate` over
-/// the config before it prices a shape from it, and a config that fails it is refused with the
-/// name of the count that failed, not with a binder's own.
+/// Why a binding stopped: a name the checkpoint does not write, a shape that is not the config's,
+/// a shape the config prices outside what a tensor can hold, and a PLE layer that is also a
+/// full-attention layer. `derived` runs `model/config.zig`'s `validate` first, so that file's
+/// refusals name the count that failed, not a binder's own.
 pub const Error = error{
     MissingTensor,
     WrongShape,
@@ -60,8 +47,6 @@ pub const Error = error{
 } || model_config.Error;
 
 /// What the last lookup refused, filled by `refuse` and read by the caller that reports the error.
-/// `expected` is the shape the config priced; `found` is the shape the file stored, or all zeros
-/// when the name was missing. Both are the shape of `name`, which `name_of` reads back.
 pub const Trace = struct {
     name: [name_bytes_max]u8 = undefined,
     name_length: u64 = 0,
@@ -76,8 +61,7 @@ pub const Trace = struct {
 };
 
 /// The four hyper-connection tensors of one mix. The stored shapes are the checkpoint's: `norm`
-/// holds `hc * embedding_length` values in one column, not the `embedding_length` the reference's
-/// own declaration says (`src/models/qwen4exp.cpp:275`).
+/// holds `hc * embedding_length` values in one column, not the width `build_hc_mix` gives it.
 pub const Hc_mix = struct {
     norm: Tensor,
     down: Tensor,
@@ -85,8 +69,7 @@ pub const Hc_mix = struct {
     inject: Tensor,
 };
 
-/// A recurrent block's mixer: the DeltaNet tensors the checkpoint writes under `attn_*` and
-/// `ssm_*`. `conv_columns` is `2 * group_count * state_size + time_step_rank * state_size`.
+/// A recurrent block's mixer: the DeltaNet tensors written under `attn_*` and `ssm_*`.
 pub const Delta_net = struct {
     qkv: Tensor,
     gate: Tensor,
@@ -99,8 +82,7 @@ pub const Delta_net = struct {
     out: Tensor,
 };
 
-/// A full-attention block's mixer: the attention projections and the four-factor indexer's
-/// projections and norms. `q` holds `q` and `gate` side by side, twice the rows `out` maps to.
+/// A full-attention block's mixer: the attention projections and the four-factor indexer's.
 pub const Attention = struct {
     q: Tensor,
     k: Tensor,
@@ -114,8 +96,7 @@ pub const Attention = struct {
     index_k_norm: Tensor,
 };
 
-/// The MoE FFN: the router, the shared expert's three projections and gate, and the stacked
-/// experts' three. The stacked rows are the `[n, ff, experts]` cube the checkpoint stores.
+/// The MoE FFN: the router, the shared expert's three, and the stacked experts' three.
 pub const Ffn = struct {
     router: Tensor,
     gate_bias: Tensor,
@@ -128,7 +109,6 @@ pub const Ffn = struct {
 };
 
 /// The PLE injection of one layer: its two projections, three norms and short causal convolution.
-/// `conv1d` stores `[conv_kernel, ple_dim]`, transposed against the reference's declaration.
 pub const Ple_mix = struct {
     key: Tensor,
     value: Tensor,
@@ -144,8 +124,7 @@ pub const Mixer = union(model_config.Layer_kind) {
     attention: Attention,
 };
 
-/// One model block: the two hyper-connection mixes, the mixer, the FFN, and the PLE injection
-/// when the config injects at this layer. `index` is the layer these names were built from.
+/// One model block: the two hyper-connection mixes, the mixer, the FFN, and the PLE injection.
 pub const Layer = struct {
     index: u32,
     kind: model_config.Layer_kind,
@@ -158,8 +137,7 @@ pub const Layer = struct {
 
 /// The tensors that are not inside a block. `output` is `token_embd` when the checkpoint leaves
 /// `output.weight` out, and `output_tied` says that happened; the two are then the same view.
-/// `per_layer_token_embd` is null exactly when `config.ple.head_count` is 0, the same condition
-/// that makes `Layer.ple` null.
+/// `per_layer_token_embd` is null exactly when `config.ple.head_count` is 0.
 pub const Model = struct {
     token_embd: Tensor,
     output: Tensor,
@@ -170,10 +148,7 @@ pub const Model = struct {
     output_tied: bool,
 };
 
-/// Dimensions the names are priced from, computed from `Config` once per bind. Every one is a
-/// product of config counts: `hc_dim` is `hyper_connection_count * embedding_length`, the DeltaNet
-/// projections' columns are `2 * ssm_group_count * ssm_state_size + ssm_time_step_rank *
-/// ssm_state_size`, and `attn_q`'s columns are `head_count * attention_key_length * 2`.
+/// Dimensions the names are priced from, computed from `Config` once per bind.
 pub const Derived = struct {
     n_embd: u64,
     hc: u64,
@@ -197,20 +172,13 @@ pub const Derived = struct {
     ff_expert: u64,
     ff_shared: u64,
     /// The first dimension of `per_layer_token_embd.weight`: the row width the config's
-    /// `embedding_length_per_layer_input` prices. The mix's own `blk.N.ple_*` tensors are `hc_dim`
-    /// wide instead — in the real checkpoint 160 against 10 240 — so the two never trade places.
-    /// A PLE block whose conv kernel or per-layer width is 0 is refused by the config's own
-    /// `validate`, so neither price below is a window of no taps or a stream of no columns; a
-    /// config that declares no PLE block at all -- the group `read_ple` leaves at zero -- prices
-    /// neither of them, and so what `dimension_range` refuses for a block that has heads is a count
-    /// past what a stored dimension can hold, never one of these two zeros.
+    /// `embedding_length_per_layer_input` prices; the PLE mix's norms, key and conv use `hc_dim`.
     ple_dim: u64,
     ple_conv_kernel: u64,
     ple_rows_min: u64,
 };
 
-/// How many `Tensor` fields the struct `S` declares: the count every bind function asserts its own
-/// lookups against, so a field added without its lookup, or a lookup dropped, fails the run.
+/// How many `Tensor` fields `S` declares; each bind function asserts its lookups against it.
 pub fn tensor_field_count(comptime S: type) u64 {
     const info = @typeInfo(S).@"struct";
     var count: u64 = 0;
@@ -232,9 +200,7 @@ pub const Binder = struct {
         return .{ .files = files, .config = config };
     }
 
-    /// The refused `name`, its `layer`, and the two shapes, in `trace`; then `reason`. Every
-    /// refusal in this file goes through here, so a caller that reports a binding failure has the
-    /// whole story without the file's name list.
+    /// The refused `name`, its `layer`, and the two shapes, in `trace`; then `reason`.
     fn refuse(
         self: *Binder,
         name: []const u8,
@@ -243,21 +209,18 @@ pub const Binder = struct {
         expected: Dims,
         found: Dims,
     ) Error {
-        // Precondition: the trace copies the whole name
-        assert(@as(u64, name.len) <= name_bytes_max);
+        assert(@as(u64, name.len) <= name_bytes_max); // the trace copies the whole name
         self.trace.name_length = @intCast(name.len);
         self.trace.layer = layer;
         self.trace.expected = expected;
         self.trace.found = found;
         @memcpy(self.trace.name[0..name.len], name);
-        // Postcondition: the refused name is stored
-        assert(std.mem.eql(u8, self.trace.name_of(), name));
+        assert(std.mem.eql(u8, self.trace.name_of(), name)); // the refused name is stored
         return reason;
     }
 
-    /// The name of `suffix` under `layer` — `blk.<layer>.<suffix>`, or `suffix` alone when `layer`
-    /// is `layer_none`. The buffer is reused by the next lookup: the answer's own name views the
-    /// shard's bytes, never this buffer.
+    /// The name of `suffix` under `layer` -- `blk.<layer>.<suffix>`, or `suffix` alone at
+    /// `layer_none`. The answer's name views the shard's bytes, never this reused buffer.
     fn name_of(self: *Binder, layer: u32, comptime suffix: []const u8) []const u8 {
         if (layer == layer_none) return suffix; // a model-level name is the suffix itself
         const built: []const u8 = std.fmt.bufPrint(
@@ -270,9 +233,9 @@ pub const Binder = struct {
         return built;
     }
 
-    /// One lookup. `rows_slot` is the slot whose value the file chooses rather than the config —
-    /// the row count of an embedding — and must be at least `expected[rows_slot]`; `null` prices
-    /// every slot. A name that is missing and a shape that disagrees both fill `trace` first.
+    /// One lookup. `rows_slot` is the slot whose value the file chooses rather than the config --
+    /// the row count of an embedding -- and must be at least `expected[rows_slot]`; `null` prices
+    /// every slot.
     fn lookup(
         self: *Binder,
         layer: u32,
@@ -306,22 +269,15 @@ pub const Binder = struct {
         return self.lookup(layer, leaf, dims, null);
     }
 
-    /// A tensor whose second stored dimension is the file's own row count: at least
-    /// `expected[1]` rows, more rows than the config needs being the checkpoint's business.
+    /// A tensor whose second stored dimension is the file's own row count: at least `expected[1]`.
     fn require_rows(self: *Binder, layer: u32, comptime leaf: []const u8, dims: Dims) Error!Tensor {
         return self.lookup(layer, leaf, dims, 1);
     }
 
     /// The dimensions the names are priced from. `model/config.zig`'s `validate` runs before the
-    /// first price below: it is the one place a `Config`'s relations and ranges are checked, and it
-    /// reaches a `Config` assembled by hand, which is what `ple_rows_min` walks. Its refusals carry
-    /// their own names. Then this refuses a count that is a valid config number but no valid
-    /// dimension (`ShapeOutOfRange`), which covers every product of two counts and the conv sum of
-    /// two products too large for one: the guard is the same one `gguf/tensor_info.zig` prices a
-    /// tensor's element count with, so a config that cannot be priced never reaches a lookup.
+    /// first price below, and then this refuses a count that is a valid config number but no valid
+    /// dimension (`ShapeOutOfRange`).
     pub fn derived(self: *const Binder) Error!Derived {
-        // Every count priced below comes out of this config, and `ple_rows_min` walks the two
-        // per-head arrays at `head_count`, so the config's own bounds run before a price does.
         try model_config.validate(self.config);
         var out: Derived = .{
             .n_embd = 0,
@@ -357,8 +313,7 @@ pub const Binder = struct {
         return out;
     }
 
-    /// The residual stream's width, the hyper-connection mix's count and low rank, and
-    /// `hc_dim`, that count times the stream width.
+    /// Residual stream width, the mix's count and low rank, and `hc_dim` = `hc` * `n_embd`.
     fn price_stream(self: *const Binder, out: *Derived) Error!void {
         const config: *const Config = self.config;
         out.n_embd = try dimension_range(@intCast(config.embedding_length));
@@ -367,8 +322,7 @@ pub const Binder = struct {
         out.hc_dim = try product(out.hc, out.n_embd);
     }
 
-    /// The full-attention mixer's shapes: the two head lengths, the projections that price their
-    /// columns off them, and the four-factor indexer's own two counts.
+    /// The full-attention mixer's shapes: head lengths, their projections, and the indexer's.
     fn price_attention(self: *const Binder, out: *Derived) Error!void {
         const config: *const Config = self.config;
         out.key_len = try dimension_range(@intCast(config.attention_key_length));
@@ -385,8 +339,7 @@ pub const Binder = struct {
         out.index_q_columns = try product(index_heads, out.index_key_len);
     }
 
-    /// The recurrent mixer's shapes: the DeltaNet state's width and rank, the conv window, and
-    /// the channel count the `qkv` projection and its conv share.
+    /// The recurrent mixer's shapes: DeltaNet state width and rank, conv window, conv channels.
     fn price_delta_net(self: *const Binder, out: *Derived) Error!void {
         const config: *const Config = self.config;
         out.state_size = try dimension_range(@intCast(config.ssm_state_size));
@@ -395,7 +348,6 @@ pub const Binder = struct {
         const groups: u64 = try dimension_range(@intCast(config.ssm_group_count));
         const key_dim: u64 = try product(out.state_size, groups);
         out.value_dim = try product(out.state_size, out.time_step_rank);
-        // The sum of two stored dimensions, so past what one dimension can hold on its own.
         out.conv_columns = try dimension_range(try product(2, key_dim) + out.value_dim);
     }
 
@@ -407,13 +359,10 @@ pub const Binder = struct {
         out.ff_shared = try dimension_range(@intCast(config.expert_shared_feed_forward_length));
     }
 
-    /// The PLE shapes: the per-layer table's width and conv taps, and the least row count that
-    /// table holds over the heads of a block.
+    /// The PLE shapes: the per-layer table's width and conv taps, and its least row count.
     fn price_ple(self: *const Binder, out: *Derived) Error!void {
         const config: *const Config = self.config;
-        // The two PLE counts price a dimension only for a config that declares a PLE block: a file
-        // with no `qwen4exp.ple.layers` key leaves the group all zero, `validate` skips its PLE
-        // guards at that zero head count, and `dimension_range` refuses a dimension of no elements.
+        // A config that declares no PLE block leaves the group at zero and prices neither count.
         if (config.ple.head_count != 0) {
             out.ple_dim = try dimension_range(config.ple.embedding_length_per_layer_input);
             out.ple_conv_kernel = try dimension_range(config.ple.conv_kernel);
@@ -422,8 +371,7 @@ pub const Binder = struct {
         assert(out.ple_rows_min >= 1 or config.ple.head_count == 0); // the head walk found its rows
     }
 
-    /// The model-level tensors. `token_embd` is bound first: the checkpoint has no vocabulary
-    /// count in its metadata, so its own row count is what `output.weight` is priced against.
+    /// The model-level tensors. `token_embd` is bound first: its own row count prices `output`.
     pub fn bind_model(self: *Binder) Error!Model {
         const before: u64 = self.tensors_bound;
         const d: Derived = try self.derived();
@@ -461,20 +409,16 @@ pub const Binder = struct {
             .output_tied = gguf_model_files.find_tensor(self.files, "output.weight") == null,
         };
         const optional: u64 = @intFromBool(self.config.ple.head_count != 0);
-        // A tied `output` reuses `token_embd`'s view instead of standing on a lookup of its own,
-        // so one fewer name was bound than this struct has fields.
+        // a tied `output` reuses `token_embd`'s view, so one fewer name was bound
         const tied: u64 = @intFromBool(model.output_tied);
         const bound: u64 = tensor_field_count(Model) + optional - tied;
         assert(self.tensors_bound - before == bound); // Postcondition: every lookup is counted
-        // Paired with the count above: the flag it subtracted names the view `output` holds.
         assert(model.output_tied == std.mem.eql(u8, model.output.info.name, "token_embd.weight"));
-        // `down` and `up` share `hc_dim`
         assert(model.hc_head_down.info.dimensions[0] == model.hc_head_up.info.dimensions[1]);
         return model;
     }
 
-    /// `per_layer_token_embd.weight`, whose row count is the least a head of a block's
-    /// PLE group prices: null exactly when `config.ple.head_count` is 0.
+    /// `per_layer_token_embd.weight`, priced at the least row count a block's PLE heads ask for.
     fn bind_ple_table(self: *Binder, d: *const Derived) Error!?Tensor {
         if (self.config.ple.head_count == 0) return null; // the config says whether one exists
         return try self.require_rows(
@@ -485,15 +429,11 @@ pub const Binder = struct {
     }
 
     /// The tensors of block `layer`, its kind taken from the config's interval. Refuses
-    /// `PleLayerIsAttention` when the config injects PLE at a layer the interval makes
-    /// full-attention: the checkpoint holds `ple_*` for that block and none of `indexer.*`, and a
-    /// struct cannot hold both halves of that contradiction.
+    /// `PleLayerIsAttention` when the config injects PLE at a full-attention layer.
     pub fn bind_layer(self: *Binder, layer: u32) Error!Layer {
         const before: u64 = self.tensors_bound;
         const d: Derived = try self.derived();
-        // `is_full_attention` is total: it answers `false` for every layer when the interval is 0,
-        // and `from_metadata` has already refused that config (`src/model/config.zig`'s
-        // `check_recurrent_layers`), so no error can come out of the interval here.
+        // a zero interval makes `is_full_attention` answer `false`; `from_metadata` refused that.
         const full: bool = model_config.is_full_attention(self.config, layer);
         if (self.config.ple.head_count != 0 and model_config.injects_ple(self.config, layer) and
             full) return error.PleLayerIsAttention;
@@ -552,8 +492,7 @@ pub const Binder = struct {
         };
         assert(self.tensors_bound - before == tensor_field_count(Hc_mix)); // four tensors per mix
         assert(mix.inject.info.dimensions[1] == d.hc); // `inject` maps to one column per stream
-        // the low-rank face is shared
-        assert(mix.down.info.dimensions[1] == mix.up.info.dimensions[0]);
+        assert(mix.down.info.dimensions[1] == mix.up.info.dimensions[0]); // the low-rank face
         return mix;
     }
 
@@ -582,10 +521,8 @@ pub const Binder = struct {
             .norm = try self.require(layer, "ssm_norm.weight", .{ d.state_size, 1, 1, 1 }),
             .out = try self.require(layer, "ssm_out.weight", .{ d.value_dim, d.n_embd, 1, 1 }),
         };
-        // nine tensors, no more
-        assert(self.tensors_bound - before == tensor_field_count(Delta_net));
+        assert(self.tensors_bound - before == tensor_field_count(Delta_net)); // nine tensors
         assert(mixer.out.info.dimensions[1] == d.n_embd); // `out` writes back into the stream
-        // `qkv` and `conv` agree on the channel count
         assert(mixer.qkv.info.dimensions[1] == mixer.conv.info.dimensions[1]);
         return mixer;
     }
@@ -624,10 +561,8 @@ pub const Binder = struct {
                 .{ d.index_key_len, 1, 1, 1 },
             ),
         };
-        // ten tensors, no more
-        assert(self.tensors_bound - before == tensor_field_count(Attention));
+        assert(self.tensors_bound - before == tensor_field_count(Attention)); // ten tensors
         assert(mixer.q.info.dimensions[1] == mixer.out.info.dimensions[0] * 2); // `out` transposed
-        // `q_proj` is one `index_key_len` table per indexer head
         assert(mixer.index_q.info.dimensions[1] == mixer.index_k.info.dimensions[1] *
             d.indexer_heads);
         return mixer;
@@ -679,7 +614,6 @@ pub const Binder = struct {
         };
         assert(self.tensors_bound - before == tensor_field_count(Ffn)); // eight tensors, no more
         assert(ffn.down_exps.info.dimensions[0] == d.ff_expert); // the stacked cube is transposed
-        // and its `n_embd` face matches
         assert(ffn.gate_exps.info.dimensions[0] == ffn.down_exps.info.dimensions[1]);
         return ffn;
     }
@@ -699,7 +633,6 @@ pub const Binder = struct {
             ),
         };
         assert(self.tensors_bound - before == tensor_field_count(Ple_mix)); // six tensors, no more
-        // `value` is a square table over the stream, and the three norms price `key`'s width
         assert(mix.value.info.dimensions[1] == mix.value.info.dimensions[0]);
         assert(mix.norm_key.info.dimensions[0] == mix.key.info.dimensions[1]);
         return mix;
@@ -713,8 +646,7 @@ fn dimension_range(value: u64) Error!u64 {
     return value;
 }
 
-/// The product of two config counts, refused when it leaves that range: a config whose derived
-/// dimension cannot be a stored one prices a tensor no checkpoint can hold. Units: elements.
+/// The product of two config counts, refused when it leaves that range. Units: elements.
 fn product(a: u64, b: u64) Error!u64 {
     const wide: u128 = @as(u128, a) * @as(u128, b);
     if (wide > gguf_tensor_info.element_count_max) return error.ShapeOutOfRange;
@@ -722,11 +654,10 @@ fn product(a: u64, b: u64) Error!u64 {
 }
 
 /// The least number of rows `per_layer_token_embd.weight` can hold: the highest
-/// `head_offsets[h] + head_vocab_sizes[h]` over the heads the config declares. Units: rows. The
-/// reference takes its maximum over that same sum (`src/models/qwen4exp.cpp:175`). It prices no
-/// error of its own: the caller has run `model/config.zig`'s `validate`, which bounds `head_count`
-/// by the length of the two arrays walked here and each half of the pair, and their sum, by
-/// `model_config.ple_head_range_max` -- the `comptime` block below is what makes that bound
+/// `head_offsets[h] + head_vocab_sizes[h]` over the heads the config declares, the same maximum the
+/// reference takes in `load_arch_tensors`. Units: rows. It prices no error of its own: the caller
+/// has run `model/config.zig`'s `validate`, which bounds the walked arrays' length and the pair's
+/// sum by `model_config.ple_head_range_max` -- the `comptime` block below makes that bound
 /// sufficient for the addition.
 fn ple_rows_min(config: *const Config) u64 {
     var least: u64 = 0;
@@ -739,9 +670,7 @@ fn ple_rows_min(config: *const Config) u64 {
 }
 
 comptime {
-    // Two `ple_head_range_max` halves sum inside a `u64`, and the bound sits inside the range a
-    // stored dimension may hold: what `model/config.zig`'s `validate` guarantees of every head is
-    // what lets `ple_rows_min` add and price without a guard of its own.
+    // `validate` bounds each head, so the two halves and their sum fit a stored dimension.
     assert(2 * model_config.ple_head_range_max < std.math.maxInt(u64));
     assert(model_config.ple_head_range_max < gguf_tensor_info.element_count_max);
 }

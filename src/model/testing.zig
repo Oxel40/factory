@@ -1,12 +1,10 @@
 //! The GGUF fixture every test of `config.zig` builds its `Config` on: one whole metadata-only
 //! shard written by this repository's own writer `gguf/builder.zig`, with one entry per key of
-//! `key_reads` and of `ple_key_reads` of `config.zig`, plus the architecture key; the byte map
-//! that prices that shard entry by entry; the two tables of values it is written from; and the
-//! helpers that write it, vary it one key at a time, and read it back. Tests are its only callers,
-//! as `gguf/builder.zig`'s are: nothing in the runtime imports this file, and the runtime reaches
-//! the same reader through `config.zig`'s `from_metadata`. Each test declares its own
-//! `fixture_buffer_bytes` buffer and keeps it alive as long as it holds the `File`: `gguf.parse`
-//! copies no bytes, so every key and string value it hands back is a view into that buffer.
+//! `key_reads` and of `ple_key_reads`, plus the architecture key, the byte map that prices that
+//! shard entry by entry, and the helpers that write it, vary it one key at a time, and read it
+//! back. Each test declares its own `fixture_buffer_bytes` buffer and keeps it alive as long as
+//! it holds the `File`: `gguf.parse` copies no bytes, so every key and string value it hands back
+//! is a view into that buffer.
 const std = @import("std");
 const assert = std.debug.assert;
 
@@ -27,9 +25,9 @@ const rope_section_count = config.rope_section_count;
 const ple_layer_count = config.ple_layer_count;
 
 /// One metadata entry of the fixture: the key as a **literal**, and the value to write under it.
-/// The literals are deliberate. Sharing `key_reads` between this table and the reads above would
+/// The literals are deliberate: sharing `key_reads` between this table and the reads above would
 /// move a typo in a row to both sides at once, and every test below would still pass while the
-/// real file's keys went unread. The comptime block below is what keeps the two tables aligned.
+/// real file's keys went unread.
 pub const Spec = struct {
     key: []const u8,
     value: Value,
@@ -37,9 +35,8 @@ pub const Spec = struct {
 
 /// The fixture's entries, in file order: `general.architecture`, one row per key of `key_reads`,
 /// and one row per key of `ple_key_reads`, holding the values dumped out of
-/// `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf` — every one of them `uint32` or
-/// `float32` in the real file, as `docs/ROADMAP.md` records them. The two rows whose value here is
-/// not the value the real file holds are marked below.
+/// `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf`. The one row whose value here is
+/// not the real file's is marked below (the file holds 248056 under that key).
 pub const fixture_specs = [_]Spec{
     .{ .key = "general.architecture", .value = .{ .string = "qwen4exp" } },
     .{ .key = "qwen4exp.block_count", .value = .{ .uint32 = 48 } },
@@ -71,28 +68,24 @@ pub const fixture_specs = [_]Spec{
     .{ .key = "qwen4exp.ple.heads_per_ngram", .value = .{ .uint32 = 8 } },
     .{ .key = "qwen4exp.ple.conv_kernel", .value = .{ .uint32 = 4 } },
     .{ .key = "qwen4exp.ple.eos_token_id", .value = .{ .uint32 = 248_044 } },
-    // The other row whose value here is not the real file's. What is written is the end-of-text id
-    // plus one, so the id read from this key and the id the fallback substitutes can never be
-    // mistaken for each other, and the fallback test leaves this key out to run the case the
-    // reference marks optional.
+    // What is written is the end-of-text id plus one, so the id read from this key and the id the
+    // fallback substitutes can never be mistaken for each other.
     .{ .key = "qwen4exp.ple.image_token_id", .value = .{ .uint32 = 248_045 } },
     .{ .key = "qwen4exp.embedding_length_per_layer_input", .value = .{ .uint32 = 160 } },
 };
 
 /// One array row of the fixture: the key, and the file's own elements typed. They live in their
-/// own table because `Value`'s array payload is raw bytes, while the five array keys of the real
-/// file hold `int32` (the two index arrays) or `uint64` (the three value arrays) — and the element
-/// type of the row is exactly the thing `get_int_array`'s guard is about, so a row states it.
+/// own table because `Value`'s array payload is raw bytes, while the element type of the row is
+/// exactly what `get_int_array` guards.
 const Array_spec = struct { key: []const u8, elements: Array_elements };
 const Array_elements = union(enum) {
     int32_array: []const i32,
     uint64_array: []const u64,
 };
 
-/// The five array rows, in the order the reader asks for them. Every value is the value shard 1 of
-/// `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf` holds there, read back with the
-/// product's own parser: four `int32` sections whose sum, 32, is half the `rope.dimension_count`
-/// above, one layer index, `ngram_size` multipliers, and `head_count` offsets and sizes.
+/// The five array rows, in the order the reader asks for them. Every value is the value shard 1
+/// of `Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf` holds there, read back with the
+/// product's own parser.
 pub const array_specs = [_]Array_spec{
     .{
         .key = "qwen4exp.rope.dimension_sections",
@@ -151,8 +144,8 @@ pub const array_specs = [_]Array_spec{
     },
 };
 
-/// How to vary the fixture: drop one entry, or write a different value under one entry. Both name
-/// keys by literal string, and both are `null` in the default, which is the real model's file.
+/// How to vary the fixture: one entry omitted, two written with a different value, one added
+/// after the rows, and up to two `array_specs` rows written differently from the file.
 pub const Fixture = struct {
     omitted_key: ?[]const u8 = null,
     replaced_key: ?[]const u8 = null,
@@ -162,8 +155,7 @@ pub const Fixture = struct {
     added_key: ?[]const u8 = null, // a key the table above does not hold, written after its rows
     added_value: Value = .{ .uint32 = 0 },
     // One row of `array_specs` written differently from the file: `broken_array_key` names the
-    // row and `broken_array` says how. Those are the ways an array can disagree with what the rest
-    // of the file declares -- the type its elements are, the count they must be, and the value of
+    // row and `broken_array` says how -- the type its elements are, their count, or the value of
     // one element this runtime has to address.
     broken_array_key: ?[]const u8 = null,
     broken_array: Broken_array = .{ .element_count = 0 },
@@ -172,8 +164,8 @@ pub const Fixture = struct {
 };
 
 /// How `broken_array_key`'s row differs from the file's. `element_at`'s value is `i64` so a test
-/// write a negative layer index as easily as a row index past the bound; the row's own type bounds
-/// it, asserted where the value is applied.
+/// can write a negative layer index as easily as a row index past the bound; the row's own type
+/// bounds it.
 const Broken_array = union(enum) {
     wrong_element_type, // the count the key prices, at the other array type's width
     element_type_at_count: u64, // that other type, at exactly this many elements
@@ -181,8 +173,6 @@ const Broken_array = union(enum) {
     element_at: Element_at, // the file's own elements, one of them rewritten
 };
 
-/// One element of an array row, named by index and rewritten to `value`. Units: elements, and the
-/// row's own integer type for the value.
 const Element_at = struct { index: u64, value: i64 };
 
 /// The fixture declares no tensors, so it has no data section: `finish` only pads.
@@ -192,16 +182,13 @@ const no_data: []const u8 = &.{};
 /// the exact prefix, so the slack never reaches a test.
 pub const fixture_buffer_bytes: u64 = 3_072;
 
-/// Bytes of the fixture's GGUF header: magic 4, version 4, tensor count 8, entry count 8. Units:
-/// bytes -- the 24 `gguf/header.zig` declares as `header_size_bytes` and its `parse` reads.
+/// Bytes of the fixture's GGUF header. Units: bytes -- the 24 `gguf/header.zig` declares as
+/// `header_size_bytes` and its `parse` reads.
 const fixture_header_bytes: u64 = gguf_header.header_size_bytes;
 
-/// Test helper: prices one row of `fixture_specs` for the byte map a test checks.
-/// Bytes one `fixture_specs` row costs `write_entry`: the key's 8-byte length prefix and its
-/// bytes, the value's 4-byte type id, and the value at its own width — the eight integers at
-/// theirs, `bool` at 1, a string as its 8-byte length plus its bytes. The `array` tag is the one
-/// the fixture never writes and `write_entry` refuses, so it is refused here too. The price is
-/// checked entry by entry against what the writer really did, in `build_fixture`. Units: bytes.
+/// Test helper: bytes one `fixture_specs` row costs `write_entry`: the key's 8-byte length prefix
+/// and its bytes, the value's 4-byte type id, and the value at its own width. The `array` tag is
+/// the one the fixture never writes and `write_entry` refuses, so it is refused here too.
 pub fn spec_bytes(spec: Spec) u64 {
     const value: u64 = switch (spec.value) {
         .uint8, .int8, .bool => 1,
@@ -215,8 +202,7 @@ pub fn spec_bytes(spec: Spec) u64 {
     return 8 + @as(u64, spec.key.len) + 4 + value;
 }
 
-/// Test helper: the `fixture_specs` row written under `key`, so a test that drops or lengthens
-/// that one entry takes its size from the table instead of typing a byte count by hand.
+/// Test helper: the `fixture_specs` row written under `key`, so a test names the key it varies.
 pub fn spec_row(key: []const u8) Spec {
     var found: ?Spec = null;
     for (fixture_specs) |spec| {
@@ -226,29 +212,23 @@ pub fn spec_row(key: []const u8) Spec {
     return found.?;
 }
 
-/// Test helper: prices one row of `array_specs` for the byte map a test checks.
-/// Bytes one `array_specs` row costs `write_entry`: the row's key as `spec_bytes` prices it, plus
-/// the array's own head — the element type's 4-byte id and the 8-byte element count — and the
-/// elements at their own width. `metadata.zig`'s `array_header_size_bytes` is the same head seen
-/// from the reader's side. Units: bytes.
+/// Test helper: bytes one `array_specs` row costs `write_entry`: the key as `spec_bytes` prices
+/// it, the array's head -- the element type's 4-byte id and the 8-byte count -- and the elements.
 fn array_spec_bytes(spec: Array_spec) u64 {
     const elements: u64 = switch (spec.elements) {
         .int32_array => |values| 4 * @as(u64, values.len),
         .uint64_array => |values| 8 * @as(u64, values.len),
     };
-    // A row with no elements still costs its key and the two heads: twelve bytes of array, the
-    // shape `builder.zig`'s own empty-array test writes.
+    // A row with no elements still costs its key and the two heads.
     return 8 + @as(u64, spec.key.len) + 4 + gguf_metadata.array_header_size_bytes + elements;
 }
 
-/// Test helper: how many elements the fixture writes under an array key.
-/// How many elements the fixture writes under `key`. The two index arrays are as long as the field
-/// they fill, whatever the file says; the three PLE value arrays are as long as the counts this
-/// fixture writes, because that is what a real file does -- the reference prices
-/// `layer_multipliers` at `ple_ngram_size` and the two per-head arrays at `ple_n_head`
-/// (`src/models/qwen4exp.cpp:104-106`). A test that moves a PLE count therefore moves their length
-/// with it, and reaches the guard it aims at instead of the length guard waiting behind it.
-/// Units: elements.
+/// Test helper: how many elements the fixture writes under `key`. The two index arrays are as
+/// long as the field they fill, whatever the file says; the three PLE value arrays are as long as
+/// the counts this fixture writes, because that is what a real file does: the reference prices
+/// `layer_multipliers` at `ple_ngram_size` and the two per-head arrays at the head count it
+/// derives, in `llama_model_qwen4exp::load_arch_hparams`. A test that moves a PLE count moves the
+/// array length with it, so the count guard stays separate from the guard on the array length.
 fn array_element_count(key: []const u8, ngram_written: u64, head_count_written: u64) u64 {
     if (std.mem.eql(u8, key, "qwen4exp.rope.dimension_sections")) return rope_section_count;
     if (std.mem.eql(u8, key, "qwen4exp.ple.layers")) return ple_layer_count;
@@ -256,30 +236,23 @@ fn array_element_count(key: []const u8, ngram_written: u64, head_count_written: 
     return head_count_written; // the two per-head arrays, one element per derived head
 }
 
-/// The longest array row the fixture ever writes. A file whose PLE head count passes the bound
-/// is refused by `check_ple_counts` before its arrays are read, so no test needs a longer row, and
-/// this is what the scratch of `build_fixture` is sized to. Units: elements.
+/// The longest array row the fixture ever writes: a file whose PLE head count passes the bound is
+/// refused before its arrays are read. Units: elements.
 const array_elements_max: u64 = ple_head_count_max;
 
 comptime {
-    // The two fixed-length rows of the table above fit the scratch `build_fixture` hands them.
-    // Both sides are constants, so the compiler checks this; the element count a call answers is
-    // the runtime number, and it is asserted where the row is written.
     assert(rope_section_count <= array_elements_max);
     assert(ple_layer_count <= array_elements_max);
 }
 
 /// Test helper: the value an element of a row of the wrong element type carries. Such a row's
-/// elements come from the scratch of the other width, which this row never wrote, so they are set
-/// to a value no row of `array_specs` holds: an element this fixture never wrote, told apart from
-/// one it did. The sweep in `array_elements_for` is what says neither marker is in the table.
+/// elements come from the scratch of the other width, which this row never wrote, so they hold a
+/// value no correct fixture can hold.
 const fixture_unwritten_i32: i32 = std.math.maxInt(i32);
 const fixture_unwritten_u64: u64 = std.math.maxInt(u64);
 
 /// Test helper: the elements of `spec` as this fixture writes them -- the row's own values, its
-/// one repeated to reach `count` or its tail dropped to stop there, and `broken` rewriting the row
-/// the way the test asked. The two scratch arrays belong to the caller, because the slices this
-/// returns have to outlive the call that writes the entry.
+/// one value repeated to reach `count` or its tail dropped to stop there, and `broken` in place.
 fn array_elements_for(
     spec: Array_spec,
     count: u64,
@@ -288,8 +261,6 @@ fn array_elements_for(
     uint64_scratch: []u64,
 ) Array_elements {
     assert(count <= array_elements_max); // Precondition: a row the table bounds, or a test's count
-    // Precondition: the marker of the broken rows below marks an unwritten element only because no
-    // row of the table holds it -- a row that did would make an unwritten element look written.
     for (array_specs) |row| {
         switch (row.elements) {
             .int32_array => |values| for (values) |value| assert(value != fixture_unwritten_i32),
@@ -303,10 +274,6 @@ fn array_elements_for(
     if (broken != null and
         (broken.? == .wrong_element_type or broken.? == .element_type_at_count))
     {
-        // The count the key prices, at the other array type's width: a file holding the right
-        // number of the wrong kind of element, and nothing else about it wrong. Its elements are
-        // the marker above: the two scratches serve every row of `array_specs` in turn, so the
-        // slots of this one hold another row's values unless they are set.
         switch (spec.elements) {
             .int32_array => {
                 @memset(uint64_scratch, fixture_unwritten_u64);
@@ -347,8 +314,7 @@ fn array_elements_for(
     };
 }
 
-/// Test helper: the `uint32` the table itself holds under `key`, before any replacement. The two
-/// counts are read this way so the three value arrays are priced from the same table a test varies.
+/// Test helper: the `uint32` the table itself holds under `key`, before any replacement.
 pub fn table_u32(key: []const u8) u32 {
     for (fixture_specs) |spec| {
         if (!std.mem.eql(u8, spec.key, key)) continue;
@@ -358,9 +324,7 @@ pub fn table_u32(key: []const u8) u32 {
     unreachable; // Precondition: the caller names a key the table holds
 }
 
-/// Where the fixture's entries end: the header plus one entry per row of `fixture_specs` and of
-/// `array_specs`, priced by the two functions above. Add a row to either table and this moves with
-/// it. Units: bytes.
+/// Where the fixture's entries end: the header plus one entry per row of each table. Units: bytes.
 pub const fixture_infos_end: u64 = blk: {
     var total: u64 = fixture_header_bytes;
     for (fixture_specs) |spec| total += spec_bytes(spec);
@@ -368,30 +332,21 @@ pub const fixture_infos_end: u64 = blk: {
     break :blk total;
 };
 
-/// The whole fixture: `fixture_infos_end` rounded up to the alignment `finish` pads to. Units:
-/// bytes. `gguf_tensor_info.data_start` is the rounding rule `parse` uses and `finish` calls.
+/// The whole fixture: `fixture_infos_end` rounded up to `finish`'s padding. Units: bytes.
 pub const fixture_bytes: u64 =
     gguf_tensor_info.data_start(fixture_infos_end, gguf.alignment_default);
 
-/// Entries in the fixture: one per row of `fixture_specs` and of `array_specs`. Units: entries.
 const fixture_entry_count: u64 = fixture_specs.len + array_specs.len;
 
 comptime {
     assert(fixture_infos_end < fixture_buffer_bytes); // The scratch space holds the entries.
     assert(fixture_bytes >= fixture_infos_end); // Padded up, never down ...
-    // ... and to the nearest boundary, so the padding is never a whole extra step.
     assert(fixture_bytes - fixture_infos_end < gguf.alignment_default);
-    // The fixture holds one entry per key this file reads, plus the architecture key: a row added
-    // to one table and not the other trips here rather than in every test below. The `ple` row of
-    // `key_reads` names the gate key of the group, so the group's own keys count once more. The
-    // array rows under no read-table key are read inside `read_ple`, at a count that comes from
-    // another key.
+    // The fixture holds one entry per key this file reads, plus the architecture key: a row
+    // added to one table and not the other trips here rather than in every test below.
     assert(@as(u64, fixture_specs.len) == @as(u64, key_reads.len) + 1 +
         @as(u64, ple_key_reads.len) - arrays_named_by_reads);
-    // The one row of `key_reads` that does not name a `u32` or `f32` field is the PLE gate.
     assert(std.mem.eql(u8, key_reads[key_reads.len - 1].field, "ple"));
-    // The walks below price the two read tables against the two fixture tables, one key pair at a
-    // time: about 1 500 comptime branches, past the default quota of 1 000.
     @setEvalBranchQuota(10_000);
     for (key_reads) |read| {
         assert(has_fixture_key(read.key)); // every key `from_metadata` asks for is in the fixture
@@ -399,15 +354,11 @@ comptime {
     for (ple_key_reads) |read| {
         assert(has_fixture_key(read.key)); // and the same for the PLE group's keys
     }
-    // Two of the array rows sit under keys a read table names: the RoPE sections row, and the PLE
-    // gate key, whose row in `key_reads` is the gate of the group. The rest are read inside
-    // `read_ple`, with a count that comes from another key, so they have no `Key_read` row.
     assert(arrays_named_by_reads == 2); // which rows those are, not merely how many
 }
 
 /// Array rows whose key one of the two read tables names: the RoPE sections row, and the PLE gate
-/// key, whose `key_reads` row is the gate of the group. The rest are read inside `read_ple`, at a
-/// count that comes from another key, so they have no `Key_read` row of their own. Units: keys.
+/// key. The rest are read inside `read_ple`, so they have no `Key_read` row of their own.
 pub const arrays_named_by_reads: u64 = blk: {
     var count: u64 = 0;
     for (array_specs) |spec| {
@@ -438,18 +389,13 @@ fn names_key(key: []const u8) bool {
     return false;
 }
 
-/// Test helper: does one of this fixture's optional keys name `name`?
-/// Does the fixture name `name` with its optional key? `null` names nothing, so matches none.
+/// Test helper: does the fixture name `name` with its optional key? `null` names nothing.
 fn matches(name: []const u8, wanted: ?[]const u8) bool {
     const key: []const u8 = wanted orelse return false;
     return std.mem.eql(u8, name, key);
 }
 
-/// Test helper: writes one fixture entry, whichever `Value` tag it carries.
-/// One fixture entry, whichever of the 13 `Value` tags it carries — which is what lets a test put
-/// any GGUF type under any key, an array of the wrong element type or length included. The five
-/// array rows of `array_specs` go through `write_array_entry`; this function is the scalar half,
-/// and the `array` tag of `Value` is the one the fixture never builds by hand.
+/// Test helper: one fixture entry, whichever of the 13 `Value` tags it carries.
 fn write_entry(
     builder: *gguf_builder.Builder,
     key: []const u8,
@@ -457,8 +403,6 @@ fn write_entry(
 ) gguf_builder.Error!void {
     const before: u64 = builder.position;
     comptime {
-        // Every tag of `metadata.zig`'s `Value` is written here except `array`: the fixture must
-        // keep up with the type table rather than with what a test happens to ask for.
         assert(@typeInfo(Value).@"union".field_names.len == 13);
     }
     switch (value) {
@@ -477,13 +421,10 @@ fn write_entry(
         .array => unreachable, // an array entry comes from `array_specs`, with its elements typed
     }
     assert(builder.position > before); // Something landed.
-    // A key always costs its eight-byte length prefix and its bytes, and no value is zero bytes.
     assert(builder.position - before >= 8 + @as(u64, key.len));
 }
 
-/// Test helper: one row of `array_specs`, written with its elements' own width and type id. The
-/// break of `Fixture` goes through here too, which is how a test writes four-byte elements under
-/// a key whose count is sixteen, or sixteen elements under a key whose count is four.
+/// Test helper: one row of `array_specs`, written with its elements' own width and type id.
 pub fn write_array_entry(
     builder: *gguf_builder.Builder,
     key: []const u8,
@@ -494,16 +435,12 @@ pub fn write_array_entry(
         .int32_array => |values| try builder.add_int_array(key, i32, values),
         .uint64_array => |values| try builder.add_int_array(key, u64, values),
     }
-    // The price the byte map charges for this row, against what the writer really did.
     assert(builder.position - before == array_spec_bytes(.{ .key = key, .elements = elements }));
 }
 
-/// Test helper: writes the fixture's whole metadata-only shard into `buffer`.
-/// The fixture's bytes: the entries of `fixture_specs` and `array_specs` (minus `omitted_key`, with
-/// `replacement` under `replaced_key`, `replacement2` under `replaced_key2`, and one `array_specs`
-/// row broken in place), no tensor infos, padding to the default alignment, and no data section.
-/// The entry count is counted before `init` sees it, and again after, because `finish` asserts the
-/// promise and an off-by-one here would abort the test rather than report it.
+/// Test helper: the fixture's bytes -- the entries of `fixture_specs` and `array_specs` (minus
+/// `omitted_key`, with `replacement` under `replaced_key`, `replacement2` under `replaced_key2`,
+/// and one `array_specs` row broken in place), no tensor infos, and padding to the alignment.
 pub fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const u8 {
     assert(@as(u64, buffer.len) == fixture_buffer_bytes); // Precondition: sized scratch.
 
@@ -516,18 +453,11 @@ pub fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const 
         if (matches(spec.key, fixture.omitted_key)) continue;
         entries += 1;
     }
-    // An array row broken in place still costs one entry either way, so the array half of
-    // `Fixture` never moves the count. The one key the two tables do not hold at all is one
-    // entry more than their rows.
     entries += @as(u64, @intFromBool(fixture.added_key != null));
-    // The drop is real exactly when a key was named, and the one key the table does not hold is
-    // real exactly when it is named: this is what a no-op omission or addition would trip.
     assert(entries == fixture_entry_count - @as(u64, @intFromBool(fixture.omitted_key != null)) +
         @as(u64, @intFromBool(fixture.added_key != null)));
 
     var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 0, entries);
-    // The table's own two PLE counts, until a replacement moves one: they price the three PLE
-    // value arrays, and a replacement moves them where it names one of the two keys.
     var ngram_written: u64 = table_u32("qwen4exp.ple.ngram_size");
     var heads_written: u64 = table_u32("qwen4exp.ple.heads_per_ngram");
     for (fixture_specs) |spec| {
@@ -543,21 +473,14 @@ pub fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const 
         }
         const before: u64 = builder.position;
         try write_entry(&builder, spec.key, value);
-        // The row's own price, checked against the writer entry by entry rather than only in the
-        // sum below: a `spec_bytes` that misprices one tag moves this on that entry.
         assert(builder.position - before == spec_bytes(.{ .key = spec.key, .value = value }));
     }
     try write_array_entries(&builder, fixture, ngram_written, heads_written);
     if (fixture.added_key) |key| {
-        // A key the table above does not hold, written after its rows: the file this runtime has to
-        // refuse. Priced by the same function, so an addition moves the header's entry count too.
         const at: u64 = builder.position;
         try write_entry(&builder, key, fixture.added_value);
         assert(builder.position - at == spec_bytes(.{ .key = key, .value = fixture.added_value }));
     }
-    // The promise `init` was given, counted independently above. The computed byte map —
-    // `fixture_infos_end` of header and entries — only describes the unmodified fixture: dropping
-    // an entry or writing a narrower value under one moves every entry after it.
     assert(builder.metadata_written == entries);
     const plain_file = fixture.omitted_key == null and fixture.replaced_key == null and
         fixture.replaced_key2 == null and fixture.broken_array_key == null and
@@ -568,22 +491,13 @@ pub fn build_fixture(buffer: []u8, fixture: Fixture) gguf_builder.Error![]const 
     return builder.finish(gguf.alignment_default, no_data);
 }
 
-/// Test helper: the `array_specs` rows, written after the scalar entries. Each row's length comes
-/// from the PLE counts as this fixture writes them, because that is what a real file does: the
-/// reference prices `layer_multipliers` at `ple_ngram_size` and the two per-head arrays at the
-/// head count it derives (`src/models/qwen4exp.cpp:104-106`). A test that moves one of those
-/// counts moves the array's length with it, and so reaches the guard it aims at instead of the
-/// length guard waiting behind it.
+/// Test helper: the `array_specs` rows, written after the scalar entries.
 fn write_array_entries(
     builder: *gguf_builder.Builder,
     fixture: Fixture,
     ngram_written: u64,
     heads_written: u64,
 ) gguf_builder.Error!void {
-    // The product `check_ple_counts` derives, clamped because no fixture row is longer than the
-    // bound that check enforces: a file past it is refused before its arrays are read.
-    // `ngram_written == 0` cannot reach here -- the same check refuses it -- but the subtraction
-    // below would trap on it, and a helper of the fixture does not assume what the reader refuses.
     var head_count_written: u64 = 0;
     if (ngram_written != 0) {
         head_count_written = @min((ngram_written - 1) * heads_written, array_elements_max);
@@ -594,8 +508,6 @@ fn write_array_entries(
         if (matches(spec.key, fixture.omitted_key)) continue;
         var count: u64 = array_element_count(spec.key, ngram_written, head_count_written);
         var broken: ?Broken_array = null;
-        // Precondition: no row is broken two ways at once -- the two edits would fight over one
-        // entry, and the test would not know which one the file holds.
         assert(fixture.broken_array_key == null or fixture.broken_array_key2 == null or
             !std.mem.eql(u8, fixture.broken_array_key.?, fixture.broken_array_key2.?));
         if (matches(spec.key, fixture.broken_array_key2)) {
@@ -603,8 +515,6 @@ fn write_array_entries(
         }
         if (matches(spec.key, fixture.broken_array_key)) {
             broken = fixture.broken_array;
-            // A count the test states itself rather than the one the file's counts imply: the two
-            // sides of a length guard, each written as a literal count by the test that asks.
             if (fixture.broken_array == .element_count) {
                 count = fixture.broken_array.element_count;
             }
@@ -618,12 +528,8 @@ fn write_array_entries(
     }
 }
 
-/// Test helper: the fixture's bytes, built and parsed back into a `gguf.File`.
-/// The fixture, built and parsed by `gguf.zig` itself, so `from_metadata` gets a real `File` and
-/// not a hand-made one. The caller owns the buffer and deinits the file: `gguf.parse` copies
-/// nothing, so every key and string value in `file.entries` is a view of `buffer`, which is why
-/// the buffer comes in from the test instead of being declared here — a local array of this
-/// function's own frame would be dead before the caller read a single entry back.
+/// Test helper: the fixture, built and parsed by `gguf.zig` itself, so `from_metadata` gets a
+/// real `File` and not a hand-made one. The caller owns the buffer and deinits the file.
 pub fn parse_fixture(allocator: std.mem.Allocator, buffer: []u8, fixture: Fixture) !gguf.File {
     const bytes: []const u8 = try build_fixture(buffer, fixture);
     const dropped: u64 = @as(u64, @intFromBool(fixture.omitted_key != null));
@@ -633,13 +539,9 @@ pub fn parse_fixture(allocator: std.mem.Allocator, buffer: []u8, fixture: Fixtur
         fixture.replaced_key2 == null and fixture.broken_array_key == null and
         fixture.broken_array_key2 == null and fixture.added_key == null;
     if (plain_bytes) {
-        // The unmodified fixture, byte for byte: `fixture_infos_end` of entries, then the padding
-        // up to `fixture_bytes`.
         assert(@as(u64, bytes.len) == fixture_bytes);
     }
     const file: gguf.File = try gguf.parse(allocator, bytes);
-    // Every entry the header promised parsed: `dropped` of them were never written, and `added` of
-    // them are not in the table at all.
     assert(@as(u64, file.entries.len) + dropped == fixture_entry_count + added);
     return file;
 }

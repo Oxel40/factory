@@ -1,9 +1,7 @@
 //! The tests of `config.zig`: every one builds a metadata-only GGUF with the fixture of
 //! `testing.zig`, parses it with `gguf/file.zig`, and asks `config.zig` the question under test,
 //! so what reaches `from_metadata` is a file this repository's own writer wrote and its own reader
-//! read back. Each test declares its own `fixture_buffer_bytes` buffer and keeps it alive as long
-//! as it holds the `File`: `gguf.parse` copies no bytes, so every key and string value it hands
-//! back is a view into that buffer.
+//! read back. A test keeps its `fixture_buffer_bytes` buffer alive as long as it holds the `File`.
 const std = @import("std");
 
 const gguf = @import("../gguf/file.zig");
@@ -55,9 +53,7 @@ test "the parsed fixture's keys and values view the caller's own buffer" {
     defer gguf.deinit(&file, std.testing.allocator);
 
     // `gguf.parse` copies no bytes, so every key and string value must sit inside the buffer the
-    // test owns. A pointer outside this span means a fixture helper wrote its bytes into a frame
-    // of its own — memory that is dead by the time `from_metadata` reads the key back, which is
-    // how a missing-key test could pass for the wrong reason.
+    // test owns: a pointer outside this span is memory that is dead when `from_metadata` reads it.
     const low: u64 = @intFromPtr(&buffer);
     const high: u64 = low + fixture_buffer_bytes; // the caller's span, from its own address
     for (file.entries) |entry| {
@@ -73,18 +69,9 @@ test "the parsed fixture's keys and values view the caller's own buffer" {
 }
 
 test "the fixture's byte map moves with the fixture, and the helper's guard knows it" {
-    // Both fixture helpers assert where the plain fixture's bytes end — `fixture_infos_end` of
-    // header and entries, padded to `fixture_bytes` — and both switch that assert off for a
-    // modified fixture. Each of the four shapes below moves the entries by a whole alignment step
-    // or more, so the padded file length moves with them and a helper that left its byte-map assert
-    // switched on for one of these panics. Every expected length below is priced from
-    // `fixture_specs` and `array_specs`, so adding a row to either table moves it too.
     const architecture: Spec = spec_row("general.architecture");
     const architecture_bytes: u64 = spec_bytes(architecture); // the row this test drops
 
-    // A dropped key: `general.architecture` costs 8 + 20 key bytes + 4 type id + 8 + 8 value = 48
-    // bytes, so the entries stop 48 below `fixture_infos_end` and the file is that rounded up, two
-    // alignment steps below the plain fixture. And a file with no architecture key misses a key.
     const dropped_infos_end: u64 = fixture_infos_end - architecture_bytes;
     const dropped_len: u64 = gguf_tensor_info.data_start(dropped_infos_end, gguf.alignment_default);
     var dropped_buffer: [fixture_buffer_bytes]u8 = undefined;
@@ -95,10 +82,6 @@ test "the fixture's byte map moves with the fixture, and the helper's guard know
     try std.testing.expectEqual(dropped_len, @as(u64, dropped.bytes.len)); // 48 bytes shorter
     try std.testing.expectError(error.MissingKey, from_metadata(&dropped)); // every key is required
 
-    // A longer architecture name: the value grows from 16 bytes (a `u64` length plus "qwen4exp")
-    // to 48 (a length plus 40 bytes), so the entries end 32 bytes above the plain fixture's and the
-    // file is that rounded up, one alignment step *above* `fixture_bytes`. The name is still not
-    // this runtime's.
     const other_name: []const u8 = "qwen4exp-not-the-architecture-and-longer"; // 40 bytes, 32 more
     const renamed: Spec = .{ .key = architecture.key, .value = .{ .string = other_name } };
     const longer_infos_end: u64 = fixture_infos_end - architecture_bytes + spec_bytes(renamed);
@@ -112,8 +95,6 @@ test "the fixture's byte map moves with the fixture, and the helper's guard know
     try std.testing.expectEqual(longer_len, @as(u64, longer.bytes.len)); // the 32-byte growth
     try std.testing.expectError(error.UnsupportedArchitecture, from_metadata(&longer));
 
-    // The same move through the fixture's *second* replacement, which no other test combines with
-    // a length change: both helpers must keep their byte-map assert switched off for it too.
     var second_buffer: [fixture_buffer_bytes]u8 = undefined;
     var second: gguf.File = try parse_fixture(std.testing.allocator, &second_buffer, .{
         .replaced_key2 = "general.architecture",
@@ -123,10 +104,6 @@ test "the fixture's byte map moves with the fixture, and the helper's guard know
     try std.testing.expectEqual(longer_len, @as(u64, second.bytes.len)); // the same length again
     try std.testing.expectError(error.UnsupportedArchitecture, from_metadata(&second));
 
-    // A broken array row in the fixture's *second* break slot, on its own. The derived head count
-    // prices this row, so writing its 16 sizes as `int32` rather than `uint64` takes away half a
-    // row: the entries stop 64 bytes below `fixture_infos_end` and the file is that rounded up,
-    // two alignment steps below `fixture_bytes`. The row now carries the wrong element type.
     const head_count_of_fixture: u64 = (table_u32("qwen4exp.ple.ngram_size") - 1) *
         table_u32("qwen4exp.ple.heads_per_ngram"); // the derived head count, (3 - 1) * 8
     const halved_infos_end: u64 = fixture_infos_end - head_count_of_fixture * 4; // 8 bytes to 4
@@ -184,10 +161,6 @@ test "the real model's hyperparameters parse into every Config field" {
 }
 
 test "row i of `key_reads` names field i of `Config`, and the fixture holds every key" {
-    // The read walk pairs row `i` of the table with field `i` of the struct, so a row put at the
-    // wrong index reads the neighbouring key into the wrong field. Nothing at compile time joins
-    // `Key_read.field` to the struct -- the walk reads `read.key`, never `read.field` -- so these
-    // name comparisons are what a misnamed or misplaced row trips.
     const info = @typeInfo(Config).@"struct";
     try std.testing.expectEqual(info.field_names.len, key_reads.len); // one row per field, no spare
     for (key_reads, info.field_names) |read, name| {
@@ -198,8 +171,6 @@ test "row i of `key_reads` names field i of `Config`, and the fixture holds ever
             try std.testing.expectEqualStrings("qwen4exp.ple.layers", read.key);
         }
     }
-    // The fixture holds exactly the keys this file reads, plus the architecture key: the gate key
-    // in `key_reads` and the group's own keys in `ple_key_reads`.
     try std.testing.expectEqual(
         @as(u64, key_reads.len) + 1 + @as(u64, ple_key_reads.len) - arrays_named_by_reads,
         @as(u64, fixture_specs.len),
@@ -227,10 +198,6 @@ test "row i of `key_reads` names field i of `Config`, and the fixture holds ever
 }
 
 test "a row's price is its key, its type id and its value's own width" {
-    // Three prices pinned by a literal and not by the table: a `bool`, an `int64` and a 3-byte
-    // string, each under the one-byte key "k" -- 8 bytes of key length, the key's own byte, a
-    // value's 4-byte type id, and the value at 1, 8 and 8+3 bytes. `build_fixture` checks the same
-    // function against the writer for every row the fixture writes, entry by entry.
     try std.testing.expectEqual(@as(u64, 14), spec_bytes(.{ .key = "k", .value = .{
         .bool = true,
     } })); // 8 length prefix + 1 key byte + 4 type id + 1 for a `bool`
@@ -240,14 +207,10 @@ test "a row's price is its key, its type id and its value's own width" {
     try std.testing.expectEqual(@as(u64, 24), spec_bytes(.{ .key = "k", .value = .{
         .string = "abc",
     } })); // 8 + 1 + 4 + 8 length + 3 bytes of name
-    // The fixture's own first row: "general.architecture" is 20 bytes, the value an 8-byte name.
     try std.testing.expectEqual(@as(u64, 48), spec_bytes(spec_row("general.architecture")));
 }
 
 test "every key of the fixture's table is required: dropping any one is MissingKey" {
-    // Two rows of the table are not required: the gate key of the PLE block, whose *presence* is
-    // the question and whose value is never read, and the one key the reference marks optional.
-    // Both answers belong to the tests below, each naming the key it drops.
     for (fixture_specs) |spec| {
         if (std.mem.eql(u8, spec.key, "qwen4exp.ple.layers")) continue;
         if (std.mem.eql(u8, spec.key, "qwen4exp.ple.image_token_id")) continue;
@@ -305,14 +268,10 @@ test "an integer key is accepted in every GGUF integer type" {
         defer gguf.deinit(&file, std.testing.allocator);
         const config: Config = try from_metadata(&file);
         try std.testing.expectEqual(@as(u32, 48), config.block_count);
-        // The key this test did not touch holds the same 48: an arm that read the wrong tag would
-        // have shifted every other read by the width it got wrong.
+        // The untouched key still holds 48: an arm that read the wrong tag would shift the rest.
         try std.testing.expectEqual(@as(u32, 48), config.ssm_time_step_rank);
     }
 
-    // The widest value each unsigned type holds, read back under `context_length`. Width alone is
-    // not enough to pin the writer: an unsigned type written under a signed type id comes back
-    // negative and is refused, so these three have to come back as the numbers they are.
     const widest = [_]struct { value: Value, want: u32 }{
         .{ .value = .{ .uint8 = 255 }, .want = 255 },
         .{ .value = .{ .uint16 = 65_535 }, .want = 65_535 },
@@ -331,11 +290,6 @@ test "an integer key is accepted in every GGUF integer type" {
 }
 
 test "an integer key accepts zero in every signed GGUF type" {
-    // Zero is the value `widen_signed`'s `value < 0` guard lets through: the smallest value that
-    // is not negative, in each of the four signed GGUF types. `context_length` carries it because
-    // it enters no relation in `validate`, so an accepted zero here is accepted by the whole of
-    // `from_metadata`, not by one guard on its own. A guard weakened to `value <= 0` refuses
-    // every one of the four zeros below, which is what these four pin.
     const zeros = [_]Value{
         .{ .int8 = 0 },
         .{ .int16 = 0 },
@@ -351,13 +305,11 @@ test "an integer key accepts zero in every signed GGUF type" {
         defer gguf.deinit(&file, std.testing.allocator);
         const config: Config = try from_metadata(&file);
         try std.testing.expectEqual(@as(u32, 0), config.context_length);
-        // The key this test did not touch still holds the fixture's own 48: an arm that read the
-        // wrong signed tag would have moved the reads around it.
+        // The untouched key still holds 48: a wrong signed tag would move the reads around it.
         try std.testing.expectEqual(@as(u32, 48), config.block_count);
     }
 
-    // One below zero, same four types: the guard stays pinned, so the four cases above are a
-    // boundary and not a missing check.
+    // One below zero, same four types: the guard stays pinned, so the four above are a boundary.
     const below_zero = [_]Value{
         .{ .int8 = -1 },
         .{ .int16 = -1 },
@@ -443,9 +395,6 @@ test "a float key takes a float32 only, and a positive finite one" {
         try std.testing.expectError(error.InvalidValueType, from_metadata(&file));
     }
 
-    // The value has to be usable as well as a `float32`: a file declaring an epsilon of zero or
-    // an infinite freq_base is corrupt, and `get_f32` refuses it. NaN is here because the
-    // comparison that catches zero and the negatives has to catch it too.
     const unusable = [_]Value{
         .{ .float32 = 0.0 },
         .{ .float32 = -1e-6 },
@@ -547,8 +496,6 @@ test "block_count must be a whole multiple of full_attention_interval, which may
 }
 
 test "two broken relations report the first one: head count before experts" {
-    // The fixture's own numbers, from the untouched file: 24 attention heads, and 10 of its 512
-    // experts used. They are what the two replacements below break, one per guard of `validate`.
     var plain_buffer: [fixture_buffer_bytes]u8 = undefined;
     var plain: gguf.File = try parse_fixture(std.testing.allocator, &plain_buffer, .{});
     defer gguf.deinit(&plain, std.testing.allocator);
@@ -557,10 +504,6 @@ test "two broken relations report the first one: head count before experts" {
     try std.testing.expectEqual(@as(u32, 10), model.expert_used_count);
     try std.testing.expectEqual(@as(u32, 512), model.expert_count);
 
-    // Both relations broken in the same file: 24 heads are not tiled by 5 KV heads (24 / 5 leaves
-    // 4 over), and 10 experts are used out of 1. The head guard comes first in `validate`, so it
-    // is the error that reaches the caller; a `validate` that asked the expert question first
-    // answers `TooManyExperts` here, and no single-relation test can tell.
     var buffer: [fixture_buffer_bytes]u8 = undefined;
     var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{
         .replaced_key = "qwen4exp.attention.head_count_kv",
@@ -600,8 +543,6 @@ test "is_full_attention does not divide by zero and does not overflow at maxInt(
     var buffer: [fixture_buffer_bytes]u8 = undefined;
     var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{});
     defer gguf.deinit(&file, std.testing.allocator);
-    // Patched by hand rather than read from a file: `validate` refuses a zero interval, and a
-    // `Config` is a plain struct that a caller can assemble without going through it.
     var config: Config = try from_metadata(&file);
 
     config.full_attention_interval = 0;
@@ -622,8 +563,6 @@ test "is_full_attention does not divide by zero and does not overflow at maxInt(
     try std.testing.expect(!is_full_attention(&config, std.math.maxInt(u32)));
 }
 
-/// Test helper: the `Config` the fixture answers when varied by `fixture`. The buffer ends inside:
-/// every field of `Config` is a number, so nothing in the answer views the fixture's bytes.
 fn config_of(fixture: Fixture) !Config {
     var buffer: [fixture_buffer_bytes]u8 = undefined;
     var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, fixture);
@@ -631,8 +570,6 @@ fn config_of(fixture: Fixture) !Config {
     return from_metadata(&file);
 }
 
-/// Test helper: the error the varied fixture answers. A fixture that builds a `Config` instead of
-/// answering fails here, so an expected error is an answer and not a crash on the way to it.
 fn expect_config_error(fixture: Fixture, expected: Error) !void {
     try std.testing.expectError(expected, config_of(fixture));
 }
@@ -667,16 +604,14 @@ test "the image token id falls back to the EOS id, and only that one key is opti
 
 test "a file with no PLE group leaves every field of it zero, keys and all" {
     // Only the gate key is gone: the block's six other keys are still in this file, so a reader
-    // that went straight to them would answer 3, 8, 4, 248044, 248045, 160 -- and a head count
-    // derived from the first two of those. `head_count == 0` is the "no PLE" signal.
+    // that went straight to them would derive a head count from the first two of those.
     const config: Config = try config_of(.{ .omitted_key = "qwen4exp.ple.layers" });
     try std.testing.expectEqual(std.mem.zeroes(Ple), config.ple);
 }
 
 test "the gate key is what opens the block: without it its keys are not read at all" {
     // A non-integer under a PLE key is accepted once the gate is gone, because nothing behind the
-    // gate is read. The same replacement with the gate present is the test below, so the pair pins
-    // the gate before every read of the block.
+    // gate is read; the test below keeps the gate, and the pair pins the order.
     const config: Config = try config_of(.{
         .omitted_key = "qwen4exp.ple.layers",
         .replaced_key = "qwen4exp.ple.ngram_size",
@@ -686,9 +621,8 @@ test "the gate key is what opens the block: without it its keys are not read at 
 }
 
 test "a PLE key that is not an integer is InvalidValueType, before the zero checks beside it" {
-    // Two PLE keys hold a `bool` in one file. The n-gram read answers `InvalidValueType` first; a
-    // reader that asked the two zero questions before reading would answer `PleConvKernelZero`
-    // here, because the conv kernel it never read is still zero.
+    // Two PLE keys hold a `bool` in one file, and the n-gram read answers `InvalidValueType` first:
+    // a reader that asked the two zero questions before reading would answer `PleConvKernelZero`.
     try expect_config_error(.{
         .replaced_key = "qwen4exp.ple.ngram_size",
         .replacement = .{ .bool = true },
@@ -788,9 +722,8 @@ test "the head count is derived and bounded, after the n-gram bound" {
 }
 
 test "the two PLE bounds refuse each other's neighbour: n-gram before head count" {
-    // Both PLE counts broken in one file. The n-gram question comes first, so a file with n-gram 9
-    // and no heads answers `PleNgramSizeInvalid`; the heads-only refusal above cannot tell that
-    // order from the other way round.
+    // Both PLE counts broken in one file: the n-gram question comes first, so n-gram 9 with no
+    // heads answers `PleNgramSizeInvalid`, which the heads-only refusal above cannot show.
     try expect_config_error(.{
         .replaced_key = "qwen4exp.ple.ngram_size",
         .replacement = .{ .uint32 = 9 },
@@ -876,8 +809,7 @@ test "layer_kind names the eight-layer cycle and the interval that tiles it twic
     }
 
     // Patched by hand, as the zero-interval test of `is_full_attention` does: `validate` keeps a
-    // zero interval out of every `Config` this file reads, and `layer_kind` has to answer the
-    // hand-made one at every layer index, not only at the first.
+    // zero interval out of every read `Config`, so only a hand-made one reaches `layer_kind`.
     var zero: Config = try config_of(.{});
     zero.full_attention_interval = 0;
     try std.testing.expectError(error.FullAttentionIntervalZero, layer_kind(&zero, 0));
@@ -885,9 +817,8 @@ test "layer_kind names the eight-layer cycle and the interval that tiles it twic
 }
 test "an array of the wrong element type is InvalidArrayElementType, whatever its length" {
     // The two array guards and which one answers: this file holds the wrong *kind* of element at a
-    // count that is also wrong, 17 offsets where `head_count` prices 16, and the type guard sits
-    // in front of the length guard. The count-only cases below, each with the type the key holds,
-    // are what keep the pair from being one guard.
+    // count that is also wrong, 17 offsets where `head_count` prices 16, so the type guard sits in
+    // front of the length guard; the count-only cases below keep the pair from being one guard.
     try expect_config_error(.{
         .broken_array_key = key_ple_head_offsets,
         .broken_array = .{ .element_type_at_count = 17 },
@@ -901,12 +832,6 @@ test "an array of the wrong element type is InvalidArrayElementType, whatever it
 }
 
 test "a row of the wrong element type holds elements this fixture never writes" {
-    // Every reader refuses a row of the wrong element type before it decodes one of its elements,
-    // so no error test sees these bytes. They are the file's own, read back from the parsed entry:
-    // the `qwen4exp.ple.head_offsets` row is a `uint64` one of 16 elements, and this file writes it
-    // as 16 `int32`, every one the marker -- not the offsets of the row it breaks, and not what the
-    // same scratch held for the `int32` rows written before it, the four sections and the one
-    // layer index.
     var buffer: [fixture_buffer_bytes]u8 = undefined;
     var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{
         .broken_array_key = key_ple_head_offsets,
@@ -930,10 +855,6 @@ test "a row of the wrong element type holds elements this fixture never writes" 
 }
 
 test "an array's element count is the one its key prices, and both sides refuse" {
-    // Every count below is a literal the test states, never the count the file's own scalars imply
-    // plus or minus one: moving a bound would move such an input with it, so only a stated count
-    // tells the two answers apart. The counts this fixture's scalars price are four sections, one
-    // layer, `ngram_size` 3 multipliers, and the derived `head_count` 16 per-head values.
     try expect_config_error(.{
         .broken_array_key = "qwen4exp.rope.dimension_sections",
         .broken_array = .{ .element_count = 3 },
@@ -944,9 +865,8 @@ test "an array's element count is the one its key prices, and both sides refuse"
     }, error.InvalidArrayLength);
 
     // The reference's two refusals of `ple.layers`: "more than one element" and "zero elements".
-    // The empty one is refused here and not by the gate above, because the key's *presence* already
-    // opened the block: the entry exists, its array holds nothing, and the absence branch of the
-    // gate check never runs.
+    // The empty one is refused here and not by the gate above: the key's *presence* already opened
+    // the block, so the gate's absence branch never runs.
     try expect_config_error(.{
         .broken_array_key = key_ple_layers,
         .broken_array = .{ .element_count = 2 },
@@ -957,9 +877,8 @@ test "an array's element count is the one its key prices, and both sides refuse"
     }, error.InvalidArrayLength);
 
     // One element either side of the three multipliers, and of the sixteen per-head values. The
-    // two per-head keys share one count, so breaking only one of them pins the read of the other:
-    // a reader that asked for 16 offsets and 15 sizes would answer `InvalidArrayLength` for the
-    // second key here rather than the first.
+    // two per-head keys share one count, so breaking only one pins the read of the other: a reader
+    // that asked for 16 offsets and 15 sizes would refuse the second key, not the first.
     try expect_config_error(.{
         .broken_array_key = key_ple_layer_multipliers,
         .broken_array = .{ .element_count = 2 },
@@ -977,9 +896,8 @@ test "an array's element count is the one its key prices, and both sides refuse"
         .broken_array = .{ .element_count = 17 },
     }, error.InvalidArrayLength);
 
-    // One element short of a field's bound, and the bound itself: 64 offsets are `head_count_max`,
-    // which the fixture only writes when its two counts derive 64 heads. The counts below reach it,
-    // so this is a length at the bound and not a count outside it.
+    // One short of a field's bound, and the bound itself: 64 offsets are `head_count_max`, the
+    // count the fixture reaches only when its two counts derive 64 heads.
     const wide: Config = try config_of(.{
         .replaced_key = "qwen4exp.ple.ngram_size",
         .replacement = .{ .uint32 = 2 },
@@ -1000,10 +918,6 @@ test "an array's element count is the one its key prices, and both sides refuse"
 }
 
 test "every array key the reader asks for is required: dropping it is MissingKey" {
-    // Four of the five array keys. The fifth, `qwen4exp.ple.layers`, is the gate of the whole PLE
-    // block: dropping it closes the block instead of missing a key, and the PLE tests above pin
-    // that answer for every field of it. The table walk of the missing-scalar test never sees these
-    // four rows, because array rows live in `array_specs`, not `fixture_specs`.
     try expect_config_error(.{
         .omitted_key = "qwen4exp.rope.dimension_sections",
     }, error.MissingKey);
@@ -1013,10 +927,6 @@ test "every array key the reader asks for is required: dropping it is MissingKey
 }
 
 test "an array key holding a scalar is InvalidValueType, not MissingKey" {
-    // The key is in the file and its entry is a scalar: the array row is dropped and the value
-    // written back under the same key, so one entry of a scalar type sits where `get_int_array`
-    // asks for `.array`. A reader that treated "not an array" as "absent" answers `MissingKey`
-    // here, and a caller cannot tell a wrong type from a missing key.
     try expect_config_error(.{
         .omitted_key = key_ple_head_offsets,
         .added_key = key_ple_head_offsets,
@@ -1039,16 +949,14 @@ test "an array key holding a scalar is InvalidValueType, not MissingKey" {
 test "the PLE counts are bounded before the arrays they price are read" {
     // `ngram_size` 9 is one past `ple_ngram_size_max`, and the fixture prices each array's length
     // from the count it writes, so this file carries nine multipliers where the field holds eight
-    // slots. A reader that filled the field before bounding the count would write past it; bounding
-    // first answers `PleNgramSizeInvalid` and never reaches the array.
+    // slots; a reader that filled the field before bounding the count would write past it.
     try expect_config_error(.{
         .replaced_key = "qwen4exp.ple.ngram_size",
         .replacement = .{ .uint32 = 9 },
     }, error.PleNgramSizeInvalid);
 
     // `heads_per_ngram` 0 derives `head_count` 0, so the fixture writes the two per-head arrays
-    // empty: the derived count is refused before their lengths are asked for, which is what keeps
-    // an empty per-head array from being the `InvalidArrayLength` answer instead.
+    // empty: the derived count is refused before their lengths are asked for.
     try expect_config_error(.{
         .replaced_key = "qwen4exp.ple.heads_per_ngram",
         .replacement = .{ .uint32 = 0 },
@@ -1073,8 +981,7 @@ test "a PLE layer index names a layer of this model, on both sides of block_coun
     try std.testing.expectEqual(@as(u32, 47), last.ple.layers); // the accepted side, read back
 
     // The other accepted end: 0 is a layer of this model too, so a guard that refused it alongside
-    // the negatives would answer `PleLayerOutOfRange` on this file. The block at layer 0 is a
-    // DeltaNet block, and the array puts the PLE block there.
+    // the negatives would answer `PleLayerOutOfRange` on this file.
     const first: Config = try config_of(.{
         .broken_array_key = key_ple_layers,
         .broken_array = .{ .element_at = .{ .index = 0, .value = 0 } },
@@ -1086,9 +993,8 @@ test "a PLE layer index names a layer of this model, on both sides of block_coun
         .broken_array = .{ .element_at = .{ .index = 0, .value = 48 } },
     }, error.PleLayerOutOfRange);
 
-    // The half an `int32` key alone never shows: the file's element is signed, and `-1` reads as
-    // 4_294_967_295 in the `u32` field -- past every model's layer count, and a value the
-    // reference's own `static_assert` never had to catch.
+    // The half an `int32` key alone never shows: the element is signed, and `-1` reads as
+    // 4_294_967_295 in the `u32` field, past every model's layer count.
     try expect_config_error(.{
         .broken_array_key = key_ple_layers,
         .broken_array = .{ .element_at = .{ .index = 0, .value = -1 } },
@@ -1145,9 +1051,8 @@ test "a head's offset and row count fit the row index the gather addresses" {
     }, error.PleHeadRangeInvalid);
 
     // The size half at the bound, accepted: the fixture's offset for head 0 is 0, so a size of
-    // exactly `maxInt(i32)` sums to the bound. Widening that half to `>=` refuses this file, and
-    // the test below, where the same half answers before the sum would trap, is what keeps it from
-    // being a guard that only ever refuses.
+    // exactly `maxInt(i32)` sums to the bound. Widening that half to `>=` refuses this file; the
+    // test below keeps that half from being a guard that only ever refuses.
     const size_at_bound: Config = try config_of(.{
         .broken_array_key = key_ple_head_vocab_sizes,
         .broken_array = .{ .element_at = .{ .index = 0, .value = 2_147_483_647 } },
@@ -1197,28 +1102,15 @@ test "injects_ple names exactly the layer the `ple.layers` array holds" {
 }
 
 test "a PLE head size past the row index is refused before that sum is taken" {
-    // The fixture cannot express this pair: `Element_at.value` is `i64`, so the largest size a
-    // broken row can carry is `maxInt(i64)`, and the bound plus that still fits a `u64` -- that sum
-    // would not trap. The `Config` assembled field by field can: the offset is at the bound and
-    // the size is `maxInt(u64)`, the pair whose sum would trap. Without the size half of the
-    // guard, `offset + size` is a `u64` overflow and the answer is `panic: integer overflow`, not
-    // the `PleHeadRangeInvalid` asked for -- and `validate` is the only way a caller reaches that
-    // walk, so it is the entry point this pair is handed to.
     var huge: Config = try hand_config();
     huge.ple.head_offsets[0] = ple_head_range_max; // `maxInt(i32)`, the bound itself
     huge.ple.head_vocab_sizes[0] = std.math.maxInt(u64); // past any bound the sum could hold
     try expect_refuses(huge, error.PleHeadRangeInvalid);
 
-    // The other five heads keep the baseline's pair, so the walk runs over 6 heads and stops at
-    // the offending one rather than at a single-head block.
     try std.testing.expectEqual(@as(u32, 6), huge.ple.head_count);
 }
 
 test "an array read zeroes the caller's slots past the elements the file holds" {
-    // `read_ple` zeroes the whole `Ple` struct before it asks for any array, so no fixture shows
-    // what this reader does with the slots past an array's count. This call hands it a field full
-    // of a value the fixture's rows never hold, and asks for the fixture's three multiplier rows
-    // out of the eight slots the field has.
     var buffer: [fixture_buffer_bytes]u8 = undefined;
     var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, .{});
     defer gguf.deinit(&file, std.testing.allocator);
@@ -1230,16 +1122,6 @@ test "an array read zeroes the caller's slots past the elements the file holds" 
     for (slots[3..]) |slot| try std.testing.expectEqual(@as(u64, 0), slot); // the five others
 }
 
-// --------------------------------------------------------------- a Config built without a file
-
-/// Test helper: a `Config` assembled field by field, with no GGUF behind it — the shape `Config`'s
-/// own doc allows a caller to build, and the only way a count outside what `validate` bounds can
-/// reach a consumer that indexes an array by it or prices a dimension from it. The answer is
-/// `Error!Config` so that the `try validate` at the end of this helper is the precondition that the
-/// baseline passes every check its tests below break one at a time. The two counts every guard
-/// compares are different numbers here: 6 blocks tiled by an interval of 3, 4 attention heads over
-/// 2 KV heads, 5 experts of which 2 are used, and a PLE block of 6 heads over n-grams of 3 --
-/// (3 - 1) * 3 -- injected at layer 5, the last block.
 fn hand_config() Error!Config {
     var config: Config = std.mem.zeroes(Config);
     config.block_count = 6;
@@ -1280,8 +1162,6 @@ fn hand_config() Error!Config {
     return config;
 }
 
-/// Test helper: `validate`'s answer for a hand-assembled config, expected to be `expected`. The one
-/// pin of this helper is the refusal test that opens the block below.
 fn expect_refuses(config: Config, expected: Error) !void {
     try std.testing.expectError(expected, validate(&config));
 }
@@ -1294,9 +1174,8 @@ test "a hand-assembled Config passes validate, and the refusal helper reports an
     try std.testing.expect(!injects_ple(&base, 4)); // and at no other
 
     // Every refusal test below routes through `expect_refuses`, so the helper is pinned once, the
-    // way `src/gguf/fuzz.zig:1512` pins its comparison helpers: a config that answers nothing must
-    // come back as a failed expectation, not as a pass. The same helper on a config refused with
-    // the name it was handed is the accepted side.
+    // way `compare_u64` and `compare_bytes` pin themselves in src/gguf/fuzz.zig: a config that
+    // answers nothing comes back as a failed expectation, not as a pass.
     var past: Config = base;
     past.ple.head_count = 65;
     const accepted: Error!void = validate(&base);
@@ -1306,8 +1185,6 @@ test "a hand-assembled Config passes validate, and the refusal helper reports an
 }
 
 test "a hand-assembled Config with no PLE block passes validate with the whole group zero" {
-    // `read_ple` zeroes the whole `Ple` for a file with no `qwen4exp.ple.layers` key, so a caller
-    // that assembles the same model writes the same zeros: no range of them is left to bound.
     var none: Config = try hand_config();
     none.ple.ngram_size = 0;
     none.ple.heads_per_ngram = 0;
@@ -1321,9 +1198,6 @@ test "a hand-assembled Config with no PLE block passes validate with the whole g
     try validate(&none);
     try std.testing.expect(!injects_ple(&none, 0)); // the zero layer index injects nothing either
 
-    // The zero head count is read first, so the rest of the group is not looked at: this config
-    // carries a layer index past its own block count, an n-gram of no positions and offsets past
-    // any row index, and is still accepted, because it declares no PLE block.
     var absent: Config = try hand_config();
     absent.ple.head_count = 0;
     absent.ple.ngram_size = 0;
@@ -1350,9 +1224,6 @@ test "the PLE head count is bounded by the length of the two arrays it indexes" 
         try expect_refuses(past, error.PleHeadCountInvalid);
     }
 
-    // A count the two factors do derive and the arrays still have no room for: 66 is (3 - 1) * 33,
-    // so nothing is inconsistent here and only the arrays' own length refuses it. That bound keeps
-    // its own input beside the guard that compares the product.
     var wide: Config = full;
     wide.ple.heads_per_ngram = 33;
     wide.ple.head_count = 66;
@@ -1368,10 +1239,6 @@ test "a PLE head count its two factors do not derive is refused, and one they do
         try expect_refuses(off, error.PleHeadCountMismatch);
     }
 
-    // Three literals per row, so a change to the product moves no count along with its factors and
-    // survives: the same 6 heads come from n-grams of 3 over 3, of 2 over 6, and of 4 over 2, and 8
-    // heads from 3 over 4. Taking `heads_per_ngram - 1` instead, or adding the two counts instead
-    // of multiplying them, refuses one of these four rows that the file's own derivation accepts.
     const Shape = struct { ngram: u32, per_ngram: u32, heads: u32 };
     for ([_]Shape{
         .{ .ngram = 3, .per_ngram = 3, .heads = 6 },
@@ -1386,8 +1253,6 @@ test "a PLE head count its two factors do not derive is refused, and one they do
         try validate(&derived);
     }
 
-    // `heads_per_ngram` 0 derives no heads at all while the block still names 6: that is not the
-    // zero count that stands for a model with no PLE block, so the count is refused, not skipped.
     var no_heads: Config = try hand_config();
     no_heads.ple.heads_per_ngram = 0;
     try expect_refuses(no_heads, error.PleHeadCountMismatch);
@@ -1445,17 +1310,11 @@ test "the PLE layer index is bounded by block_count, at it and past it" {
 }
 
 test "the PLE n-gram size is refused outside the range the op implements, at both bounds" {
-    // Literals, so moving `ple_ngram_size_max` moves no input along with it. `0` is the n-gram
-    // whose count the op's own subtraction would trap on, and 0 and 1 derive no 6 heads from the
-    // baseline's factors either: their answer names this guard, so it runs ahead of the mismatch
-    // guard, and ahead of the subtraction of `ngram_size - 1` that guard takes.
     for ([_]u32{ 0, 1, 9 }) |ngram| {
         var outside: Config = try hand_config();
         outside.ple.ngram_size = ngram;
         try expect_refuses(outside, error.PleNgramSizeInvalid);
     }
-    // The accepted side carries its own factors, because a count the n-gram does not derive is a
-    // mismatch of its own: 6 heads come from n-grams of 2, and 21 from n-grams of 8.
     const Shape = struct { ngram: u32, per_ngram: u32, heads: u32 };
     for ([_]Shape{
         .{ .ngram = 2, .per_ngram = 6, .heads = 6 },
@@ -1535,8 +1394,6 @@ test "block_count not tiled by the full-attention interval is refused, an interv
 }
 
 test "the three relations run before the PLE group, whichever of them breaks" {
-    // Each config breaks a relation and two PLE guards at once, so an answer from the PLE group
-    // shows the relations moved below it.
     var heads_and_ple: Config = try hand_config();
     heads_and_ple.head_count = 5;
     heads_and_ple.ple.head_count = 100;
