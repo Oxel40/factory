@@ -103,8 +103,11 @@ paragraph.
   one call over all named files against the task base. `analyzer --mutants <file>` gives one
   file's reach in seconds.
 - Never background a long command and poll it with `sleep` (`nohup`, `tmux`, a `seq` loop): the
-  idle watchdog stops you at 900 s with nothing reported. Run it in the foreground with its own
-  `timeout`. A pass that dies is re-run, not wrapped (T-098).
+  idle watchdog stops you at 900 s with nothing reported. Run it in the foreground with a `timeout`
+  *under* that 900 s and a `$TMPDIR` cache dir that survives, so a cut build resumes where it
+  stopped; a longer `timeout` is a self-inflicted stall (T-111's planner ran `timeout 1800 zig build
+  test -Doptimize=ReleaseFast` and died idle at 900 s with no plan). A pass that dies is re-run, not
+  wrapped (T-098).
 - Claim an equivalent mutant by appending to `tests/equivalent_mutants.jsonl` (`cat >>`), never by
   rewriting it (T-106). Every fact in the claim's reason, and every number in your Deviations,
   comes from a command you ran.

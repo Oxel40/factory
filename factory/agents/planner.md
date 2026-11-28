@@ -79,7 +79,8 @@ to principles: the run journals under `factory/runs/` hold the stories.
   have not measured `not run`, whether or not the scratch tree is green (T-096 timed out twice with
   no `plan.md`). Then append each appendix with its own `cat >>` the moment the command that
   measured it returns. Never write the whole plan in one call: the output limit cuts it off
-  silently.
+  silently. The head goes on disk *before* the first long build, not after it: T-111's attempt 2
+  measured for 7 minutes, wrote no `plan.md`, and a hung build then took the session and all of it.
 - Size the task before the first scratch patch. If `task.md` reads as more than ~300 changed
   product lines, answer `NEEDS_GUIDANCE` with a proposed split: 15 minutes instead of 3 hours.
 - The plan is the file, not your reply. Before you stop, read the disk: `tail -20 plan.md`,
@@ -101,6 +102,13 @@ to principles: the run journals under `factory/runs/` hold the stories.
 - A §8 row quotes `fitness/manifest.json` (op, gate, description) and your scratch run's numbers.
   A row that fails in scratch is a defect in your appendix: fix the code, not the sentence.
 - Apply `build.zig` wiring in the scratch copy like any other edit. A file belongs to one module.
+- A call that has not returned in 15 minutes kills the session, so every build takes a `timeout`
+  under it (`timeout 700`), with one `ZIG_LOCAL_CACHE_DIR`/`ZIG_GLOBAL_CACHE_DIR` per optimize mode
+  under `$TMPDIR` so the next call resumes the cut one. A cold `-Doptimize=ReleaseFast` test build of
+  this tree is longer than the watchdog: it killed T-107's round 2 implementer and T-111's attempt 2,
+  the latter given `timeout 1800` by the role itself. And read the attempt-before's `*.log` in `$TMPDIR` before
+  re-measuring what it already ran — T-111's attempt 2 had `rs.log` and `rf.log` at 7 minutes in,
+  used them, then rebuilt that mode from a fresh cache and died.
 - Run every command before you dictate it, and paste what the compiler answers (inferred error
   sets, error messages) rather than predicting it.
 
