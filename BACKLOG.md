@@ -2200,7 +2200,7 @@ wrong layer.
 - No ULP limit changes.
 
 ## T-119: `Config.validate` checks the PLE head count against the n-gram counts
-status: in-progress
+status: done
 
 From T-109's review. `validate` bounds `ple.head_count` by the arrays' length but never checks it
 against the two counts it is derived from, `(ngram_size - 1) * heads_per_ngram`, so a hand-built
@@ -2847,7 +2847,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3278,6 +3278,31 @@ comment is right. Leave it as it is.)
 >   `printf` argument, so regenerating leaves every golden byte identical. Pre-existing at the base
 >   (`git show 5af92f3:tests/golden/gen/gdn_step.c | sed -n '44,45p'`), invisible to the gate
 >   (P2/P3 above).
+
+### Nits from T-119 (`Config.validate` checks the PLE head count against the n-gram counts)
+
+> - `src/model/config.zig:562` — the zero-count marker next to the new guard is unpinned, so the suite
+>   never says whether a block whose two factors are set but whose `head_count` is 0 is accepted as
+>   "no PLE block" (the documented marker) or refused as a mismatch. Plant `if (ple.head_count == 0
+>   and ple.ngram_size == 0) return;` in the copy described above: `683/683 tests passed`, exit 0 —
+>   nothing distinguishes the two answers. Pre-existing at the base (`8dfa1c5` has the same early
+>   return), but this change puts the mismatch guard four statements below it, and T-100..T-103 will
+>   index by exactly this count. Fix: in `src/model/config_test.zig:1329` replace
+>   `absent.ple.ngram_size = 0;` with `absent.ple.ngram_size = 3;` and add
+>   `absent.ple.heads_per_ngram = 3;` (keeping `head_count = 0` and `try validate(&absent)` at
+>   `:1333`, and correcting "an n-gram of no positions" at `:1325`); with that fixture edit the same
+>   plant fails (`682/683 tests passed`, 1 failed), measured in the same copy.
+> - `src/model/config_test.zig:1212-1214` — "The other five heads keep the baseline's pair, so the
+>   walk runs over 6 heads and stops at the offending one rather than at a single-head block" is
+>   false for this test: the offending pair is at index 0, the first slot the walk reads, so it stops
+>   after one head and never reads the other five; the only thing here that speaks about six is
+>   `expectEqual(@as(u32, 6), huge.ple.head_count)`, which pins the fixture. (The walk's upper bound
+>   is pinned elsewhere: narrowing `for (0..ple.head_count)` to `for (0..1)` fails 2 tests, the
+>   GGUF-fixture refusals that put a bad pair at index 7 — so the claim is not covering a hole, it is
+>   describing this test wrongly.) Fix: either restate it as "the block declares the baseline's six
+>   heads and the refusal comes at the first one", or move the pair to
+>   `huge.ple.head_offsets[5]`/`head_vocab_sizes[5]` and leave index 0 at the baseline's `7 / 4`, which
+>   makes the sentence true.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
