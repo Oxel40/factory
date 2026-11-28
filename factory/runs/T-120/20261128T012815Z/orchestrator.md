@@ -1,0 +1,4 @@
+- 01:28:22Z started T-120: Move the weight binder's fixture and tests out of `src/model/weights.zig` (branch factory/T-120-20261128T012815Z, base 88a674423b95)
+- 02:04:13Z applied the plan's code: 3 applied, 0 not
+- 02:37:09Z round 1: fitness gates pass
+- 02:54:24Z round 1: evaluator verdict APPROVE

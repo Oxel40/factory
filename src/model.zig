@@ -9,4 +9,5 @@ test {
     _ = @import("model/config_test.zig");
     _ = @import("model/testing.zig");
     _ = @import("model/weights.zig");
+    _ = @import("model/weights_test.zig");
 }
