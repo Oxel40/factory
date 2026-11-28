@@ -2226,7 +2226,7 @@ reaches it without `validate` gets a panic instead of an error, the class T-109 
 - `app inspect` on the real model is unchanged (`real-model-inspect` passes).
 
 ## T-120: Move the weight binder's fixture and tests out of `src/model/weights.zig`
-status: in-progress
+status: done
 
 `src/model/weights.zig` (1,543 lines) is the third hotspot, and `Binder.derived` is 69 lines
 against TigerStyle's fixed 70-line cap: the next tensor M3 prices will break that gate. Do for this
@@ -2847,7 +2847,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3303,6 +3303,25 @@ comment is right. Leave it as it is.)
 >   heads and the refusal comes at the first one", or move the pair to
 >   `huge.ple.head_offsets[5]`/`head_vocab_sizes[5]` and leave index 0 at the baseline's `7 / 4`, which
 >   makes the sentence true.
+
+### Nits from T-120 (Move the weight binder's fixture and tests out of `src/model/weights.zig`)
+
+> - `src/model/weights.zig:20` — the comment `// test-only: the writer the fixtures build with` now
+>   sits above `const gguf_model_files = @import("../gguf/model_files.zig");`, because the two
+>   declarations it described (`gguf_builder`, `gguf_file`) were deleted two lines below it in this
+>   change. It now claims a product import is test-only, while the product uses it for `ModelFiles`,
+>   `Tensor` and every `find_tensor` call. Delete the comment line; the true version already sits
+>   where it belongs at `src/model/weights_test.zig:12`.
+> - `src/model/weights.zig:161-162` — `Model`'s doc says `per_layer_token_embd` "is null exactly when
+>   `config.ple.head_count` is 0, the same condition that makes `Layer.ple` null". The second half is
+>   false: `bind_layer` prices the layer's PLE half on two conjuncts (`src/model/weights.zig:500-501`,
+>   `head_count != 0 and model_config.injects_ple(...)`), and the task's own fixture refutes it —
+>   `weights_test.zig:299` sets `ple.head_count = 2`, `:589` asserts `layer.ple == null` for a block
+>   that injects nothing, and `:448` asserts a non-null `model.per_layer_token_embd`. Pre-existing at
+>   the base (plan.md:106–107 repeats it as true), and Deviation 1 already dropped the same clause
+>   from `bind_ple_table`'s doc, leaving the file contradicting itself. Delete the clause
+>   "`the same condition that makes `Layer.ple` null`" (or write "null exactly when
+>   `config.ple.head_count` is 0; a layer's own `ple` additionally needs `injects_ple`").
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
