@@ -2226,7 +2226,7 @@ reaches it without `validate` gets a panic instead of an error, the class T-109 
 - `app inspect` on the real model is unchanged (`real-model-inspect` passes).
 
 ## T-120: Move the weight binder's fixture and tests out of `src/model/weights.zig`
-status: todo
+status: in-progress
 
 `src/model/weights.zig` (1,543 lines) is the third hotspot, and `Binder.derived` is 69 lines
 against TigerStyle's fixed 70-line cap: the next tensor M3 prices will break that gate. Do for this
