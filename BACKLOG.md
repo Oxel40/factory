@@ -2200,7 +2200,7 @@ wrong layer.
 - No ULP limit changes.
 
 ## T-119: `Config.validate` checks the PLE head count against the n-gram counts
-status: todo
+status: in-progress
 
 From T-109's review. `validate` bounds `ple.head_count` by the arrays' length but never checks it
 against the two counts it is derived from, `(ngram_size - 1) * heads_per_ngram`, so a hand-built
