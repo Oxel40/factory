@@ -2175,7 +2175,7 @@ if a sentence turns out to be false, fix the sentence too and say so in the repo
   byte-identical (`golden-regen` passes).
 
 ## T-111: Find why `hc_mix_test` fails in ReleaseSafe
-status: blocked
+status: todo
 
 T-107's retro measured `zig build test -Doptimize=ReleaseSafe` failing at that task's base:
 `hc_mix_test`'s golden comparison is off by up to 5 ULP against its ±1 limit. The same test passes
