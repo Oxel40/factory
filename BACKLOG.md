@@ -2246,7 +2246,7 @@ file what T-108 did for `config.zig`.
 - Only `src/model/` and `src/model.zig` change; `app inspect` on the real model is unchanged.
 
 ## T-112: Comments in `src/ops/`, part 1: fewer, and cite functions, not lines
-status: in-progress
+status: done
 
 A third of the product's Zig lines are comments, and about 350 of them cite reference code by
 line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
@@ -2847,7 +2847,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3322,6 +3322,18 @@ comment is right. Leave it as it is.)
 >   from `bind_ple_table`'s doc, leaving the file contradicting itself. Delete the clause
 >   "`the same condition that makes `Layer.ple` null`" (or write "null exactly when
 >   `config.ple.head_count` is 0; a layer's own `ple` additionally needs `injects_ple`").
+
+### Nits from T-112 (Comments in `src/ops/`, part 1: fewer, and cite functions, not lines)
+
+> - `src/ops/attention.zig:35-36`: the public doc says the op is "bit for bit the reference's", which the
+>   same comment block contradicts four lines earlier ("a plain-f32 version of it sits up to 3984 ulps
+>   from ggml's bytes") and which the tree's own golden comparison measures false: `zig build test` prints
+>   "dense attention op case 0: 5910 of 6144 values exact, worst 3 ulps", "case 1: 3653 of 6144 … worst
+>   3760 ulps", "case 2: 4115 of 6144 … worst 3985 ulps" for `tests/golden/dense_attn_test.zig:821`, whose
+>   `attention` is `@import("ops").attention` — this op. The phrase is inherited from `9af7d5f` unchanged,
+>   so it is the one false claim the sweep did not reach. Replace it with what is true and checkable: the
+>   op takes the reference's expressions and order (dot in element order, scale then mask, row maximum,
+>   `ggml_float` sum, `ggml_vec_mad_f32`, sigmoid last), not ggml's bits.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
