@@ -92,9 +92,8 @@ to principles: the run journals under `factory/runs/` hold the stories.
   `:`, `—` or `-`, never a period; the path ends `.zig`, `.c` or `.h`; nothing follows it but ` (`
   (T-107: one of three appendices applied).
 - Name an appendix in §3 only once its heading is on disk, and compare the two counts before you stop:
-  `grep -c '^## Appendix' plan.md` against the §3 rows that name one. One remaining document problem stops the
-  orchestrator applying *any* appendix, so two §3 rows naming fences never written cost T-113 the six valid ones
-  as well (`plan_files_applied: 0`, 989 fenced lines retyped by the implementer) plus two files written from prose.
+  `grep -c '^## Appendix' plan.md` against the §3 rows that name one: two §3 rows naming fences never
+  written cost T-113 two files written from prose.
 
 ### Build it in a scratch copy first
 - Copy the repo to `$TMPDIR`, apply your design and its tests, and run `zig build test` and

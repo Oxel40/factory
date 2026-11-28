@@ -36,6 +36,11 @@ TIMEOUT_IMPLEMENTER_S=${TIMEOUT_IMPLEMENTER_S:-4800}
 # write the plan now from what it has (lib.sh run_agent). 0 disables. T-096 and T-097 each spent
 # 2 x TIMEOUT_PLANNER_S building code in $TMPDIR and wrote no plan.
 PLAN_NUDGE_S=${PLAN_NUDGE_S:-$((TIMEOUT_PLANNER_S / 2))}
+# An earlier nudge, only while plan.md does not exist at all: write the sections now, appendices
+# and the fitness-prediction later. 0 disables. T-111's two attempts died at 1,835 s and 1,416 s
+# (an engine crash, the idle watchdog) with no plan.md, before PLAN_NUDGE_S could fire, and T-110's
+# at 1,531 s with the whole change finished in its $TMPDIR.
+PLAN_NUDGE_FIRST_S=${PLAN_NUDGE_FIRST_S:-900}
 # An unfinished plan is nudged only once it has stood still this long: a planner appending a
 # whole-file appendix writes for minutes between changes.
 NUDGE_QUIET_S=${NUDGE_QUIET_S:-600}
@@ -76,7 +81,9 @@ ERRORS_CONSECUTIVE_MAX=${ERRORS_CONSECUTIVE_MAX:-3}
 # ENGINE_SLEEP_S, longer than Strata's 600 s idle unload, so the next request loads the model
 # fresh (2026-11-24: one non-finite state blocked T-062 to T-076 in an hour). The same task
 # hitting a fault ENGINE_ABORTS_MAX times in a row stops the loop for a human.
-ENGINE_FAULT_PATTERN=${ENGINE_FAULT_PATTERN:-'\(#879\)'}
+# T-111: an abort reads `the engine stopped unexpectedly (exit code -6)` and was counted as the
+# planner's failure.
+ENGINE_FAULT_PATTERN=${ENGINE_FAULT_PATTERN:-'\(#879\)|engine stopped unexpectedly'}
 ENGINE_PROBE_TIMEOUT_S=${ENGINE_PROBE_TIMEOUT_S:-300}
 ENGINE_SLEEP_S=${ENGINE_SLEEP_S:-900}
 ENGINE_ABORTS_MAX=${ENGINE_ABORTS_MAX:-3}

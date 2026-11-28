@@ -133,7 +133,8 @@ prompt_planner() {
 			printf 'Before the implementer starts, the orchestrator writes into the tree every '
 			printf 'appendix whose heading names a new file, or names a file and says "whole file", '
 			printf 'and applies every ```diff fence under an appendix heading with `git apply`; '
-			printf 'only if the plan passes its document checks. Paste exactly what you built.\n'
+			printf 'an appendix that does not parse or compile is held back. Paste exactly what you '
+			printf 'built.\n'
 		fi
 		printf 'Write a complete plan by the middle of your %s s, then improve it if you like. ' \
 			"$TIMEOUT_PLANNER_S"
@@ -156,10 +157,11 @@ plan_phase() {
 		started=$SECONDS
 		status=0
 		PLANNER_ATTEMPTS=$attempt
-		AGENT_NUDGE_S=$PLAN_NUDGE_S AGENT_NUDGE_FN=planner_nudge
+		AGENT_NUDGE_S=$PLAN_NUDGE_S AGENT_NUDGE_FIRST_S=$PLAN_NUDGE_FIRST_S
+		AGENT_NUDGE_FN=planner_nudge
 		task_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" \
 			plan_complete || status=$?
-		AGENT_NUDGE_S='' AGENT_NUDGE_FN=''
+		AGENT_NUDGE_S='' AGENT_NUDGE_FIRST_S='' AGENT_NUDGE_FN=''
 		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started))
 		[ "$status" -eq 0 ] && ! plan_names_task "$plan" && status=$status_wrong_task
 		if [ "$status" -eq 0 ]; then
@@ -565,17 +567,25 @@ appendix_whole() { grep -qx "$2" "$1/whole" || [ ! -e "$WT/$3" ]; }
 # implementer's own changes on top of it.
 plan_apply() {
 	local plan=$WT/$RUN_REL/plan.md scratch index name path language lines patch paths bad
+	local problems
 	APPLIED='' SKIPPED=''
 	[ "$APPLY_PLAN" = 1 ] || return 0
-	if [ -n "$(plan_problems "$plan")" ]; then
-		note "plan not applied: it has document problems, so the implementer writes every file"
-		return 0
-	fi
+	# A document problem elsewhere in the plan does not make a sound appendix wrong: T-113's two
+	# missing headings cost six whole files that parsed (989 lines), retyped by the implementer.
+	# Only an appendix a problem names (does not parse, does not compile) is held back.
+	problems=$(plan_problems "$plan")
+	[ -z "$problems" ] ||
+		note "the plan has $(grep -c . <<<"$problems") document problem(s); applying the appendices that parse"
 	scratch=$(mktemp -d)
 	appendix_extract "$plan" "$scratch"
 	while IFS=$'\t' read -r index name path language lines; do
 		[[ $index =~ ^[0-9]+$ ]] && [ "$language" != - ] || continue
 		appendix_whole "$scratch" "$index" "$path" || continue
+		if [ -n "$problems" ] && grep -q -F "$name (\`$path\`)" <<<"$problems"; then
+			SKIPPED+="- \`$path\`: $name, $(grep -m 1 -F "$name (\`$path\`)" <<<"$problems" |
+				sed "s/^$name (\`[^\`]*\`) //")"$'\n'
+			continue
+		fi
 		if ! role_allows implementer "$path" '' || [[ $path == /* || $path == *..* ]]; then
 			SKIPPED+="- \`$path\`: $name, outside the implementer's paths"$'\n'
 			continue
@@ -653,7 +663,7 @@ planner_nudge() {
 		problems=$(plan_problems "$plan")
 		[ -n "$problems" ] || problems='its first heading does not name the task in task.md'
 		printf 'The orchestrator here. %s s of your %s s are gone and `%s/plan.md` is not ' \
-			"$PLAN_NUDGE_S" "$TIMEOUT_PLANNER_S" "$RUN_REL"
+			"$AGENT_NUDGE_ELAPSED" "$TIMEOUT_PLANNER_S" "$RUN_REL"
 		printf 'finished yet:\n\n%s\n\n' "$(sed 's/^/- /' <<<"$problems")"
 		printf 'Write what is missing now, before any other command, with `cat >>`: the appendices '
 		printf 'are the code of your scratch tree exactly as it stands. Then use the time left to '
@@ -661,8 +671,19 @@ planner_nudge() {
 		printf 'appendix means the implementer writes that code from your prose.\n'
 		return 0
 	fi
+	if [ "$AGENT_NUDGE_ELAPSED" -lt "$PLAN_NUDGE_S" ]; then
+		printf 'The orchestrator here. %s s of your %s s are gone and `%s/plan.md` does not ' \
+			"$AGENT_NUDGE_ELAPSED" "$TIMEOUT_PLANNER_S" "$RUN_REL"
+		printf 'exist. Write it now, before any other command: the PLAN line, the task line and '
+		printf '§1 to §9 from what you have read and measured so far, with `not run` where a fact '
+		printf 'is not measured yet. Leave the appendices and the `fitness-prediction` block for '
+		printf 'when your scratch copy is done: until they are written the plan counts as '
+		printf 'unfinished, so you keep your time. A session that dies with no plan.md loses all '
+		printf 'of its work; one that dies after this keeps it.\n'
+		return 0
+	fi
 	printf 'The orchestrator here. %s s of your %s s are gone and `%s/plan.md` does not exist. ' \
-		"$PLAN_NUDGE_S" "$TIMEOUT_PLANNER_S" "$RUN_REL"
+		"$AGENT_NUDGE_ELAPSED" "$TIMEOUT_PLANNER_S" "$RUN_REL"
 	printf 'Write it now, before any other command: every section of your contract, from what you '
 	printf 'have already read, built and measured, with the code of your scratch tree pasted as the '
 	printf 'appendices exactly as it stands. Where something is not measured yet, say so in the '
@@ -1126,6 +1147,12 @@ finish_unapproved() {
 			sed 's/^/> /' "$QUESTION_FILE"
 		else
 			printf '> %s\n' "$REASON"
+			# What the orchestrator saw, so a human can tell a fault or a stall from a task
+			# that needs guidance (T-111 quoted only "the planner produced no plan").
+			if [ -s "$WT/$RUN_REL/orchestrator.md" ]; then
+				printf '>\n> The orchestrator'"'"'s notes for this attempt:\n>\n'
+				sed 's/^/> /' "$WT/$RUN_REL/orchestrator.md"
+			fi
 		fi
 		printf '\n## Answer\n\n<!-- answer below this line, then push to main. '
 		printf 'The factory reads it on its next iteration and queues %s again. -->\n' "$ID"

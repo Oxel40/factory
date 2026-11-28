@@ -229,9 +229,14 @@ backlog_check() {
 # the order changes. T-096 and T-097: two planners each ran 2 x 5,400 s building and testing code
 # in $TMPDIR, through three compactions per attempt, and never wrote plan.md, though "write a
 # complete plan by the middle of your time" was in the prompt; a prompt cannot see the clock.
+# AGENT_NUDGE_FIRST_S, when set, is an earlier nudge that fires only while the result file does
+# not exist; AGENT_NUDGE_S is still armed after it. AGENT_NUDGE_ELAPSED tells AGENT_NUDGE_FN how
+# many seconds have gone.
 AGENT_LOG=''
 AGENT_NUDGE_S=''
+AGENT_NUDGE_FIRST_S=''
 AGENT_NUDGE_FN=''
+AGENT_NUDGE_ELAPSED=0
 run_agent() {
 	local role=$1 worktree=$2 result=$3 timeout_s=$4 mode=$5 prompt_file=$6 complete_fn=${7:-}
 	assert test -d "$worktree"
@@ -258,19 +263,30 @@ run_agent() {
 		"$log_file")
 	agent_launch "${launch[@]}" "$(cat "$prompt_file")"
 	local pid=$AGENT_PID started=$SECONDS
-	local status=0 session
-	agent_watch "$role" "$worktree" "$result" "$timeout_s" "$pid" "$sessions" "$marker" \
-		"$complete_fn" "${AGENT_NUDGE_S:-0}" || status=$?
-	if [ "$status" -eq 4 ]; then
+	local status=0 session first_s=${AGENT_NUDGE_FIRST_S:-0} nudge_s=${AGENT_NUDGE_S:-0} nudges=0
+	while :; do
+		status=0
+		agent_watch "$role" "$worktree" "$result" "$((timeout_s - (SECONDS - started)))" \
+			"$pid" "$sessions" "$marker" "$complete_fn" \
+			"$(nudge_left "$nudge_s" "$started")" "$(nudge_left "$first_s" "$started")" ||
+			status=$?
+		# At most two nudges: the early one, then the half-time one.
+		[ "$status" -eq 4 ] && [ "$nudges" -lt 2 ] || break
+		nudges=$((nudges + 1))
+		# The early nudge fires first when both are due; once it has, only the later one is left.
+		if [ "$first_s" -gt 0 ] && [ $((SECONDS - started)) -lt "$nudge_s" ]; then
+			first_s=0
+		else
+			first_s=0 nudge_s=0
+		fi
 		session=$(find "$sessions" -maxdepth 1 -name '*.jsonl' -newer "$marker" -printf '%T@ %p\n' |
 			sort -n | tail -n 1 | cut -d' ' -f2-)
-		log "$role: no result after ${AGENT_NUDGE_S}s; resuming its session with the nudge"
-		status=0
+		AGENT_NUDGE_ELAPSED=$((SECONDS - started))
+		log "$role: no result after ${AGENT_NUDGE_ELAPSED}s; resuming its session with the nudge"
 		agent_launch "${launch[@]}" "$("$AGENT_NUDGE_FN" "$result")" --session "$session"
 		pid=$AGENT_PID
-		agent_watch "$role" "$worktree" "$result" "$((timeout_s - (SECONDS - started)))" \
-			"$pid" "$sessions" "$marker" "$complete_fn" 0 || status=$?
-	fi
+	done
+	[ "$status" -ne 4 ] || status=0
 	# Compactions are context running out: a role that ends without its artifact after two of them
 	# needs a smaller task or a split, not more time (T-108's planner compacted twice and left five
 	# appendices unwritten). COMPACTIONS_<ROLE> sums them over the attempt for factory/metrics.jsonl.
@@ -335,10 +351,11 @@ engine_probe() {
 			>/dev/null 2>&1
 }
 
-# agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID SESSIONS MARKER [COMPLETE_FN [NUDGE_S]]: the
-# watchdog behind run_agent. With NUDGE_S above 0 it returns 4 when NUDGE_S have passed, the
+# agent_watch ROLE WORKTREE RESULT TIMEOUT_S PID SESSIONS MARKER [COMPLETE_FN [NUDGE_S [FIRST_S]]]:
+# the watchdog behind run_agent. With NUDGE_S above 0 it returns 4 when NUDGE_S have passed, the
 # session has started, and the result does not exist yet, or is unfinished and has not changed for
 # NUDGE_QUIET_S (a planner appending an appendix is left alone): run_agent resumes the session.
+# With FIRST_S above 0 it also returns 4 when FIRST_S have passed and the result does not exist.
 #
 # Progress is the session growing: pi appends to its session file under SESSIONS each time a
 # reply ends or a tool call returns. A role is stopped when it has been idle for STALL_S (one
@@ -353,7 +370,7 @@ engine_probe() {
 # planner writes its plan in parts, and each part takes minutes to generate.
 agent_watch() {
 	local role=$1 worktree=$2 result=$3 timeout_s=$4 pid=$5 sessions=$6 marker=$7
-	local complete_fn=${8:-} nudge_s=${9:-0}
+	local complete_fn=${8:-} nudge_s=${9:-0} first_s=${10:-0}
 	local started=$SECONDS written_at=0 active_at=$SECONDS status=1 whole=false
 	local result_hash='' result_hash_now session_size=0 session_size_now
 	while kill -0 "$pid" 2>/dev/null; do
@@ -379,6 +396,11 @@ agent_watch() {
 				break
 			fi
 		fi
+		if [ "$first_s" -gt 0 ] && [ "$session_size" -gt 0 ] && [ ! -e "$result" ] &&
+			[ $((SECONDS - started)) -ge "$first_s" ]; then
+			status=4
+			break
+		fi
 		if [ "$nudge_s" -gt 0 ] && [ "$session_size" -gt 0 ] &&
 			[ $((SECONDS - started)) -ge "$nudge_s" ] &&
 			{ [ ! -e "$result" ] || { [ -s "$result" ] && [ "$whole" = false ] &&
@@ -398,8 +420,22 @@ agent_watch() {
 		fi
 	done
 	kill_group "$pid"
+	# A nudge is returned even when the result exists: an unfinished plan is resumed, not taken as
+	# final. Before this, T-113's attempt 2 was stopped at exactly PLAN_NUDGE_S (2,703 s) and its
+	# half-written plan went on as the attempt's result.
+	[ "$status" -ne 4 ] || return 4
 	if [ -s "$result" ]; then return 0; fi
 	return $status
+}
+
+# nudge_left AT STARTED: seconds until the nudge due AT seconds after STARTED, at least 1; 0 when
+# AT is 0 (no nudge).
+nudge_left() {
+	local at=$1 started=$2 left
+	[ "$at" -gt 0 ] || { printf '0'; return 0; }
+	left=$((at - (SECONDS - started)))
+	[ "$left" -ge 1 ] || left=1
+	printf '%s' "$left"
 }
 
 # session_bytes SESSIONS MARKER: the size of the pi sessions written since MARKER was touched.
