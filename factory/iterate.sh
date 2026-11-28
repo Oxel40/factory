@@ -422,6 +422,13 @@ appendix_problems() {
 			output=$(cd "$scratch" && timeout 30 zig ast-check "$index.zig" 2>&1) ||
 				printf '%s (`%s`) does not parse: %s\n' "$name" "$path" \
 					"$(grep -m 1 'error:' <<<"$output" || head -n 1 <<<"$output")"
+			# Named path first, so plan_apply still writes the file: the cut comment is the
+			# implementer's to finish, not a reason to retype the file.
+			comment_cut "$scratch/$index.zig" | head -n 3 | while IFS=$'\t' read -r line text; do
+				printf '`%s` (%s): the comment block ending at fence line %s stops mid-sentence: ' \
+					"$path" "$name" "$line"
+				printf '`%s`\n' "$text"
+			done
 		elif [ "$language" = c ] && [ -d "$GGML_DIR" ]; then
 			# ggml.h includes the ggml-version.h that run.sh generates into its build directory.
 			printf '#pragma once\n' >"$scratch/ggml-version.h"
@@ -434,6 +441,31 @@ appendix_problems() {
 		fi
 	done <"$scratch/index"
 	rm -rf "$scratch"
+}
+
+# comment_cut FILE: each block of two or more comment-only lines whose last line ends without
+# closing punctuation, as LINE<TAB>TEXT. T-114's plan held 14 blocks cut at the fence's line width
+# (some shipped and cost a round); the merged tree holds none, and no other plan in factory/runs/
+# but T-077's (one, also cut).
+comment_cut() {
+	awk '
+		function flush() {
+			if (run >= 2 && last !~ /[.:;?!`'"'"'")\]}>|*=-]$/ && last !~ /^\/\/[\/!]?$/)
+				printf "%d\t%s\n", start + run - 1, last
+			run = 0
+		}
+		/^[ \t]*\/\// {
+			line = $0
+			sub(/^[ \t]*/, "", line)
+			sub(/[ \t]+$/, "", line)
+			if (run == 0) start = NR
+			run++
+			last = line
+			next
+		}
+		{ flush() }
+		END { flush() }
+	' "$1"
 }
 
 # appendix_extract PLAN DIR: parse the plan's appendices into DIR, for appendix_problems and

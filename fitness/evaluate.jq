@@ -1,12 +1,14 @@
 # Applies fitness/manifest.json thresholds to raw measurements. Invoked by fitness/run.sh.
-# Inputs: $analysis[0], $manifest[0], $previous (metrics of the last history entry or null),
+# Inputs: $analysis[0], $manifest[0], $previous (each metric's last non-null value in history, or
+# null),
 # step results, log files, $root (project path prefix to strip), $tail (log lines to keep),
 # $mutation[0] (fitness/mutate.sh's result, or {} when it did not run), $mutation_ok (1, 0, or
 # null when mutation does not apply), $fuzz_ok (1, 0, or null without a fuzz step), $fuzz_edges
 # (covered edges, or null), $golden_regen_ok (1, 0, or null where the goldens cannot be
 # regenerated), $citations_bad (citations of blank or missing lines, or null without Strata's
 # checkout), $symbols_bad (cited names no code holds, or null without the checkout),
-# $line_citations (`path:N` citations in Zig sources), $comment_ratio, and the two hashes.
+# $line_citations (`path:N` citations in Zig sources), $comment_ratio, $pub_undocumented (one
+# `path:line: text` per public declaration under src/ with no doc comment), and the two hashes.
 
 def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
 def rel: ltrimstr($root);
@@ -23,7 +25,9 @@ def check($op; $value; $threshold; $before):
 
 # Concrete offenders per metric, so feedback names files and functions instead of numbers.
 def offenders($metric; $threshold):
-  if $metric == "fn_lines_max" then
+  if $metric == "pub_undocumented" then
+    [$pub_undocumented | split("\n")[] | select(. != "")]
+  elif $metric == "fn_lines_max" then
     [$analysis[0].functions[] | select(.lines > $threshold)
       | "\(.file | rel):\(.line) \(.name)() is \(.lines) lines"]
   elif $metric == "line_length_max" then
@@ -75,7 +79,8 @@ def offenders($metric; $threshold):
   build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies,
   inspect_real_ok: $inspect_real_ok, mutation_ok: $mutation_ok, fuzz_ok: $fuzz_ok,
   fuzz_edges: $fuzz_edges, golden_regen_ok: $golden_regen_ok, citations_bad: $citations_bad,
-  symbols_bad: $symbols_bad, line_citations: $line_citations, comment_ratio: $comment_ratio
+  symbols_bad: $symbols_bad, line_citations: $line_citations, comment_ratio: $comment_ratio,
+  pub_undocumented: ($pub_undocumented | split("\n") | map(select(. != "")) | length)
 } + ($mutation[0]
   | {mutants_generated, mutants_planted, mutants_killed, mutants_survived, mutants_equivalent,
      mutants_invalid, mutation_score}
@@ -87,9 +92,11 @@ def offenders($metric; $threshold):
     | {
         id: $f.id, metric: $f.metric, op: $f.op, threshold: $f.threshold, gate: $f.gate,
         value: $value, previous: $before, pass: $pass,
-        # A mutation result over no planted mutant says nothing about the tests.
-        vacuous: (($f.metric | IN("mutants_survived", "mutation_score"))
-          and $metrics.mutants_planted == 0),
+        # A mutation result over no planted mutant says nothing about the tests, and a temporal
+        # gate with no earlier value compared nothing.
+        vacuous: ((($f.metric | IN("mutants_survived", "mutation_score"))
+          and $metrics.mutants_planted == 0)
+          or (($f.op | IN("no_increase", "no_decrease")) and $value != null and $before == null)),
         offenders: (if $pass then [] else offenders($f.metric; $f.threshold) end)
       }
   ] as $results

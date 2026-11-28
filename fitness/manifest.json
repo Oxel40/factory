@@ -292,6 +292,14 @@
       "gate": true
     },
     {
+      "id": "pub-documented",
+      "description": "TigerStyle: a doc comment on each public declaration says what it is for. Counts the public declarations under src/ with no `///` directly above, leaving out `@import`s and plain aliases (`pub const a = b.c;`), whose doc is where they point. Advisory, never a gate: it warns when the count grows, so a comment sweep that deletes a doc comment is seen (T-114 deleted `Fixture`'s). 20 on 2026-11-28.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "pub_undocumented",
+      "op": "no_increase",
+      "gate": false
+    },
+    {
       "id": "fuzz-coverage",
       "description": "Edges the `zig build fuzz` run covered, from the last `Coverage:` line of its log: the one sign that the fuzz inputs reach the code they are meant to, where fuzz_ok only says nothing crashed (T-054's round 1 passed every gate at 1.19% coverage). Tracked, not gated: the count depends on how warm the corpus in the Zig cache is. Null without a fuzz step.",
       "kind": ["atomic", "triggered", "dynamic", "automated"],

@@ -1,6 +1,8 @@
 # Renders a fitness/run.sh JSON result as markdown for agents and pull requests.
 
-def mark: if .pass and .vacuous then "vacuous: no mutant planted"
+def mark: if .pass and .vacuous and (.op | IN("no_increase", "no_decrease"))
+    then "vacuous: no earlier value"
+  elif .pass and .vacuous then "vacuous: no mutant planted"
   elif .pass then "pass" elif .gate then "**FAIL**" else "warn" end;
 def show: if . == null then "-" else tostring end;
 

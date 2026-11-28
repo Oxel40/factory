@@ -254,6 +254,27 @@ line_citations() {
 	zig_sources | (cd "$project" && xargs -0 -r grep -ohE "$pattern" || true) | grep -c . || true
 }
 
+# pub_undocumented: the public declarations under src/ with no `///` doc comment directly above,
+# one `path:line: text` per line. An `@import` and a plain alias (`pub const a = b.c;`) are left
+# out: their doc is at the declaration they name. Advisory: a comment sweep must not delete a doc
+# comment TigerStyle asks for (T-114 lost `Fixture`'s), and no other metric sees one deleted.
+pub_undocumented() {
+	(cd "$project" && git ls-files -z --cached --others --exclude-standard -- 'src/*.zig' |
+		xargs -0 -r awk '
+			FNR == 1 { doc = 0 }
+			/^[ \t]*\/\/\// { doc = 1; next }
+			/^[ \t]*pub (const|var|fn|inline fn|extern fn) / {
+				alias = $0 ~ /=[ \t]*[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+;[ \t]*(\/\/.*)?$/
+				if (!doc && !alias && $0 !~ /@import\(/) {
+					text = $0
+					sub(/^[ \t]+/, "", text)
+					printf "%s:%d: %s\n", FILENAME, FNR, substr(text, 1, 80)
+				}
+			}
+			{ doc = 0 }
+		')
+}
+
 # comment_ratio: commented non-blank lines over non-blank lines in the Zig sources of src/ and
 # tests/, to three decimals. String literals are blanked first, so a `//` inside one is not a
 # comment; a `\\` multiline string line is code.
@@ -350,6 +371,7 @@ main() {
 	symbols_bad_count=$(symbols_bad)
 	line_citations_count=$(line_citations)
 	comment_ratio_value=$(comment_ratio)
+	pub_undocumented >"$work/pub-undocumented.txt"
 
 	local manifest_hash analyzer_hash
 	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
@@ -360,8 +382,14 @@ main() {
 		dependencies=$(grep -cE '\.(url|path)[[:space:]]*=' "$project/build.zig.zon" || true)
 	fi
 
+	# Each metric's last measured value, not the last row's: a row written without Strata's
+	# checkout holds null for the citation metrics, and comparing against it passed the temporal
+	# gates with nothing compared (T-119 proposal 1).
 	local previous='null'
-	if [ -s "$history" ]; then previous=$(tail -n 1 "$history" | jq -c '.metrics'); fi
+	if [ -s "$history" ]; then
+		previous=$(jq -c -s 'reduce .[].metrics as $m ({}; . + ($m // {} |
+			with_entries(select(.value != null))))' "$history")
+	fi
 
 	jq -n \
 		--slurpfile analysis "$work/analysis.json" \
@@ -377,6 +405,7 @@ main() {
 		--argjson symbols_bad "$symbols_bad_count" \
 		--argjson line_citations "$line_citations_count" \
 		--argjson comment_ratio "$comment_ratio_value" \
+		--rawfile pub_undocumented "$work/pub-undocumented.txt" \
 		--rawfile build_log "$work/build.log" --rawfile test_log "$work/test.log" \
 		--rawfile fmt_log "$work/fmt.log" --arg root "$project/" \
 		--argjson tail "$log_tail_lines" \
