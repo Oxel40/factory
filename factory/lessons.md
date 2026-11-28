@@ -87,7 +87,9 @@ paragraph.
 ## Planner
 - Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,
   the base hash (`git rev-parse --short HEAD`) and the `fitness-prediction` block, taken from the
-  scratch copy that holds every appendix, after the last patch. Never retype a paste.
+  scratch copy that holds every appendix, after the last patch. Never retype a paste: T-120's
+  §6 step 8 named `88280945`, no object in the repository, where the base was `88a6744` — and that
+  hash is the base the mutation gate diffs.
 - Give each fact one owner. The appendix fence owns the code; §4 and §7 name it and do not
   restate it. Dictate an index as arithmetic, not as a second literal.
 - Nothing declared may be inert: every constant and alias in a fence is read by code below it.
@@ -97,8 +99,10 @@ paragraph.
 - A sweep is defined by its class: run the gate's own grep, or a grep of the shape, over the whole
   tree and rule every hit. A list in the task is where to start, not the set (T-096).
 - In a split or move, `diff` each fence against the base text it replaces and read every hunk that
-  is not a move. Before writing §9, grep the whole tree for names the change removes or
-  re-points, and always allow appending to `tests/equivalent_mutants.jsonl`.
+  is not a move: T-120's fence reworded a comment it was told to carry, and left the `// test-only:`
+  line of a deleted import above an import the product uses. Before writing §9, grep the whole tree
+  for names the change removes or re-points, and always allow appending to
+  `tests/equivalent_mutants.jsonl`.
 
 ## Implementer
 - Write every test §Tests names before reporting. Run the mutation pass your prompt shows once, as

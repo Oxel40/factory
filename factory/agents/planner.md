@@ -98,7 +98,8 @@ to principles: the run journals under `factory/runs/` hold the stories.
   from `factory/metrics.jsonl` or `fitness/history.jsonl`. The `fitness-prediction` block is pasted
   from the run of the tree that holds every appendix, never from a remembered base (T-098's said
   7,199 lines for a 28,454-line tree). Its keys are analyzer metric names
-  (`jq -r '.metrics | keys[]'` on a `fitness.json`); mutant counts and `fuzz_edges` stay out.
+  (`jq -r '.metrics | keys[]'` on a `fitness.json`); mutant counts and `fuzz_edges` stay out — that
+  count moves between runs of one tree (T-120 predicted 867, the gate measured 819).
 - A §8 row quotes `fitness/manifest.json` (op, gate, description) and your scratch run's numbers.
   A row that fails in scratch is a defect in your appendix: fix the code, not the sentence.
 - Apply `build.zig` wiring in the scratch copy like any other edit. A file belongs to one module.
@@ -126,7 +127,10 @@ to principles: the run journals under `factory/runs/` hold the stories.
 - A diff-form appendix is patched into a pristine base copy and read ten lines around each hunk.
 - The fence is the single owner of its code. Before you stop, `grep -F` every expression your prose
   quotes (a signature, an `assert(...)`, a comparison) against the fences, and fix whichever is
-  wrong. A behavior your prose states must be what the fence does.
+  wrong. A behavior your prose states must be what the fence does. A test name §7 lists is one of
+  those expressions: in a move task every moved block's name is a string in the fence, and T-120's
+  §7 numbered 12 items, six of which no file of the repository holds, under a §7 that also said
+  `New tests: none` — the real 11 came back as a Deviation.
 - A §7 or §9 line that calls a citation `verified` or `leave it alone` is a measurement claim: paste
   the line it names beside it, or write `not read`. Both of T-110's §9 exemptions were false
   (`qwen4exp.cpp:916` named for the reshape, which is `:917`; `:34,36` mapping `group_count` to the
@@ -167,3 +171,11 @@ to principles: the run journals under `factory/runs/` hold the stories.
   decided by the index the fence writes: T-119's Appendix B commented "the walk runs over 6 heads
   and stops at the offending one" above a fixture whose bad pair sat at index 0 — that round's only
   shipped false line, in a test the plan dictated byte for byte.
+- A doc comment for a function your split invents is read against the body three lines below it in
+  the same fence, and a base sentence you quote as a fact is grepped through the whole fence first.
+  T-120 dictated `/// The residual stream's width and the hyper-connection mix's two counts and
+  their product` above `out.hc_dim = try product(out.hc, out.n_embd)`, and §4 called `Model`'s "null
+  exactly when `config.ple.head_count` is 0, the same condition that makes `Layer.ple` null" true
+  while `bind_layer`, 400 lines lower in that same Appendix A, prices `Layer.ple` on two conjuncts.
+  The implementer repaired the copy the plan wrote into `bind_ple_table`; the base sentence it
+  quoted stayed, and that survivor was the round's only shipped false line.
