@@ -56,8 +56,12 @@ spent without being measured or evaluated.
   -Doptimize=ReleaseFast` and `-Doptimize=ReleaseSmall`, in a `$TMPDIR` copy. T-107's plan dictated three `Ple` field
   defaults as `if (std.debug.runtime_safety) @splat(0) else @compileError("… unset")`: Debug and ReleaseSafe built and
   both shipping modes failed — and `std.debug.runtime_safety` is false in exactly the modes that ship, so it can never
-  spell "you must fill this field"; a plain `= @splat(0)` does. `zig build test -Doptimize=ReleaseSafe` already fails at
-  the base (`hc_mix_test`'s golden ulp drift), so measure a base copy in the same mode before blaming your diff.
+  spell "you must fill this field"; a plain `= @splat(0)` does. Measure a base copy in the same mode before blaming
+  your diff, and measure an optimized mode **module by module**: in a scratch copy keep one `golden_roots` path
+  (`build.zig:72-85`) and time that — one golden test module compiles in 11 s (ReleaseSafe) / 19 s (ReleaseFast),
+  while `tests/golden/gdn_step_test.zig`'s ReleaseFast compile had no verdict at 300 s on one core at 99.7 % CPU.
+  Whole-tree wall clock is not a measurement, and naming its cause is a claim: T-111 spent 1 600 s of two rounds on
+  whole-tree ReleaseFast and its report wrote `it is thrashing` about what was one pathological file.
 - A diagnostic goes in a copy of the tree under `$TMPDIR`, never in the worktree: anything you write there is
   in the diff and judged by every gate. T-049's round 1 left a 38-line `tests/golden/probe.zig` that nothing
   imported, and that alone failed `fmt_ok`, put `line_length_max` at 117 and `usize_count` at 3; round 2

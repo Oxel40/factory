@@ -113,7 +113,9 @@ One sharp lesson beats five vague ones.
   that came before), and `plan_problems` reports all three, the appendix case included: T-113's note reads
   `cites Appendix G, but no heading has it; cites Appendix H, but no heading has it`, and `plan_problems: 2` is in
   its metrics line. So when the note already names the gap, do not re-detect it — price it: which §3 rows lost their
-  fence, what the implementer wrote instead, and what the retry cost (`diff plan-attempt-1.md plan.md`). Count
+  fence, what the implementer wrote instead, and what the retry cost (`diff plan-attempt-1.md plan.md`). When that diff
+  is empty the retry rewrote nothing (T-111: two attempts, 6 652 s, the same 3 problems), so price the missing fences
+  by what the implementer wrote from §4's prose, not by a rewrite that never happened. Count
   `grep -c '^## Appendix' plan.md` beside `grep -o 'Appendix [A-Z0-9]+' plan.md | sort -u`, and re-run the checker
   on the committed plan (`awk` the
   checker out of `factory/iterate.sh` over `plan.md`) when the note names nothing. The fourth it cannot see is a
@@ -130,10 +132,12 @@ One sharp lesson beats five vague ones.
   parse is *never* applied, and the implementer then types that file out again. T-107 wrote `## Appendix C.
   src/model/config.zig, the whole file …` — a period after the letter, path unquoted — so 1 of 3 appendices landed and
   2 906 lines of its implementer's 6 431 s were decode. That is a heading-grammar lesson for the planner plus an
-  orchestrator proposal, not a role's diligence. `plan_files_applied: 0` has a second cause: `appendix_apply`
-  (`iterate.sh:570`) writes nothing at all while `plan_problems` prints any line, so T-113's two missing headings took
-  six valid whole-file fences (989 lines) out of the tree too — that one is an orchestrator proposal (apply the
-  appendices that parse, and name the unfenced files in the implementer's prompt), never a role's diligence. Same awk, other direction: when a report calls one of the plan's
+  orchestrator proposal, not a role's diligence. `plan_files_applied: 0` has two more causes. It used to be that
+  nothing was applied while `plan_problems` printed any line, so T-113's two missing headings took six valid whole-file
+  fences (989 lines) out of the tree — a human has since made `plan_apply` apply the appendices that parse
+  (`iterate.sh:600`), so check that plumbing lesson against the script before repeating it. And a plan holding *no*
+  appendix heading at all (T-111: 0 headings against 3 citations) leaves both `APPLIED` and `SKIPPED` empty, so
+  `iterate.sh:645` notes nothing and the implementer is never told which files it must write from prose. Same awk, other direction: when a report calls one of the plan's
   counts wrong, count it in the fence yourself. For a whole-file appendix that fence *is* the tree for a
   `grep -c`/`wc -l`, and T-109's three `wc -l` predictions matched their fences exactly (609/1520/1533) while its §6
   hand-computed `grep -c '^test ' … -> 42` for a fence holding 53 — a plan-side error no `plan_problems` rule sees,

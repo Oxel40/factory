@@ -89,7 +89,9 @@ paragraph.
 - A fact is measured in this session, never recalled: about this repo from `git ls-files` and the
   file at the task base; about the reference by grepping it; about the real model from
   `app inspect`; about a tool by running it and pasting its output. Write `not run` rather than
-  report a measurement you did not take.
+  report a measurement you did not take. What a compiler *does* at an optimize level is a tool fact
+  too: plant the alternative and run it (T-111, where a plan and a report both blamed a fused
+  multiply-add and the drift was LLVM constant-folding `@exp` of an `@embedFile`d load).
 - A read of a bounded window says nothing about bytes past it, and a negative result from one is
   not a fact. Reconcile the counts your own command printed: T-114 round 2 wrote `key absent from
   the real file` over an `n_kv=67` header whose scan read 44 entries in the first 8 MiB of an

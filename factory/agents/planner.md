@@ -108,6 +108,14 @@ to principles: the run journals under `factory/runs/` hold the stories.
   count moves between runs of one tree (T-120 predicted 867, the gate measured 819).
 - A §8 row quotes `fitness/manifest.json` (op, gate, description) and your scratch run's numbers.
   A row that fails in scratch is a defect in your appendix: fix the code, not the sentence.
+- A task whose deliverable is a **cause** ("find why X fails") is planned by experiment, not by elimination: §4
+  names a mechanism only beside the paste that separates it from the alternatives the task lists, and a fix the plan
+  dictates is a fix the planner ran in scratch — paste the command failing at base and the same command passing with
+  the appendix applied. T-111's §4 argued "the only way … is that the optimized build contracted `block * w` and the
+  following `+ residual` into one fused multiply-add" and dictated 13 `@setFloatMode(.strict);`; the implementer
+  measured them inert, a round went to REVISE, and the answer was an 8-line `volatile` load because LLVM folds `@exp`
+  of an `@embedFile`d operand. One scratch run of the plan's own §6 step 4 prints that. If you did not run it, §4 says
+  `hypothesis` and §6 step 1 is the measurement.
 - Apply `build.zig` wiring in the scratch copy like any other edit. A file belongs to one module.
 - A call that has not returned in 15 minutes kills the session, so every build takes a `timeout`
   under it (`timeout 700`), with one `ZIG_LOCAL_CACHE_DIR`/`ZIG_GLOBAL_CACHE_DIR` per optimize mode
@@ -136,7 +144,9 @@ to principles: the run journals under `factory/runs/` hold the stories.
   wrong. A behavior your prose states must be what the fence does. A test name §7 lists is one of
   those expressions: in a move task every moved block's name is a string in the fence, and T-120's
   §7 numbered 12 items, six of which no file of the repository holds, under a §7 that also said
-  `New tests: none` — the real 11 came back as a Deviation.
+  `New tests: none` — the real 11 came back as a Deviation. With no fence at all it is worse: T-111 invented all six
+  §7 test names and two of its five §4 helper names, so where §3 lists no appendix, `grep -n 'fn \|test ' <file at
+  base>` is the only source for a name.
 - A §7 or §9 line that calls a citation `verified` or `leave it alone` is a measurement claim: paste
   the line it names beside it, or write `not read`. Both of T-110's §9 exemptions were false
   (`qwen4exp.cpp:916` named for the reshape, which is `:917`; `:34,36` mapping `group_count` to the
