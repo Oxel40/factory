@@ -66,8 +66,10 @@ paragraph.
 - An arithmetic order (association, where a scale applies) is pinned only by an input whose bits
   differ between the orders: find it by planting the other order. Powers of two hide it, and no
   mutant operator reassociates (T-087, T-098).
-- A fixture parameter the output ignores pins nothing: perturb it, and if nothing moves, pin it
-  to the artifact's own record.
+- A value no input distinguishes pins nothing: perturb a fixture parameter, and if nothing moves,
+  pin it to the artifact's own record. A sentinel that means "absent" (`head_count == 0`) needs a
+  fixture that sets the fields the sentinel skips (T-119: no input said whether a zero-count block
+  with both its factors set was accepted or refused).
 - The tool plants nothing inside `test` bodies, `comptime` blocks, `/// Test helper` bodies or
   `assert(` lines. An index or threshold inside a test assert, and a comparison helper every
   check routes through, need a pin of their own (T-061, T-080).

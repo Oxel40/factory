@@ -133,7 +133,10 @@ One sharp lesson beats five vague ones.
   counts wrong, count it in the fence yourself. For a whole-file appendix that fence *is* the tree for a
   `grep -c`/`wc -l`, and T-109's three `wc -l` predictions matched their fences exactly (609/1520/1533) while its §6
   hand-computed `grep -c '^test ' … -> 42` for a fence holding 53 — a plan-side error no `plan_problems` rule sees,
-  so it goes under Proposals as that comparison, not as a lesson.
+  so it goes under Proposals as that comparison, not as a lesson. Weigh the appendices' total lines
+  against `product_diff_lines` in the same pass: T-119's plan pasted 3 770 lines of three whole files
+  for a 145-line diff and its planner hit one `compactions`, so the biggest fence is what a
+  split-the-file backlog task would buy, and it is a proposal, never a role's diligence.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
   `factory/lessons.md` told the evaluator that `run_fitness` never sets `FITNESS_MUTATION_BASE` long
   after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran

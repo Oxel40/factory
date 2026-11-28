@@ -110,7 +110,12 @@ to principles: the run journals under `factory/runs/` hold the stories.
   re-measuring what it already ran — T-111's attempt 2 had `rs.log` and `rf.log` at 7 minutes in,
   used them, then rebuilt that mode from a fresh cache and died.
 - Run every command before you dictate it, and paste what the compiler answers (inferred error
-  sets, error messages) rather than predicting it.
+  sets, error messages) rather than predicting it. And a §4/§6 sentence that says a command *prints*
+  a number is true only if that command has the field: T-119's §6 step 8 said `app inspect` prints
+  `ngram_size 4`, `heads_per_ngram 3`, `head_count 9` — those are that task's own base *fixture*
+  values, `inspect` prints only `config_print_fields`, `fitness/holistic/inspect.expected` holds no
+  PLE field, and the paste it promised, §8, does not hold them. Attribute every number to the
+  artifact that holds it.
 
 ### Appendices are the code
 - An appendix fence is the file's bytes: append `cat "$scratch/file.zig"`, never retyped text.
@@ -158,4 +163,7 @@ to principles: the run journals under `factory/runs/` hold the stories.
   round spent judging the plan against itself.
 - Every comment you dictate is a claim the implementer copies verbatim. Each number, count,
   quantifier, order or position in one is checked against the fence it sits in, or measured in
-  scratch, before the plan is saved. If you cannot check it, leave it out.
+  scratch, before the plan is saved. If you cannot check it, leave it out. What a scan *reaches* is
+  decided by the index the fence writes: T-119's Appendix B commented "the walk runs over 6 heads
+  and stops at the offending one" above a fixture whose bad pair sat at index 0 — that round's only
+  shipped false line, in a test the plan dictated byte for byte.
