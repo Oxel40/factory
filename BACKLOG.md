@@ -2284,7 +2284,7 @@ In each file:
 - Every gate passes; `comment_ratio` and `line_citations` fall.
 
 ## T-113: Comments in `src/ops/`, part 2: fewer, and cite functions, not lines
-status: todo
+status: in-progress
 
 A third of the product's Zig lines are comments, and about 350 of them cite reference code by
 line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
