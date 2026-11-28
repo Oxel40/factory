@@ -44,6 +44,10 @@ paragraph.
   it wrong). A rewritten comment is a new claim; keep a base comment that is still true as it is,
   and check that it is: a base sentence a sweep copies becomes the sweep's claim (T-114, round 1,
   turned on `the blk.N.ple_* tensors are hc_dim wide`, base text, false for `ple_value.weight`).
+- A `path:N` inside a **string literal** is data, not a comment: the needle tables of
+  `tests/golden/*_test.zig` pin the generated `ops/README.md` sentence by sentence, so deleting or
+  renumbering one deletes a pin and no gate sees it go (T-115: 11 of its 24 citations, and 3 of
+  T-116's 13, sit in literals, and `line_citations` counts them with the prose ones).
 
 ### Asserts
 - An assert pins something independent: name the edit to the lines above that would make it

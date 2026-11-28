@@ -207,7 +207,14 @@ to principles: the run journals under `factory/runs/` hold the stories.
   file rather than your typing of it.
 - A sweep prices itself at its §3 rows' base lines, not its diff: T-114's six files (4 496 base lines for a
   1 043-line diff) cost a second planner attempt whose entire 4 030 added lines were appendices, one of them
-  `config_test.zig` at 1 465. Answer `NEEDS_GUIDANCE` with a split above roughly 2 000 base lines.
+  `config_test.zig` at 1 465. Answer `NEEDS_GUIDANCE` with a split above roughly 2 000 base lines, and give the
+  split's per-task base-line sums in the question.
+- Run every acceptance clause's own command over the task's file list **at the base**, and answer
+  `NEEDS_GUIDANCE` when two clauses cannot both hold rather than picking a reading: T-115's
+  `grep -cE '\.(c|cpp|h|zig|py):[0-9]+' <file> -> 0` and "change no code" collide on 11 of its 24
+  citations, which sit in string literals — the needle tables pinning the generated
+  `tests/golden/ops/README.md` (3 more in T-116's files). Classify each hit as comment or literal in
+  the question, and recommend which clause wins.
 - Before §9, grep the tree for citations that point *into* a file the sweep rewrites
   (`grep -rn 'src/ops/<file>\.zig:' src tests`): deleting comment lines moves what a line number outside the
   file list names, and `citations_bad` passes it because the line still exists (T-113's nit,
