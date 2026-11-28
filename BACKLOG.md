@@ -2175,7 +2175,7 @@ if a sentence turns out to be false, fix the sentence too and say so in the repo
   byte-identical (`golden-regen` passes).
 
 ## T-111: Find why `hc_mix_test` fails in ReleaseSafe
-status: in-progress
+status: done
 
 T-107's retro measured `zig build test -Doptimize=ReleaseSafe` failing at that task's base:
 `hc_mix_test`'s golden comparison is off by up to 5 ULP against its ±1 limit. The same test passes
@@ -3172,7 +3172,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3676,6 +3676,37 @@ comment is right. Leave it as it is.)
 >   line 27 is now `pub const Parameters = struct {` (`head_count_max` sits at :35). Re-point it to
 >   "`head_count_max` of `src/ops/ple_rows.zig`". It is outside the task's file list, and the task's
 >   sweep grep is confined to the listed files, so it needs its own change rather than this round's.
+
+### Nits from T-111 (Find why `hc_mix_test` fails in ReleaseSafe)
+
+> - `tests/golden/gdn_step_test.zig` has no terminating ReleaseFast compile, so
+>   `zig build test -Doptimize=ReleaseFast` can never print a `Build Summary:` for the tree and every
+>   future round burns 30+ minutes rediscovering it. Measured this session: that file alone was cut at
+>   820 s (-j2, 19 s user), 800 s (-j4, 68 s user) and 300 s at -j1 with one `zig` process at 99.7 %
+>   CPU and 449 MB RSS (running, not swapping) at the cut, while in the same ReleaseFast run the other
+>   twelve golden modules each compiled in 9-18 s and the whole tree minus that one root passed
+>   `655/655 tests passed` in 50 s. Bisect it in a scratch copy by keeping halves of the file's
+>   test/derive blocks (`rederive_head:152`, `rederive_case:203`, the `operands_into:578` tests at
+>   `:623` and `:667`, the count-limit tests at `:480` and `:512`) with
+>   `zig build test -Doptimize=ReleaseFast`, then split or shrink the offending block so its ReleaseFast
+>   compile lands in the same 20 s band as the other golden files, pins unchanged.
+> - `fitness/run.sh:311` (`test_ok=$(run_step test … zig build test --summary failures)`) runs only
+>   Debug, so the whole class this task was opened for is invisible to every gate: my plant
+>   `tests/golden/hc_mix_test.zig:186` `*const volatile [4]u8` → `*const [4]u8` passes Debug
+>   `404/404 tests passed` (exit 0) and fails ReleaseSafe `403/404 (1 failed)` (exit 1). Add a
+>   ReleaseSafe test step and gate it: measured cost is 48 s wall for the full tree in ReleaseSafe
+>   (29/29 steps, 683/683) against a Debug full-tree run of the same order, in the same warm global
+>   cache.
+> - `tests/golden/hc_mix_test.zig:182` — "`the pinned distances of the `measured_ulp` tables move with
+>   it`" names the wrong table: `measured_ulp` (`:85`) is exactly the table that does *not* move, and
+>   `measured_combine_ulp` (`:91`) is the only one that does. Measured: base Debug vs base ReleaseSafe
+>   full tree differ in one `golden output` line only (the missing
+>   `golden output[8160] bdbf6000 is 8192 ulps from bdbf8000, 1900 of 10240 differ`); the
+>   `measured_ulp` distances 16, 23, 2, 2, 17408, 20480 print identically in both modes. Say
+>   `measured_combine_ulp` moves (8 192 at runtime, 0 folded) and that `measured_ulp`'s pins do not,
+>   and name the folded operand as the inject row (`output_at(case_index, inject_at + stream)`,
+>   `:332`), not "a recorded gate" — the gate rows are `gate_at`, and their `sigmoid` does not move
+>   today.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
