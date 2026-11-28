@@ -284,11 +284,11 @@
     },
     {
       "id": "comment-ratio",
-      "description": "Share of non-blank Zig lines in src/ and tests/ that carry a comment. TigerStyle comments the non-obvious line, not every line; at 0.372 (2026-11-27) a third of all lines were comments, each a claim a reviewer must verify. Gate at the measured ceiling: the comment sweep tasks lower it, and the retro ratchets the threshold down to what they reach. Ratcheted to 0.36 after T-112 (0.363) and T-113 (0.354, 9 291 comment lines over 26 212 non-blank): 145 comment lines of headroom, and both sweeps took out about ten times that.",
+      "description": "Share of non-blank Zig lines in src/ and tests/ that carry a comment. TigerStyle comments the non-obvious line, not every line; at 0.372 (2026-11-27) a third of all lines were comments, each a claim a reviewer must verify. Gate at the measured ceiling: the comment sweep tasks lower it, and the retro ratchets the threshold down to what they reach. Ratcheted to 0.36 after T-112 (0.363) and T-113 (0.354, 9 291 comment lines over 26 212 non-blank), and to 0.35 after T-114 (0.341, the src/model/ sweep took out 532 comment lines and left ~245 lines of headroom); the sweeps still to come (T-115\u2026T-118) each take out multiples of that.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "comment_ratio",
       "op": "<=",
-      "threshold": 0.36,
+      "threshold": 0.35,
       "gate": true
     },
     {

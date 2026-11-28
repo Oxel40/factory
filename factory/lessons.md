@@ -41,7 +41,9 @@ paragraph.
   above which and what imports what, in a comment is pasted from a command that measured it (for a
   layering claim, the order in `fitness/analyzer/src/layers.zig` and a `grep` of `@import`), or left out. What a *variant* of the code would answer
   is measured by planting the variant and running it, never by arithmetic (T-098: both roles got
-  it wrong). A rewritten comment is a new claim; keep a base comment that is still true as it is.
+  it wrong). A rewritten comment is a new claim; keep a base comment that is still true as it is,
+  and check that it is: a base sentence a sweep copies becomes the sweep's claim (T-114, round 1,
+  turned on `the blk.N.ple_* tensors are hc_dim wide`, base text, false for `ple_value.weight`).
 
 ### Asserts
 - An assert pins something independent: name the edit to the lines above that would make it
@@ -84,6 +86,10 @@ paragraph.
   file at the task base; about the reference by grepping it; about the real model from
   `app inspect`; about a tool by running it and pasting its output. Write `not run` rather than
   report a measurement you did not take.
+- A read of a bounded window says nothing about bytes past it, and a negative result from one is
+  not a fact. Reconcile the counts your own command printed: T-114 round 2 wrote `key absent from
+  the real file` over an `n_kv=67` header whose scan read 44 entries in the first 8 MiB of an
+  83 GB shard, where the key sits at byte 10 946 006. Cost one whole round.
 
 ## Planner
 - Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,

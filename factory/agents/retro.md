@@ -182,6 +182,15 @@ One sharp lesson beats five vague ones.
   T-080's Appendix B, and the ulp-comparison scaffolding it travels in is now copied through four golden test files.
   When a second run's nits repeat a named one, stop adding prose and propose putting that code in one place
   (`tests/golden/compare.zig` already exports the rest of that harness).
+- A comment sweep with every gate green in every round is read through its REVISE items' *evidence*, not its
+  diff: T-114 took three rounds and all five items were one sentence each. Two were shortening (a hedge
+  deleted; a rewrite that dropped its verb), two were measurements that did not reach (a kept base clause false
+  for one tensor of a family, and `key absent from the real file` from an ASCII scan of the first 8 MiB of an
+  83 GB shard whose metadata section ends at byte 10 946 733), one was a doc comment the sweep deleted. So when
+  a plan or a report says a big artifact **does not hold** something, compare its read window with the size of
+  the artifact before you price it, and `awk` each applied fence for a comment block ending mid-sentence (36 in
+  T-114's, 23 of them cut at 94-100 columns): that is a plan fiction `plan_problems` and `appendix_problems`
+  both miss, and the implementer had to write the lost tails.
 - A plan can also contradict *itself*, and no checker sees it: §Design and §Tests prose that restates code the plan's
   own appendix fence holds drifts from it (T-080: a `top_k` signature and algorithm, two asserts, a fixture-shape
   assert §7.5 promises and the fence never writes, and a "three guards" caption over four — `plan_problems` 0, the

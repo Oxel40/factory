@@ -194,10 +194,21 @@ to principles: the run journals under `factory/runs/` hold the stories.
   (1e38 × 1e38 = inf), `the 1.0 a saturating gate reaches` became `past the 1.0 a saturating gate stops at` (a
   sigmoid never reaches it), and `src/ops.zig`'s header became a reach claim false against the order
   `fitness/analyzer/src/layers.zig` lists — the round's only REVISE item and two of the APPROVE's three nits,
-  all three written in a fence.
+  all three written in a fence. A base sentence can also be false before the sweep touches it, and
+  copying it makes it yours: T-114's round 1 turned on `the blk.N.ple_* tensors are hc_dim wide`,
+  base text carried verbatim into Appendix D, false for `ple_value.weight`, which `bind_ple_mix`
+  prices `{n_embd, n_embd}`.
 - Take §3's and §7's per-file comment-line caps from the fence, by `grep -c '^[[:space:]]*//'` of each fenced
-  block. Two sweeps in a row dictated caps their own fences overshot (T-112 by 32 lines, T-113 in four files), so
-  the implementer spent round time cutting prose to a number the plan never produced.
+  block. Three sweeps in a row dictated caps their own fences overshot (T-112 by 32 lines, T-113 in four
+  files, T-114: §3 said `129` and `81` where its fences held `145` and `69`), so the implementer spent round
+  time cutting prose to a number the plan never produced.
+- `awk` each fence and read the **last line** of every comment block: 36 of the blocks in T-114's six applied
+  fences ended mid-sentence, 23 of them cut at 94-100 columns, and the implementer had to invent the lost
+  tails. Never re-wrap a comment to fit the column limit — write the shorter sentence, and paste the scratch
+  file rather than your typing of it.
+- A sweep prices itself at its §3 rows' base lines, not its diff: T-114's six files (4 496 base lines for a
+  1 043-line diff) cost a second planner attempt whose entire 4 030 added lines were appendices, one of them
+  `config_test.zig` at 1 465. Answer `NEEDS_GUIDANCE` with a split above roughly 2 000 base lines.
 - Before §9, grep the tree for citations that point *into* a file the sweep rewrites
   (`grep -rn 'src/ops/<file>\.zig:' src tests`): deleting comment lines moves what a line number outside the
   file list names, and `citations_bad` passes it because the line still exists (T-113's nit,
