@@ -1,11 +1,7 @@
 //! The framing of the golden samples in `tests/golden/quant/`, checked against the size table of
 //! `src/gguf/tensor_type.zig`: the type id a file declares, its `byte_count` against
 //! `element_count / block elements × block bytes`, and the samples covering the file exactly.
-//! Beyond the framing, one checksum per file and the F32 rule (a sample's values are its own
-//! block bytes) pin the sample bytes themselves, which no framing rule can see. The bytes come
-//! from `@embedFile`, so nothing here opens a file or reads the model. Reading one sample header
-//! is `sample.zig`'s, shared by every golden test; what is checked here is what that reader
-//! answers for the thirteen files together.
+//! Beyond the framing, a checksum per file and the F32 rule pin the sample bytes themselves.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -28,20 +24,17 @@ const samples_iq2_s = @embedFile("quant/iq2_s.bin");
 const samples_iq4_xs = @embedFile("quant/iq4_xs.bin");
 
 /// Size budget of the quant goldens. Units: bytes, over the thirteen files of
-/// `tests/golden/quant/` together; the op files of `tests/golden/ops/` are held to a width of
-/// their own in `ops_test.zig`.
+/// `tests/golden/quant/` together.
 const file_bytes_max: u64 = 1_048_576;
 /// Boundary values in the synthetic F16 and BF16 samples: +0, -0, +inf, -inf, NaN, the smallest
 /// subnormal and the largest finite value. Units: elements.
 const special_count: u32 = 7;
-/// Bytes of a synthetic sample: its header, the stored two-byte patterns, and their f32 values.
 const special_sample_bytes: u64 = sample.header_bytes + special_count * 2 + special_count * 4;
 /// Byte pairs the F32 rule compares: both samples of `f32.bin`, each holding `element_count_max`
 /// elements in its block section and its value section. Units: byte pairs.
 const f32_compared_pairs: u64 = 32_768;
 
-/// One row per golden file: the embedded bytes, the format its name names, and the sizes measured
-/// from the generated file. Units: bytes, and samples.
+/// One row per golden file. Units: bytes, and samples.
 const Golden = struct {
     bytes: []const u8,
     kind: TensorType,
@@ -264,19 +257,14 @@ test "the f16 and bf16 synthetic samples hold what ggml made of the special bit 
 
 test "every golden file holds the bytes the generator wrote" {
     for (golden) |file| {
-        // A checksum read off the generated file, not summed from the numbers in the table: it
-        // moves when one block byte or one value byte of a model sample is flipped, and when the
-        // two samples of one file trade places. Neither changes the framing of a whole sample,
-        // so nothing else here would see it, and these files are what the dequantizers of
-        // `src/quant/` will be measured bit-exact against.
+        // It moves when one byte of a model sample flips, or two samples trade places.
         try std.testing.expectEqual(file.checksum, sample.checksum(file.bytes));
     }
 }
 
 test "the f32 samples hold their own block bytes as their values" {
     // ggml gives F32 no `to_float` (the `type_traits` entry of GGML_TYPE_F32 sets no such field),
-    // so an F32 sample's values are its block bytes copied. Checking the two sections against
-    // each other is a claim about the data that no framing rule implies.
+    // so an F32 sample's values are its block bytes copied.
     var walk = try sample.Samples.init(samples_f32, .f32);
     var samples: u32 = 0;
     var compared: u64 = 0;

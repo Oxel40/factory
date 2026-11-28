@@ -1,0 +1,5 @@
+- 19:18:16Z started T-115: Comments in the golden test harness, part 1: the shared harness: fewer, and cite functions, not lines (branch factory/T-115-20261128T191810Z, base 4e659bf1c234)
+- 20:06:18Z planner attempt 1 wrote an incomplete plan: fitness-prediction keys that the analyzer does not measure: pub_undocumented (it measures: alloc_untested_files, allocation_sites, assert_density, asserts, build_ok, citations_bad, comment_ratio, density_functions, dependencies, files, fmt_ok, fn_lines_max, functions, fuzz_edges, fuzz_ok, fuzz_tests, golden_regen_ok, history_refs, import_cycles, inspect_real_ok, layer_violations, line_citations, line_length_max, loc, mutants_equivalent, mutants_generated, mutants_invalid, mutants_killed, mutants_planted, mutants_survived, mutation_ok, parse_errors, recursive_fns, swallowed_errors, symbols_bad, test_ok, tests, todo_count, unbounded_loops, unlisted_areas, unreferenced_files, unregistered_files, usize_count, vacuous_asserts)
+- 20:08:22Z applied the plan's code: 4 applied, 0 not
+- 20:34:19Z round 1: fitness gates pass
+- 20:53:34Z round 1: evaluator verdict APPROVE
