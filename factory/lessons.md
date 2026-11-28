@@ -113,7 +113,9 @@ paragraph.
   tree and rule every hit. A list in the task is where to start, not the set (T-096).
 - In a split or move, `diff` each fence against the base text it replaces and read every hunk that
   is not a move: T-120's fence reworded a comment it was told to carry, and left the `// test-only:`
-  line of a deleted import above an import the product uses. Before writing §9, grep the whole tree
+  line of a deleted import above an import the product uses; in a sweep the fence *is* the product, and
+  T-115's three false kept sentences were reworded base text inside its fences. Before writing §9,
+  grep the whole tree
   for names the change removes or re-points, and always allow appending to
   `tests/equivalent_mutants.jsonl`.
 
