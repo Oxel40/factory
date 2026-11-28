@@ -1,0 +1,8 @@
+- 05:31:54Z started T-113: Comments in `src/ops/`, part 2: fewer, and cite functions, not lines (branch factory/T-113-20261128T053148Z, base 3307e141dde4)
+- 05:51:41Z planner attempt 1 produced no plan (status 1: exited on its own: Now I'll put the head and §1–§9 of the plan on disk as insurance.)
+- 06:36:44Z planner attempt 2 wrote an incomplete plan: cites Appendix G, but no heading has it; cites Appendix H, but no heading has it
+- 07:24:51Z round 1: reverted changes outside the allowed paths: factory/runs/T-113/20261128T053148Z/orchestrator.md
+- 07:28:20Z round 1: fitness gates pass
+- 08:10:52Z round 1: evaluator verdict REVISE
+- 08:25:33Z round 2: fitness gates pass
+- 08:47:05Z round 2: evaluator verdict APPROVE

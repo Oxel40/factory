@@ -1,30 +1,18 @@
-//! The module root at `src/` for a test module that lives outside this directory. Zig resolves a
-//! module's relative `@import` inside the directory of that module's root file, so a test rooted
-//! in `tests/golden/` cannot name `src/ops/rms_norm.zig` as a path; it imports this root instead.
-//! Only names are re-exported here: `main.zig` names this root in its test block, and the product
-//! reaches an op by path from the file that calls it; nothing re-declares a type or a table.
-//! It is
-//! also the area root of `src/ops/`: the block at the end names every file of the area, so a
-//! file no other file imports still reaches the build and its tests run. The area sits above
-//! `quant`
-//! and below `model`, the order `fitness/analyzer/src/layers.zig` lists: an op knows the slices
-//! its caller hands it and nothing of the model that calls it, so a value the model reads out of
-//! the GGUF metadata arrives as an argument.
+//! The module root a test module outside `src/ops/` imports: Zig resolves a relative `@import`
+//! inside the directory of the importing module's root file, so a test rooted in `tests/golden/`
+//! cannot name a file under `src/ops/`. Only names are re-exported: the product reaches an op by
+//! path from the file that calls it. The test block at the end registers every file of the area.
 
 const gguf_model = @import("gguf/model_files.zig"); // the tensor pair an op is handed
-// The size table prices the rows an op reads.
-const tensor_type_module = @import("gguf/tensor_type.zig");
+const tensor_type_module = @import("gguf/tensor_type.zig"); // row_bytes prices a row
 
 pub const Tensor = gguf_model.Tensor;
 pub const TensorType = tensor_type_module.TensorType;
 pub const row_bytes = tensor_type_module.row_bytes;
 pub const from_u32 = tensor_type_module.from_u32;
 
-// The dequantizer, its lookup tables and the `first_difference` helper, all read by
-// `tests/golden/dequantize_test.zig`. `build.zig` hands this one module to every golden test
-// module, under the two names `ops` and `quant` the golden test files import, because this module
-// already reaches files of the area below and Zig keeps one file in one module: no second module
-// rooted at `src/quant.zig` can join a golden test module alongside it.
+// The golden tests import this one module under both the names `ops` and `quant`: a file lives in
+// one module, so a second module rooted at `src/quant.zig` could not join one.
 const dequantize_module = @import("quant/dequantize.zig");
 const iq_tables_module = @import("quant/iq_tables.zig");
 
@@ -53,14 +41,14 @@ pub const route = router_module.route;
 pub const conv1d = conv1d_module.conv1d;
 pub const recurrent_step = delta_net_module.recurrent_step;
 pub const attention = attention_module.attention; // one query token, gated
-// The hyper-connection stages, reached one after the other around the projections of a block.
+// The hyper-connection stages, around the projections of a block.
 pub const grouped_norm = hyper_module.grouped_norm; // one RMSNorm per stream
 pub const low_rank_activation = hyper_module.low_rank_activation; // silu of lo over hc
 pub const gate_and_mean = hyper_module.gate_and_mean; // gated mean of the streams
 pub const combine = hyper_module.combine; // a block's output back into every stream
 pub const ple_token_rows = ple_rows_module.token_rows; // one token's n-gram rows
 pub const PleParameters = ple_rows_module.Parameters; // the counts and arrays it hashes with
-// The glue of the layer: the norms and gates that sit between the ops above.
+// The norms and gates that sit between the ops above.
 pub const l2_norm = l2_norm_module.l2_norm; // q and k at unit Euclidean length
 pub const norm_gated = norm_gated_module.norm_gated; // norm, weight, and a sigmoid gate
 pub const beta_gate = delta_net_gates_module.beta_gate; // the step's write strength
