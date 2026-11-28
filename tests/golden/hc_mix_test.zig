@@ -176,10 +176,16 @@ comptime {
 }
 
 /// Test helper: the `index`th f32 of `section`, little-endian like every section of this framing.
+/// The four bytes come through a `volatile` pointer: every section this file reads is embedded, so
+/// an optimized build otherwise folds the derive it feeds, and its `@exp` of a recorded gate
+/// answers bits the `Debug` run of the same source does not -- the pinned distances of the
+/// `measured_ulp` tables move with it.
 fn at(section: []const u8, index: u32) f32 {
     assert(section.len % 4 == 0); // a section of this framing holds whole f32 values
     assert(index * 4 + 4 <= section.len);
-    return @bitCast(std.mem.readInt(u32, section[index * 4 ..][0..4], .little));
+    const bytes: *const volatile [4]u8 = section[index * 4 ..][0..4];
+    const raw: [4]u8 = bytes.*; // the load a constant fold cannot see through
+    return @bitCast(std.mem.readInt(u32, &raw, .little));
 }
 
 /// Test helper: the `values.len` f32 of `bytes`, little-endian, copied into `values`. Every section

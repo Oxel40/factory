@@ -1,0 +1,8 @@
+- 13:12:24Z started T-111: Find why `hc_mix_test` fails in ReleaseSafe (branch factory/T-111-20261128T131219Z, base fcfea30db91f)
+- 14:42:29Z planner attempt 1 wrote an incomplete plan: cites Appendix A, but no heading has it; cites Appendix B, but no heading has it; fitness-prediction `tests` 30 is far below the base tree's 538: paste it from fitness/run.sh on your scratch copy with every appendix applied
+- 15:03:16Z planner attempt 2 changed nothing: cites Appendix A, but no heading has it; cites Appendix B, but no heading has it; fitness-prediction `tests` 30 is far below the base tree's 538: paste it from fitness/run.sh on your scratch copy with every appendix applied
+- 16:00:52Z round 1: reverted changes outside the allowed paths: factory/runs/T-111/20261128T131219Z/orchestrator.md
+- 16:01:50Z round 1: fitness gates pass
+- 17:01:37Z round 1: evaluator verdict REVISE
+- 18:07:25Z round 2: fitness gates pass
+- 19:06:58Z round 2: evaluator verdict APPROVE
