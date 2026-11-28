@@ -48,7 +48,9 @@ spent without being measured or evaluated.
   the tree. A plan that names another report file (T-022's §3 listed `factory/runs/…/report.md`) is
   wrong about your allowed paths: the write is reverted and the round fails even when every gate
   passes and no `src/` line is wrong. Verdict lists, tables, survivor explanations — all of it goes
-  in that one report.
+  in that one report. The orchestrator's own journal (`<run>/orchestrator.md`) is not yours to add a line to:
+  that one line was all of T-113's `path_violations: 1`, and its report then denied writing the line its own
+  `git diff --numstat` had just pasted.
 - Run `zig build test` after each step, not only at the end. Small steps fail in small ways.
 - No gate compiles a mode other than the default, so the shipping modes are your check to run: `timeout 900 zig build
   -Doptimize=ReleaseFast` and `-Doptimize=ReleaseSmall`, in a `$TMPDIR` copy. T-107's plan dictated three `Ple` field
@@ -194,7 +196,9 @@ spent without being measured or evaluated.
   number. Where the plan dictates a line-number citation, replace it with the function name and
   say so under Deviations. `grep -rn` every symbol you name in the reference checkout first
   (`symbols_bad` is a gate). Keep comments few: a doc comment per public declaration and a *why*
-  on non-obvious lines; drop a dictated comment you cannot verify rather than reword it.
+  on non-obvious lines; drop a dictated comment you cannot verify rather than reword it. In a comment sweep a
+  hedge in the base sentence (`of any case`, `while the operands are finite`) is part of the claim: shorten by
+  deleting clauses, never the hedge — T-113's three false lines were all unhedged fences.
 - Prose you add to that generator beyond its appendix is yours, and a generated document is judged on the bytes it
   prints: pass each `printf` the same constant the writer puts in the field that sentence describes, then add the
   needle that quotes the printed sentence. T-065 added a README paragraph whose second `%u` took `conv_head_channels`

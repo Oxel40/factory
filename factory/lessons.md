@@ -37,8 +37,9 @@ paragraph.
   (`ops.cpp:3960`): line numbers go stale and were the most common wrong fact in every review.
   `grep -rn` each symbol name in the reference checkout before writing it (T-098 shipped
   `ggml_sign`; the function is `ggml_sgn`).
-- A number, count, bit pattern, quantifier (`every`, `both`), order or comparison in a comment is
-  pasted from a command that measured it, or left out. What a *variant* of the code would answer
+- A number, count, bit pattern, quantifier (`every`, `both`), order, comparison, or which area sits
+  above which and what imports what, in a comment is pasted from a command that measured it (for a
+  layering claim, the order in `fitness/analyzer/src/layers.zig` and a `grep` of `@import`), or left out. What a *variant* of the code would answer
   is measured by planting the variant and running it, never by arithmetic (T-098: both roles got
   it wrong). A rewritten comment is a new claim; keep a base comment that is still true as it is.
 

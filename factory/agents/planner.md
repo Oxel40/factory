@@ -85,10 +85,16 @@ to principles: the run journals under `factory/runs/` hold the stories.
   product lines, answer `NEEDS_GUIDANCE` with a proposed split: 15 minutes instead of 3 hours.
 - The plan is the file, not your reply. Before you stop, read the disk: `tail -20 plan.md`,
   `grep -n '^#' plan.md`, every `§N.M` and `Appendix X` you cite beside a heading of that number,
-  and every heading followed by a body. Cite a §Tests item as `§7 item 11`, never `§7.11`.
+  and every heading followed by a body. Cite a §Tests item as `§7 item 11`, never `§7.11`. Announcing a
+  write is not a write: a reply with no tool call ends the session, and T-113's attempt 1 ended on its own
+  sentence `Now I'll put the head and §1–§9 of the plan on disk as insurance` — 20 minutes, nothing on disk.
 - An appendix heading is parsed: `Appendix A: `path` (whole file, N lines)`. After the letter a
   `:`, `—` or `-`, never a period; the path ends `.zig`, `.c` or `.h`; nothing follows it but ` (`
   (T-107: one of three appendices applied).
+- Name an appendix in §3 only once its heading is on disk, and compare the two counts before you stop:
+  `grep -c '^## Appendix' plan.md` against the §3 rows that name one. One remaining document problem stops the
+  orchestrator applying *any* appendix, so two §3 rows naming fences never written cost T-113 the six valid ones
+  as well (`plan_files_applied: 0`, 989 fenced lines retyped by the implementer) plus two files written from prose.
 
 ### Build it in a scratch copy first
 - Copy the repo to `$TMPDIR`, apply your design and its tests, and run `zig build test` and
@@ -179,3 +185,20 @@ to principles: the run journals under `factory/runs/` hold the stories.
   while `bind_layer`, 400 lines lower in that same Appendix A, prices `Layer.ple` on two conjuncts.
   The implementer repaired the copy the plan wrote into `bind_ple_table`; the base sentence it
   quoted stayed, and that survivor was the round's only shipped false line.
+
+### A comment sweep's fences
+- A comment you keep is the base's words or a claim you measured this session, and shortening means deleting
+  whole clauses: a hedge that scopes a claim (`of any case`, `while the operands are finite`) *is* the claim.
+  All three false lines T-113 shipped were compressions of a true base sentence — `no input of any case produces
+  a NaN or an infinity while the operands are finite` became `finite operands give no NaN and no infinity`
+  (1e38 × 1e38 = inf), `the 1.0 a saturating gate reaches` became `past the 1.0 a saturating gate stops at` (a
+  sigmoid never reaches it), and `src/ops.zig`'s header became a reach claim false against the order
+  `fitness/analyzer/src/layers.zig` lists — the round's only REVISE item and two of the APPROVE's three nits,
+  all three written in a fence.
+- Take §3's and §7's per-file comment-line caps from the fence, by `grep -c '^[[:space:]]*//'` of each fenced
+  block. Two sweeps in a row dictated caps their own fences overshot (T-112 by 32 lines, T-113 in four files), so
+  the implementer spent round time cutting prose to a number the plan never produced.
+- Before §9, grep the tree for citations that point *into* a file the sweep rewrites
+  (`grep -rn 'src/ops/<file>\.zig:' src tests`): deleting comment lines moves what a line number outside the
+  file list names, and `citations_bad` passes it because the line still exists (T-113's nit,
+  `src/model/weights_test.zig` left citing `ple_rows.zig:27` after the sweep moved that declaration away from it).

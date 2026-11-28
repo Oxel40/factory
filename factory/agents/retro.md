@@ -110,12 +110,13 @@ One sharp lesson beats five vague ones.
   `Appendix A`/`Appendix B` the file never contains (T-054, T-049 — the implementer then wrote the measured
   292-line file itself and a round went on inputs §7 never specified). `agent_watch` now arms no grace at all
   while `plan_problems` says the plan is unfinished (T-050's planner was stopped mid-work by the 600 s grace
-  that came before), and `plan_problems` reports the first two reliably but not the appendix case: its
-  `have_appendix` set is filled by *any* heading naming `Appendix X`, so a §3 row reading "(Appendix C)" makes
-  the missing appendix invisible (T-056 attempt 1, 183 lines unwritten; the checker's only complaint was a stray
-  `§2.2`). Count the appendix headings yourself with `grep -c '^## Appendix' plan.md` beside
-  `grep -o 'Appendix [A-Z0-9]+' plan.md | sort -u`, and re-run the checker on the committed plan (`awk` the
-  checker out of `factory/iterate.sh` over `plan.md`) before proposing anything. The fourth it cannot see is a
+  that came before), and `plan_problems` reports all three, the appendix case included: T-113's note reads
+  `cites Appendix G, but no heading has it; cites Appendix H, but no heading has it`, and `plan_problems: 2` is in
+  its metrics line. So when the note already names the gap, do not re-detect it — price it: which §3 rows lost their
+  fence, what the implementer wrote instead, and what the retry cost (`diff plan-attempt-1.md plan.md`). Count
+  `grep -c '^## Appendix' plan.md` beside `grep -o 'Appendix [A-Z0-9]+' plan.md | sort -u`, and re-run the checker
+  on the committed plan (`awk` the
+  checker out of `factory/iterate.sh` over `plan.md`) when the note names nothing. The fourth it cannot see is a
   section that exists but is a *stale* paste: T-050's Appendix A is `sed -n '431,602p'` of a 716-line `ops.c`
   taken before the generator's last patch, and §4.6's "measured" checksums hashed an earlier build, so the
   implementer copied a file cut mid-function and literals no `.bin` matches. Its tell is a plan literal no
@@ -129,7 +130,10 @@ One sharp lesson beats five vague ones.
   parse is *never* applied, and the implementer then types that file out again. T-107 wrote `## Appendix C.
   src/model/config.zig, the whole file …` — a period after the letter, path unquoted — so 1 of 3 appendices landed and
   2 906 lines of its implementer's 6 431 s were decode. That is a heading-grammar lesson for the planner plus an
-  orchestrator proposal, not a role's diligence. Same awk, other direction: when a report calls one of the plan's
+  orchestrator proposal, not a role's diligence. `plan_files_applied: 0` has a second cause: `appendix_apply`
+  (`iterate.sh:570`) writes nothing at all while `plan_problems` prints any line, so T-113's two missing headings took
+  six valid whole-file fences (989 lines) out of the tree too — that one is an orchestrator proposal (apply the
+  appendices that parse, and name the unfenced files in the implementer's prompt), never a role's diligence. Same awk, other direction: when a report calls one of the plan's
   counts wrong, count it in the fence yourself. For a whole-file appendix that fence *is* the tree for a
   `grep -c`/`wc -l`, and T-109's three `wc -l` predictions matched their fences exactly (609/1520/1533) while its §6
   hand-computed `grep -c '^test ' … -> 42` for a fence holding 53 — a plan-side error no `plan_problems` rule sees,
