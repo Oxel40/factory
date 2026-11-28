@@ -1,0 +1,5 @@
+- 03:06:35Z started T-112: Comments in `src/ops/`, part 1: fewer, and cite functions, not lines (branch factory/T-112-20261128T030630Z, base 9af7d5f766b6)
+- 04:00:08Z planner attempt 1 wrote an incomplete plan: cites Appendix F, but no heading has it; cites Appendix G, but no heading has it
+- 04:17:29Z applied the plan's code: 7 applied, 0 not
+- 05:02:08Z round 1: fitness gates pass
+- 05:30:24Z round 1: evaluator verdict APPROVE
