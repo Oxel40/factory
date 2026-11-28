@@ -22,7 +22,7 @@ paragraph.
     named locals.
   - `zig build test` can print `failed command: …` and still exit 0, and a passing run prints
     `N/N steps succeeded`, no test counts. Read the exit code. A cached run prints nothing; use
-    a fresh `ZIG_LOCAL_CACHE_DIR` when you need the log.
+    a fresh `ZIG_LOCAL_CACHE_DIR` for the log.
 - Zig compiles only what is referenced: a `pub fn` with no caller is never compiled or tested
   (T-018). Anchor code whose caller comes later with `_ = &f;` in the file's `comptime` block,
   with the reason, and delete the anchor when the caller lands. Never as `test { _ = &f; }`.
@@ -35,8 +35,8 @@ paragraph.
 - Ported code names its source **file and function** once, in the doc comment:
   `Ported from ggml-cpu/ops.cpp, ggml_compute_forward_rms_norm_f32.` Never a line number
   (`ops.cpp:3960`): line numbers go stale and were the most common wrong fact in every review.
-  `grep -rn` each symbol name in the reference checkout before writing it (T-098 shipped
-  `ggml_sign`; the function is `ggml_sgn`).
+  `grep -rn` each symbol name in the reference checkout first (T-098 shipped `ggml_sign`; it is
+  `ggml_sgn`).
 - A number, count, bit pattern, quantifier (`every`, `both`), order, comparison, or which area sits
   above which and what imports what, in a comment is pasted from a command that measured it (for a
   layering claim, the order in `fitness/analyzer/src/layers.zig` and a `grep` of `@import`), or left out. What a *variant* of the code would answer
@@ -46,8 +46,10 @@ paragraph.
   turned on `the blk.N.ple_* tensors are hc_dim wide`, base text, false for `ple_value.weight`).
 - A `path:N` inside a **string literal** is data, not a comment: the needle tables of
   `tests/golden/*_test.zig` pin the generated `ops/README.md` sentence by sentence, so deleting or
-  renumbering one deletes a pin and no gate sees it go (T-115: 11 of its 24 citations, and 3 of
-  T-116's 13, sit in literals, and `line_citations` counts them with the prose ones).
+  renumbering a needle is invisible and no gate sees it go (T-115: 11 of 24 citations; T-116: 3 of
+  13; `line_citations` counts them with the prose ones). One direction only: a citation a generator
+  stops printing fails the test that greps the README for it, so never call that pin unguarded
+  (T-129, in both the report and the Notes).
 
 ### Asserts
 - An assert pins something independent: name the edit to the lines above that would make it
@@ -90,12 +92,12 @@ paragraph.
   file at the task base; about the reference by grepping it; about the real model from
   `app inspect`; about a tool by running it and pasting its output. Write `not run` rather than
   report a measurement you did not take. What a compiler *does* at an optimize level is a tool fact
-  too: plant the alternative and run it (T-111, where a plan and a report both blamed a fused
-  multiply-add and the drift was LLVM constant-folding `@exp` of an `@embedFile`d load).
+  too: plant the alternative and run it (T-111: not a fused multiply-add but LLVM constant-folding
+  `@exp` of an `@embedFile`d load).
 - A read of a bounded window says nothing about bytes past it, and a negative result from one is
   not a fact. Reconcile the counts your own command printed: T-114 round 2 wrote `key absent from
   the real file` over an `n_kv=67` header whose scan read 44 entries in the first 8 MiB of an
-  83 GB shard, where the key sits at byte 10 946 006. Cost one whole round.
+  83 GB shard, where the key sits at byte 10 946 006. Cost a round.
 
 ## Planner
 - Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,

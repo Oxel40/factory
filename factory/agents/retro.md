@@ -153,7 +153,10 @@ One sharp lesson beats five vague ones.
 - Do not propose a task for the evaluator's nits: closing a run copies them into a `Follow up the
   evaluator nits from T-NNN` backlog entry (T-037's two nits became T-051) and a human batches those.
   Proposals are for what no role can do: a product change outside the task's scope, an analyzer feature,
-  a threshold, a backlog decision.
+  a threshold, a backlog decision. Before proposing one over a value, grep the tree for the assert that
+  already pins it: T-129's report and the evaluation's Notes both claimed no gate ties the golden
+  README-needle literals to the generator that prints them, and `tests/golden/conv1d_test.zig:635`
+  fails the moment one moves — the pin is a test in the file the run just swept.
 - On a round that adds a harness (fuzz, property, golden), a pass on every gate says only that nothing
   crashed: open the log for what the inputs *reached*. T-054's round 1 was all-green (`fuzz_ok` 1, `tests`
   237, 0 mutants planted) with 23 of the new file's 32 asserts unreachable, and the number that showed it
@@ -174,6 +177,10 @@ One sharp lesson beats five vague ones.
   implementer ended with no report because it wrote `<tool_call>` as *text* after inventing a rule that it "must call
   `update_plan` before ending my turn" — minutes after `zig build test` had named its one bad line. A session-formatting
   event on top of a real compile error; the compile error's cause belongs in a lesson, the exit belongs nowhere.
+  T-129 is the second: the implementer wrote that markup as text inside a 40-line nested-quote command that
+  was assembling its own report, 977 s and `implementer_retries: 1`, and the retry re-measured everything.
+  Two engine events are not a role habit; a third is a harness proposal. No prompt fixes malformed tool
+  markup, and here nothing was lost but time: the plan's fences were already committed.
 - A golden-data round (`tests/golden/…`, every gate green) has a mutation section that carries nothing: the tool plants
   no C and nothing inside `test` blocks, and the diff is a test file, a generator and a `.bin` (T-065: 18 generated, 12
   planted, 6 rejected by the build — and the round still went to REVISE). Read the evaluator's hand plants, then ask
@@ -218,3 +225,9 @@ One sharp lesson beats five vague ones.
   promised "the mutation tool moves a prong (`=> 4` -> `=> 2`)"; only the evaluator's hand plant did). Same for a §6 `Check:`
   line the plan labels measured: `git apply --numstat` and `wc -l` over its own fences costs seconds and was off by three
   lines in both files (1031 against 1028), which is what makes `plan_files_applied: 2` worth auditing.
+  Same for every literal and count §4 and §7 *quote*: `git grep -F` each backticked string at the task base
+  costs seconds, and T-129's §7 item 4 listed five `*.bin:N` needles no file of the repository holds, §4.2
+  counted "four copies" where the base holds five, and §4.3's "11 ulps" contradicts the
+  `measured_ulp = {8, 4_096}` inside its own Appendix C. The implementer caught all three and it cost zero
+  rounds, but that is the third plan quoting literals from memory (T-110's two §9 exemptions, T-120's six of
+  twelve §7 items, T-129), so it is the checker proposal, never a fifth planner paragraph.
