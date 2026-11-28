@@ -2,25 +2,15 @@
 //! through the case framing of `sample.zig`: what each case declares, what its three sections
 //! cost, and the byte ranges the generated file gives them. The op generators of
 //! `tests/golden/gen/` build each case as a one-thread ggml graph and write ggml's answer, so
-//! these tests pin the framing and the bytes
-//! rather than re-deriving the arithmetic: one FNV-1a per file and one per output section say
-//! which bytes ggml made, and a matvec case holds ggml's row beside the exact row so the two can
-//! be told apart. The bytes come from `@embedFile` -- the table's and this file's -- so nothing
-//! here opens a file or reads the model. The case tables and the comparison helpers those files
-//! share are in `compare.zig`, and
-//! each op's own comparison tests are in `rms_norm_test.zig`, `swiglu_test.zig` and
-//! `matvec_test.zig`, one file per op of `src/ops/`: each hands that op its case's operands and
-//! counts the values that differ from ggml's - RMSNorm's bit for bit, matvec's bit for bit against
-//! the exact half of its output section and within the bound its README records against ggml's
-//! half, and SwiGLU's within a bound on the ulp difference per element, because Zig's `@exp` need
-//! not round like the `ggml_v_expf` that made those bytes.
+//! these tests pin the framing and the bytes rather than re-deriving the arithmetic. The bytes
+//! come from `@embedFile` -- the table's and this file's -- so nothing here opens a file or
+//! reads the model, and the case tables and comparison helpers those files share are in
+//! `compare.zig`.
 //!
-//! `ops_table.zig` holds one row per op file of `tests/golden/ops/`: the file's name, the case kind
-//! its cases declare, its bytes and the length they were measured at. The byte budget, the length
-//! of each file and the generated README's own count of the set are read from that table, so a new
-//! golden file is a row there and no edit here. `compare.zig` embeds the three files of the case
-//! framing itself: a test below concatenates the matvec bytes with `++`, and `++` needs the array
-//! type `@embedFile` gives rather than the slice the table holds.
+//! `ops_table.zig` holds one row per op file of `tests/golden/ops/`: the file's name, the case
+//! kind its cases declare, its bytes and the length they were measured at. The byte total and
+//! the generated README's own count of the set are read from that table, so a new golden file is
+//! a row there and no edit here.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -30,38 +20,31 @@ const sample = @import("sample.zig"); // the case reader and the walk over a fil
 const compare = @import("compare.zig"); // the case tables and the helpers an op test file shares
 const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
 
-const rms_norm_bin = compare.rms_norm_bin; // the three golden files, embedded by `compare.zig`
+const rms_norm_bin = compare.rms_norm_bin;
 const matvec_bin = compare.matvec_bin;
 const swiglu_bin = compare.swiglu_bin;
-const files = compare.files; // one table row per case of each of them
+const files = compare.files;
 const rms_norm_cases = compare.rms_norm_cases;
 const matvec_cases = compare.matvec_cases;
 const swiglu_cases = compare.swiglu_cases;
-const f32_at = compare.f32_at; // the one helper this file and an op test file both call
+const f32_at = compare.f32_at;
 
 const ops_readme = @embedFile("ops/README.md");
 
-/// Size budget of the op goldens. Units: bytes, over the files of `tests/golden/ops/` together;
-/// the quant files hold a budget of their own in `framing_test.zig`, and both are exclusive. The
-/// files of this set are the rows of `ops_table.zig`, and the budget test below applies this limit
-/// to the sum that table makes of them, so a wider case or another op still fits under it.
+/// Size budget of the op goldens. Units: bytes, over the files of `tests/golden/ops/`
+/// together. The files of the set are the rows of `ops_table.zig`.
 const op_file_bytes_max: u64 = 4_194_304; // four mebibytes, an exclusive bound
 
 comptime {
-    // The fixtures, not the reader. Every file of the set is within the budget on its own, which
-    // is the invariant the budget over the whole set is built on: no reader here holds two files
-    // at a time. The length each row records is checked against the bytes it embeds by the
-    // byte-budget test below, so a row that names one file and holds another's bytes fails there
-    // rather than quietly agreeing with the wrong ones.
+    // The fixtures, not the reader: every file of the set is within the budget on its
+    // own, which is the invariant the budget over the whole set is built on.
     for (ops_table.entries) |item| assert(item.bytes.len < op_file_bytes_max);
     // One table row per case of each file, and the matvec file is the one at the case limit.
     assert(rms_norm_cases.len == 1);
     assert(matvec_cases.len == sample.case_count_max);
     assert(swiglu_cases.len == 1);
-    // The widest case the two limits allow prices its operand `a` without the size table
-    // refusing it: 65 536 elements of q4_K is 256 whole blocks, 36 864 bytes. So a header at
-    // either limit is refused by the limit alone, and not by a size table that cannot price
-    // what it declares.
+    // The widest case the two limits allow prices its operand `a` without the size
+    // table refusing it: 65 536 elements of q4_K is 256 whole blocks, 36 864 bytes.
     const widest_elements: u64 = sample.case_vector_elements_max * sample.case_row_count_max;
     assert((quant.row_bytes(.q4_k, widest_elements) catch 0) == 36_864);
 }
@@ -90,9 +73,7 @@ fn drain(bytes: []const u8, expected: ?TensorType) !void {
     while (try walk.next()) |_| {}
 }
 
-/// Test helper: whether `total` bytes of op goldens fit the budget above. Units: bytes. The
-/// budget is a limit over files a later task will grow, so the predicate that applies it is what
-/// a test can put on both sides of the bound.
+/// Test helper: whether `total` bytes of op goldens fit the budget above. Units: bytes.
 fn fits_budget(total: u64) bool {
     return total < op_file_bytes_max;
 }
@@ -117,19 +98,13 @@ test "every case is framed as its op and shaped as its header says" {
         while (try walk.next()) |got| {
             const want = file.cases[index];
             index += 1;
-            // The four header fields, read back as the table has them.
             try std.testing.expectEqual(want.kind, got.tensor_type);
             try std.testing.expectEqual(want.vector_elements, got.vector_elements);
             try std.testing.expectEqual(want.row_count, got.row_count);
             try std.testing.expectEqual(want.output_values, got.output_values);
-            // Operand `a` costs what the size table prices for that format, which is what the
-            // generated file really spends on it: q4_K 23 040, q6_K 33 600, iq3_s 17 600, iq4_xs
-            // 21 760 and bf16 81 920 bytes for the same 40 960 elements.
             try std.testing.expectEqual(want.tensor_bytes, got.tensor_bytes);
             const consumed: u64 = sample.case_header_bytes + got.tensor_bytes + got.vector_bytes +
                 got.output_bytes;
-            // The case sits where the measured byte map says it does, and is as long as that map
-            // says it is, so the output section ends where the next case begins.
             try std.testing.expectEqual(want.range.first_byte, position);
             try std.testing.expectEqual(want.range.last_byte, position + consumed);
             const output_start: u64 = position + sample.case_header_bytes + got.tensor_bytes +
@@ -137,48 +112,31 @@ test "every case is framed as its op and shaped as its header says" {
             assert(output_start + got.output_bytes == want.range.last_byte);
             position += consumed;
         }
-        // The walk handed out exactly the table's cases, and the file holds no case the table
-        // lacks.
         try std.testing.expectEqual(@as(u32, @intCast(file.cases.len)), index);
         try std.testing.expectEqual(index, walk.walked);
     }
 }
 
 test "the op files fit their budget and each holds what its name says" {
-    // The case count of each file, read off the generated file, and the budget next to it.
     const counts = [_]u32{ 1, 5, 1 };
     for (files, counts) |file, case_count| {
         try std.testing.expectEqual(file.file_bytes, file.bytes.len); // the table's own measure
         try std.testing.expectEqual(case_count, @as(u32, @intCast(file.cases.len)));
         assert(file.bytes.len > 0); // an empty file would hold no op at all
     }
-    // The files of the second framing are not in the `files` table above, which is the case
-    // framing's own table; the rows of `ops_table.zig` hold all nine files of the set. Each row's
-    // stated length is the length of the file it embeds, and no second sum of those rows lives
-    // here: the budget is applied to `total_bytes`, the sum the table makes of them itself.
+    // The files of the second framing are not in the `files` table above.
     for (ops_table.entries) |item| {
         try std.testing.expectEqual(item.file_bytes, item.bytes.len); // the row's own measure
-        assert(item.bytes.len > 0); // an empty file would hold no op at all
+        assert(item.bytes.len > 0);
     }
-    // The generated document records the count and the byte total of the set its own generators
-    // wrote, summed by `run.sh` from the files it has just written. The sentence is built from this
-    // table, so a golden file in `run.sh`'s list with no row here, or a row whose bytes are not the
-    // file it names, moves one side of this and fails here; the digits have one owner on each side.
+    // The generated document records the count and byte total of the set its own
+    // generators wrote, summed by `run.sh` from the files it has just written.
     try std.testing.expect(std.mem.indexOf(u8, ops_readme, ops_table.total_sentence) != null);
-    // The set against the budget that holds it, summed once, by the table whose own test pins that
-    // sum to the sizes of the files of the set.
     assert(fits_budget(ops_table.total_bytes)); // the files of the set, against their budget
-    // The budget on both sides of its own bound. 4 MiB is 4096 x 1024 = 4 194 304 bytes and the
-    // budget is exclusive, so 4 194 303 bytes of goldens fit and 4 194 304 do not: a budget
-    // constant moved by one byte would let through a golden set the limit of the task refuses,
-    // and no other input here reads the constant.
+    // The budget on both sides of its own exclusive bound, four mebibytes.
     assert(fits_budget(4_194_303)); // one byte under four mebibytes fits
     assert(!fits_budget(4_194_304)); // and four whole mebibytes do not
-    // One file per op: the RMSNorm and SwiGLU files hold one case each, and the matvec file as
-    // many as the framing allows - a count read off the generated file, not off the limit above
-    // it.
     try std.testing.expectEqual(sample.case_count_max, counts[1]);
-    // `rms_norm.bin` is the file its single case implies: 16 + 10 240 + 10 240 + 10 240.
     const rms = &rms_norm_cases[0];
     try std.testing.expectEqual(
         sample.case_header_bytes + rms.tensor_bytes + rms.vector_elements * 4 +
@@ -188,14 +146,12 @@ test "the op files fit their budget and each holds what its name says" {
 }
 
 test "a case that declares a type its file does not hold is refused" {
-    // An F16 case where `rms_norm.bin` names F32. Sixteen bytes hold only the header, so the
-    // refusal can only come from the type check: no length is derived before it has passed.
+    // An F16 case where `rms_norm.bin` names F32, in a buffer of the header's 16 bytes.
     try std.testing.expectError(
         error.TypeMismatch,
         first_case(&header(1, 2_560, 1, 2_560), .f32),
     );
-    // Id 2 is q4_0, a ggml id outside the thirteen the product knows: the table answers alike
-    // in the file that names F32 and in the file that names none.
+    // Id 2 is q4_0, a ggml id outside the thirteen the product knows.
     try std.testing.expectError(
         error.UnsupportedTensorType,
         first_case(&header(2, 2_560, 1, 2_560), .f32),
@@ -204,35 +160,30 @@ test "a case that declares a type its file does not hold is refused" {
         error.UnsupportedTensorType,
         first_case(&header(2, 2_560, 1, 2_560), null),
     );
-    // An id beyond the ggml range the table covers at all.
     try std.testing.expectError(
         error.UnsupportedTensorType,
         first_case(&header(0xFFFF_FFFF, 2_560, 1, 2_560), null),
     );
     // The type check sits above the empty check: no elements and an F16 id still answers by type.
     try std.testing.expectError(error.TypeMismatch, first_case(&header(1, 0, 1, 0), .f32));
-    // A format the table knows in a file that names none: q8_0 is not one of the matvec cases,
-    // and still reads, because only the size table prices what it costs. 16 + 2 720 + 10 240 +
-    // 4 is the whole buffer, so nothing is left to refuse this one.
+    // A format the table knows in a file that names none: q8_0 is not a matvec case.
     var q8: [12_980]u8 = undefined;
     @memcpy(q8[0..16], &header(8, 2_560, 1, 1));
     var walk = try sample.Cases.init(&q8, null);
     const one = try walk.next();
     assert(one != null);
     assert(one.?.tensor_bytes == 2_720); // 2 560 elements of q8_0: 80 blocks of 34 bytes
-    assert(walk.rest.len == 0); // and the buffer is exactly that case
+    assert(walk.rest.len == 0);
 }
 
 test "a case header field used as a section length is refused" {
-    // The whole of `rms_norm.bin` with its output section one value longer than the file holds:
-    // 16 + 10 240 + 10 240 + 10 244 is four bytes past the end of the file.
+    // The whole of `rms_norm.bin` with its output section one value longer.
     var rms: [30_736]u8 = undefined;
     @memcpy(&rms, rms_norm_bin);
     std.mem.writeInt(u32, rms[12..16], 2_561, .little);
     try std.testing.expectError(error.TruncatedCase, first_case(&rms, .f32));
-    // One value shorter, with every byte of the file still there: the case reads, and the walk
-    // refuses the four bytes left over. A guard that priced the section as "at most what is left"
-    // would call this file covered.
+    // One value shorter, with every byte of the file still there: the case reads, and
+    // the walk refuses the four bytes left over.
     std.mem.writeInt(u32, rms[12..16], 2_559, .little);
     var short = try sample.Cases.init(&rms, .f32);
     const one = try short.next();
@@ -240,21 +191,16 @@ test "a case header field used as a section length is refused" {
     assert(one.?.output_bytes == 2_559 * sample.f32_bytes_per_element);
     assert(short.rest.len == 4); // four bytes of a section the header no longer claims
     try std.testing.expectError(error.TruncatedCase, short.next());
-    // One element wider, so all three sections grow: 16 + 10 244 + 10 244 + 10 244 where the file
-    // has 30 736 bytes.
+    // One element wider, so all three sections grow.
     std.mem.writeInt(u32, rms[4..8], 2_561, .little);
     std.mem.writeInt(u32, rms[12..16], 2_561, .little);
     try std.testing.expectError(error.TruncatedCase, first_case(&rms, .f32));
-    // A q4_K case whose vector is one whole q4_K block wider, in a buffer the size of the 33 424
-    // bytes the first matvec case really takes: 2 816 elements over 16 rows costs 25 344 bytes of
-    // operand a, 2 304 more than the file gives that case — one more block a row, 16 rows.
+    // A q4_K case one whole q4_K block wider than the first matvec case.
     var wide_a: [33_424]u8 = undefined;
     @memcpy(&wide_a, matvec_bin[0..33_424]);
     @memcpy(wide_a[0..16], &header(12, 2_816, 16, 32));
     try std.testing.expectError(error.TruncatedCase, first_case(&wide_a, null));
-    // One row more than the RMSNorm case declares, against a buffer one byte short of what that
-    // case would then cost: 16 + 20 480 + 10 240 + 10 240 = 40 976 bytes. The same header in a
-    // buffer of exactly 40 976 reads, which is what pins the bound at "it fits" and not below it.
+    // One row more than the RMSNorm case declares, in a buffer one byte short of it.
     var rows: [40_976]u8 = undefined;
     @memcpy(rows[0..16], &header(0, 2_560, 2, 2_560));
     try std.testing.expectError(error.TruncatedCase, first_case(rows[0 .. 40_976 - 1], .f32));
@@ -262,16 +208,13 @@ test "a case header field used as a section length is refused" {
 }
 
 test "the tensor length comes from the size table applied to both counts" {
-    // 2 555 elements x 16 rows is 40 880 elements, and a q4_K block is 256 elements: the count is
-    // not a whole number of blocks, so the size table refuses it whatever the buffer holds, and a
-    // 16-byte buffer leaves nothing else the reader could answer with.
+    // 2 555 elements x 16 rows is not a whole number of q4_K blocks.
     try std.testing.expectError(
         error.NotBlockAligned,
         first_case(&header(12, 2_555, 16, 32), null),
     );
-    // 128 elements x 2 rows is 256 elements, one whole q4_K block: the product of the two
-    // counts is what is sized, and it costs 512 bytes of operand a for bf16, 512 of operand b
-    // and 128 of output.
+    // 128 elements x 2 rows is 256 elements, one whole q4_K block: the product of the
+    // two counts is what is sized.
     var narrow: [1_168]u8 = undefined;
     @memcpy(narrow[0..16], &header(30, 128, 2, 32));
     try std.testing.expectError(error.TruncatedCase, first_case(narrow[0 .. 1_168 - 1], null));
@@ -282,8 +225,7 @@ test "the tensor length comes from the size table applied to both counts" {
     assert(one.?.vector_bytes == 512); // 128 elements, f32
     assert(one.?.output_bytes == 128); // 32 values, f32
     assert(walk.rest.len == 0); // the buffer is exactly that case
-    // The same counts as a q4_K case, where 256 elements is 144 bytes rather than 512: the format
-    // decides the price, not the element count alone. 16 + 144 + 512 + 128 is the whole buffer.
+    // The same counts as a q4_K case, where 256 elements is 144 bytes rather than 512.
     var q4: [800]u8 = undefined;
     @memcpy(q4[0..16], &header(12, 128, 2, 32));
     var q4_walk = try sample.Cases.init(&q4, null);
@@ -294,50 +236,39 @@ test "the tensor length comes from the size table applied to both counts" {
 }
 
 test "a case header that is truncated or declares an empty section is refused" {
-    // Fifteen bytes of the first case of `rms_norm.bin`: one byte short of a header.
     try std.testing.expectError(
         error.TruncatedCase,
         first_case(rms_norm_bin[0 .. sample.case_header_bytes - 1], .f32),
     );
-    // No vector elements, no rows, and no output values: each is a case with nothing to read.
     try std.testing.expectError(error.EmptyCase, first_case(&header(0, 0, 1, 2_560), .f32));
     try std.testing.expectError(error.EmptyCase, first_case(&header(0, 2_560, 0, 2_560), .f32));
     try std.testing.expectError(error.EmptyCase, first_case(&header(0, 2_560, 1, 0), .f32));
-    // No elements *and* seventeen rows: the empty answer comes first, because a limit guard above
-    // the empty guard would call this header over-large rather than empty.
+    // No elements *and* seventeen rows: the empty guard sits above the limit guards.
     try std.testing.expectError(error.EmptyCase, first_case(&header(0, 0, 17, 0), .f32));
-    // The other two empty fields each paired with an element count past its own bound: the
-    // element limit is a limit guard too, and both headers are still empty cases, so the empty
-    // guard sits above it and not between it and the row guard.
+    // An empty field paired with an element count past its own bound: still an empty
+    // case, because the empty guard sits above the element limit.
     const past_elements = sample.case_vector_elements_max + 1; // 4 097, one past the bound
-    const no_rows_past = header(0, past_elements, 0, 1); // past the element bound, no rows
-    const no_output_past = header(0, past_elements, 1, 0); // and the same with no output values
+    const no_rows_past = header(0, past_elements, 0, 1);
+    const no_output_past = header(0, past_elements, 1, 0);
     try std.testing.expectError(error.EmptyCase, first_case(&no_rows_past, .f32));
     try std.testing.expectError(error.EmptyCase, first_case(&no_output_past, .f32));
-    // No vector elements *and* an output count past its own bound: the empty guard sits above
-    // the output limit too, so this header is an empty case and not an over-large one.
     const past_output = sample.case_output_values_max + 1; // 4 097, one past the value bound
     try std.testing.expectError(error.EmptyCase, first_case(&header(0, 0, 1, past_output), .f32));
-    // An empty file holds no case at all.
     try std.testing.expectError(error.TruncatedCase, sample.Cases.init("", .f32));
 }
 
 test "a declared element or row count over the limit is refused before it is priced" {
-    const past_elements = sample.case_vector_elements_max + 1; // 4 097, one past the bound
-    const past_rows = sample.case_row_count_max + 1; // 17, one past the row bound
-    // A billion vector elements of f32 is not a whole number of anything, so a guard that sized
-    // the row first would answer `NotBlockAligned` or an overflow instead of the limit.
+    const past_elements = sample.case_vector_elements_max + 1;
+    const past_rows = sample.case_row_count_max + 1;
     try std.testing.expectError(
         error.TooManyElements,
         first_case(&header(0, 1_000_000_000, 1, 1), .f32),
     );
-    // A billion rows with seventeen elements: the row limit answers, and a guard that multiplied
-    // the two counts before comparing either would answer something else for this header.
+    // A billion rows with seventeen elements: the row limit answers.
     try std.testing.expectError(
         error.TooManyRows,
         first_case(&header(0, 17, 1_000_000_000, 1), .f32),
     );
-    // One element and one row over the limits, each with the other field legal.
     try std.testing.expectError(
         error.TooManyElements,
         first_case(&header(0, past_elements, 1, 1), .f32),
@@ -346,13 +277,10 @@ test "a declared element or row count over the limit is refused before it is pri
         error.TooManyRows,
         first_case(&header(0, 2_560, past_rows, 1), .f32),
     );
-    // Both counts past their bound at once: the element guard sits above the row guard, so the
-    // element limit is what answers here, and those two guards in the other order would say
-    // `TooManyRows` for the same sixteen bytes.
+    // Both counts past their bound: the element guard sits above the row guard.
     const both_past = header(0, past_elements, past_rows, 1);
     try std.testing.expectError(error.TooManyElements, first_case(&both_past, .f32));
-    // A case at each limit exactly is refused by nothing, which is what pins `>` and not `>=` on
-    // both bounds: 4 096 f32 elements cost 16 384 bytes of operand a and 16 384 of operand b.
+    // A case at each limit exactly is refused by nothing: `>` and not `>=` on both.
     var wide: [16 + 16_384 + 16_384 + 4]u8 = undefined;
     @memcpy(wide[0..16], &header(0, sample.case_vector_elements_max, 1, 1));
     var walk = try sample.Cases.init(&wide, .f32);
@@ -360,36 +288,27 @@ test "a declared element or row count over the limit is refused before it is pri
     assert(at_max != null);
     assert(at_max.?.tensor_bytes == 16_384);
     assert(at_max.?.vector_bytes == 16_384);
-    // Sixteen rows is the row limit exactly, and the real matvec cases declare it, so a guard
-    // that refused the limit itself would refuse `matvec.bin` too - the walk of that file is
-    // the input that pins `>` and not `>=` on the row bound.
 }
 
 test "a declared output value count over the limit is refused before it is priced" {
-    const past_output = sample.case_output_values_max + 1; // 4 097, one past the value bound
-    // Sixteen bytes hold only the header. One f32 element in one row costs 4 bytes of operand
-    // `a` and 4 of operand `b`, so the guard further down that requires the whole case to be in
-    // hand would answer `TruncatedCase` for these bytes if no limit refused them first.
+    const past_output = sample.case_output_values_max + 1;
+    // Sixteen bytes hold only the header, so the guard further down that requires the
+    // whole case in hand would answer `TruncatedCase` if no limit refused first.
     try std.testing.expectError(
         error.TooManyOutputValues,
         first_case(&header(0, 1, 1, past_output), .f32),
     );
-    // The same header in a buffer long enough for the whole case it declares: 16 + 4 + 4 +
-    // 4 097 x 4 = 16 412 bytes. Nothing but the limit stands between this case and a read, so
-    // the refusal is the bound itself and not a short buffer.
+    // The same header in a buffer long enough for the whole case it declares.
     var over: [16_412]u8 = undefined;
     @memcpy(over[0..16], &header(0, 1, 1, past_output));
     try std.testing.expectError(error.TooManyOutputValues, first_case(&over, .f32));
-    // One byte less, so this header trips the output limit and the whole-case guard at once: the
-    // limit sits above the guard on `consumed > bytes.len`, and those two guards in the other
-    // order would answer `TruncatedCase` for the same bytes.
+    // One byte less trips the output limit and the whole-case guard at once: the
+    // limit sits above the guard on `consumed > bytes.len`.
     try std.testing.expectError(
         error.TooManyOutputValues,
         first_case(over[0 .. 16_412 - 1], .f32),
     );
-    // The bound exactly is refused by nothing: 4 096 values cost 4 096 x 4 = 16 384 bytes of
-    // output, and the whole case costs 16 + 4 + 4 + 16 384 = 16 408 bytes. That is what pins
-    // `>` on this bound and not `>=`.
+    // The bound exactly is refused by nothing: 4 096 values cost 16 384 bytes.
     var at: [16_408]u8 = undefined;
     @memcpy(at[0..16], &header(0, 1, 1, sample.case_output_values_max));
     var walk = try sample.Cases.init(&at, .f32);
@@ -397,12 +316,10 @@ test "a declared output value count over the limit is refused before it is price
     assert(one != null);
     assert(one.?.output_bytes == 16_384); // 4 096 values at four bytes each
     assert(walk.rest.len == 0); // and the buffer is exactly that case
-    // The two count guards sit above this one: a header past the element bound and past the
-    // output bound answers `TooManyElements`, and one past the row bound and past the output
-    // bound answers `TooManyRows`. Those limits in the other order answer
-    // `TooManyOutputValues` for the same sixteen bytes.
-    const past_elements = sample.case_vector_elements_max + 1; // 4 097, one past the bound
-    const past_rows = sample.case_row_count_max + 1; // 17, one past the row bound
+    // The two count guards sit above this one: past the element bound and past the
+    // output bound answers `TooManyElements`; past the row bound, `TooManyRows`.
+    const past_elements = sample.case_vector_elements_max + 1;
+    const past_rows = sample.case_row_count_max + 1;
     try std.testing.expectError(
         error.TooManyElements,
         first_case(&header(0, past_elements, 1, past_output), .f32),
@@ -414,16 +331,12 @@ test "a declared output value count over the limit is refused before it is price
 }
 
 test "more cases than the limit are refused, not walked to their end" {
-    // `matvec.bin` plus its own first case again: six well-formed cases that cover the buffer
-    // exactly, where the limit allows five.
+    // `matvec.bin` plus its own first case again: six well-formed cases, five allowed.
     const six = matvec_bin ++ matvec_bin[0..33_424];
     assert(six.len == 263_264); // five cases of the file plus its first case again
     try std.testing.expectError(error.CasesCountTooLarge, drain(six, null));
-    // `matvec.bin` twice: ten cases, every one of them agreeing with its own sizes, so nothing
-    // but the limit can stop this walk.
     try std.testing.expectError(error.CasesCountTooLarge, drain(matvec_bin ++ matvec_bin, null));
-    // Five cases are allowed: a guard that fired one case earlier would stop here, and one that
-    // fired only above the limit would walk a six-case file to its end.
+    // Five cases are allowed: a guard that fired one case earlier would stop here.
     var walk = try sample.Cases.init(matvec_bin, null);
     var handed: u32 = 0;
     while (try walk.next()) |_| handed += 1;
@@ -445,8 +358,7 @@ test "the cases of a file cover it exactly, and a cut file is refused" {
         try std.testing.expectEqual(@as(u64, 0), walk.rest.len); // the cases cover the file
         try std.testing.expectEqual(file.bytes.len, covered); // and every byte of it is a case
     }
-    // The last 128 bytes of `matvec.bin` are its bf16 case's output section: with them gone the
-    // fifth case is cut, and only a walk that read four whole ones reaches the cut.
+    // The last 128 bytes of `matvec.bin` are its bf16 case's output section.
     var cut = try sample.Cases.init(matvec_bin[0..229_712], null);
     var read: u32 = 0;
     while (read < sample.case_count_max) : (read += 1) {
@@ -457,7 +369,6 @@ test "the cases of a file cover it exactly, and a cut file is refused" {
         assert(one != null);
     }
     try std.testing.expectEqual(@as(u32, 4), read); // four cases read before the refusal
-    // One byte gone from the end of `rms_norm.bin`: its single case no longer fits.
     try std.testing.expectError(
         error.TruncatedCase,
         first_case(rms_norm_bin[0 .. 30_736 - 1], .f32),
@@ -506,8 +417,6 @@ test "the op golden files are pinned bit for bit" {
     for (files) |file| {
         try std.testing.expectEqual(file.checksum, sample.checksum(file.bytes));
     }
-    // The three files hash apart, so a table that paired a file with another file's checksum
-    // would be caught here and not only by the walk of the file it sits in.
     assert(sample.checksum(rms_norm_bin) != sample.checksum(swiglu_bin));
     assert(sample.checksum(swiglu_bin) != sample.checksum(matvec_bin));
 }
@@ -546,17 +455,11 @@ test "the README names the tensors, the metadata and the ggml build the run reco
     for (named) |name| {
         try std.testing.expect(std.mem.indexOf(u8, ops_readme, name) != null);
     }
-    // And every file of the set is named by the generated document: the table's rows and the
-    // document's Cases rows are the same set, so an op file whose bytes no section of the README
-    // accounts for fails here, whichever way the two lists came apart.
     for (ops_table.entries) |item| {
         try std.testing.expect(std.mem.indexOf(u8, ops_readme, item.file) != null);
     }
-    // The order `run.sh` appends the nine programs' ten stdouts in is a fact about these bytes:
-    // the Cases rows the three case-framing programs print, then the metadata and accuracy block
-    // the second matvec run prints, then the sections the six second-framing programs print. A
-    // program moved along either of those loops, or that second matvec run moved among them, fails
-    // one of the asserts below.
+    // The order `run.sh` appends the ten programs' eleven stdouts in is a fact about
+    // these bytes: the Cases rows, then the accuracy block, then the second framing.
     const swiglu_row = std.mem.indexOf(u8, ops_readme, "| swiglu.bin | swiglu |") orelse
         return error.TestUnexpectedResult; // the last row of the Cases table
     const accuracy = std.mem.indexOf(u8, ops_readme, "## Matvec accuracy") orelse
@@ -579,12 +482,9 @@ test "the README names the tensors, the metadata and the ggml build the run reco
         "## Hyper-connections (the second framing's sixth case kind)",
     ) orelse return error.TestUnexpectedResult; // the sixth second-framing section
     assert(swiglu_row < accuracy and accuracy < rope_section); // the order the file reads
-    // Each section follows the one the program before it appended: the hyper-connection section of
-    // the last program in that loop comes after the dense-attention section.
+    // Each section follows the one the program before it appended.
     assert(rope_section < step_section and step_section < attn_section);
     assert(attn_section < hc_section);
-    // The generator's own fallback for a name it could not read: its absence is what makes the
-    // lines above a fact about this model rather than a placeholder the run left in.
     try std.testing.expectEqual(@as(u32, 0), count(ops_readme, "unknown"));
     try std.testing.expectEqual(@as(u32, 0), count(ops_readme, "not found"));
 }

@@ -1,13 +1,8 @@
-//! The golden bytes of one head of the DeltaNet causal conv1d, `ops/conv1d.bin`.
-//!
-//! The window, the kernel rows and the output of `ggml_ssm_conv` with a kernel of 4 taps, for the
-//! first 128 of the model's 10 240 conv channels, the kernel read from the model tensor
-//! `blk.0.ssm_conv1d.weight`. A case's input section holds the state before and the new token
-//! column, its output section what the conv wrote, and the state after is the window's last three
-//! columns of every channel. The dot re-derived here is ggml's f32 loop
-//! (ggml/src/ggml-cpu/ops.cpp:9741-9750), so a byte that moved in the generator moves
-//! here too, and four of its tests hand the same two cases to `src/ops/conv1d.zig` and
-//! compare its 128 outputs and the state it leaves with that record.
+//! The golden bytes of one head of the DeltaNet causal conv1d, `ops/conv1d.bin`: the window, the
+//! kernel rows and the output of `ggml_ssm_conv` with a kernel of 4 taps, for the first 128 of the
+//! model's 10 240 conv channels, the kernel read from the model tensor `blk.0.ssm_conv1d.weight`.
+//! A case's input section holds the state before and the new token column, its output section what
+//! the conv wrote, and the state after is the window's last three columns of every channel.
 const std = @import("std");
 const sample = @import("sample.zig");
 const compare = @import("compare.zig"); // the unwritten-slot pattern an op output starts at
@@ -36,13 +31,11 @@ comptime {
     assert(conv1d_bin.len == 9_248);
     assert(conv1d_bin.len == 2 * case_bytes); // the framing's two cases
     assert(case_bytes == sample.op_header_bytes + window_bytes + kernel_bytes + output_bytes);
-    // Each case's three sections tile it, and the two cases tile the file: no gap, no overlap.
     assert(window_bytes == window_values * sample.f32_bytes_per_element);
     assert(kernel_bytes == window_values * sample.f32_bytes_per_element);
     assert(output_bytes == channel_count * sample.f32_bytes_per_element);
     assert(state_values == channel_count * state_columns); // the state the op is handed
-    // The taps the op is handed are the ones the case's own counts price: 512 kernel values
-    // over 128 channels is 4 per channel, the model's `ssm_d_conv`.
+    // The taps the op is handed are what the case's own counts price: 512 over 128.
     assert(taps == sample.op_aux_count_max / channel_count);
 }
 
@@ -77,9 +70,10 @@ fn fill(bytes: []const u8, out: []f32) void {
     for (0..out.len) |i| out[i] = value(bytes, i);
 }
 
-/// Test helper: ggml's f32 dot for the token in window `column` of one channel, summing taps 0..3
-/// in tap order with `float sumf = 0.0f` (ggml/src/ggml-cpu/ops.cpp:9741-9750). The window is
-/// `columns` columns wide and channel fastest, the kernel is `taps` values per channel.
+/// Test helper: ggml's f32 dot for the token in window `column` of one channel, summing
+/// taps 0..3 in tap order with `float sumf = 0.0f`. Ported from ggml-cpu/ops.cpp,
+/// `ggml_compute_forward_ssm_conv_f32`. The window is `columns` columns wide and channel
+/// fastest, the kernel is `taps` values per channel.
 fn conv_dot(
     window: []const f32,
     columns: u64,
@@ -153,9 +147,7 @@ test "the two conv cases are framed as their header says and sit where the byte 
         try std.testing.expectEqual(window_bytes, got.input.len);
         try std.testing.expectEqual(kernel_bytes, got.aux.len);
         try std.testing.expectEqual(output_bytes, got.output.len);
-        // The walk hands out the case whose bytes the byte map puts at this offset.
         try std.testing.expectEqual(section(number, 16, window_bytes).ptr, got.input.ptr);
-        // Each step leaves exactly the cases that have not been read.
         const left: u64 = conv1d_bin.len - (number + 1) * case_bytes;
         try std.testing.expectEqual(left, walk.rest.len);
     }
@@ -185,7 +177,6 @@ test "case 0 starts from a zero state and every channel's token is its window's 
     }
     try std.testing.expectEqual(@as(u64, 0), stateless); // 384 state words, all zero bits
     try std.testing.expectEqual(@as(u64, 0), blank_token); // 128 drawn tokens, none zero
-    // The window's first and last channel of each case: the state words, then the token word.
     const want = [4][4]u32{
         .{ 0x00000000, 0x00000000, 0x00000000, 0x3f6a331e }, // case 0, channel 0
         .{ 0x00000000, 0x00000000, 0x00000000, 0x3f3d82a8 }, // case 0, channel 127
@@ -212,9 +203,6 @@ test "both cases convolve the same kernel rows and they are the model's" {
         if (word(first, i) & 0x007f_ffff == 0) zero += 1;
         if (word(first, i) == 0) blank += 1;
     }
-    // The kernel values are 16-bit shifts of the model's bf16 rows: five of the 512 words are
-    // exact powers of two, so their 23 mantissa bits are zero and the other 507 are not. None of
-    // the 512 words is a zero value: these channels of the model's kernel have no dead tap.
     try std.testing.expectEqual(@as(u64, 5), zero);
     try std.testing.expectEqual(@as(u64, 0), blank);
     const want = [2][4]u32{
@@ -277,9 +265,7 @@ test "changing a value after the current token leaves the recorded output unchan
     fill(section(0, 16, window_bytes), &window);
     var kernel_values: [window_values]f32 = undefined;
     fill(kernel, &kernel_values);
-    // The same window with one more column per channel after the recorded token's column, filled
-    // twice: with the drawn token of case 1, and with 1e30. `columns` is the stride, so channel j
-    // reads 5 * j .. 5 * j + 4 and its recorded token stays at 5 * j + 3.
+    // The same window with one more column per channel, after the recorded token's.
     const columns: u64 = taps + 1;
     var extended: [channel_count * 5]f32 = undefined;
     for (0..channel_count) |channel| {
@@ -297,17 +283,14 @@ test "changing a value after the current token leaves the recorded output unchan
         var same: u64 = 0;
         var next_differs: u64 = 0;
         for (0..channel_count) |channel| {
-            // The recorded token is column 3 of the wider window; the future column is 4.
             const held: u32 = @bitCast(conv_dot(&extended, columns, channel, 3, &kernel_values));
             const later: u32 = @bitCast(conv_dot(&extended, columns, channel, 4, &kernel_values));
             if (word(out0, channel) == held) same += 1;
             if (word(out0, channel) != later) next_differs += 1;
         }
-        // The recorded output does not move, and the future column is read - by the next token.
         try std.testing.expectEqual(@as(u64, channel_count), same);
         try std.testing.expectEqual(@as(u64, channel_count), next_differs);
     }
-    // A column at or before the token does move the output: case 1's state is not zero.
     var drawn: [window_values]f32 = undefined;
     fill(section(1, 16, window_bytes), &drawn);
     var kernel1: [window_values]f32 = undefined;
@@ -336,9 +319,6 @@ test "the state after is the window's last three columns and not its first three
     var kernel: [window_values]f32 = undefined;
     fill(section(1, 16, window_bytes), &window);
     fill(section(1, 16 + window_bytes, kernel_bytes), &kernel);
-    // Case 0 starts from the zero state, so its record says where the new token sits: columns 0, 1
-    // and 2 hold that state and column 3 holds the token. The three columns that survive for the
-    // next token are therefore the last three, and they end with the token.
     const zero_state = section(0, 16, window_bytes);
     var newest_last: u64 = 0;
     for (0..channel_count) |channel| {
@@ -348,9 +328,6 @@ test "the state after is the window's last three columns and not its first three
         if (blank and word(zero_state, base + 3) != 0) newest_last += 1;
     }
     try std.testing.expectEqual(@as(u64, channel_count), newest_last);
-    // What the next token reads: the last three columns shifted down one slot, plus that token's
-    // own value in the slot after them. Reading the first three columns instead moves every
-    // channel's output, so the band the record keeps is not a choice nothing can tell apart.
     var tail_moves: u64 = 0;
     var tail_bytes: u64 = 0;
     for (0..channel_count) |channel| {
@@ -361,14 +338,11 @@ test "the state after is the window's last three columns and not its first three
             next_from_tail += window[base + 1 + column] * kernel[base + column];
             next_from_head += window[base + column] * kernel[base + column];
         }
-        // The new token's term is the same in both readings, so only the state band differs.
         next_from_tail += 1.0 * kernel[base + 3];
         next_from_head += 1.0 * kernel[base + 3];
         const tail_bits: u32 = @bitCast(next_from_tail);
         const head_bits: u32 = @bitCast(next_from_head);
         if (tail_bits != head_bits) tail_moves += 1;
-        // The tail is the bytes at elements 4 * j + 1 .. 4 * j + 3, and for every channel of the
-        // case that drew its state they are not the bytes at 4 * j .. 4 * j + 2.
         if (!std.mem.eql(u8, bytes_at(base, 1), bytes_at(base, 0))) tail_bytes += 1;
     }
     try std.testing.expectEqual(@as(u64, channel_count), tail_moves);
@@ -410,8 +384,6 @@ test "the state the op leaves is every channel's window without its oldest colum
         split(&window, &state, &token);
         var made: [channel_count]f32 = @splat(unwritten);
         try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps));
-        // Channel j's three columns hold the words at 4 * j + 1, 4 * j + 2 and 4 * j + 3: each one
-        // moved a slot towards the past, and the token took the newest slot.
         var kept: u64 = 0;
         for (0..channel_count) |channel| {
             for (0..state_columns) |column| {
@@ -420,10 +392,6 @@ test "the state the op leaves is every channel's window without its oldest colum
             }
         }
         try std.testing.expectEqual(@as(u64, state_values), kept); // 384 columns, all of them
-        // Case 0 came from the zero state, so the same comparison says which end of the state the
-        // token entered: its two oldest columns keep the zero bits they came with and its newest
-        // holds the token's own word, which is never zero. A state left where it was, or shifted
-        // the other way, fails here.
         if (number == 0) {
             for (0..channel_count) |channel| {
                 const oldest = @as(u32, @bitCast(state[channel * state_columns]));
@@ -441,9 +409,8 @@ test "the state the op leaves is every channel's window without its oldest colum
 }
 
 test "a state read one column late answers nothing the record holds" {
-    // The other reading of the same input section: channel j's state taken as columns 1 to 3, the
-    // token's own column included and the oldest column dropped, and the token handed to the op as
-    // it is. Every channel then answers a different sum.
+    // The other reading of the same input section: channel j's state taken as columns
+    // 1 to 3, the token's own column included and the oldest column dropped.
     var window: [window_values]f32 = undefined;
     var kernel_values: [window_values]f32 = undefined;
     fill(section(1, 16, window_bytes), &window);
@@ -466,8 +433,8 @@ test "a state read one column late answers nothing the record holds" {
 }
 
 test "a kernel row read in the other tap order answers nothing the record holds" {
-    // Both cases with every channel's four taps reversed: the window keeps its order, so the oldest
-    // column is multiplied by what was tap 3 and the token by tap 0.
+    // Both cases with every channel's four taps reversed: the window keeps its order,
+    // so the oldest column is multiplied by what was tap 3 and the token by tap 0.
     var window: [window_values]f32 = undefined;
     var state: [state_values]f32 = undefined;
     var token: [channel_count]f32 = undefined;
@@ -502,7 +469,6 @@ test "a case header shorter than its 16 bytes is refused" {
 }
 
 test "a case that names an op this framing does not define is refused" {
-    // Through the single-case reader, whose `expected` parameter names the kind of the file.
     const foreign = case_header(sample.op_id_mrope, 512, 512, 128);
     try std.testing.expectError(
         error.UnknownOp,
@@ -513,15 +479,12 @@ test "a case that names an op this framing does not define is refused" {
         error.UnknownOp,
         sample.read_op_case(&outside, op_id_conv1d),
     );
-    // Through the walk, which names the kind in `init`. Each buffer here holds the whole 4 624
-    // bytes its header prices, so the id guard answers and not the length guard that follows it.
     var room: [case_bytes]u8 = undefined;
     @memset(&room, 0x5c); // three sections; no guard reads their bytes
     room[0..16].* = foreign;
     try std.testing.expectError(error.UnknownOp, drain(&room));
     room[0..16].* = outside;
     try std.testing.expectError(error.UnknownOp, drain(&room));
-    // The file's own id read with the other byte order is a foreign id too.
     var reversed: [case_bytes]u8 = undefined;
     @memcpy(reversed[0..16], conv1d_bin[0..16]);
     std.mem.writeInt(u32, reversed[0..4], 0x0200_0000, .little); // `2` written far-end first
@@ -532,13 +495,11 @@ test "a case that names an op this framing does not define is refused" {
         sample.read_op_case(&reversed, op_id_conv1d),
     );
     try std.testing.expectError(error.UnknownOp, drain(&reversed));
-    // The real file, walked as the other op this framing defines: it refuses at its first case.
     var other = try sample.OpCases.init(conv1d_bin, sample.op_id_mrope);
     try std.testing.expectError(error.UnknownOp, other.next());
 }
 
 test "the conv id is read as the little-endian number it is" {
-    // The constant is the first word of the file, read little-endian as the reader reads it.
     try std.testing.expectEqual(op_id_conv1d, std.mem.readInt(u32, conv1d_bin[0..4], .little));
     const magic = [4]u8{ 0x02, 0x00, 0x00, 0x00 };
     try std.testing.expectEqualSlices(u8, &magic, conv1d_bin[0..4]);
@@ -618,7 +579,6 @@ test "the aux limit prices 512 values and refuses the 513th" {
 }
 
 test "a file cut inside a case is refused" {
-    // A buffer shorter than the case its own header prices: both entry points refuse it.
     for ([_]u64{ 16, 20, 4_623 }) |length| {
         try std.testing.expectError(
             error.TruncatedOpCase,
@@ -626,8 +586,6 @@ test "a file cut inside a case is refused" {
         );
         try std.testing.expectError(error.TruncatedOpCase, drain(conv1d_bin[0..length]));
     }
-    // A whole case followed by a cut one: the single reader answers the case it has and hands back
-    // the tail, so it is the walk that refuses the file.
     const got = try sample.read_op_case(conv1d_bin[0..6_000], op_id_conv1d);
     try std.testing.expectEqual(@as(u64, 6_000 - case_bytes), got.rest.len);
     try std.testing.expectError(error.TruncatedOpCase, drain(conv1d_bin[0..6_000]));
@@ -664,10 +622,8 @@ test "the README names the sources and every parameter the case is built from" {
         // names the whole 4-column window, not one head's column.
         "element_count, aux_count, output_count} = {2, 512, 512, 128}",
     };
-    // The rest of the paragraph's generated numbers: the three section counts the sentence above
-    // goes on to state, the window's channel and column counts from the paragraph before it, the
-    // state's own columns, and the per-case table row both cases are written with. Each is a
-    // separate argument of a generator `printf`, so no tuple of counts ties it to the header.
+    // The rest of the paragraph's generated numbers: the three section counts, the
+    // window's channel and column counts, the state's own columns, and the table row.
     const numbers = [_][]const u8{
         "section holds the 512 values of the window ggml read",
         "the second the 512 kernel values of",
