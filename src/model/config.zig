@@ -43,6 +43,7 @@ pub const Error = error{
     PleEmbeddingLengthZero, // a PLE embedding with no width holds nothing
     PleNgramSizeInvalid, // an n-gram length the PLE op does not implement
     PleHeadCountInvalid, // a PLE head count outside what its op addresses
+    PleHeadCountMismatch, // head_count is not (ngram_size - 1) * heads_per_ngram
     InvalidArrayElementType, // the array under an array key holds elements of another type
     InvalidArrayLength, // the array's element count is not the count this key must hold
     PleLayerOutOfRange, // a PLE layer index negative, or at or past `block_count`
@@ -188,6 +189,8 @@ pub const Ple = struct {
     embedding_length_per_layer_input: u32 = 0,
     /// Derived, never read: `(ngram_size - 1) * heads_per_ngram`, which the reference derives the
     /// same way (`src/models/qwen4exp.cpp:95`). Zero says the file declared no PLE block.
+    /// `read_ple` always stores that product; `validate` refuses a hand-built group whose count
+    /// differs from it, so every consumer that indexes an array by it reads the product.
     head_count: u32 = 0,
     /// The one layer index the `qwen4exp.ple.layers` array holds, 0 when the file declares no PLE
     /// block. The reference loops that array but refuses a second entry
@@ -212,6 +215,7 @@ comptime {
     // The length is a fact of the field types, so the compiler checks it and no input can.
     const no_ple: Ple = std.mem.zeroes(Ple);
     assert(no_ple.head_offsets.len == no_ple.head_vocab_sizes.len);
+    assert(no_ple.head_offsets.len == ple_head_count_max); // the cap `validate` bounds by
 }
 
 /// Which kind of mixer one layer runs — the two kinds the reference sets per layer in its
@@ -393,9 +397,9 @@ fn read_ple(file: *const gguf.File, gate_key: []const u8, block_count: u32) Erro
 /// overflow: a size past the bound answers this error rather than a panic. The bound is
 /// `ple_head_range_max` rather than `maxInt(u32)`: the row index is signed. `validate` runs this
 /// over the whole `Config`, so a `Config` assembled by hand is bounded the same way as one read
-/// out of a file; the caller has bounded `head_count` by the two fields' own length, which is what
-/// the assert below is paired with.
-pub fn check_ple_head_ranges(ple: *const Ple) Error!void {
+/// out of a file, and it has bounded `head_count` by the two fields' own length before the walk
+/// below runs, which is what the assert there is paired with.
+fn check_ple_head_ranges(ple: *const Ple) Error!void {
     // Precondition: the count the walk runs to is bounded by the number the fields' own length is
     // sized to, one number named in two places -- `src/ops/ple_rows.zig` and `Ple` above.
     assert(ple.head_count <= ple.head_offsets.len);
@@ -564,12 +568,20 @@ pub fn validate(config: *const Config) Error!void {
     // The head count indexes the two per-head arrays, so it is bounded by their own length before
     // any walk of them runs.
     if (ple.head_count > ple.head_offsets.len) return error.PleHeadCountInvalid;
+    // The count is the one the two factors the file declares derive. `read_ple` stores only that
+    // product, so this guard is a hand-built `Config`'s: every later layer sizes and indexes its
+    // per-head arrays by `head_count`, and a count no `(ngram_size - 1) * heads_per_ngram` gives
+    // is a set of counts no model has. The product is taken in `u64` because `*` on a `u32` traps,
+    // and the subtraction is safe because the n-gram guard above refused everything below 2.
+    const derived: u64 = @as(u64, ple.ngram_size - 1) * @as(u64, ple.heads_per_ngram);
+    if (derived != @as(u64, ple.head_count)) return error.PleHeadCountMismatch;
     if (ple.layers >= config.block_count) return error.PleLayerOutOfRange; // a layer of this model
     try check_ple_head_ranges(ple);
     // Postcondition: the two arrays a consumer indexes by `head_count` hold the slots it names.
     assert(ple.head_count <= ple.head_offsets.len);
     assert(ple.layers < config.block_count); // Paired with the guard, in the field's own width.
     assert(ple.ngram_size <= ple.layer_multipliers.len); // the other array these counts price
+    assert(ple.head_count == derived); // Paired with the guard that compared the product.
 }
 
 /// Does `group` tile `count` exactly? The zero guard comes first **because it divides next**:

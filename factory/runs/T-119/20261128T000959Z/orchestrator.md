@@ -1,0 +1,4 @@
+- 00:10:03Z started T-119: `Config.validate` checks the PLE head count against the n-gram counts (branch factory/T-119-20261128T000959Z, base 8dfa1c526b21)
+- 00:46:40Z applied the plan's code: 3 applied, 0 not
+- 01:02:53Z round 1: fitness gates pass
+- 01:18:09Z round 1: evaluator verdict APPROVE

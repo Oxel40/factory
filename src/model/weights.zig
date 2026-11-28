@@ -1490,8 +1490,10 @@ test "a PLE head table the config refuses is never priced" {
 
     // `model/config.zig` stores the two arrays the sums come from at `ple_head_count_max` slots,
     // which `src/ops/ple_rows.zig:27` prices at 64, so 64 heads is the most the walk can read. Its
-    // highest pair is the head starting at row 630 and holding 7, which reaches row 637.
+    // highest pair is the head starting at row 630 and holding 7, which reaches row 637. The two
+    // factors derive that count: n-grams of 2 over 64 heads per n-gram.
     var full_heads: Config = fix_config();
+    full_heads.ple.heads_per_ngram = 64;
     full_heads.ple.head_count = 64;
     for (0..64) |head| {
         full_heads.ple.head_offsets[head] = head * 10;
@@ -1516,9 +1518,20 @@ test "a PLE head table the config refuses is never priced" {
     try std.testing.expectEqual(@as(?Error, error.PleHeadCountInvalid), refused.reason);
     try std.testing.expectEqualStrings("", refused.trace.name_of()); // no lookup happened
 
+    // A `head_count` its two factors do not derive: 3 is what (2 - 1) * 3 gives and the config
+    // names 2, so the count that indexes the two arrays matches no model. The config answers its
+    // own name for it, through `derived` and through `bind_layer` alike.
+    var no_shape: Config = fix_config();
+    no_shape.ple.heads_per_ngram = 3;
+    var shape_binder: Binder = Binder.init(&no_shards, &no_shape);
+    try std.testing.expectError(error.PleHeadCountMismatch, shape_binder.derived());
+    const refused_shape: Fix_answer = try fix_bind_layer(fix_all, &no_shape, 0);
+    try std.testing.expectEqual(@as(?Error, error.PleHeadCountMismatch), refused_shape.reason);
+
     // A pair whose sum would overflow the `u64` it is added in: each half is bounded before the
     // sum is taken, in the config's own check, and that is the answer the binder passes on.
     var wrapped: Config = fix_config();
+    wrapped.ple.heads_per_ngram = 1; // (2 - 1) * 1 = the one head the walk reads
     wrapped.ple.head_count = 1;
     wrapped.ple.head_offsets[0] = std.math.maxInt(u64);
     wrapped.ple.head_vocab_sizes[0] = 1;
@@ -1528,6 +1541,7 @@ test "a PLE head table the config refuses is never priced" {
     // The same pair one row short of the row index the gather addresses, summing to exactly that
     // bound: a guard of `>=` there would refuse a config whose table is not one row too large.
     var at_rows: Config = fix_config();
+    at_rows.ple.heads_per_ngram = 1; // (2 - 1) * 1 = the one head the walk reads
     at_rows.ple.head_count = 1;
     at_rows.ple.head_offsets[0] = model_config.ple_head_range_max - 1;
     at_rows.ple.head_vocab_sizes[0] = 1;

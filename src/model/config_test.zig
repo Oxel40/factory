@@ -23,7 +23,6 @@ const injects_ple = config_module.injects_ple;
 const layer_kind = config_module.layer_kind;
 const is_full_attention = config_module.is_full_attention;
 const get_int_array = config_module.get_int_array;
-const check_ple_head_ranges = config_module.check_ple_head_ranges;
 const validate = config_module.validate; // the function every test in the block below calls
 const ple_head_count_max = config_module.ple_head_count_max;
 const key_ple_layers = config_module.key_ple_layers;
@@ -1200,18 +1199,19 @@ test "injects_ple names exactly the layer the `ple.layers` array holds" {
 test "a PLE head size past the row index is refused before that sum is taken" {
     // The fixture cannot express this pair: `Element_at.value` is `i64`, so the largest size a
     // broken row can carry is `maxInt(i64)`, and the bound plus that still fits a `u64` -- that sum
-    // would not trap. The call goes to the guard directly, the way the test below goes to the array
-    // reader. The offset is at the bound and the size is `maxInt(u64)`, the pair whose sum would
-    // trap: without the size half of the guard, `offset + size` is a `u64` overflow and the answer
-    // is `panic: integer overflow`, not the `PleHeadRangeInvalid` the test asks for.
-    var ple: Ple = .{};
-    // A `Ple` assembled field by field starts where `read_ple` starts: every field at zero, the
-    // three array fields included, which is the answer a file with no PLE block gives back.
-    try std.testing.expectEqual(std.mem.zeroes(Ple), ple);
-    ple.head_count = 1;
-    ple.head_offsets[0] = ple_head_range_max; // `maxInt(i32)`, the bound itself
-    ple.head_vocab_sizes[0] = std.math.maxInt(u64); // past any bound the sum could hold
-    try std.testing.expectError(error.PleHeadRangeInvalid, check_ple_head_ranges(&ple));
+    // would not trap. The `Config` assembled field by field can: the offset is at the bound and
+    // the size is `maxInt(u64)`, the pair whose sum would trap. Without the size half of the
+    // guard, `offset + size` is a `u64` overflow and the answer is `panic: integer overflow`, not
+    // the `PleHeadRangeInvalid` asked for -- and `validate` is the only way a caller reaches that
+    // walk, so it is the entry point this pair is handed to.
+    var huge: Config = try hand_config();
+    huge.ple.head_offsets[0] = ple_head_range_max; // `maxInt(i32)`, the bound itself
+    huge.ple.head_vocab_sizes[0] = std.math.maxInt(u64); // past any bound the sum could hold
+    try expect_refuses(huge, error.PleHeadRangeInvalid);
+
+    // The other five heads keep the baseline's pair, so the walk runs over 6 heads and stops at
+    // the offending one rather than at a single-head block.
+    try std.testing.expectEqual(@as(u32, 6), huge.ple.head_count);
 }
 
 test "an array read zeroes the caller's slots past the elements the file holds" {
@@ -1238,8 +1238,8 @@ test "an array read zeroes the caller's slots past the elements the file holds" 
 /// `Error!Config` so that the `try validate` at the end of this helper is the precondition that the
 /// baseline passes every check its tests below break one at a time. The two counts every guard
 /// compares are different numbers here: 6 blocks tiled by an interval of 3, 4 attention heads over
-/// 2 KV heads, 5 experts of which 2 are used, and a PLE block of 6 heads over n-grams of 4,
-/// injected at layer 5, the last block.
+/// 2 KV heads, 5 experts of which 2 are used, and a PLE block of 6 heads over n-grams of 3 --
+/// (3 - 1) * 3 -- injected at layer 5, the last block.
 fn hand_config() Error!Config {
     var config: Config = std.mem.zeroes(Config);
     config.block_count = 6;
@@ -1267,8 +1267,8 @@ fn hand_config() Error!Config {
     config.indexer_head_count = 2;
     config.indexer_key_length = 2;
     config.indexer_top_k = 4;
-    config.ple.ngram_size = 4;
-    config.ple.heads_per_ngram = 3; // the count `read_ple` would derive 6 heads from
+    config.ple.ngram_size = 3;
+    config.ple.heads_per_ngram = 3; // (3 - 1) * 3 = the 6 heads the block declares
     config.ple.conv_kernel = 2;
     config.ple.embedding_length_per_layer_input = 16;
     config.ple.head_count = 6;
@@ -1337,6 +1337,7 @@ test "the PLE head count is bounded by the length of the two arrays it indexes" 
     // The array's own length, at it: `ple_head_count_max` is what `head_offsets` and
     // `head_vocab_sizes` are declared with, so 64 heads is the most the walk can read.
     var full: Config = try hand_config();
+    full.ple.heads_per_ngram = 32; // (3 - 1) * 32 = the 64 heads declared
     full.ple.head_count = ple_head_count_max;
     try validate(&full);
 
@@ -1348,6 +1349,54 @@ test "the PLE head count is bounded by the length of the two arrays it indexes" 
         past.ple.head_count = heads;
         try expect_refuses(past, error.PleHeadCountInvalid);
     }
+
+    // A count the two factors do derive and the arrays still have no room for: 66 is (3 - 1) * 33,
+    // so nothing is inconsistent here and only the arrays' own length refuses it. That bound keeps
+    // its own input beside the guard that compares the product.
+    var wide: Config = full;
+    wide.ple.heads_per_ngram = 33;
+    wide.ple.head_count = 66;
+    try expect_refuses(wide, error.PleHeadCountInvalid);
+}
+
+test "a PLE head count its two factors do not derive is refused, and one they do is not" {
+    // One head fewer and one head more than the 6 that the baseline's (3 - 1) * 3 derives. A count
+    // bounded only by the two arrays' length lets both through.
+    for ([_]u32{ 5, 7 }) |heads| {
+        var off: Config = try hand_config();
+        off.ple.head_count = heads;
+        try expect_refuses(off, error.PleHeadCountMismatch);
+    }
+
+    // Three literals per row, so a change to the product moves no count along with its factors and
+    // survives: the same 6 heads come from n-grams of 3 over 3, of 2 over 6, and of 4 over 2, and 8
+    // heads from 3 over 4. Taking `heads_per_ngram - 1` instead, or adding the two counts instead
+    // of multiplying them, refuses one of these four rows that the file's own derivation accepts.
+    const Shape = struct { ngram: u32, per_ngram: u32, heads: u32 };
+    for ([_]Shape{
+        .{ .ngram = 3, .per_ngram = 3, .heads = 6 },
+        .{ .ngram = 2, .per_ngram = 6, .heads = 6 },
+        .{ .ngram = 4, .per_ngram = 2, .heads = 6 },
+        .{ .ngram = 3, .per_ngram = 4, .heads = 8 },
+    }) |shape| {
+        var derived: Config = try hand_config();
+        derived.ple.ngram_size = shape.ngram;
+        derived.ple.heads_per_ngram = shape.per_ngram;
+        derived.ple.head_count = shape.heads;
+        try validate(&derived);
+    }
+
+    // `heads_per_ngram` 0 derives no heads at all while the block still names 6: that is not the
+    // zero count that stands for a model with no PLE block, so the count is refused, not skipped.
+    var no_heads: Config = try hand_config();
+    no_heads.ple.heads_per_ngram = 0;
+    try expect_refuses(no_heads, error.PleHeadCountMismatch);
+
+    // The widest `heads_per_ngram` a file can name: (3 - 1) * 4_294_967_295 is 8_589_934_590 heads,
+    // a product a `u32` would wrap. Taken wide, it is compared, and cannot land on 6 by accident.
+    var huge: Config = try hand_config();
+    huge.ple.heads_per_ngram = std.math.maxInt(u32);
+    try expect_refuses(huge, error.PleHeadCountMismatch);
 }
 
 test "a PLE head pair is bounded before its sum, at the bound and past it" {
@@ -1397,15 +1446,25 @@ test "the PLE layer index is bounded by block_count, at it and past it" {
 
 test "the PLE n-gram size is refused outside the range the op implements, at both bounds" {
     // Literals, so moving `ple_ngram_size_max` moves no input along with it. `0` is the n-gram
-    // whose count the op's own subtraction would trap on.
+    // whose count the op's own subtraction would trap on, and 0 and 1 derive no 6 heads from the
+    // baseline's factors either: their answer names this guard, so it runs ahead of the mismatch
+    // guard, and ahead of the subtraction of `ngram_size - 1` that guard takes.
     for ([_]u32{ 0, 1, 9 }) |ngram| {
         var outside: Config = try hand_config();
         outside.ple.ngram_size = ngram;
         try expect_refuses(outside, error.PleNgramSizeInvalid);
     }
-    for ([_]u32{ 2, 8 }) |ngram| { // both bounds, at them
+    // The accepted side carries its own factors, because a count the n-gram does not derive is a
+    // mismatch of its own: 6 heads come from n-grams of 2, and 21 from n-grams of 8.
+    const Shape = struct { ngram: u32, per_ngram: u32, heads: u32 };
+    for ([_]Shape{
+        .{ .ngram = 2, .per_ngram = 6, .heads = 6 },
+        .{ .ngram = 8, .per_ngram = 3, .heads = 21 },
+    }) |shape| { // both bounds of `ngram_size`, at them
         var inside: Config = try hand_config();
-        inside.ple.ngram_size = ngram;
+        inside.ple.ngram_size = shape.ngram;
+        inside.ple.heads_per_ngram = shape.per_ngram;
+        inside.ple.head_count = shape.heads;
         try validate(&inside);
     }
 }
@@ -1496,7 +1555,7 @@ test "the three relations run before the PLE group, whichever of them breaks" {
 }
 
 test "the PLE guards refuse each other's neighbour, in the order validate runs them" {
-    // Four junctions, one per pair of adjacent guards. Each config trips two guards and expects
+    // Six junctions, one per pair of adjacent guards. Each config trips two guards and expects
     // the earlier one's error, which is the only input that tells the two orders apart.
     var lengths_and_ngram: Config = try hand_config();
     lengths_and_ngram.ple.conv_kernel = 0;
@@ -1507,6 +1566,16 @@ test "the PLE guards refuse each other's neighbour, in the order validate runs t
     ngram_and_heads.ple.ngram_size = 9;
     ngram_and_heads.ple.head_count = 100;
     try expect_refuses(ngram_and_heads, error.PleNgramSizeInvalid);
+
+    var arrays_and_derived: Config = try hand_config();
+    arrays_and_derived.ple.head_count = 65; // past both arrays, and no (3 - 1) * 3 either
+    try expect_refuses(arrays_and_derived, error.PleHeadCountInvalid);
+
+    var derived_and_layer: Config = try hand_config();
+    derived_and_layer.ple.heads_per_ngram = 30; // (3 - 1) * 30 = 60, not the 64 named here
+    derived_and_layer.ple.head_count = ple_head_count_max; // at the arrays' length, so they pass
+    derived_and_layer.ple.layers = 6; // `block_count`: refused by the layer guard, if it ran
+    try expect_refuses(derived_and_layer, error.PleHeadCountMismatch);
 
     var heads_and_layer: Config = try hand_config();
     heads_and_layer.ple.head_count = 100;
