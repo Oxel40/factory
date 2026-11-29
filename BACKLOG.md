@@ -2616,6 +2616,67 @@ binder's trace naming the dimension or product that went out of range, written o
   earlier group's quantity (`factory/lessons.md`: a chain of n guards needs n−1 such inputs).
 - Every gate passes, and the mutation score of `src/model/weights.zig` does not fall.
 
+## T-131: An `expf` that matches the reference bit for bit
+status: todo
+
+Zig's runtime `@exp` on `f32` is compiler-rt's port of musl's older `expf`
+(`/usr/lib/zig/compiler_rt/exp.zig`). The golden generator links glibc 2.44's `expf` (`-lm` in
+`tests/golden/gen/run.sh`), a different algorithm: T-111 measured a 1-ulp difference, which a
+cancellation in the hyper-connection combine amplifies to 8,192 ulps at element 8,160 of
+`hc_mix`'s combine section, and the same drift shows in `swiglu` (3 ulps) and `gdn_step` (worst
+4,096). T-099 compares the whole forward pass with llama.cpp and will meet it at every layer. The
+ops should compute what the reference computes, so that a tolerance measures a real difference.
+
+Add `src/ops/exp.zig` with `expf(x: f32) f32`, and use it in place of `@exp` in every op whose
+reference path calls scalar `expf`. glibc's and current musl's `expf` share one algorithm (ARM's
+optimized-routines, table `exp2f_data`); Zig ships musl's table at
+`/usr/lib/zig/libc/musl/src/math/exp2f_data.c` (MIT). Whether a port of it, or `@exp` in `f64`
+rounded to `f32`, matches glibc on every input is a fact to measure, not to reason out: compare
+each candidate with the C library on all 2^32 inputs in a scratch program in `$TMPDIR` (not a
+test), and paste the count of inputs that differ.
+
+Some reference paths call ggml's `ggml_v_expf` SIMD polynomial instead (the softmax in
+`tests/golden/gen/dense_attn.c` says so). Those stay as they are in this task: name each one.
+
+### Acceptance
+- `expf` equals glibc's `expf` on every `f32` input: the report pastes the scratch program's
+  count of differing inputs (0) and the command that printed it.
+- Tests pin `expf` on inputs written as bit patterns: the operand at `hc_mix` element 8,160, ±0,
+  the smallest and largest finite inputs, the overflow and underflow thresholds and one input on
+  each side of them, a denormal result, NaN and ±inf.
+- Every `@exp` on an `f32` under `src/ops/` whose reference calls scalar `expf` calls `expf`
+  instead. The report lists every `@exp` that `grep -rn '@exp' src` prints with its verdict, and
+  names the `ggml_v_expf` sites it left alone.
+- Each changed op's golden ulp tolerance is set to its new measured worst, pinned by equality
+  (`factory/lessons.md`), with the before and after worst in the report. `hc_mix`'s combine
+  section falls from 8,192 ulps.
+- Every gate passes, `tests-releasesafe` included.
+
+## T-132: Split `src/model/config.zig`: reading the metadata apart from the rules of a `Config`
+status: todo
+
+`src/model/config.zig` is the top churn-times-size row of `factory/hotspots.sh`: six of the last 20
+tasks changed it, 3,710 lines in all, and M3's tasks (T-100 to T-103) add configuration to it.
+It holds two concerns, the way T-126 found its tests do: reading a `Config` out of GGUF metadata
+(`from_metadata`, the key tables, `read_ple` and the typed getters), and what a `Config` is and
+what holds of one (`Config`, `Ple`, `Layer_kind`, `validate`, `layer_kind`, `is_full_attention`,
+`injects_ple` and their helpers). Move the second into `src/model/config_rules.zig`, so a change
+to what is read and a change to what is allowed touch different files. `config_validate_test.zig`
+already tests the second concern alone.
+
+`from_metadata` calls `validate`, so `config.zig` imports `config_rules.zig` and never the other
+way: the types and the error set `validate` returns move with it (`no-import-cycles`). This is a
+move. `config.zig` re-exports every public name that moved, so no caller changes. Change no
+function body, and add no function.
+
+### Acceptance
+- Each moved declaration is byte-identical to the base: `diff` of each shows only the move.
+- `config_rules.zig` imports nothing from `src/model/`, and every caller outside
+  `src/model/config.zig` and `src/model.zig` is unchanged.
+- No file changes but `src/model/config.zig`, `src/model/config_rules.zig`, `src/model.zig`
+  (registration) and `tests/equivalent_mutants.jsonl` (claims that name a moved line, appended).
+- The `tests` metric is unchanged, and every gate passes.
+
 ## T-099: `app forward --check`: run the model and compare it with the reference, layer by layer
 status: todo
 
@@ -2772,6 +2833,9 @@ In each file:
 - A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
   `fitness/symbols.sh` lists in these files.
 - Change no code: with comments stripped, every file is identical to the base.
+- Dictate the edits as ` ```diff ` appendices against the task base, not as whole files: a diff
+  that applies to the base is the proof that only comments changed (T-116 dictated 1,698 fenced
+  lines for 281 changed).
 
 ### Acceptance
 - No comment cites a line number: with string literals blanked,
@@ -2813,6 +2877,9 @@ In each file:
 - A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
   `fitness/symbols.sh` lists in these files.
 - Change no code: with comments stripped, every file is identical to the base.
+- Dictate the edits as ` ```diff ` appendices against the task base, not as whole files: a diff
+  that applies to the base is the proof that only comments changed (T-116 dictated 1,698 fenced
+  lines for 281 changed).
 
 ### Acceptance
 - No comment cites a line number: with string literals blanked,
@@ -2850,6 +2917,9 @@ In each file:
 - A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
   `fitness/symbols.sh` lists in these files.
 - Change no code: with comments stripped, every file is identical to the base.
+- Dictate the edits as ` ```diff ` appendices against the task base, not as whole files: a diff
+  that applies to the base is the proof that only comments changed (T-116 dictated 1,698 fenced
+  lines for 281 changed).
 
 ### Acceptance
 - No comment cites a line number: with string literals blanked,
@@ -2891,6 +2961,9 @@ In each file:
 - A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
   `fitness/symbols.sh` lists in these files.
 - Change no code: with comments stripped, every file is identical to the base.
+- Dictate the edits as ` ```diff ` appendices against the task base, not as whole files: a diff
+  that applies to the base is the proof that only comments changed (T-116 dictated 1,698 fenced
+  lines for 281 changed).
 
 ### Acceptance
 - No comment cites a line number: with string literals blanked,
@@ -2929,6 +3002,9 @@ In each file:
 - A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
   `fitness/symbols.sh` lists in these files.
 - Change no code: with comments stripped, every file is identical to the base.
+- Dictate the edits as ` ```diff ` appendices against the task base, not as whole files: a diff
+  that applies to the base is the proof that only comments changed (T-116 dictated 1,698 fenced
+  lines for 281 changed).
 
 ### Acceptance
 - No comment cites a line number: with string literals blanked,
@@ -2968,6 +3044,9 @@ In each file:
 - A comment the sweep finds false is deleted or corrected, not reworded. Fix every name
   `fitness/symbols.sh` lists in these files.
 - Change no code: with comments stripped, every file is identical to the base.
+- Dictate the edits as ` ```diff ` appendices against the task base, not as whole files: a diff
+  that applies to the base is the proof that only comments changed (T-116 dictated 1,698 fenced
+  lines for 281 changed).
 
 ### Acceptance
 - No comment cites a line number: with string literals blanked,
@@ -3781,6 +3860,31 @@ comment is right. Leave it as it is.)
 >   never a longer or differently-cased spelling, unlike the command name, which is pinned against
 >   `inspector` and `INSPECT`. Add `&.{ "inspect", "m.gguf", "--metadata=x" }` and
 >   `&.{ "inspect", "m.gguf", "--METADATA" }` to that `refused` set.
+
+### From the humans (2026-11-29: T-130 retro, proposals 1, 3 and 4)
+
+> - `tests/golden/dense_attn_test.zig`, the doc comment of `rederive_head`: it lists "the dot
+>   scaled by `kq_scale`" among the steps of `ggml_compute_forward_soft_max_f32`. The scale is
+>   there (`ggml_vec_scale_f32`); the dot is not: it is the generator's `ggml_mul_mat(k, q)`, which
+>   the helper recomputes. Drop the words "the dot scaled by `kq_scale`," or say where the dot
+>   comes from.
+> - Four sentences the evaluators of T-115 and T-129 noted and no task carries: the doc comment of
+>   `aux_bytes_per_value` in `tests/golden/sample.zig` (it names the rope, router and conv kinds,
+>   and `read_op_case` prices more kinds at that constant); the `//!` header of
+>   `tests/golden/ops_table.zig` (it leaves out the readers that kind the cases);
+>   `tests/golden/gdn_step_test.zig`, "neither reads a second case" (nothing names the two); and
+>   the `//!` header of `tests/golden/ops_test.zig`, "those files" (no referent). Make each say
+>   what it means, or delete it.
+> - One-line comments that stop mid-sentence: the plan check now flags a new one (T-130 shipped
+>   six). These are the base's own, found by `comment_cut` on 2026-11-29; end each with its
+>   punctuation, or delete it where the code says it:
+>   `src/gguf/builder.zig` "signedness only; the bits written are the element's own",
+>   `src/model/config_test.zig` "every key asked for is in one of the two fixture tables" and "the
+>   group's keys too, or its reader reads a key nobody wrote", `src/model/weights.zig` "a tied
+>   `output` reuses `token_embd`'s view, so one fewer name was bound",
+>   `src/model/weights_test.zig` "the next tensor starts on an aligned byte" and "five fields plus
+>   the PLE table", `tests/golden/gdn_step_test.zig` "the byte map, in the sentence the
+>   regenerated README prints".
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
