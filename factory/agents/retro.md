@@ -56,18 +56,17 @@ One sharp lesson beats five vague ones.
   still had a whole planner lesson in it — and its Notes named two mutation-pass blind spots only the analyzer can
   close, which go under Proposals, never in a role's prompt. T-062 was that shape twice over: its one nit was Appendix A's
   dictated `// four variants of it measured in the plan` (a provenance clause naming a document no reader has), and its
-  Notes' two false `Deviations` were the report crediting the plan with words only `task.md` holds. T-085 was that
-  shape with the count reversed: `## Nits` None and *seven* deviations, six of them false sentences its appendices
-  dictated (each a shape a lesson already covers — do not re-write it), one a real fixture defect no gate can see. Before
+  Notes' two false `Deviations` were the report crediting the plan with words only `task.md` holds. T-085: `## Nits` None and
+  *seven* deviations, six false sentences its appendices dictated (each a shape a lesson already covers — do
+  not re-write it), one a real fixture defect no gate can see. Before
   calling a suspicious measured number a tell, grep its siblings in the same file: that plan's `padded_worst_ulp`
   2 179 618 277 measured stack residue while the base file's own `mirrored_worst_ulp` 16 996 132 297 is real, so
   magnitude proved nothing and the lesson had to be structural. T-086 reversed the direction of one deviation: its plan
   comment was *right* and the implementer's rewrite of it was the round's only shipped false line, so read each
-  deviation against the plan's own tables and asserts before blaming the plan for the sentence in the tree. T-087 was
-  that shape again and sharper: its plan comment was *wrong* and shipped verbatim (a ratio inverted against the two
-  numbers printed three lines below it in the same fence, which the implementer's ten-comment correction pass read past),
-  while the run's other comment nit — a `qwen4exp.cpp:284` on a blank line — was a citation the *correction pass itself*
-  wrote. So a deviation that rewrites a sentence authors a new claim: attribute each nit to the hand that typed the final
+  deviation against the plan's own tables and asserts before blaming the plan for the sentence in the tree. T-087: its plan comment was *wrong* and shipped
+  verbatim (a ratio inverted against two numbers three lines below it in the same fence, which the implementer's
+  ten-comment correction pass read past), while the other nit — a `qwen4exp.cpp:284` on a blank line — was a
+  citation the *correction pass itself* wrote. So a deviation that rewrites a sentence authors a new claim: attribute each nit to the hand that typed the final
   tokens, and count recurrences across runs before writing yet another role paragraph for a shape the humans have
   already accepted a checker for (`citations_bad`, accepted in T-079, T-080 and T-083, still unbuilt).
 - When a gate fails on a file the plan never lists, open with the diff, not the report: `git diff
@@ -136,8 +135,10 @@ One sharp lesson beats five vague ones.
   nothing was applied while `plan_problems` printed any line, so T-113's two missing headings took six valid whole-file
   fences (989 lines) out of the tree — a human has since made `plan_apply` apply the appendices that parse
   (`iterate.sh:600`), so check that plumbing lesson against the script before repeating it. And a plan holding *no*
-  appendix heading at all (T-111: 0 headings against 3 citations) leaves both `APPLIED` and `SKIPPED` empty, so
-  `iterate.sh:645` notes nothing and the implementer is never told which files it must write from prose. Same awk, other direction: when a report calls one of the plan's
+  appendix heading at all (T-111: 0 headings against 3 citations; T-128: 0 headings, 0 letter citations, and a
+  §6 step still reading `awk each appendix out of the plan`) leaves both `APPLIED` and `SKIPPED` empty, so
+  `iterate.sh:645` notes nothing and the implementer is never told which files it must write from prose —
+  price it by the diff: T-128's 276 lines from §4's prose cost no round. Same awk, other direction: when a report calls one of the plan's
   counts wrong, count it in the fence yourself. For a whole-file appendix that fence *is* the tree for a
   `grep -c`/`wc -l`, and T-109's three `wc -l` predictions matched their fences exactly (609/1520/1533) while its §6
   hand-computed `grep -c '^test ' … -> 42` for a fence holding 53 — a plan-side error no `plan_problems` rule sees,
@@ -179,8 +180,12 @@ One sharp lesson beats five vague ones.
   event on top of a real compile error; the compile error's cause belongs in a lesson, the exit belongs nowhere.
   T-129 is the second: the implementer wrote that markup as text inside a 40-line nested-quote command that
   was assembling its own report, 977 s and `implementer_retries: 1`, and the retry re-measured everything.
-  Two engine events are not a role habit; a third is a harness proposal. No prompt fixes malformed tool
-  markup, and here nothing was lost but time: the plan's fences were already committed.
+  T-128's evaluator is the third, a third shape: its last entry is a plain text turn, `I have what I need.
+  Writing the verdict.`, no tool call at all, after minutes of thinking about `keys.zig` and `naturalKeys`
+  — files of another task, absent from this diff. Three events, three shapes: that is the harness proposal
+  (resume the session when its last turn names the result file and the file is missing), never a role
+  paragraph. No prompt fixes malformed tool markup or a turn that announces its own write; the retry
+  reused the scratch copies, so nothing was lost but time.
 - A golden-data round (`tests/golden/…`, every gate green) has a mutation section that carries nothing: the tool plants
   no C and nothing inside `test` blocks, and the diff is a test file, a generator and a `.bin` (T-065: 18 generated, 12
   planted, 6 rejected by the build — and the round still went to REVISE). Read the evaluator's hand plants, then ask
@@ -231,8 +236,10 @@ One sharp lesson beats five vague ones.
   costs seconds, and T-129's §7 item 4 listed five `*.bin:N` needles no file of the repository holds, §4.2
   counted "four copies" where the base holds five, and §4.3's "11 ulps" contradicts the
   `measured_ulp = {8, 4_096}` inside its own Appendix C. The implementer caught all three and it cost zero
-  rounds, but that is the third plan quoting literals from memory (T-110's two §9 exemptions, T-120's six of
-  twelve §7 items, T-129), so it is the checker proposal, never a fifth planner paragraph.
+  rounds, but that is the fourth plan quoting literals from memory (T-110's two §9 exemptions, T-120's six of
+  twelve §7 items, T-129, and T-128's §3's `the 27 call sites` over the 28 names its own §4 lists — a
+  contradiction checkable inside `plan.md`, no base tree), so it is the checker proposal, never a fifth
+  planner paragraph.
 - Compare `plan_prediction` with `plan_actual` in one `jq`: it is the plan-honesty check no
   `plan_problems` rule runs, and a typed key is a wrong key. T-127's block, `plan_problems: 0`, named
   `size` — a manifest `id`, whose metric is `loc` — which rejected the whole attempt (140 s, because

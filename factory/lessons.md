@@ -20,8 +20,8 @@ paragraph.
   - At container scope write `comptime { assert(x); }`.
   - `zig fmt` wraps nothing: keep lines at 98 columns by hand and give a long call's arguments
     named locals.
-  - `zig build test` can print `failed command: …` and still exit 0, and a passing run prints
-    `N/N steps succeeded`, no test counts. Read the exit code. A cached run prints nothing; use
+  - `zig build test` can print `failed command: …` and still exit 0; a passing run prints `N/N
+    steps succeeded` with no test counts, and a cached run prints nothing. Read the exit code; use
     a fresh `ZIG_LOCAL_CACHE_DIR` for the log.
 - Zig compiles only what is referenced: a `pub fn` with no caller is never compiled or tested
   (T-018). Anchor code whose caller comes later with `_ = &f;` in the file's `comptime` block,
@@ -37,19 +37,19 @@ paragraph.
   (`ops.cpp:3960`): line numbers go stale and were the most common wrong fact in every review.
   `grep -rn` each symbol name in the reference checkout first (T-098 shipped `ggml_sign`; it is
   `ggml_sgn`).
-- A number, count, bit pattern, quantifier (`every`, `both`), order, comparison, or which area sits
-  above which and what imports what, in a comment is pasted from a command that measured it (for a
-  layering claim, the order in `fitness/analyzer/src/layers.zig` and a `grep` of `@import`), or left out. What a *variant* of the code would answer
+- A number, count, bit pattern, quantifier (`every`, `both`, `only`), order or comparison in a
+  comment is pasted from a command that measured it (a layering claim from the order in
+  `fitness/analyzer/src/layers.zig`), or left out. What a *variant* of the code would answer
   is measured by planting the variant and running it, never by arithmetic (T-098: both roles got
-  it wrong). A rewritten comment is a new claim; keep a base comment that is still true as it is,
-  and check that it is: a base sentence a sweep copies becomes the sweep's claim (T-114, round 1,
-  turned on `the blk.N.ple_* tensors are hc_dim wide`, base text, false for `ple_value.weight`).
+  it wrong; T-128 shipped `validate refuses that first`, true of the two PLE counts alone). A
+  rewritten comment is a new claim; keep a base comment that is still true as it is, and check that
+  it is (T-114, round 1: copied base text `the blk.N.ple_* tensors are hc_dim wide`, false for
+  `ple_value.weight`).
 - A `path:N` inside a **string literal** is data, not a comment: the needle tables of
-  `tests/golden/*_test.zig` pin the generated `ops/README.md` sentence by sentence, so deleting or
-  renumbering a needle is invisible and no gate sees it go (T-115: 11 of 24 citations; T-116: 3 of
-  13; `line_citations` counts them with the prose ones). One direction only: a citation a generator
-  stops printing fails the test that greps the README for it, so never call that pin unguarded
-  (T-129, in both the report and the Notes).
+  `tests/golden/*_test.zig` pin the generated `ops/README.md` sentence by sentence, so deleting one
+  is invisible to every gate (T-115: 11 of 24; T-116: 3 of 13; `line_citations` counts them with the
+  prose ones). One direction only: a citation a generator stops printing fails the test that greps
+  the README, so never call that pin unguarded (T-129).
 
 ### Asserts
 - An assert pins something independent: name the edit to the lines above that would make it
@@ -77,11 +77,14 @@ paragraph.
   mutant operator reassociates (T-087, T-098).
 - A value no input distinguishes pins nothing: perturb a fixture parameter, and if nothing moves,
   pin it to the artifact's own record. A sentinel that means "absent" (`head_count == 0`) needs a
-  fixture that sets the fields the sentinel skips (T-119: no input said whether a zero-count block
-  with both its factors set was accepted or refused).
-- The tool plants nothing inside `test` bodies, `comptime` blocks, `/// Test helper` bodies or
-  `assert(` lines. An index or threshold inside a test assert, and a comparison helper every
-  check routes through, need a pin of their own (T-061, T-080).
+  fixture that sets the fields it skips (T-119: nothing said whether a zero-count block with both
+  factors set was accepted or refused).
+- The tool plants nothing inside `test` bodies, `comptime` blocks, `/// Test helper` bodies,
+  `assert(` lines, or a **string literal**. An index or threshold inside a test assert, a comparison
+  helper every check routes through, and every literal the code only *reports* (a name per guard, a
+  needle per message) need a pin of their own, so a green `27 of 27 killed` says nothing about them:
+  one input per entry that can reach it, and record the entries no input can (T-061, T-080; T-128
+  added 28 quantity names and pinned 4, so swapping two adjacent ones failed no test).
 - A harness proves nothing until an input is shown reaching what it guards. Copy a harness's
   refusal tests along with its shape. A fuzz run pastes its `Coverage:` line and pins each unit
   with a counter asserted `> 0` (T-054: green at 1.19% coverage). A number a shell computes is
@@ -92,19 +95,17 @@ paragraph.
   file at the task base; about the reference by grepping it; about the real model from
   `app inspect`; about a tool by running it and pasting its output. Write `not run` rather than
   report a measurement you did not take. What a compiler *does* at an optimize level is a tool fact
-  too: plant the alternative and run it (T-111: not a fused multiply-add but LLVM constant-folding
-  `@exp` of an `@embedFile`d load).
-- A read of a bounded window says nothing about bytes past it, and a negative result from one is
-  not a fact. Reconcile the counts your own command printed: T-114 round 2 wrote `key absent from
-  the real file` over an `n_kv=67` header whose scan read 44 entries in the first 8 MiB of an
-  83 GB shard, where the key sits at byte 10 946 006. Cost a round.
+  too: plant the alternative and run it (T-111: LLVM constant-folds `@exp` of an `@embedFile`d load).
+- A read of a bounded window says nothing about bytes past it, and a negative from one is not a
+  fact. Reconcile the counts your own command printed: T-114 round 2 wrote `key absent from the real
+  file` over an `n_kv=67` header whose 8 MiB scan of an 83 GB shard read 44 entries, the key sitting
+  at byte 10 946 006.
 
 ## Planner
 - Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,
   the base hash (`git rev-parse --short HEAD`) and the `fitness-prediction` block, taken from the
   scratch copy that holds every appendix, after the last patch. Never retype a paste: T-120's
-  §6 step 8 named `88280945`, no object in the repository, where the base was `88a6744` — and that
-  hash is the base the mutation gate diffs.
+  §6 step 8 named `88280945`, no object in the repository, where the base was `88a6744`.
 - Give each fact one owner. The appendix fence owns the code; §4 and §7 name it and do not
   restate it. Dictate an index as arithmetic, not as a second literal.
 - Nothing declared may be inert: every constant and alias in a fence is read by code below it.
@@ -114,8 +115,8 @@ paragraph.
 - A sweep is defined by its class: run the gate's own grep, or a grep of the shape, over the whole
   tree and rule every hit. A list in the task is where to start, not the set (T-096).
 - In a split or move, `diff` each fence against the base text it replaces and read every hunk that
-  is not a move: T-120's fence reworded a comment it was told to carry, and left the `// test-only:`
-  line of a deleted import above an import the product uses; in a sweep the fence *is* the product, and
+  is not a move: T-120's fence reworded a comment it was told to carry and left a `// test-only:` line
+  above a live import; in a sweep the fence *is* the product, and
   T-115's three false kept sentences were reworded base text inside its fences. Before writing §9,
   grep the whole tree
   for names the change removes or re-points, and always allow appending to
