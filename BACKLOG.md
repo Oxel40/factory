@@ -2437,7 +2437,7 @@ In each file:
 
 
 ## T-130: Comments in the golden test harness, part 3: dense attention: fewer, and cite functions, not lines
-status: in-progress
+status: done
 
 A third of the product's Zig lines are comments, and about 350 of them cite reference code by
 line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
@@ -3172,7 +3172,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3707,6 +3707,29 @@ comment is right. Leave it as it is.)
 >   and name the folded operand as the inject row (`output_at(case_index, inject_at + stream)`,
 >   `:332`), not "a recorded gate" — the gate rows are `gate_at`, and their `sigmoid` does not move
 >   today.
+
+### Nits from T-130 (Comments in the golden test harness, part 3: dense attention: fewer, and cite functions, not lines)
+
+> - `tests/golden/dense_attn_test.zig:742` — `var kept: [kv_values]f32 = undefined; // one KV head's
+>   worth, to exchange the two with` is false by a factor of two: `kv_values == 3_584` is *both* KV heads
+>   (`kv_head_count * rows * head_elements`, and the comptime block asserts `kv_values == 3_584`), which
+>   is exactly what the next line pins with `expectEqual(kv_values, held)` and what `@memcpy(&kept, &k)`
+>   copies. Base text, but the task orders false comments corrected, not kept: delete the trailing
+>   comment, or write `// a copy of both KV heads, to exchange the two with`.
+> - `tests/golden/dense_attn_test.zig:78` — `/// Each case's own worst difference, and the output element
+>   where it was measured. Units: ulps.` documents two constants (`case_worst_ulp` at :79 and the
+>   undocumented `case_worst_index` at :80) but now names only ulps, so the element counts read as ulps.
+>   The base said `Units: ulps and elements`; restore that ending — no new line, same sentence.
+> - `tests/golden/dense_attn_test.zig:70` and `:75` — `Units: ulps; the head test keeps the two equal`
+>   and `Units: ulps; the gate test keeps the two equal` lost their referent when the sweep deleted the
+>   one-line docs over `mirrored_worst_index` (:71) and `shifted_gate_worst_index` (:76): read alone,
+>   "keeps the two equal" says `2_179_754_183 == 4_416`. Reword in place to name both, e.g. `keeps this
+>   and the constant below equal to what the head test measures`, without adding a line.
+> - `tests/golden/dense_attn_test.zig:437` — `// Every recorded operand is finite, and so is everything
+>   the op wrote.` overstates the loop below it: it walks `k_at` and `v_at` only, and nothing in this
+>   file checks `Q` or the gate section for finiteness. Base text, and the task owns false quantifiers:
+>   drop `Every recorded operand` to `The `K` and `V` the case records are finite, and so is everything
+>   the op wrote.`
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
