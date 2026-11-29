@@ -207,7 +207,9 @@ to principles: the run journals under `factory/runs/` hold the stories.
   all three written in a fence. A base sentence can also be false before the sweep touches it, and
   copying it makes it yours: T-114's round 1 turned on `the blk.N.ple_* tensors are hc_dim wide`,
   base text carried verbatim into Appendix D, false for `ple_value.weight`, which `bind_ple_mix`
-  prices `{n_embd, n_embd}`.
+  prices `{n_embd, n_embd}`; T-130 shipped two more of those, `// one KV head's worth` over a `kv_values`
+  the file's own `comptime` block pins to *both* heads, and `// Every recorded operand is finite` over a
+  loop that walks `K` and `V` only.
 - Take §3's and §7's per-file comment-line caps from the fence, by `grep -c '^[[:space:]]*//'` of each fenced
   block. Three sweeps in a row dictated caps their own fences overshot (T-112 by 32 lines, T-113 in four
   files, T-114: §3 said `129` and `81` where its fences held `145` and `69`), so the implementer spent round
@@ -215,7 +217,17 @@ to principles: the run journals under `factory/runs/` hold the stories.
 - `awk` each fence and read the **last line** of every comment block: 36 of the blocks in T-114's six applied
   fences ended mid-sentence, 23 of them cut at 94-100 columns, and the implementer had to invent the lost
   tails. Never re-wrap a comment to fit the column limit — write the shorter sentence, and paste the scratch
-  file rather than your typing of it.
+  file rather than your typing of it. The orchestrator's own check sees only blocks of **two or more** comment
+  lines, so a *single* comment line cut at the width goes through it: T-130's fence held six such danglers with
+  `plan_problems: 0`, and its §7 claim `Measured clean` was true of the checker and false of the file. So run
+  §7's block check over the fence you wrote, not over a scratch copy you no longer hold, and read the last word
+  of every one-line comment too.
+- A cut is judged on the comments that **survive** it, not on the one you deleted. A sentence whose claim is a
+  relation between two declarations must name both, and a `Units:` clause must still cover every declaration
+  under it. All four of T-130's nits came from its own fence, two by deleting a neighbouring doc line:
+  `Units: ulps; the head test keeps the two equal` sits over a now-undocumented `mirrored_worst_index`, so read
+  alone it says `2_179_754_183 == 4_416`, and the base's `Units: ulps and elements` became `Units: ulps` above a
+  ulp array *and* an element-index array. After any deletion, re-read the doc comments above and below it.
 - A sweep prices itself at its §3 rows' base lines, not its diff: T-114's six files (4 496 base lines for a
   1 043-line diff) cost a second planner attempt whose entire 4 030 added lines were appendices, one of them
   `config_test.zig` at 1 465. Answer `NEEDS_GUIDANCE` with a split above roughly 2 000 base lines, and give the

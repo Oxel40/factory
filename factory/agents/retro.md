@@ -219,7 +219,9 @@ One sharp lesson beats five vague ones.
   false in the same section. And a citation lesson written three times (T-059, T-080, T-083) is the checker proposal,
   not a fourth paragraph. A `## Notes` bullet that names a false line and then *declines* to nit it (T-067: a new `//!` header sentence, one word
   wrong, weighed and kept) is still a line in the tree, and `nits_followup` reads only `## Nits` — so its exact one-word fix goes under Proposals, or no
-  mechanism ever carries it.
+  mechanism ever carries it. And never accept "the next sweep edits that file" as the carrier without grepping it across the tasks still `todo`
+  (`grep -n '<file>' BACKLOG.md`): T-115's and T-129's proposals named Notes lines in `sample.zig`, `ops_table.zig`, `gdn_step_test.zig` and `ops_test.zig`
+  on that promise, and the very sweep each one cited had already taken those files — four named lines still sit in the tree with nothing to carry them.
 - A plan claim about **what the mutation tool will catch** is read off the tool, not the report: the operators are the list at
   the head of `fitness/analyzer/src/mutants.zig`, and it moves no `switch` prong and nothing inside a `test` body (T-096's §4
   promised "the mutation tool moves a prong (`=> 4` -> `=> 2`)"; only the evaluator's hand plant did). Same for a §6 `Check:`

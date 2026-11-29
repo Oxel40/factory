@@ -284,11 +284,11 @@
     },
     {
       "id": "comment-ratio",
-      "description": "Share of non-blank Zig lines in src/ and tests/ that carry a comment. TigerStyle comments the non-obvious line, not every line; at 0.372 (2026-11-27) a third of all lines were comments, each a claim a reviewer must verify. Gate at the measured ceiling: the comment sweep tasks lower it, and the retro ratchets the threshold down to what they reach. Ratcheted to 0.36 after T-112 (0.363) and T-113 (0.354, 9 291 comment lines over 26 212 non-blank), to 0.35 after T-114 (0.341, the src/model/ sweep took out 532 comment lines), to 0.34 after T-115 (0.336, 8 550 comment lines over 25 473 non-blank), and to 0.335 after T-129 (0.330, 8 343 comment lines over 25 279 non-blank, ~125 lines of headroom); the sweeps still to come (T-116\u2026T-130) each take out multiples of that.",
+      "description": "Share of non-blank Zig lines in src/ and tests/ that carry a comment. TigerStyle comments the non-obvious line, not every line; at 0.372 (2026-11-27) a third of all lines were comments, each a claim a reviewer must verify. Gate at the measured ceiling: the comment sweep tasks lower it, and the retro ratchets the threshold down to what they reach. Ratcheted to 0.36 after T-112 (0.363) and T-113 (0.354, 9 291 comment lines over 26 212 non-blank), to 0.35 after T-114 (0.341, the src/model/ sweep took out 532 comment lines), to 0.34 after T-115 (0.336, 8 550 comment lines over 25 473 non-blank), to 0.335 after T-129 (0.330, 8 343 comment lines over 25 279 non-blank), and to 0.33 after T-130 (0.326: 8 138 commented lines over 24 983 non-blank, ~105 lines of headroom; `dense_attn_test.zig` alone took out 109 comment lines); the sweeps still to come (T-116, T-121, T-117\u2026T-125) each take out multiples of that.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "comment_ratio",
       "op": "<=",
-      "threshold": 0.335,
+      "threshold": 0.33,
       "gate": true
     },
     {
