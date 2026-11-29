@@ -2678,7 +2678,7 @@ function body, and add no function.
 - The `tests` metric is unchanged, and every gate passes.
 
 ## T-099: `app forward --check`: run the model and compare it with the reference, layer by layer
-status: in-progress
+status: done
 
 Milestone M3. The harness every later M3 task is measured with. `fitness/holistic/m3/README.md`
 describes the reference: one forward pass of llama.cpp's CPU `qwen4exp` graph (the same ggml
@@ -3251,7 +3251,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3955,6 +3955,43 @@ comment is right. Leave it as it is.)
 >   these rules and the reader of `config.zig` answer with" — or keep the sentence and add that
 >   `FullAttentionIntervalZero` comes only from `layer_kind`, which `config_validate_test.zig:330-331`
 >   pins as the expected refusal.
+
+### Nits from T-099 (`app forward --check`: run the model and compare it with the reference, layer by layer)
+
+> - `src/cli/run.zig:119` (with `src/cli/forward.zig:119-124`, `src/cli/run.zig:7-8`, `:491-492`) —
+>   `forward` now fails with no word printed at all for every error that reaches `check` before
+>   `write_report` has a capture name: measured in my copy, `app forward --check /nonexistent-dir` and
+>   `app forward --check <capture with SHA256SUMS removed>` each exit 1 with 0 bytes on stdout **and 0
+>   bytes on stderr**, and `fitness/run.sh:85` merges both streams into one log, so the M5
+>   `forward_m3` gate would read an empty log for a failed run. Do: in `check`
+>   (`src/cli/forward.zig:124`), print the refusal line for every error that reaches it —
+>   `forward: {s}: {t}` naming `request.reference` when `reference.trace` holds no name yet — and then
+>   answer it, so the swallow at `run.zig:119` always follows a printed line. That also makes
+>   `run.zig:7-8` true again ("A path-shaped argument that names no model (… a directory, a missing
+>   file) is handed to `open`, which reports it as the bad path it is" — for `forward` nothing reports
+>   it now) and makes the test comment at `:491-492` ("the refusal line the command printed") describe
+>   the input that test actually feeds.
+> - `src/cli/run.zig:78-80` — the two-line comment "…which is why its name is read before any count
+>   is: these two equalities are what the parse order rests on" now sits above **three** asserts, the
+>   first of which (`assert(exit_status_failure != exit_status_usage);`) is neither an equality nor
+>   about counts. Move the new assert above that comment (directly after `assert(flag_check.len > 1 …)`
+>   at `:77`), so the comment again touches only the two `argument_count_*` equalities at `:81-82` that
+>   it names.
+> - `src/cli/forward.zig:174-176` — the one call that compares our residual with the capture's is
+>   pinned by no test: swapping its two same-typed arguments (`given`, `expected` → `expected`, `given`)
+>   leaves `zig build test` at 29/29 steps green, while the same binary on the real model reports
+>   `input max_abs 2.083206176788129e-2 rel_l2 1.000000000006163e0` — the capture's bytes compared
+>   against a never-written stack buffer. Do: add a test that runs `check_model` end to end (it already
+>   takes `model` as a parameter), over a synthetic shard built with `gguf/builder.zig:265 add_tensor`
+>   — a small config whose relations `model/config_rules.zig` accepts (`ple.head_count == 0` skips the
+>   PLE block at `:167`, the other guards are non-zero and exact-tiling checks) plus f32
+>   `token_embd.weight`, `output_hc_norm.weight`, `output_hc_down.weight`, `output_hc_up.weight` at the
+>   dimensions `derived()` prices — and a capture whose `hc_init.bin` row is that row repeated
+>   `hc` times, asserting the whole report text. That pins the argument order at `:175-176`, the
+>   `@intCast(config.block_count)` at `:174`, and `residual_width`/`init_wide_residual` feeding it.
+>   Round 2 left this as a Note on the belief that T-102's fixture covers it; that belief does not
+>   hold: T-102's unit test is of the layer ("A unit test runs the whole layer on a synthetic
+>   two-stream, small-width model", `BACKLOG.md:2758`), not of `check_model`.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
