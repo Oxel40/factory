@@ -2617,7 +2617,7 @@ binder's trace naming the dimension or product that went out of range, written o
 - Every gate passes, and the mutation score of `src/model/weights.zig` does not fall.
 
 ## T-131: An `expf` that matches the reference bit for bit
-status: in-progress
+status: done
 
 Zig's runtime `@exp` on `f32` is compiler-rt's port of musl's older `expf`
 (`/usr/lib/zig/compiler_rt/exp.zig`). The golden generator links glibc 2.44's `expf` (`-lm` in
@@ -3251,7 +3251,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3920,6 +3920,25 @@ comment is right. Leave it as it is.)
 >   the branch half the new tests exercise. Fix: qualify it, e.g. "Past a config count's own width, so
 >   only a product of counts can leave the top of the range; a PLE count of zero is refused earlier, by
 >   `validate` (`PleConvKernelZero`, `PleEmbeddingLengthZero`)."
+
+### Nits from T-131 (An `expf` that matches the reference bit for bit)
+
+> - `tests/golden/hc_mix_test.zig:133-135` states something false about a boundary now that the
+>   derivation calls `ops.expf`: "an optimized build otherwise folds the derive it feeds, and its
+>   `exp` of a recorded gate answers bits the `Debug` run of the same source does not -- the pinned
+>   distances of the `measured_ulp` tables move with it". It does not hold for the shipped code.
+>   In a copy, deleting `volatile` at `:140` (`const bytes: *const volatile [4]u8` →
+>   `const bytes: *const [4]u8`) and re-running `zig build test -Doptimize=ReleaseSafe` leaves every
+>   pinned distance identical to the baseline (`16`/`23`/`17408`/`20480` ulps,
+>   `7680`/`8740`/`2434`/`2487` differing), exit 0, no new assertion prints; the Debug run with the
+>   same plant is identical too. The claim is a leftover of the `@exp` derivation: with `volatile`
+>   removed *and* `sigmoid` back to `@exp`, the same ReleaseSafe run fails
+>   (`expected 2434, found 2429`, `expected 0, found 93`, exit 1). Do instead: keep the `volatile`
+>   and reword the sentence to what a measurement supports — the load keeps the embedded sections
+>   from being constant-folded into the derive — or, if the bit-moving claim is to be kept, re-run
+>   the plant and paste the mode and numbers that show it. (`zig build test -Doptimize=ReleaseFast`
+>   did not finish inside my 840 s budget: `not run`; that is the one mode where the claim might
+>   still hold.)
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
