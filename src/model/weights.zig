@@ -53,6 +53,9 @@ pub const Trace = struct {
     layer: u32 = layer_none,
     expected: Dims = @splat(0),
     found: Dims = @splat(0),
+    /// The count or product a `ShapeOutOfRange` refusal priced: program text, so it outlives the
+    /// trace. Empty until such a refusal names one.
+    out_of_range: []const u8 = "",
 
     /// The refused name, as far as the buffer holds it.
     pub fn name_of(self: *const Trace) []const u8 {
@@ -274,10 +277,34 @@ pub const Binder = struct {
         return self.lookup(layer, leaf, dims, 1);
     }
 
+    /// A stored dimension must hold at least one element and no more than the element count
+    /// `gguf/tensor_info.zig` prices a tensor's bytes with. `quantity` names what was priced.
+    /// Units: elements.
+    fn dimension_range(self: *Binder, comptime quantity: []const u8, value: u64) Error!u64 {
+        comptime assert(quantity.len > 0); // an empty name would report nothing
+        if (value < 1 or value > gguf_tensor_info.element_count_max) {
+            self.trace.out_of_range = quantity;
+            return error.ShapeOutOfRange;
+        }
+        return value;
+    }
+
+    /// The product of two priced counts, refused when it leaves that range; `quantity` names the
+    /// product. Units: elements.
+    fn product(self: *Binder, comptime quantity: []const u8, a: u64, b: u64) Error!u64 {
+        comptime assert(quantity.len > 0); // an empty name would report nothing
+        const wide: u128 = @as(u128, a) * @as(u128, b);
+        if (wide > gguf_tensor_info.element_count_max) {
+            self.trace.out_of_range = quantity;
+            return error.ShapeOutOfRange;
+        }
+        return @intCast(wide);
+    }
+
     /// The dimensions the names are priced from. `model/config.zig`'s `validate` runs before the
     /// first price below, and then this refuses a count that is a valid config number but no valid
     /// dimension (`ShapeOutOfRange`).
-    pub fn derived(self: *const Binder) Error!Derived {
+    pub fn derived(self: *Binder) Error!Derived {
         try model_config.validate(self.config);
         var out: Derived = .{
             .n_embd = 0,
@@ -314,58 +341,87 @@ pub const Binder = struct {
     }
 
     /// Residual stream width, the mix's count and low rank, and `hc_dim` = `hc` * `n_embd`.
-    fn price_stream(self: *const Binder, out: *Derived) Error!void {
+    fn price_stream(self: *Binder, out: *Derived) Error!void {
         const config: *const Config = self.config;
-        out.n_embd = try dimension_range(@intCast(config.embedding_length));
-        out.hc = try dimension_range(@intCast(config.hyper_connection_count));
-        out.hc_lr = try dimension_range(@intCast(config.hyper_connection_low_rank));
-        out.hc_dim = try product(out.hc, out.n_embd);
+        out.n_embd = try self.dimension_range("embedding_length", config.embedding_length);
+        out.hc = try self.dimension_range("hyper_connection_count", config.hyper_connection_count);
+        out.hc_lr = try self.dimension_range(
+            "hyper_connection_low_rank",
+            config.hyper_connection_low_rank,
+        );
+        out.hc_dim = try self.product("hc_dim", out.hc, out.n_embd);
     }
 
     /// The full-attention mixer's shapes: head lengths, their projections, and the indexer's.
-    fn price_attention(self: *const Binder, out: *Derived) Error!void {
+    fn price_attention(self: *Binder, out: *Derived) Error!void {
         const config: *const Config = self.config;
-        out.key_len = try dimension_range(@intCast(config.attention_key_length));
-        out.value_len = try dimension_range(@intCast(config.attention_value_length));
-        const heads: u64 = try dimension_range(@intCast(config.head_count));
-        const heads_kv: u64 = try dimension_range(@intCast(config.head_count_kv));
-        out.attn_out_rows = try product(heads, out.key_len);
-        out.attn_q_columns = try product(out.attn_out_rows, 2); // `attn_q` holds `q` and `gate`
-        out.attn_kv_columns = try product(heads_kv, out.key_len);
-        out.attn_v_columns = try product(heads_kv, out.value_len);
-        out.index_key_len = try dimension_range(@intCast(config.indexer_key_length));
-        const index_heads: u64 = try dimension_range(@intCast(config.indexer_head_count));
+        out.key_len = try self.dimension_range("attention_key_length", config.attention_key_length);
+        out.value_len = try self.dimension_range(
+            "attention_value_length",
+            config.attention_value_length,
+        );
+        const heads: u64 = try self.dimension_range("head_count", config.head_count);
+        const heads_kv: u64 = try self.dimension_range("head_count_kv", config.head_count_kv);
+        out.attn_out_rows = try self.product("attn_out_rows", heads, out.key_len);
+        // `attn_q` holds `q` and `gate`, so its columns are the output's rows twice over.
+        out.attn_q_columns = try self.product("attn_q_columns", out.attn_out_rows, 2);
+        out.attn_kv_columns = try self.product("attn_kv_columns", heads_kv, out.key_len);
+        out.attn_v_columns = try self.product("attn_v_columns", heads_kv, out.value_len);
+        out.index_key_len = try self.dimension_range(
+            "indexer_key_length",
+            config.indexer_key_length,
+        );
+        const index_heads: u64 = try self.dimension_range(
+            "indexer_head_count",
+            config.indexer_head_count,
+        );
         out.indexer_heads = index_heads;
-        out.index_q_columns = try product(index_heads, out.index_key_len);
+        out.index_q_columns = try self.product("index_q_columns", index_heads, out.index_key_len);
     }
 
     /// The recurrent mixer's shapes: DeltaNet state width and rank, conv window, conv channels.
-    fn price_delta_net(self: *const Binder, out: *Derived) Error!void {
+    fn price_delta_net(self: *Binder, out: *Derived) Error!void {
         const config: *const Config = self.config;
-        out.state_size = try dimension_range(@intCast(config.ssm_state_size));
-        out.time_step_rank = try dimension_range(@intCast(config.ssm_time_step_rank));
-        out.conv_kernel = try dimension_range(@intCast(config.ssm_conv_kernel));
-        const groups: u64 = try dimension_range(@intCast(config.ssm_group_count));
-        const key_dim: u64 = try product(out.state_size, groups);
-        out.value_dim = try product(out.state_size, out.time_step_rank);
-        out.conv_columns = try dimension_range(try product(2, key_dim) + out.value_dim);
+        out.state_size = try self.dimension_range("ssm_state_size", config.ssm_state_size);
+        out.time_step_rank = try self.dimension_range(
+            "ssm_time_step_rank",
+            config.ssm_time_step_rank,
+        );
+        out.conv_kernel = try self.dimension_range("ssm_conv_kernel", config.ssm_conv_kernel);
+        const groups: u64 = try self.dimension_range("ssm_group_count", config.ssm_group_count);
+        const key_dim: u64 = try self.product("key_dim", out.state_size, groups);
+        out.value_dim = try self.product("value_dim", out.state_size, out.time_step_rank);
+        const columns: u64 = try self.product("conv_columns", 2, key_dim) + out.value_dim;
+        out.conv_columns = try self.dimension_range("conv_columns", columns);
     }
 
     /// The MoE FFN's shapes: the router's expert count and the two stacked-expert widths.
-    fn price_experts(self: *const Binder, out: *Derived) Error!void {
+    fn price_experts(self: *Binder, out: *Derived) Error!void {
         const config: *const Config = self.config;
-        out.expert_count = try dimension_range(@intCast(config.expert_count));
-        out.ff_expert = try dimension_range(@intCast(config.expert_feed_forward_length));
-        out.ff_shared = try dimension_range(@intCast(config.expert_shared_feed_forward_length));
+        out.expert_count = try self.dimension_range("expert_count", config.expert_count);
+        out.ff_expert = try self.dimension_range(
+            "expert_feed_forward_length",
+            config.expert_feed_forward_length,
+        );
+        out.ff_shared = try self.dimension_range(
+            "expert_shared_feed_forward_length",
+            config.expert_shared_feed_forward_length,
+        );
     }
 
     /// The PLE shapes: the per-layer table's width and conv taps, and its least row count.
-    fn price_ple(self: *const Binder, out: *Derived) Error!void {
+    fn price_ple(self: *Binder, out: *Derived) Error!void {
         const config: *const Config = self.config;
         // A config that declares no PLE block leaves the group at zero and prices neither count.
         if (config.ple.head_count != 0) {
-            out.ple_dim = try dimension_range(config.ple.embedding_length_per_layer_input);
-            out.ple_conv_kernel = try dimension_range(config.ple.conv_kernel);
+            out.ple_dim = try self.dimension_range(
+                "embedding_length_per_layer_input",
+                config.ple.embedding_length_per_layer_input,
+            );
+            out.ple_conv_kernel = try self.dimension_range(
+                "ple_conv_kernel",
+                config.ple.conv_kernel,
+            );
         }
         out.ple_rows_min = ple_rows_min(config);
         assert(out.ple_rows_min >= 1 or config.ple.head_count == 0); // the head walk found its rows
@@ -639,20 +695,6 @@ pub const Binder = struct {
     }
 };
 
-/// A stored dimension must hold at least one element and no more than the element count
-/// `gguf/tensor_info.zig` prices a tensor's bytes with. Units: elements.
-fn dimension_range(value: u64) Error!u64 {
-    if (value < 1 or value > gguf_tensor_info.element_count_max) return error.ShapeOutOfRange;
-    return value;
-}
-
-/// The product of two config counts, refused when it leaves that range. Units: elements.
-fn product(a: u64, b: u64) Error!u64 {
-    const wide: u128 = @as(u128, a) * @as(u128, b);
-    if (wide > gguf_tensor_info.element_count_max) return error.ShapeOutOfRange;
-    return @intCast(wide);
-}
-
 /// The least number of rows `per_layer_token_embd.weight` can hold: the highest
 /// `head_offsets[h] + head_vocab_sizes[h]` over the heads the config declares, the same maximum the
 /// reference takes in `load_arch_tensors`. Units: rows. It prices no error of its own: the caller
@@ -673,4 +715,7 @@ comptime {
     // `validate` bounds each head, so the two halves and their sum fit a stored dimension.
     assert(2 * model_config.ple_head_range_max < std.math.maxInt(u64));
     assert(model_config.ple_head_range_max < gguf_tensor_info.element_count_max);
+    // Past a config count's own width, so only a product of counts can leave the top of the
+    // range: a single count is refused by being zero, and `validate` refuses that first.
+    assert(gguf_tensor_info.element_count_max > std.math.maxInt(u32));
 }

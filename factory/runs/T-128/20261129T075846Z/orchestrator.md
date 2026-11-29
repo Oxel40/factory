@@ -1,0 +1,4 @@
+- 07:58:53Z started T-128: `error.ShapeOutOfRange` names the quantity that is out of range (branch factory/T-128-20261129T075846Z, base cd1379c76e5d)
+- 08:45:29Z round 1: fitness gates pass
+- 08:52:31Z round 1: evaluator attempt 1 wrote no verdict (exited on its own: I have what I need. Writing the verdict.)
+- 09:06:47Z round 1: evaluator verdict APPROVE

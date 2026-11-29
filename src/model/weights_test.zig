@@ -348,6 +348,18 @@ fn fix_bind_layer(
     return .{ .reason = reason, .trace = binder.trace };
 }
 
+/// Test helper: `derived()` over `config` with no shards at all, the reason it answered, and the
+/// quantity a `ShapeOutOfRange` refusal named. The name is program text, so it outlives `binder`.
+fn fix_price(config: *const Config) struct { reason: ?Error, out_of_range: []const u8 } {
+    var no_shards: ModelFiles = .{}; // `ModelFiles{}` is a valid model of no tensors
+    var binder: Binder = Binder.init(&no_shards, config);
+    const answer: Error!Derived = binder.derived();
+    return .{
+        .reason = if (answer) |_| null else |err| err,
+        .out_of_range = binder.trace.out_of_range,
+    };
+}
+
 comptime {
     assert(fix_rows.len == fix_tensor_count); // the table is the count the tests assert
     assert(fix_under("blk.7.", &fix_hc).len == 4); // the prefix adds bytes, never a row
@@ -778,4 +790,129 @@ test "a PLE head table the config refuses is never priced" {
     past_rows.ple.head_offsets[0] = model_config.ple_head_range_max;
     var past_rows_binder: Binder = Binder.init(&no_shards, &past_rows);
     try std.testing.expectError(error.PleHeadRangeInvalid, past_rows_binder.derived());
+}
+
+test "the stream group names its own quantity" {
+    var config: Config = fix_config();
+    config.embedding_length = 0; // the group's first count, and the width every other one meets
+    const priced = fix_price(&config);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), priced.reason);
+    try std.testing.expectEqualStrings("embedding_length", priced.out_of_range);
+
+    // The same refusal at the other entry point, which prices one block's names from these counts.
+    const refused: Fix_answer = try fix_bind_layer(fix_all, &config, 0);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), refused.reason);
+    try std.testing.expectEqualStrings("embedding_length", refused.trace.out_of_range);
+}
+
+test "the attention group names its own quantity" {
+    var config: Config = fix_config();
+    config.attention_key_length = 0; // every stream count is inside the range before this one
+    const priced = fix_price(&config);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), priced.reason);
+    try std.testing.expectEqualStrings("attention_key_length", priced.out_of_range);
+
+    const refused: Fix_answer = try fix_bind_layer(fix_all, &config, 1); // the full-attention block
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), refused.reason);
+    try std.testing.expectEqualStrings("attention_key_length", refused.trace.out_of_range);
+}
+
+test "the delta net group names its own quantity" {
+    var config: Config = fix_config();
+    // Each count is a dimension the file could store; only the product of the two is not.
+    config.ssm_state_size = std.math.maxInt(u32);
+    config.ssm_time_step_rank = std.math.maxInt(u32);
+    const priced = fix_price(&config);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), priced.reason);
+    try std.testing.expectEqualStrings("value_dim", priced.out_of_range);
+
+    const refused: Fix_answer = try fix_bind_layer(fix_all, &config, 0); // the recurrent block
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), refused.reason);
+    try std.testing.expectEqualStrings("value_dim", refused.trace.out_of_range);
+}
+
+test "the experts group names its own quantity" {
+    var config: Config = fix_config();
+    config.expert_count = 0; // the router's column count
+    config.expert_used_count = 0; // `validate` compares the two counts before any price runs
+    const priced = fix_price(&config);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), priced.reason);
+    try std.testing.expectEqualStrings("expert_count", priced.out_of_range);
+
+    const refused: Fix_answer = try fix_bind_layer(fix_all, &config, 0);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), refused.reason);
+    try std.testing.expectEqualStrings("expert_count", refused.trace.out_of_range);
+}
+
+test "the ple group prices its widest counts and names nothing" {
+    var config: Config = fix_config();
+    // `element_count_max` is 2^45 and every config count a PLE price reads is a `u32`, so the
+    // widest count of all still sits inside what a stored dimension holds.
+    config.ple.embedding_length_per_layer_input = std.math.maxInt(u32);
+    config.ple.conv_kernel = 4_294_967_295; // the same count, written out
+    const priced = fix_price(&config);
+    try std.testing.expectEqual(@as(?Error, null), priced.reason); // the group priced both counts
+    try std.testing.expectEqualStrings("", priced.out_of_range); // and no quantity was ever named
+}
+
+test "two bad counts in the stream and attention groups name the stream's" {
+    var config: Config = fix_config();
+    config.embedding_length = 0; // the first group's count ...
+    config.attention_key_length = 0; // ... priced before the second group's is ever looked at
+    const priced = fix_price(&config);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), priced.reason);
+    try std.testing.expectEqualStrings("embedding_length", priced.out_of_range);
+}
+
+test "two bad counts in the attention and delta net groups name the attention's" {
+    var config: Config = fix_config();
+    config.attention_key_length = 0; // the second group refuses before the third prices
+    config.ssm_state_size = std.math.maxInt(u32);
+    config.ssm_time_step_rank = std.math.maxInt(u32);
+    const priced = fix_price(&config);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), priced.reason);
+    try std.testing.expectEqualStrings("attention_key_length", priced.out_of_range);
+}
+
+test "two bad counts in the delta net and experts groups name the delta net's" {
+    var config: Config = fix_config();
+    config.ssm_state_size = std.math.maxInt(u32); // their product is the third group's refusal
+    config.ssm_time_step_rank = std.math.maxInt(u32);
+    config.expert_count = 0; // the fourth group's own bad count, never reached ...
+    config.expert_used_count = 0; // ... which `validate` would otherwise answer first
+    const priced = fix_price(&config);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), priced.reason);
+    try std.testing.expectEqualStrings("value_dim", priced.out_of_range);
+}
+
+test "two bad counts in the experts and ple groups name the experts'" {
+    var config: Config = fix_config();
+    config.expert_count = 0; // the fourth group's bad count ...
+    config.expert_used_count = 0; // ... and the count `validate` compares it with
+    // The fifth group has no count out of range to hold the refusal back: it prices two `u32`s
+    // against a bound of 2^45, so it gets its widest of them instead.
+    config.ple.embedding_length_per_layer_input = std.math.maxInt(u32);
+    config.ple.conv_kernel = 4_294_967_295;
+    const priced = fix_price(&config);
+    try std.testing.expectEqual(@as(?Error, error.ShapeOutOfRange), priced.reason);
+    try std.testing.expectEqualStrings("expert_count", priced.out_of_range);
+}
+
+test "a refusal of another kind names no quantity" {
+    var config: Config = fix_config();
+    const shape: Fix_answer = try fix_bind_model(
+        fix_patched("token_embd.weight", .{ 7, 12, 1, 1 }),
+        &config,
+    );
+    try std.testing.expectEqual(@as(?Error, error.WrongShape), shape.reason);
+    try std.testing.expectEqualStrings("", shape.trace.out_of_range);
+
+    const missing: Fix_answer = try fix_bind_layer(fix_without("blk.0.ssm_a"), &config, 0);
+    try std.testing.expectEqual(@as(?Error, error.MissingTensor), missing.reason);
+    try std.testing.expectEqualStrings("", missing.trace.out_of_range);
+
+    config.ple.layers = 1; // block 1 is both the full-attention block and the PLE one
+    const ple: Fix_answer = try fix_bind_layer(fix_all, &config, 1);
+    try std.testing.expectEqual(@as(?Error, error.PleLayerIsAttention), ple.reason);
+    try std.testing.expectEqualStrings("", ple.trace.out_of_range);
 }
