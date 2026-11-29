@@ -64,9 +64,9 @@ const measured_ulp = [_][3]u32{
     .{ 16, 2, 17_408 }, // case 0: the attn mix and its combine
     .{ 23, 2, 20_480 }, // case 1: the final mixer
 };
-const measured_combine_ulp: u32 = 8_192;
+const measured_combine_ulp: u32 = 0;
 const silu_step_differing: u32 = 320;
-const divided_first_differing = [_]u32{ 2_429, 2_488 };
+const divided_first_differing = [_]u32{ 2_434, 2_487 };
 const combine_weight_differing: u32 = 10_240;
 
 const Case = struct {
@@ -131,7 +131,7 @@ comptime {
 
 /// Test helper: the `index`th f32 of `section`, little-endian like every section of this framing.
 /// The four bytes come through a `volatile` pointer: every section this file reads is embedded, so
-/// an optimized build otherwise folds the derive it feeds, and its `@exp` of a recorded gate
+/// an optimized build otherwise folds the derive it feeds, and its `exp` of a recorded gate
 /// answers bits the `Debug` run of the same source does not -- the pinned distances of the
 /// `measured_ulp` tables move with it.
 fn at(section: []const u8, index: u32) f32 {
@@ -279,7 +279,7 @@ fn derive_combine(case_index: u32, stream: u32, element: u32) f32 {
 
 fn sigmoid(x: f32) f32 {
     assert(std.math.isFinite(x)); // a gate the record holds is never an infinity
-    return 1.0 / (1.0 + @exp(-x));
+    return 1.0 / (1.0 + ops.expf(-x));
 }
 
 fn scales_of(case_index: u32) [streams]f32 {
@@ -565,16 +565,16 @@ const gamma_not_one: u32 = 10_240;
 /// Each case's worst ulp difference per op of `src/ops/hyper.zig`, as this run measures it: the
 /// grouped norm, the low-rank activation, the gated mean and, for case 0, the combine. Units: ulps.
 const hyper_measured_ulp = [_][4]u32{
-    .{ 0, 2, 128, 8_192 }, // case 0: the attn mix and its combine
-    .{ 0, 2, 4, 0 }, // case 1: the final mixer, which has no combine
+    .{ 0, 2, 0, 0 }, // case 0: the attn mix and its combine
+    .{ 0, 2, 0, 0 }, // case 1: the final mixer, which has no combine
 };
 const hyper_worst_index = [_][4]u32{
-    .{ 0, 8, 861, 8_160 },
-    .{ 0, 27, 1356, 0 },
+    .{ 0, 8, 0, 0 },
+    .{ 0, 27, 0, 0 },
 };
 const hyper_differing = [_][4]u32{
-    .{ 0, 90, 207, 1_900 },
-    .{ 0, 87, 14, 0 },
+    .{ 0, 90, 0, 0 },
+    .{ 0, 87, 0, 0 },
 };
 
 /// Test helper: one recorded stage against the answer the product op of the same name wrote, with

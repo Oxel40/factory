@@ -15,6 +15,7 @@
 //! is `total * (1 / (1 + exp(-gate[e])))`, ggml_vec_sigmoid_f32 of the same header.
 
 const std = @import("std");
+const expf = @import("exp.zig").expf;
 const assert = std.debug.assert;
 const expect = std.testing.expect;
 const expectError = std.testing.expectError;
@@ -107,7 +108,7 @@ pub fn attention(
                 core += weights[row] * v[kv_base + row * elements + element];
             }
             const index: u64 = head_base + element; // this element of `gate` and `out`
-            out[index] = core * (1.0 / (1.0 + @exp(-gate[index]))); // sigmoid, then multiply
+            out[index] = core * (1.0 / (1.0 + expf(-gate[index]))); // sigmoid, then multiply
         }
     }
 }

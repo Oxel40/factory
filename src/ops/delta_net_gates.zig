@@ -2,11 +2,13 @@
 //! `g` the step multiplies its state by. Both are built in build_layer_attn_linear of
 //! src/models/qwen4exp.cpp, as separate nodes, and the arithmetic here is the graph's operation
 //! for operation: op_add of ggml-cpu/binary-ops.cpp, op_softplus of ggml-cpu/unary-ops.cpp, and
-//! op_mul with `ssm_a` as its second operand. `@exp` and `@log` stand in for `expf` and `logf`:
-//! they disagree on a fraction of f32 inputs, and no golden of this layer records a gate, so
-//! nothing here is bit-exact with one.
+//! op_mul with `ssm_a` as its second operand. The `expf` of the logarithm branch is the one
+//! `op_softplus` calls, the gate's is the one `ggml_vec_sigmoid_f32` of ggml-cpu/vec.h calls,
+//! and both come from `src/ops/exp.zig`; `@log` stands in for `logf`, which disagrees with it on
+//! a fraction of f32 inputs, and no golden of this layer records a gate.
 
 const std = @import("std");
+const expf = @import("exp.zig").expf;
 const assert = std.debug.assert;
 
 /// The softplus switch of the reference: at and above this value of `x`, `log(1 + exp(x))` cannot
@@ -35,7 +37,7 @@ pub fn decay_gate(out: []f32, alpha: []const f32, dt_bias: []const f32, a: []con
 
 /// The write strength `beta` of the recurrent step, written to `out`: one value per head, in
 /// the order the step reads them. Ported from `ggml_sigmoid(beta)` of build_layer_attn_linear of
-/// src/models/qwen4exp.cpp. The result lies in `[0, 1]`: a large negative input takes `@exp(-x)`
+/// src/models/qwen4exp.cpp. The result lies in `[0, 1]`: a large negative input takes `expf(-x)`
 /// to `inf` and the gate to `+0`, a large positive one to exactly `1.0`.
 pub fn beta_gate(out: []f32, beta: []const f32) void {
     assert(out.len == beta.len); // one gate value per projection value, no more and no fewer
@@ -47,7 +49,7 @@ pub fn beta_gate(out: []f32, beta: []const f32) void {
 /// in ggml_vec_sigmoid_f32 of ggml-cpu/vec.h. Sigmoid, not `silu`: the `beta` of the graph goes
 /// through `ggml_sigmoid` and nothing else.
 fn sigmoid(x: f32) f32 {
-    return 1.0 / (1.0 + @exp(-x));
+    return 1.0 / (1.0 + expf(-x));
 }
 
 /// `softplus(x)`: `(x > 20.0f) ? x : logf(1.0f + expf(x))` of op_softplus of
@@ -55,7 +57,7 @@ fn sigmoid(x: f32) f32 {
 /// the value the graph records, and above it the `exp` overflows `f32` at about `88.7`.
 fn softplus(x: f32) f32 {
     if (x > softplus_linear_min) return x; // the guarded branch
-    return @log(1.0 + @exp(x)); // the logarithm branch
+    return @log(1.0 + expf(x)); // the logarithm branch
 }
 
 // ---------------------------------------------------------------------------
@@ -91,7 +93,7 @@ test "a small biased alpha takes the logarithm branch" {
 }
 
 test "a large biased alpha keeps its size and never overflows" {
-    // Without the guard the expression is log(1 + exp(100)), and `@exp(100.0)` is already +inf.
+    // Without the guard the expression is log(1 + exp(100)), and `expf(100)` is already +inf.
     const alpha: [2]f32 = .{ 100, 100 };
     const dt_bias: [2]f32 = .{ 0, 0 };
     const a: [2]f32 = .{ -0.5, 1 };
@@ -102,7 +104,7 @@ test "a large biased alpha keeps its size and never overflows" {
 }
 
 test "a very negative biased alpha gates to an exact zero" {
-    // `@exp(-100.0)` is a denormal, so 1.0 plus it is exactly 1.0 and log(1.0) is a positive 0.
+    // `expf(-100)` is a denormal, so 1.0 plus it is exactly 1.0 and log(1.0) is a positive 0.
     const alpha: [2]f32 = .{ -100, -100 };
     const dt_bias: [2]f32 = .{ 0, 0 };
     const a: [2]f32 = .{ 2, -3 };
@@ -134,4 +136,20 @@ test "beta is the sigmoid of the projection and nothing else" {
     try expectEqual(@as(u32, 0x3DF4_20A9), @as(u32, @bitCast(out[1]))); // sigmoid(-2)
     try expectEqual(@as(u32, 0x3F80_0000), @as(u32, @bitCast(out[2]))); // open, exactly 1.0
     try expectEqual(@as(u32, 0x0000_0000), @as(u32, @bitCast(out[3]))); // closed, +0
+}
+
+test "the beta gate's exponential is the reference's expf, not the compiler's" {
+    // The expected pattern is what the reference expression gives this input with this host's
+    // `libm` `expf` at run time. Zig's `@exp` on `f32` is compiler-rt's port of musl's older
+    // `expf`, a different algorithm: put back here it answers 0x3F00_0055.
+    const x: f32 = @bitCast(@as(u32, 0x37A8_C017));
+    try expectEqual(@as(u32, 0x3F00_0054), @as(u32, @bitCast(sigmoid(x))));
+}
+
+test "the softplus logarithm branch takes the reference's expf" {
+    // `logf(1.0f + expf(x))` of op_softplus of ggml-cpu/unary-ops.cpp, this host's `libm` at
+    // run time, answers this pattern; the exponential under the logarithm is what is pinned:
+    // Zig's `@exp` on `f32` put there answers 0x3F31_724E.
+    const x: f32 = @bitCast(@as(u32, 0x36D9_FFE0));
+    try expectEqual(@as(u32, 0x3F31_7250), @as(u32, @bitCast(softplus(x))));
 }

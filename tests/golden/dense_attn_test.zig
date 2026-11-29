@@ -18,6 +18,7 @@ const expectEqualSlices = std.testing.expectEqualSlices;
 const sample = @import("sample.zig");
 const compare = @import("compare.zig");
 const attention = @import("ops").attention; // `build.zig` points this at `src/ops.zig`
+const expf = @import("ops").expf; // the reference expf, for the gate derivations below
 const ulp_difference = compare.ulp_difference;
 const worst_ulp_difference = compare.worst_ulp_difference;
 const ops_table = @import("ops_table.zig");
@@ -62,7 +63,7 @@ const mask_at: u32 = scalar_count;
 const kq_scale: f32 = 0.0625;
 /// Widest f32 difference the re-derived case may have from the recorded one. Units: ulps. The
 /// recompute test pins it to the largest of the per-case worsts it measures, named below.
-const dense_attn_ulp_max: u32 = 3_985;
+const dense_attn_ulp_max: u32 = 3_984;
 /// Widest f32 difference the gate step alone may add. Units: ulps. The core is re-derived first
 /// and the gate applied on top, and the gate test pins this to what it measures over case 1.
 const dense_attn_gate_ulp_max: u32 = 3_760;
@@ -73,17 +74,17 @@ const mirrored_worst_ulp: u32 = 2_179_754_183;
 const mirrored_worst_index: u32 = 4_416;
 /// Worst distance from the recorded bytes of case 1 when every value is gated by the sigmoid of
 /// the gate of the next element of the same head. Units: ulps; the gate test keeps the two equal.
-const shifted_gate_worst_ulp: u32 = 97_125_661;
+const shifted_gate_worst_ulp: u32 = 97_125_662;
 const shifted_gate_worst_index: u32 = 1_921;
 /// Each case's own worst difference, and the output element where it was measured. Units: ulps.
-const case_worst_ulp = [_]u32{ 3, 3_760, 3_985 };
-const case_worst_index = [_]u32{ 240, 4_814, 3_179 };
+const case_worst_ulp = [_]u32{ 0, 3_760, 3_984 };
+const case_worst_index = [_]u32{ 0, 4_814, 3_179 };
 /// Output values each case reproduces bit for bit, in file order. Units: values.
-const case_exact_values = [_]u32{ 5_910, 3_653, 4_115 };
+const case_exact_values = [_]u32{ 6_144, 3_786, 4_248 };
 /// Output values of case 0 that move when a reader hands the op all seven recorded rows instead
 /// of the one row the case declares, plus that answer's worst distance and where it sits. Units:
 /// values, ulps and elements.
-const padded_differing_values: u32 = 5_127;
+const padded_differing_values: u32 = 5_099;
 const padded_worst_ulp: u32 = 628_424_783;
 const padded_worst_index: u32 = 6_010;
 /// The worst difference the generator's own plain-f32 reference reports against ggml, as the
@@ -294,7 +295,7 @@ fn rederive_case(case_index: u32, kv_of: fn (u32) u32, made: []f32) void {
             const element: u32 = @intCast(e);
             const index = head * head_elements + element;
             const gate = input_at(case_index, gate_at + index);
-            made[index] = core[element] * (1.0 / (1.0 + @exp(-gate)));
+            made[index] = core[element] * (1.0 / (1.0 + expf(-gate)));
         }
     }
 }
@@ -536,7 +537,7 @@ test "query head h reads kv head h/12, for every element of that head's output" 
             const element: u32 = @intCast(e);
             const index = head * head_elements + element;
             const gate = input_at(1, gate_at + index);
-            const value = head_core[element] * (1.0 / (1.0 + @exp(-gate)));
+            const value = head_core[element] * (1.0 / (1.0 + expf(-gate)));
             if (ulp_difference(value, output_at(1, index)) <= dense_attn_ulp_max) inside += 1;
         }
         try expectEqual(head_elements, inside);
@@ -559,10 +560,10 @@ test "the gate is applied elementwise as sigmoid of the gate value" {
             const index = head * head_elements + element;
             if (core[element] != 0) nonzero_core += 1;
             const gate = input_at(1, gate_at + index);
-            gated[index] = core[element] * (1.0 / (1.0 + @exp(-gate)));
+            gated[index] = core[element] * (1.0 / (1.0 + expf(-gate)));
             const neighbour = head * head_elements + (element + 1) % head_elements;
             const next = input_at(1, @intCast(gate_at + neighbour));
-            shifted[index] = core[element] * (1.0 / (1.0 + @exp(-next)));
+            shifted[index] = core[element] * (1.0 / (1.0 + expf(-next)));
         }
     }
     const applied = worst_ulp_difference(&gated, output_section(1));

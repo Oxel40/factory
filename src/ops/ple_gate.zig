@@ -1,10 +1,12 @@
 //! The gate of the PLE product: the tensor build_ple of src/models/qwen4exp.cpp multiplies into
 //! its value after the key-query score -- the score's sign times the square root of its
 //! magnitude, through a sigmoid, so a position whose product is strongly positive keeps its
-//! memory and one strongly negative loses it, and neither end can overflow. Zig's `@exp` stands
-//! in for `expf`, as in `src/ops/hyper.zig`, and no golden records a PLE gate.
+//! memory and one strongly negative loses it, and neither end can overflow. Its `exp` is the
+//! `expf` of `src/ops/exp.zig`, the one ggml_vec_sigmoid_f32 of ggml-cpu/vec.h calls, and no
+//! golden records a PLE gate.
 
 const std = @import("std");
+const expf = @import("exp.zig").expf;
 const assert = std.debug.assert;
 
 /// The floor of the magnitude clamp, the `1e-6f` of the `ggml_clamp(ggml_abs(s), 1e-6f,
@@ -42,7 +44,7 @@ fn sign(x: f32) f32 {
 /// computes for `ggml_sigmoid`, spelled the same by `ggml_vec_sigmoid_f32` of ggml-cpu/vec.h.
 /// A score of either sign too large saturates to `+0` or `1.0` and never to a NaN.
 fn sigmoid(x: f32) f32 {
-    return 1.0 / (1.0 + @exp(-x));
+    return 1.0 / (1.0 + expf(-x));
 }
 
 // ---------------------------------------------------------------------------
@@ -107,4 +109,12 @@ test "a huge score saturates the gate at both ends" {
     try expectEqual(@as(u32, 0x0000_0000), @as(u32, @bitCast(out[1]))); // -1e30, closed
     try expectEqual(@as(u32, 0x3F80_0000), @as(u32, @bitCast(out[2]))); // +inf, open
     try expectEqual(@as(u32, 0x0000_0000), @as(u32, @bitCast(out[3]))); // -inf, closed
+}
+
+test "the gate's exponential is the reference's expf, not the compiler's" {
+    // The expected pattern is what the reference expression gives this input with this host's
+    // `libm` `expf` at run time. Zig's `@exp` on `f32` is compiler-rt's port of musl's older
+    // `expf`, a different algorithm: put back here it answers 0x3F00_0055.
+    const x: f32 = @bitCast(@as(u32, 0x37A8_C017));
+    try expectEqual(@as(u32, 0x3F00_0054), @as(u32, @bitCast(sigmoid(x))));
 }

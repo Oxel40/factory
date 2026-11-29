@@ -11,10 +11,11 @@
 //!
 //! Both sums are the recorded `ggml_sum_rows` over a whole dimension, which accumulates in
 //! `ggml_float` -- `double`, ggml_vec_sum_f32 of ggml-cpu/vec.h -- so each narrows to f32 only at
-//! the end, and `exp(g)` is taken in f64 for the same reason: over the gates the generator can
-//! draw, f64 `exp` narrowed once agrees with the graph's `expf` where the f32 `@exp` does not.
+//! the end. The decay `exp(g)` is the f32 `expf` of `src/ops/exp.zig`, the width the recorded
+//! `ggml_exp` of that gate answers at.
 
 const std = @import("std");
+const expf = @import("exp.zig").expf;
 const assert = std.debug.assert;
 const expect = std.testing.expect;
 const expectError = std.testing.expectError;
@@ -65,7 +66,7 @@ pub fn recurrent_step(
         const state_base: u64 = head * block; // its block, and no other head's
         const key_base: u64 = (head % key_heads) * head_elements; // README's "h mod 2" fold
         const v_base: u64 = head * head_elements; // its `v`, and its place in `out`
-        const decay: f32 = @floatCast(@exp(@as(f64, g[head]))); // one f32 decay per value head
+        const decay: f32 = expf(g[head]); // one f32 decay per value head
         const b: f32 = beta[head]; // the write strength, one per value head
 
         // One column at a time: a column is the unit `d` prices, and its decay, update and output

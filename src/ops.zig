@@ -30,6 +30,7 @@ const l2_norm_module = @import("ops/l2_norm.zig");
 const norm_gated_module = @import("ops/norm_gated.zig");
 const delta_net_gates_module = @import("ops/delta_net_gates.zig");
 const ple_gate_module = @import("ops/ple_gate.zig");
+const exp_module = @import("ops/exp.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
@@ -54,6 +55,7 @@ pub const norm_gated = norm_gated_module.norm_gated; // norm, weight, and a sigm
 pub const beta_gate = delta_net_gates_module.beta_gate; // the step's write strength
 pub const decay_gate = delta_net_gates_module.decay_gate; // the step's decay gate
 pub const ple_gate = ple_gate_module.ple_gate; // the PLE product's sqrt-magnitude gate
+pub const expf = exp_module.expf; // the reference expf, bit for bit
 
 pub const dequantize = dequantize_module.dequantize;
 pub const kmask_iq2xs = iq_tables_module.kmask_iq2xs;
@@ -77,4 +79,5 @@ test {
     _ = @import("ops/norm_gated.zig");
     _ = @import("ops/delta_net_gates.zig");
     _ = @import("ops/ple_gate.zig");
+    _ = @import("ops/exp.zig");
 }

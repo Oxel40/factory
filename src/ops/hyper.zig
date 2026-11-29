@@ -5,13 +5,14 @@
 //! whose generated document tests/golden/ops/README.md states the widths -- 4 streams of
 //! 2 560 elements, low rank of 320.
 //!
-//! The arithmetic is the recorded graph's, and its `exp` is the one thing that cannot match
-//! bit for bit: the recorded bytes take `expf` of op_sigmoid of ggml-cpu/unary-ops.cpp and
-//! of ggml_silu_f32 of ggml-cpu/vec.h, whose `__SSE2__` form ggml_vec_silu_f32 of
-//! ggml-cpu/vec.cpp runs through the `ggml_v_expf` polynomial. Both `exp`s here are Zig's
-//! `@exp`, so only the two activations differ from the recorded bytes.
+//! The arithmetic is the recorded graph's, and its `exp` is the one step that could differ from
+//! the recorded bytes: `sigmoid` takes the `expf` of `src/ops/exp.zig`, the one op_sigmoid of
+//! ggml-cpu/unary-ops.cpp calls, while `silu` keeps `@exp`, because the recorded `silu` comes
+//! from ggml_vec_silu_f32 of ggml-cpu/vec.cpp, which answers with the `ggml_v_expf` polynomial
+//! rather than the library's `expf`.
 
 const std = @import("std");
+const expf = @import("exp.zig").expf;
 const assert = std.debug.assert;
 const expect = std.testing.expect;
 const expectError = std.testing.expectError;
@@ -27,12 +28,14 @@ pub const HyperError = error{
 };
 
 /// `sigmoid(x)`, the gate of the non-fused path: `1.f/(1.f + expf(-x))` of op_sigmoid of
-/// ggml-cpu/unary-ops.cpp; `+0` at one end and exactly `1.0` at the other need no guard.
+/// ggml-cpu/unary-ops.cpp, spelled the same by ggml_vec_sigmoid_f32 of ggml-cpu/vec.h; `+0` at
+/// one end and exactly `1.0` at the other need no guard.
 fn sigmoid(x: f32) f32 {
-    return 1.0 / (1.0 + @exp(-x));
+    return 1.0 / (1.0 + expf(-x));
 }
 
-/// `silu(x)`: `x/(1.0f + expf(-x))` of ggml_silu_f32 of ggml-cpu/vec.h.
+/// `silu(x)`: `x/(1.0f + expf(-x))` of ggml_silu_f32 of ggml-cpu/vec.h, whose `__SSE2__` form
+/// ggml_vec_silu_f32 of ggml-cpu/vec.cpp answers with the `ggml_v_expf` polynomial instead.
 fn silu(x: f32) f32 {
     return x / (1.0 + @exp(-x));
 }

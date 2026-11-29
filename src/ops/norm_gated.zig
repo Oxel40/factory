@@ -3,10 +3,11 @@
 //! RMSNorm with a weight row, multiplied element by element by the `sigmoid` of a gate tensor of
 //! the same shape. The gate is a `sigmoid` and not a `silu`: that is the one numerical difference
 //! the reference's own comment names between this layer and the next model's version of the step.
-//! `@exp` stands in for `expf` here as it does in `src/ops/hyper.zig`: the two disagree on a
-//! fraction of f32 inputs, and the goldens of `tests/golden/ops/` record no gated norm.
+//! Its gate's `exp` is the `expf` of `src/ops/exp.zig`, the one ggml_vec_sigmoid_f32 of
+//! ggml-cpu/vec.h calls; the goldens of `tests/golden/ops/` record no gated norm.
 
 const std = @import("std");
+const expf = @import("exp.zig").expf;
 const assert = std.debug.assert;
 
 /// `x` normalized by its own root-mean-square, scaled element by element by `weight`, and gated
@@ -46,11 +47,11 @@ pub fn norm_gated(
 }
 
 /// `sigmoid(x)`: `1.f/(1.f + expf(-x))` of op_sigmoid of ggml-cpu/unary-ops.cpp, spelled the same
-/// in ggml_vec_sigmoid_f32 of ggml-cpu/vec.h. A large negative `x` takes `@exp(-x)` to `inf` and
+/// in ggml_vec_sigmoid_f32 of ggml-cpu/vec.h. A large negative `x` takes `expf(-x)` to `inf` and
 /// the gate to `+0`, so the element it scales closes to zero rather than to a NaN; a large
-/// positive one takes `@exp(-x)` to `0` and the gate to exactly `1.0`. Neither end needs a guard.
+/// positive one takes `expf(-x)` to `0` and the gate to exactly `1.0`. Neither end needs a guard.
 fn sigmoid(x: f32) f32 {
-    return 1.0 / (1.0 + @exp(-x));
+    return 1.0 / (1.0 + expf(-x));
 }
 
 // ---------------------------------------------------------------------------
@@ -134,4 +135,12 @@ test "this norm's epsilon is not divided by the row length" {
     norm_gated(&out, &x, &weight, &gate, 1.0);
     for (out) |value| try expectEqual(@as(u32, 0x3F35_04F3), @as(u32, @bitCast(value)));
     try expect(@as(u32, @bitCast(out[3])) != 0x3F64_F92E); // the other file's epsilon placement
+}
+
+test "the gate's exponential is the reference's expf, not the compiler's" {
+    // The expected pattern is what the reference expression gives this input with this host's
+    // `libm` `expf` at run time. Zig's `@exp` on `f32` is compiler-rt's port of musl's older
+    // `expf`, a different algorithm: put back here it answers 0x3F00_0055.
+    const x: f32 = @bitCast(@as(u32, 0x37A8_C017));
+    try expectEqual(@as(u32, 0x3F00_0054), @as(u32, @bitCast(sigmoid(x))));
 }
