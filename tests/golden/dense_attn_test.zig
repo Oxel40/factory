@@ -1,21 +1,13 @@
 //! The gated dense attention of `tests/golden/ops/dense_attn.bin`, the fifth case kind of the
-//! second op framing: one query token of one dense layer of the qwen4exp model. Three cases, each
-//! holding `Q` (24 heads x 256 elements after norm and rope), the output gate of the same shape,
-//! `K` and `V` (2 KV heads x 256 elements x 7 recorded key rows), the four counts and the mask row
-//! of that query token, and what the op writes: the gated attention core, one 256-value vector per
-//! query head. The bytes come from `tests/golden/gen/dense_attn.c`, which builds the plain ggml
-//! graph `llm_graph_context::build_attn_mha` takes when flash attention is off - `ggml_permute`,
-//! `ggml_mul_mat(k, q)`, `ggml_soft_max_ext`, `ggml_mul_mat(v, kq)` - and gates the result with
-//! `ggml_sigmoid` and `ggml_mul` as `qwen4exp.cpp:849-852` does, on one thread at the SSE2
-//! baseline.
+//! second op framing: one query token of one dense layer of the qwen4exp model -- `Q`, an output
+//! gate of the same shape, `K` and `V` over 7 recorded key rows, the four counts, the mask row of
+//! that query token, and what the op writes: the gated attention core. The bytes come from
+//! `tests/golden/gen/dense_attn.c`, which builds the plain ggml graph that
+//! `llm_graph_context::build_attn_mha` builds when flash attention is off, and gates the result
+//! with `ggml_sigmoid` and `ggml_mul`, on one thread at the SSE2 baseline.
 //!
 //! Three things are checked here and nowhere else: the head mapping (query head `h` reads KV head
-//! `h / 12`, which is what `ggml_mul_mat(k, q)` broadcasts and nothing in the file states), the
-//! gate (applied element by element to the attention core, not to one of its operands), and the
-//! whole op re-derived in f32 from the operands the file holds and compared per element against a
-//! named ulp bound. The third case hides three of its seven keys behind `-inf`, and the first reads
-//! one key of the seven it records, so an implementation that ignored the mask or the row count
-//! could not pass both.
+//! `h / 12`), the gate applied element by element to the core, and the whole op re-derived in f32.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -24,18 +16,16 @@ const expectError = std.testing.expectError;
 const expectEqual = std.testing.expectEqual;
 const expectEqualSlices = std.testing.expectEqualSlices;
 const sample = @import("sample.zig");
-const compare = @import("compare.zig"); // the ulp harness the golden op test files share
+const compare = @import("compare.zig");
 const attention = @import("ops").attention; // `build.zig` points this at `src/ops.zig`
-const ulp_difference = compare.ulp_difference; // the three the shared harness holds
+const ulp_difference = compare.ulp_difference;
 const worst_ulp_difference = compare.worst_ulp_difference;
-const ops_table = @import("ops_table.zig"); // one row per golden op file of tests/golden/ops/
+const ops_table = @import("ops_table.zig");
 
 const attn_bin: []const u8 = ops_table.bytes_of("dense_attn.bin");
 const ops_readme: []const u8 = @embedFile("ops/README.md");
 
-/// The case kind this file is named for, the fifth of the second framing. Units: none. It is
-/// `sample.op_id_dense_attn`, and the comptime block below pins this alias and the file's own first
-/// header field each to `4`, so neither can move without the build failing.
+/// The case kind this file is named for, the fifth of the second framing. Units: none.
 const attn_op_id: u32 = sample.op_id_dense_attn;
 /// Query heads the file records, `qwen4exp.attention.head_count`. Units: heads.
 const head_count: u32 = 24;
@@ -44,102 +34,62 @@ const kv_head_count: u32 = 2;
 /// Elements of one head, both `qwen4exp.attention.key_length` and `value_length`. Units: elements.
 const head_elements: u32 = 256;
 /// Query heads per KV head, the group size the graph's broadcast gives. Units: heads.
-const ratio: u32 = head_count / kv_head_count; // 12
+const ratio: u32 = head_count / kv_head_count;
 /// Key rows the file records, the longest case's context. Units: rows.
 const rows: u32 = 7;
 /// Count scalars of the aux section: head count, KV head count, `n_kv`, `query_pos`. Units: values.
 const scalar_count: u32 = 4;
-/// Values of the aux section: the four counts and one mask value per recorded key row. Units:
-/// values.
-const aux_values: u32 = scalar_count + rows; // 11
-/// Values of `Q`: one head per query head. Units: values.
-const q_values: u32 = head_count * head_elements; // 6 144
-/// Values of the output gate, the same shape as `Q`. Units: values.
-const gate_values: u32 = head_count * head_elements; // 6 144
-/// Values of `K`, and the same of `V`: one head per KV head per recorded row. Units: values.
-const kv_values: u32 = kv_head_count * rows * head_elements; // 3 584
-/// Values of the input section: Q, the gate, K and V. Units: values.
-const element_count: u32 = q_values + gate_values + 2 * kv_values; // 19 456
-/// Values of the output section: the gated core, one vector per query head. Units: values.
-const output_values: u32 = head_count * head_elements; // 6 144
-/// Cases the file holds, exactly at `sample.op_case_count_max`: the widest walk the framing allows.
+const aux_values: u32 = scalar_count + rows;
+const q_values: u32 = head_count * head_elements;
+const gate_values: u32 = head_count * head_elements;
+const kv_values: u32 = kv_head_count * rows * head_elements;
+const element_count: u32 = q_values + gate_values + 2 * kv_values;
+const output_values: u32 = head_count * head_elements;
 const case_count: u32 = 3;
-/// Bytes of one case: the header and the three sections. Units: bytes.
-const case_bytes: u64 = 16 + (element_count + aux_values + output_values) * 4; // 102 460
+const case_bytes: u64 = 16 + (element_count + aux_values + output_values) * 4;
 /// Input element offset of `Q`. Units: elements.
 const q_at: u32 = 0;
-/// Input element offset of the output gate. Units: elements.
-const gate_at: u32 = q_values; // 6 144
-/// Input element offset of `K`. Units: elements.
-const k_at: u32 = q_values + gate_values; // 12 288
-/// Input element offset of `V`. Units: elements.
-const v_at: u32 = k_at + kv_values; // 15 872
+const gate_at: u32 = q_values;
+const k_at: u32 = q_values + gate_values;
+const v_at: u32 = k_at + kv_values;
 /// Aux offset of `n_kv`, the rows a case reads. Units: values.
 const n_kv_at: u32 = 2;
-/// Aux offset of `query_pos`. Units: values.
 const query_pos_at: u32 = 3;
 /// Aux offset of the first mask value. Units: values.
-const mask_at: u32 = scalar_count; // 4
-/// The `kq_scale` of `qwen4exp.cpp:838`, `1.0f / sqrtf(256)`. Units: none. Exact in f32: 256 is a
-/// power of two and its square root is 16.
+const mask_at: u32 = scalar_count;
+/// The `kq_scale` of qwen4exp.cpp, `llama_model_qwen4exp::graph::build_layer_attn`. Units: none.
+/// Exact in f32: 256 is a power of two and its square root is 16.
 const kq_scale: f32 = 0.0625;
-/// Widest f32 difference the re-derived case may have from the recorded one. Units: ulps. It is the
-/// worst the three cases measure, reached by case 2 at element 3 179 of its output, where the drawn
-/// `Q` and `K` cancel inside a 256-term dot and a masked row leaves weights far below 1, so the
-/// difference lands in the low bits of a small value; case 1's own worst is 3 760 ulps at element
-/// 4 814 and case 0's is 3 ulps at element 240, where the one visible key leaves a softmax weight
-/// of exactly 1.0 and only the dot order and the gate's exponential differ. The recompute test
-/// prints each case's own worst and index, and the asserts after those lines pin this constant to
-/// the largest of the three and each index to where it was measured.
+/// Widest f32 difference the re-derived case may have from the recorded one. Units: ulps. The
+/// recompute test pins it to the largest of the per-case worsts it measures, named below.
 const dense_attn_ulp_max: u32 = 3_985;
-/// Widest f32 difference the gate step alone may add. Units: ulps. The core is re-derived first and
-/// the `qwen4exp.cpp:849-852` sigmoid-and-multiply applied on top, so this is the worst the gate
-/// test measures over case 1's 6 144 elements, at element 4 814; the gate test pins it to what it
-/// measures, which is the same element the whole-case bound names for that case.
+/// Widest f32 difference the gate step alone may add. Units: ulps. The core is re-derived first
+/// and the gate applied on top, and the gate test pins this to what it measures over case 1.
 const dense_attn_gate_ulp_max: u32 = 3_760;
 /// Worst distance from the recorded bytes of case 1 when every query head is re-derived from the
-/// *other* KV head, as this file measures it; the head test keeps the two equal. Units: ulps. That
-/// worst pair is a negative made value against a positive recorded one, so the count crosses zero
-/// and includes the one step from -0.0 to +0.0. It is far outside `dense_attn_ulp_max`, which the
-/// comptime block checks, so a bound grown wide enough to swallow a wrong mapping is a build error
-/// and not a passing test.
+/// *other* KV head. Units: ulps; the head test keeps the two equal, and the comptime block holds
+/// this outside `dense_attn_ulp_max`, where a right answer sits.
 const mirrored_worst_ulp: u32 = 2_179_754_183;
-/// Element of case 1's output section where that mirrored re-derivation's worst sits; the head test
-/// keeps it equal. Units: elements.
 const mirrored_worst_index: u32 = 4_416;
-/// Worst distance from the recorded bytes of case 1 when every value is gated by the sigmoid of the
-/// gate of the next element of the same head, as this file measures it; the gate test keeps the two
-/// equal. Units: ulps.
+/// Worst distance from the recorded bytes of case 1 when every value is gated by the sigmoid of
+/// the gate of the next element of the same head. Units: ulps; the gate test keeps the two equal.
 const shifted_gate_worst_ulp: u32 = 97_125_661;
-/// Element of case 1's output section where that shifted-gate worst sits; the gate test keeps it
-/// equal. Units: elements.
 const shifted_gate_worst_index: u32 = 1_921;
-/// Each case's own worst difference, and the element of its output section where that worst is
-/// measured, in file order, as this file measures them. Units: ulps and elements. The recompute
-/// test keeps both equal to what it measures, so a case that drifted from its own worst is caught
-/// even when the maximum of the three stands still.
+/// Each case's own worst difference, and the output element where it was measured. Units: ulps.
 const case_worst_ulp = [_]u32{ 3, 3_760, 3_985 };
 const case_worst_index = [_]u32{ 240, 4_814, 3_179 };
-/// Output values each case reproduces bit for bit, and the count the recompute test prints
-/// for it, in file order, as this file measures them. Units: values. The recompute test keeps
-/// each equal to what it measures, so a golden byte that moves one value while leaving every
-/// recorded worst ulp where it is fails a test and not only the printed line.
+/// Output values each case reproduces bit for bit, in file order. Units: values.
 const case_exact_values = [_]u32{ 5_910, 3_653, 4_115 };
-/// Output values of case 0 that move when a reader hands the op all seven recorded rows instead of
-/// the one row the case declares, and the worst distance that answer has from the recorded output
-/// section and the element it sits at, as this file measures them. The padding test keeps all three
-/// equal to what it measures. Units: values, ulps and elements. The zeros of the padding rows enter
-/// the row maximum and the sum of the exponentials, which is why 5 127 of the 6 144 values move.
+/// Output values of case 0 that move when a reader hands the op all seven recorded rows instead
+/// of the one row the case declares, plus that answer's worst distance and where it sits. Units:
+/// values, ulps and elements.
 const padded_differing_values: u32 = 5_127;
 const padded_worst_ulp: u32 = 628_424_783;
 const padded_worst_index: u32 = 6_010;
 /// The worst difference the generator's own plain-f32 reference reports against ggml, as the
-/// generated README records it. Units: ulps. The README test below makes the document keep naming
-/// this number, which is how a regenerated file that moved the arithmetic is caught here rather
-/// than in a review of the prose.
+/// generated README records it, which the README test below makes the document keep naming.
 const readme_worst_ulp: u32 = 3984;
 
-/// One case of the file, measured from the generated bytes.
 const Case = struct {
     range: compare.CaseRange,
     n_kv: u32,
@@ -147,8 +97,7 @@ const Case = struct {
     hidden_rows: u32,
 };
 
-/// The three cases in file order: one key at position 0, seven keys at position 6, and seven keys
-/// at position 3 with the last three hidden behind `-inf`.
+/// The three cases in file order.
 const cases = [_]Case{
     .{
         .range = .{ .first_byte = 0, .last_byte = 102_460 },
@@ -175,7 +124,7 @@ comptime {
     // range and offset below agree with the wrong bytes.
     assert(attn_bin.len == 307_380);
     assert(attn_op_id == 4); // the fifth kind, the number its own header field holds
-    assert(std.mem.readInt(u32, attn_bin[0..4], .little) == 4); // the fifth kind, by its own header
+    assert(std.mem.readInt(u32, attn_bin[0..4], .little) == 4);
     assert(cases.len == case_count);
     assert(cases.len == sample.op_case_count_max); // the widest walk the framing allows
     // One walk over the ranges: no empty case, no gap, no overlap, no tail, none past the end.
@@ -183,20 +132,15 @@ comptime {
     assert(case_bytes * cases.len == attn_bin.len);
     assert(ratio == 12);
     assert(head_count == ratio * kv_head_count); // the broadcast is exact, with no remainder head
-    // The byte map: each width and offset is the number the generated README records for that
-    // operand, and each range ends where the next one begins.
-    assert(q_values == 6_144); // Q at input element 0: 24 heads of 256 elements
-    assert(gate_at == 6_144); // the output gate, the README's next offset
-    assert(k_at == 12_288); // and K after it
-    assert(v_at == 15_872); // and V after KV head 0's seven rows
-    assert(kv_values == 3_584); // the gap those two offsets leave: 2 KV heads x 7 rows x 256
+    assert(q_values == 6_144);
+    assert(gate_at == 6_144);
+    assert(k_at == 12_288);
+    assert(v_at == 15_872);
+    assert(kv_values == 3_584);
     assert(element_count == v_at + kv_values);
     assert(aux_values > scalar_count); // the mask row starts after the four counts
     assert(mask_at + rows == aux_values); // and runs to the end of the aux section
     assert(output_values == q_values); // one output vector per query head, and no more
-    // One case prices out to the recorded byte range, and the three counts sit inside the limits
-    // the walk enforces - the element count and the aux count by a wide margin, and the case count
-    // exactly at its bound, which is what makes a fourth case a refusal and not a read.
     assert(case_bytes == 102_460);
     assert(element_count + 1 < sample.op_element_count_max); // one wider is still a legal header
     assert(aux_values + 1 < sample.op_aux_count_max);
@@ -206,7 +150,6 @@ comptime {
     assert(99_585 == sample.op_element_count_max + 1);
     assert(513 == sample.op_aux_count_max + 1);
     assert(99_073 == sample.op_output_count_max + 1);
-    // The widths the model's metadata gives, and the shapes the README records.
     assert(aux_values == 11); // four counts and one mask value per recorded row
     assert(output_values == 6_144); // the gated core, one vector per query head
     assert(mirrored_worst_ulp > dense_attn_ulp_max); // a wrong mapping stays outside the bound
@@ -215,55 +158,46 @@ comptime {
     assert(readme_worst_ulp > 0); // the number the generated document names is a measurement
 }
 
-/// Test helper: the `index`th f32 of `section`, little-endian like every section of this framing.
 fn at(section: []const u8, index: u32) f32 {
     assert(section.len % 4 == 0); // a section of this framing holds whole f32 values
     assert(index * 4 + 4 <= section.len);
     return @bitCast(std.mem.readInt(u32, section[index * 4 ..][0..4], .little));
 }
 
-/// Test helper: the `index`th f32 of the `case_index`th case's input section.
 fn input_at(case_index: u32, index: u32) f32 {
     assert(index < element_count); // the input section, not the aux section next to it
     return at(attn_bin[cases[case_index].range.first_byte + 16 ..], index);
 }
 
-/// Test helper: the `index`th f32 of the `case_index`th case's aux section, the four counts first.
 fn aux_at(case_index: u32, index: u32) f32 {
     assert(index < aux_values); // the aux section, not the output section next to it
     return at(attn_bin[cases[case_index].range.first_byte + 16 + element_count * 4 ..], index);
 }
 
-/// Test helper: the `index`th f32 of the `case_index`th case's output section.
 fn output_at(case_index: u32, index: u32) f32 {
     assert(index < output_values); // the output section, the last of the case
     const first = cases[case_index].range.first_byte + 16 + (element_count + aux_values) * 4;
     return at(attn_bin[first..], index);
 }
 
-/// Test helper: the `count` f32 values of the `case_index`th case's input section from `start`, as
-/// the bytes the file holds. One call names one whole operand of the byte map.
 fn input_part(case_index: u32, start: u32, count: u32) []const u8 {
     assert(start + count <= element_count); // inside the input section, not past its end
     const first = cases[case_index].range.first_byte + 16 + start * 4;
     return attn_bin[first .. first + count * 4];
 }
 
-/// Test helper: the aux section of the `case_index`th case, as the bytes the file holds.
 fn aux_section(case_index: u32) []const u8 {
     const first = cases[case_index].range.first_byte + 16 + element_count * 4;
     assert(first + aux_values * 4 <= attn_bin.len); // the section lies inside the file
     return attn_bin[first .. first + aux_values * 4];
 }
 
-/// Test helper: the output section of the `case_index`th case, as the bytes the file holds.
 fn output_section(case_index: u32) []const u8 {
     const first = cases[case_index].range.first_byte + 16 + (element_count + aux_values) * 4;
     assert(first + output_values * 4 <= attn_bin.len); // the section lies inside the file
     return attn_bin[first .. first + output_values * 4];
 }
 
-/// Test helper: the `n_kv` a case declares, read from its own aux section. Units: rows.
 fn case_n_kv(case_index: u32) u32 {
     const declared: f32 = aux_at(case_index, n_kv_at);
     assert(declared >= 1 and declared <= @as(f32, @floatFromInt(rows))); // a case reads whole rows
@@ -272,23 +206,19 @@ fn case_n_kv(case_index: u32) u32 {
     return n;
 }
 
-/// Test helper: how many compared values were bit-identical: the number of values the caller
-/// compared, less the count the shared report carries as different. `made` is the array it was
-/// handed, and the assert fires for a caller that hands a report built from a longer section than
-/// the one it asks about.
+/// Test helper: how many of the compared values were bit-identical: the caller's count less the
+/// differences the shared report carries. The assert fires for a report of another section.
 fn exact_values(report: compare.Report, made: []const f32) u32 {
     assert(report.differing_elements <= made.len); // the count came out of this very section
     return @intCast(made.len - report.differing_elements);
 }
 
-/// Test helper: the attention core of one query head of one case, before the gate, and the softmax
-/// weights that produced it, re-derived in plain f32 from the operands the file holds. `kv_of` says
-/// which recorded KV head the query head reads, which is the mapping under test; the arithmetic
-/// follows the kernel: the in-order dot, then `* kq_scale`, then `+ slope * mask` with `slope` 1.0
-/// (`ggml/src/ggml-cpu/ops.cpp:5647, :5655`), then the row maximum, the exponentials of the
-/// differences, a `double` sum of the f32 exponentials, and the reciprocal folded into the weights
-/// at the one `float` conversion of `:5682-5683`. `core` holds the 256 values and `weights` the
-/// `rows` weights, those past the case's `n_kv` left at zero.
+/// Test helper: the attention core of one query head of one case, before the gate, and the
+/// softmax weights that produced it, re-derived in plain f32 from the operands the file holds.
+/// `kv_of` says which recorded KV head the query head reads, the mapping under test. Ported from
+/// ggml-cpu/ops.cpp, `ggml_compute_forward_soft_max_f32`: the dot scaled by `kq_scale`, the mask
+/// added with `slope` 1.0, the row maximum, the exponentials of the differences, a `double` sum
+/// of them, and the reciprocal folded into the weights. `weights` past `n_kv` is left at zero.
 fn rederive_head(
     case_index: u32,
     head: u32,
@@ -306,7 +236,7 @@ fn rederive_head(
     const v_start = v_at + kv_of * rows * head_elements;
     var score: [rows]f32 = undefined;
     for (0..n_kv) |r| {
-        const row: u32 = @intCast(r); // the readers of this file take a u32 element index
+        const row: u32 = @intCast(r);
         var total: f32 = 0;
         for (0..head_elements) |e| {
             const element: u32 = @intCast(e);
@@ -315,8 +245,7 @@ fn rederive_head(
         }
         score[row] = total * kq_scale + aux_at(case_index, mask_at + row);
     }
-    for (n_kv..rows) |row| score[row] = std.math.inf(f32); // an impossible score for a row the
-    // case never reads, so a maximum scan that reached one would fail the finite assert below
+    for (n_kv..rows) |row| score[row] = std.math.inf(f32); // a score no row the case reads has
     var largest: f32 = -std.math.inf(f32);
     for (0..n_kv) |row| largest = @max(largest, score[row]);
     assert(std.math.isFinite(largest)); // a row with a visible key has a finite maximum
@@ -327,10 +256,10 @@ fn rederive_head(
         sum += @as(f64, weights[row]);
     }
     assert(sum > 0.0); // the row whose score is the maximum contributes 1.0, so the sum is never 0
-    const reciprocal: f32 = @floatCast(1.0 / sum); // the one conversion of ops.cpp:5682-5683
+    const reciprocal: f32 = @floatCast(1.0 / sum); // the f64 sum folded back to f32
     for (0..n_kv) |row| weights[row] *= reciprocal;
     for (0..head_elements) |e| {
-        const element: u32 = @intCast(e); // the readers of this file take a u32 element index
+        const element: u32 = @intCast(e);
         var total: f32 = 0;
         for (0..n_kv) |r| {
             const row: u32 = @intCast(r);
@@ -346,22 +275,20 @@ fn kv_of_head(head: u32) u32 {
     return head / ratio;
 }
 
-/// Test helper: the KV head mirrored across the group boundary, the wrong mapping the head test
-/// re-derives with. Units: heads.
+/// Test helper: the KV head mirrored across the group boundary, a wrong mapping to re-derive with.
 fn mirrored_head(head: u32) u32 {
     assert(head < head_count);
     return kv_head_count - 1 - kv_of_head(head);
 }
 
-/// Test helper: the whole op of one case, gated, re-derived in f32. `made` is written in the file's
-/// own element order, head `h` at `h * 256`. The gate step is `qwen4exp.cpp:849-852`:
-/// `out = core * (1 / (1 + expf(-gate)))`.
+/// Test helper: the whole op of one case, gated, re-derived in f32, `made` in the file's own
+/// element order, head `h` at `h * 256`. Ported from qwen4exp.cpp, `build_layer_attn`.
 fn rederive_case(case_index: u32, kv_of: fn (u32) u32, made: []f32) void {
     assert(made.len == output_values);
     var core: [head_elements]f32 = undefined;
     var weights: [rows]f32 = undefined;
     for (0..head_count) |h| {
-        const head: u32 = @intCast(h); // the readers of this file take a u32 head index
+        const head: u32 = @intCast(h);
         rederive_head(case_index, head, kv_of(head), &core, &weights);
         for (0..head_elements) |e| {
             const element: u32 = @intCast(e);
@@ -380,7 +307,6 @@ test "the dense attention file is three cases of the second framing's fifth kind
         try expectEqual(element_count, got.element_count);
         try expectEqual(aux_values, got.aux_count);
         try expectEqual(output_values, got.output_count);
-        // The three sections tile the case, and the case tiles its slot in the file.
         try expectEqual(@as(u64, element_count) * 4, got.input_bytes);
         try expectEqual(@as(u64, aux_values) * 4, got.aux_bytes);
         try expectEqual(@as(u64, output_values) * 4, got.output_bytes);
@@ -398,8 +324,7 @@ test "the dense attention file is three cases of the second framing's fifth kind
     try expectEqual(@as(u64, 0), walk.rest.len); // the three cases cover the file exactly
 }
 
-/// Test helper: one case header of this framing. The counts are the file's own unless the caller
-/// changes one, so each refusal below names the one count that moved.
+/// Test helper: one case header of this framing, with the four counts the caller hands.
 fn case_header(op_id: u32, elements: u32, aux: u32, outputs: u32) [16]u8 {
     var head: [16]u8 = undefined;
     std.mem.writeInt(u32, head[0..4], op_id, .little);
@@ -410,40 +335,34 @@ fn case_header(op_id: u32, elements: u32, aux: u32, outputs: u32) [16]u8 {
 }
 
 test "a header that is not this kind, that is empty, or that is past a limit is refused" {
-    // The id comes first: a sixth kind of case is corrupt before any count of it is measured, and
-    // the file itself is refused under the id it does not declare.
+    // The id comes first: a sixth kind of case is corrupt before any count of it is measured.
     const foreign = case_header(attn_op_id + 1, element_count, aux_values, output_values);
     try expectError(error.UnknownOp, sample.read_op_case(&foreign, attn_op_id));
     var other = try sample.OpCases.init(attn_bin, attn_op_id + 1);
     try expectError(error.UnknownOp, other.next());
-    // An empty section is refused before the counts are priced: this header is empty *and* past the
-    // element limit, and answers for being empty.
+    // The empty-section guard runs before the counts are priced: this header is empty *and* long.
     const empty = case_header(attn_op_id, 0, 513, output_values);
     try expectError(error.EmptyOpCase, sample.read_op_case(&empty, attn_op_id));
     const no_aux = case_header(attn_op_id, element_count, 0, output_values);
     try expectError(error.EmptyOpCase, sample.read_op_case(&no_aux, attn_op_id));
     const no_output = case_header(attn_op_id, element_count, aux_values, 0);
     try expectError(error.EmptyOpCase, sample.read_op_case(&no_output, attn_op_id));
-    // One above each limit, with the other two counts the file's own, so the bound itself is the
-    // only thing that moved.
+    // One above each limit, with the other two counts the file's own: the bound itself moved.
     const too_wide = case_header(attn_op_id, 99_585, aux_values, output_values);
     try expectError(error.TooManyOpElements, sample.read_op_case(&too_wide, attn_op_id));
     const too_many_aux = case_header(attn_op_id, element_count, 513, output_values);
     try expectError(error.TooManyOpAuxValues, sample.read_op_case(&too_many_aux, attn_op_id));
     const too_many_out = case_header(attn_op_id, element_count, aux_values, 99_073);
     try expectError(error.TooManyOpOutputValues, sample.read_op_case(&too_many_out, attn_op_id));
-    // A header one element and one value wider than the file's own is still inside every limit, so
-    // what refuses it is the buffer, not a count: 16 bytes hold no sections at all.
+    // A header wider than the file's own in every count is inside every limit: the buffer stops it.
     const legal = case_header(attn_op_id, element_count + 1, aux_values + 1, output_values + 1);
     try expectError(error.TruncatedOpCase, sample.read_op_case(&legal, attn_op_id));
-    // A file cut inside its last case is a short read, never a short case: the walk hands out the
-    // two whole cases and refuses the third for want of its last byte.
+    // A file cut inside its last case is a short read, not a short case.
     var cut = try sample.OpCases.init(attn_bin[0 .. attn_bin.len - 1], attn_op_id);
     for (0..2) |_| _ = try cut.next();
     try expectError(error.TruncatedOpCase, cut.next());
     try expectEqual(@as(u32, 2), cut.walked);
-    // Three cases plus a fourth whole one: the walk hands out three and refuses the fourth by its
-    // own count limit, before reading that header. Junk after the third reaches the same refusal.
+    // A fourth whole case is refused by the walk's own count limit, before its header is read.
     var four: [case_bytes * 4]u8 = undefined;
     @memcpy(four[0..attn_bin.len], attn_bin);
     @memcpy(four[attn_bin.len..][0..case_bytes], attn_bin[0..case_bytes]);
@@ -469,8 +388,7 @@ test "the byte map puts Q, the gate, K and V at the offsets the README records" 
     try expectEqual(@as(u32, 19456), element_count);
     try expectEqual(@as(u32, 11), aux_values);
     try expectEqual(@as(u32, 6144), output_values);
-    // Q of head 23 ends where the gate begins, the gate ends where K begins, and V of KV head 1 row
-    // 6 ends where the input section does, so no offset below is off by a head or a row.
+    // Each operand ends where the next begins, so no offset below is off by a head or a row.
     try expectEqual(
         input_part(1, q_at, q_values).ptr + q_values * 4,
         input_part(1, gate_at, gate_values).ptr,
@@ -487,15 +405,12 @@ test "the byte map puts Q, the gate, K and V at the offsets the README records" 
         input_part(1, v_at, kv_values).ptr + kv_values * 4,
         input_part(1, 0, element_count).ptr + element_count * 4,
     );
-    // One row of K is 256 values, and the file holds a KV head's rows contiguously: KV head 1
-    // begins `rows` rows after KV head 0, which is the kv-head-major order the README records.
+    // The file holds a KV head's rows contiguously, kv-head-major as the README records.
     try expectEqual(
         input_part(1, k_at + 1 * rows * head_elements, head_elements).ptr,
         input_part(1, k_at, head_elements).ptr + rows * head_elements * 4,
     );
     try expectEqual(@as(u64, 1024), input_part(1, k_at, head_elements).len);
-    // The aux section sits between the input and output sections of every case, and the mask row
-    // starts where the four counts end.
     try expectEqual(
         aux_section(1).ptr + aux_values * 4,
         output_section(1).ptr,
@@ -504,14 +419,13 @@ test "the byte map puts Q, the gate, K and V at the offsets the README records" 
 
 test "each case declares the heads, the rows and the position it is run at" {
     for (cases, 0..) |record, i| {
-        const index: u32 = @intCast(i); // the readers of this file take a u32 case index
+        const index: u32 = @intCast(i);
         try expectEqual(@as(f32, @floatFromInt(head_count)), aux_at(index, 0));
         try expectEqual(@as(f32, @floatFromInt(kv_head_count)), aux_at(index, 1));
         try expectEqual(@as(f32, @floatFromInt(record.n_kv)), aux_at(index, n_kv_at));
         try expectEqual(@as(f32, @floatFromInt(record.query_pos)), aux_at(index, query_pos_at));
         try expectEqual(record.n_kv, case_n_kv(index));
-        // The mask of a case is one value per recorded row, whatever the case reads, and this file
-        // hides rows rather than offsetting them: a visible row's mask value is exactly 0.
+        // The mask is one value per recorded row, whatever the case reads.
         var hidden: u32 = 0;
         for (0..rows) |row| {
             const mask = aux_at(index, @intCast(mask_at + row));
@@ -532,8 +446,7 @@ test "each case declares the heads, the rows and the position it is run at" {
 }
 
 test "the padding rows of the one-key case are zeros and the case names its own n_kv" {
-    // Case 0 records seven rows and reads one, declaring that count itself. Rows 1..6 of both KV
-    // heads are zeros, and row 0 of both is not, so the zeros are padding and not the operand.
+    // Case 0 records seven rows and reads one, declaring that count itself.
     try expectEqual(@as(u32, 1), cases[0].n_kv);
     try expectEqual(@as(f32, 1), aux_at(0, n_kv_at));
     for (0..kv_head_count) |kv| {
@@ -548,10 +461,9 @@ test "the padding rows of the one-key case are zeros and the case names its own 
         try expect(input_at(0, @intCast(k_at + kv * rows * head_elements)) != 0);
         try expect(input_at(0, @intCast(v_at + kv * rows * head_elements)) != 0);
     }
-    // The seven-row cases draw every recorded row: the zeros belong to the one-key case alone, so a
-    // reader cannot take the padding of one case for the shape of all three.
+    // The seven-row cases draw every recorded row, so the zeros belong to the one-key case alone.
     for (1..case_count) |i| {
-        const index: u32 = @intCast(i); // the readers of this file take a u32 case index
+        const index: u32 = @intCast(i);
         for (0..kv_head_count) |k| {
             const kv: u32 = @intCast(k);
             for (1..rows) |r| {
@@ -565,8 +477,7 @@ test "the padding rows of the one-key case are zeros and the case names its own 
 }
 
 test "a mask of minus infinity removes its rows from the weights" {
-    // Case 2 hides rows 4..6 of its seven. Recomputed, those weights are zero and the visible rows
-    // keep a positive weight, and the visible weights are a softmax row that sums to 1.
+    // Case 2 hides rows 4..6 of its seven: those weights are zero, the visible ones sum to 1.
     try expectEqual(@as(u32, 3), cases[2].hidden_rows);
     var core: [head_elements]f32 = undefined;
     var weights: [rows]f32 = undefined;
@@ -580,8 +491,7 @@ test "a mask of minus infinity removes its rows from the weights" {
         for (4..rows) |row| try expectEqual(@as(f32, 0), weights[row]);
         try expect(@abs(sum - 1) < 1e-6); // the reciprocal is of this row's sum, not another's
     }
-    // The hidden rows hold drawn values, so a weight of zero is the mask's doing and not an empty
-    // operand: each of rows 4..6 of both KV heads has a non-zero element.
+    // The hidden rows hold drawn values, so a weight of zero is the mask's doing.
     for (0..kv_head_count) |kv| for (4..rows) |row| {
         var drawn = false;
         const v_base: u32 = @intCast(v_at + (kv * rows + row) * head_elements);
@@ -599,9 +509,7 @@ test "a mask of minus infinity removes its rows from the weights" {
 }
 
 test "query head h reads kv head h/12, for every element of that head's output" {
-    // The mapping the graph is claimed to build, checked against the recorded output of case 1, the
-    // case that reads all seven rows of both KV heads: the declared group (`h / 12`) reproduces the
-    // case, and the mirrored group reproduces almost nothing of it.
+    // The declared group (`h / 12`) reproduces case 1's output; the mirrored group does not.
     var made: [output_values]f32 = undefined;
     var wrong: [output_values]f32 = undefined;
     rederive_case(1, kv_of_head, &made);
@@ -617,13 +525,11 @@ test "query head h reads kv head h/12, for every element of that head's output" 
     try expectEqual(@as(u32, 0), kv_of_head(11));
     try expectEqual(@as(u32, 1), kv_of_head(12));
     try expectEqual(@as(u32, 1), kv_of_head(23));
-    // Head by head, every one of the 256 values of a head comes from that head's own KV head: an
-    // output vector built half from one group and half from the other would fail here and pass the
-    // whole-case loop above.
+    // Head by head: all 256 values of a head come from that head's own KV head, not half and half.
     var head_core: [head_elements]f32 = undefined;
     var weights: [rows]f32 = undefined;
     for (0..head_count) |h| {
-        const head: u32 = @intCast(h); // the readers of this file take a u32 head index
+        const head: u32 = @intCast(h);
         rederive_head(1, head, kv_of_head(head), &head_core, &weights);
         var inside: u32 = 0;
         for (0..head_elements) |e| {
@@ -638,17 +544,15 @@ test "query head h reads kv head h/12, for every element of that head's output" 
 }
 
 test "the gate is applied elementwise as sigmoid of the gate value" {
-    // `qwen4exp.cpp:849-852`: the attention core times `1/(1 + expf(-gate))`, one gate value per
-    // output value. The core is re-derived first and the gate step applied on top of it, so what is
-    // measured here is the gate alone. `shifted` takes the gate of the next element of the same
-    // head - a gate applied at the wrong offset, or held at one value across a head.
+    // The gate the graph applies: the core times `1/(1 + expf(-gate))`, one gate value per output
+    // value. The core is re-derived first and the gate applied on top, so this measures the gate.
     var core: [head_elements]f32 = undefined;
     var weights: [rows]f32 = undefined;
     var gated: [output_values]f32 = undefined;
     var shifted: [output_values]f32 = undefined;
     var nonzero_core: u32 = 0;
     for (0..head_count) |h| {
-        const head: u32 = @intCast(h); // the readers of this file take a u32 head index
+        const head: u32 = @intCast(h);
         rederive_head(1, head, kv_of_head(head), &core, &weights);
         for (0..head_elements) |e| {
             const element: u32 = @intCast(e);
@@ -684,11 +588,11 @@ test "the whole case is recomputed within the recorded ulp difference" {
     var made: [output_values]f32 = undefined;
     var measured: [case_count]u32 = .{ 0, 0, 0 };
     for (0..case_count) |i| {
-        const index: u32 = @intCast(i); // the readers of this file take a u32 case index
+        const index: u32 = @intCast(i);
         rederive_case(index, kv_of_head, &made);
         const report = worst_ulp_difference(&made, output_section(index));
         measured[index] = report.worst_ulp;
-        const exact = exact_values(report, &made); // values that matched bit for bit
+        const exact = exact_values(report, &made);
         std.debug.print(
             "dense attention case {d}: {d} of {d} values exact, worst {d} ulps at element {d}\n",
             .{ index, exact, output_values, report.worst_ulp, report.worst_index },
@@ -699,9 +603,8 @@ test "the whole case is recomputed within the recorded ulp difference" {
         try expect(report.worst_ulp <= dense_attn_ulp_max);
         try expect(report.differing_elements < output_values); // not every value drifts
     }
-    // The bound is the worst of the three cases, and each case's own worst is named above: a
-    // recompute that drifted one case further would move that case's number even if the maximum of
-    // the three stood still.
+    // The bound is the worst of the three cases, and each case's own worst is a named constant: a
+    // case that drifted further moves its own number even when the maximum stands still.
     var largest: u32 = 0;
     for (measured) |worst| largest = @max(largest, worst);
     try expectEqual(dense_attn_ulp_max, largest);
@@ -709,9 +612,7 @@ test "the whole case is recomputed within the recorded ulp difference" {
 }
 
 test "the report names the first element of a tie for the worst distance" {
-    // The report helper's own tie rule, pinned on a pair where two elements are each one ulp from
-    // their recorded value: every ulp bound in this file is quoted at an element, and that element
-    // is the first of the ones reaching the worst, not the last.
+    // The report helper's tie rule: every ulp bound here names the first element reaching it.
     const recorded = [_]u8{ 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x40 }; // 1.0f then 2.0f
     const made = [_]f32{ @bitCast(@as(u32, 0x3F7F_FFFF)), @bitCast(@as(u32, 0x4000_0001)) };
     const report = worst_ulp_difference(&made, &recorded);
@@ -747,10 +648,9 @@ test "the file's three cases disagree with each other" {
 const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));
 
 /// Test helper: the operands of the `case_index`th case, in the shape `src/ops/attention.zig` is
-/// handed. `q` and `gate` are the whole sections; `k` and `v` hold only the `n_kv` rows the case
-/// declares, in the order the op reads them, KV head `kv` at `kv * n_kv + row` -- which is not the
-/// file's order, where every KV head holds all `rows` recorded rows. `mask` holds one value per row
-/// the case reads. The return is that row count, read from the case's own aux section. Units: rows.
+/// handed, and the `n_kv` of the case's own aux section that sizes them. `q` and `gate` are the
+/// whole sections; `k` and `v` hold only the rows the case declares, in the order the op reads
+/// them, KV head `kv` at `kv * n_kv + row` -- not the file's all-`rows` order. Units: rows.
 fn case_operands(case_index: u32, q: []f32, gate: []f32, k: []f32, v: []f32, mask: []f32) u32 {
     assert(q.len == q_values and gate.len == gate_values); // the two full sections of the case
     assert(k.len == kv_values and v.len == kv_values); // a buffer for every recorded row
@@ -785,22 +685,21 @@ fn bits_apart(a: []const f32, b: []const f32) u32 {
 }
 
 test "the area's attention answers each case at the worst that case measures" {
-    // The op of `src/ops/attention.zig` on the recorded operands of all three cases: its output is
-    // bit for bit the re-derivation this file already validates, so the ulp report it gets against
-    // the recorded output section is the same one, at the same element, in both directions.
+    // The op of `src/ops/attention.zig` on the recorded operands of all three cases: its ulp report
+    // against the recorded section names the same worst as the re-derivation, at the same element.
     var q: [q_values]f32 = undefined;
     var gate: [gate_values]f32 = undefined;
     var k: [kv_values]f32 = undefined;
     var v: [kv_values]f32 = undefined;
     var mask: [rows]f32 = undefined;
-    var scores: [rows]f32 = undefined; // the caller's scratch, wider than any case needs
+    var scores: [rows]f32 = undefined;
     var out: [output_values]f32 = undefined;
     var made: [output_values]f32 = undefined;
     for (0..case_count) |i| {
-        const index: u32 = @intCast(i); // the readers of this file take a u32 case index
-        @memset(&out, unwritten); // a slot the op leaves unwritten stays a NaN no core value is
+        const index: u32 = @intCast(i);
+        @memset(&out, unwritten);
         const n_kv = case_operands(index, &q, &gate, &k, &v, &mask);
-        const held = kv_head_count * n_kv * head_elements; // K and V values the case declares
+        const held = kv_head_count * n_kv * head_elements;
         try attention(
             out[0..],
             q[0..],
@@ -813,10 +712,10 @@ test "the area's attention answers each case at the worst that case measures" {
             head_elements,
         );
         for (out) |value| try expect(std.math.isFinite(value)); // every output slot was written
-        rederive_case(index, kv_of_head, &made); // the arithmetic this file already validates
+        rederive_case(index, kv_of_head, &made);
         try expectEqual(@as(u32, 0), bits_apart(&out, &made)); // and the op agrees, bit for bit
         const report = worst_ulp_difference(&out, output_section(index));
-        const exact = exact_values(report, &out); // values that matched bit for bit
+        const exact = exact_values(report, &out);
         std.debug.print(
             "dense attention op case {d}: {d} of {d} values exact, worst {d} ulps at element {d}\n",
             .{ index, exact, output_values, report.worst_ulp, report.worst_index },
@@ -829,26 +728,24 @@ test "the area's attention answers each case at the worst that case measures" {
 }
 
 test "the op reads its group's KV head and nothing behind a mask of minus infinity" {
-    // Case 1, the case that reads all seven rows of both KV heads: its two KV heads of operands
-    // exchanged, so the op's own `h / 12` lands on the other group. That is the mirrored mapping
-    // this file already measured, so its worst distance and the element it sits at are pinned to
-    // those numbers, and both sit far outside the bound a right answer is inside.
+    // Case 1 with its two KV heads of operands exchanged, so the op's own `h / 12` lands on the
+    // other group: the mirrored mapping this file already measured, at its pinned numbers.
     var q: [q_values]f32 = undefined;
     var gate: [gate_values]f32 = undefined;
     var k: [kv_values]f32 = undefined;
     var v: [kv_values]f32 = undefined;
     var mask: [rows]f32 = undefined;
-    var scores: [rows]f32 = undefined; // the caller's scratch, wider than any case needs
+    var scores: [rows]f32 = undefined;
     var out: [output_values]f32 = undefined;
     var full: [output_values]f32 = undefined;
     var dropped: [output_values]f32 = undefined;
     var kept: [kv_values]f32 = undefined; // one KV head's worth, to exchange the two with
     const n_kv = case_operands(1, &q, &gate, &k, &v, &mask);
-    const held = kv_head_count * n_kv * head_elements; // 3 584 values: this case reads every row
+    const held = kv_head_count * n_kv * head_elements;
     try expectEqual(kv_values, held); // so the exchange below moves whole KV heads
     @memcpy(&kept, &k);
     for (0..head_elements) |column| {
-        const element: u32 = @intCast(column); // the two cells below hold element counts
+        const element: u32 = @intCast(column);
         for (0..n_kv) |r| {
             const row: u32 = @intCast(r);
             const zero: u32 = (0 * n_kv + row) * head_elements + element; // KV head 0's cell
@@ -859,7 +756,7 @@ test "the op reads its group's KV head and nothing behind a mask of minus infini
     }
     @memcpy(&kept, &v);
     for (0..head_elements) |column| {
-        const element: u32 = @intCast(column); // the two cells below hold element counts
+        const element: u32 = @intCast(column);
         for (0..n_kv) |r| {
             const row: u32 = @intCast(r);
             const zero: u32 = (0 * n_kv + row) * head_elements + element;
@@ -885,10 +782,9 @@ test "the op reads its group's KV head and nothing behind a mask of minus infini
     try expect(swapped.differing_elements > 6_000); // over half the 6 144, so both groups move
     try expect(swapped.worst_ulp > dense_attn_ulp_max); // and it is outside the bound
 
-    // Case 2 hides rows 4..6 of its seven. The same case with those rows left out of its operands
-    // altogether -- four K rows, four V rows, four mask values -- answers the same bits as the
-    // seven-row call: a hidden row carries no weight, and it moves neither the row maximum nor the
-    // sum of the exponentials. Its V rows hold drawn values, so leaving them out changes operands.
+    // Case 2 hides rows 4..6 of its seven. That case with those rows left out of its operands --
+    // four K rows, four V rows, four mask values -- answers the same bits as the seven-row call:
+    // a hidden row carries no weight, so it moves neither the row maximum nor the sum.
     var k_short: [kv_values]f32 = undefined; // four rows of each of the two KV heads
     var v_short: [kv_values]f32 = undefined;
     var mask_short: [rows]f32 = undefined;
@@ -943,10 +839,7 @@ test "the op reads its group's KV head and nothing behind a mask of minus infini
 
 test "the op reads the rows a case declares and not the padding the file records" {
     // Case 0 declares one key row and the file records seven, rows 1..6 of both KV heads all zeros.
-    // Read as seven keys with that case's own mask row (seven zeros, nothing hidden), it answers
-    // something else: the padding rows enter the row maximum and the sum, so the answer leaves the
-    // bound the recorded case is inside. What selects the rows is the `n_kv` of the case's aux
-    // section, and a reader that took the file's width for that count answers this instead.
+    // Read as seven keys with that case's own mask row, the padding rows enter the maximum and sum.
     var q: [q_values]f32 = undefined;
     var gate: [gate_values]f32 = undefined;
     var k: [kv_values]f32 = undefined;
@@ -956,7 +849,7 @@ test "the op reads the rows a case declares and not the padding the file records
     var out: [output_values]f32 = undefined;
     const n_kv = case_operands(0, &q, &gate, &k, &v, &mask);
     try expectEqual(@as(u32, 1), n_kv); // the count the case declares for itself
-    const held = kv_head_count * n_kv * head_elements; // 512 values: one row of each KV head
+    const held = kv_head_count * n_kv * head_elements;
     try attention(
         out[0..],
         q[0..],
@@ -972,10 +865,8 @@ test "the op reads the rows a case declares and not the padding the file records
     try expectEqual(case_worst_ulp[0], declared.worst_ulp); // the declared count reproduces case 0
     try expectEqual(case_exact_values[0], exact_values(declared, &out)); // the count it measured
     for (0..rows) |row| mask[row] = 0; // the case's mask row has no hidden key to hold it back
-    // The operands of a reader that takes the file's width for the case's count: with `rows` keys,
-    // the file's own kv-head-major row order is already the order the op reads, so the seven
-    // recorded rows -- rows 1..6 of both KV heads, the zeros this case pads with -- copy straight
-    // into the buffers `case_operands` filled with the one row the case declares.
+    // A reader that takes the file's width for the case's count: the file's kv-head-major order is
+    // already the order the op reads, so the recorded zeros copy straight into the operand buffers.
     for (0..kv_values) |element| {
         k[element] = input_at(0, @intCast(k_at + element));
         v[element] = input_at(0, @intCast(v_at + element));
