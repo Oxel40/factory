@@ -60,8 +60,8 @@ One sharp lesson beats five vague ones.
   *seven* deviations, six false sentences its appendices dictated (each a shape a lesson already covers — do
   not re-write it), one a real fixture defect no gate can see. Before
   calling a suspicious measured number a tell, grep its siblings in the same file: that plan's `padded_worst_ulp`
-  2 179 618 277 measured stack residue while the base file's own `mirrored_worst_ulp` 16 996 132 297 is real, so
-  magnitude proved nothing and the lesson had to be structural. T-086 reversed the direction of one deviation: its plan
+  2 179 618 277 measured stack residue while the base file's own `mirrored_worst_ulp` 16 996 132 297 is real,
+  so magnitude proved nothing. T-086 reversed the direction of one deviation: its plan
   comment was *right* and the implementer's rewrite of it was the round's only shipped false line, so read each
   deviation against the plan's own tables and asserts before blaming the plan for the sentence in the tree. T-087: its plan comment was *wrong* and shipped
   verbatim (a ratio inverted against two numbers three lines below it in the same fence, which the implementer's
@@ -131,7 +131,10 @@ One sharp lesson beats five vague ones.
   parse is *never* applied, and the implementer then types that file out again. T-107 wrote `## Appendix C.
   src/model/config.zig, the whole file …` — a period after the letter, path unquoted — so 1 of 3 appendices landed and
   2 906 lines of its implementer's 6 431 s were decode. That is a heading-grammar lesson for the planner plus an
-  orchestrator proposal, not a role's diligence. `plan_files_applied: 0` has two more causes. It used to be that
+  orchestrator proposal, not a role's diligence. Run the same audit on a ```diff fence: T-131 lost 7 of 8
+  appendices because each put lines between `+++ b/path` and its first `@@`, which `git apply` refuses
+  (`plan_problems: 0`) — the prompt does name those files, so price the retyped lines, and the fix is the
+  `git apply --check` checker proposal. `plan_files_applied: 0` has two more causes. It used to be that
   nothing was applied while `plan_problems` printed any line, so T-113's two missing headings took six valid whole-file
   fences (989 lines) out of the tree — a human has since made `plan_apply` apply the appendices that parse
   (`iterate.sh:600`), so check that plumbing lesson against the script before repeating it. And a plan holding *no*
@@ -164,8 +167,8 @@ One sharp lesson beats five vague ones.
   (`Coverage: 166/13919`, 1.19%) was already in the planner's own scratch log and quoted nowhere. Fix the
   plan's measurement rule, not the implementer that followed it; propose a fitness function only once the
   analyzer can measure the number (`Coverage:` lives in the `zig build fuzz` log, not in `summary.json`).
-- When that round is **all-test** and the evaluator diffs each plan fence against the file and reports every diff empty,
-  every nit line was authored by the plan, so fix the planner's appendix rules and not the implementer that copied them.
+- When that round is **all-test** and the evaluator reports every fence-vs-file diff empty, every nit line came
+  from the plan: fix the planner's appendix rules, not the implementer that copied them.
   Read the Mutation section for what no mutant could reach: T-061 planted 6, all on container-scope bound constants, and
   both surviving hand plants were inside test bodies — a counter incremented beside its comparison and a comparison
   helper neutered to `expectEqual(x, x)`.
@@ -241,9 +244,6 @@ One sharp lesson beats five vague ones.
   contradiction checkable inside `plan.md`, no base tree), so it is the checker proposal, never a fifth
   planner paragraph.
 - Compare `plan_prediction` with `plan_actual` in one `jq`: it is the plan-honesty check no
-  `plan_problems` rule runs, and a typed key is a wrong key. T-127's block, `plan_problems: 0`, named
-  `size` — a manifest `id`, whose metric is `loc` — which rejected the whole attempt (140 s, because
-  attempt 1 had already written the plan to disk), plus four typed values, two of them impossible:
-  `asserts` 2118 against 691, and `density_functions` 1040 over `functions` 372, which
-  `fitness/analyzer/src/main.zig` asserts against. Quote the ratio; the fix is a `jq` paste in the
-  planner's prompt and a key list resolved through `jq -r '.functions[] | .metric, .id'`.
+  `plan_problems` rule runs, and a typed key is a wrong key — T-127's block, `plan_problems: 0`, named
+  `size` (a manifest `id`, whose metric is `loc`), which rejected the whole attempt, plus four typed
+  values, two impossible (`asserts` 2118 against 691).

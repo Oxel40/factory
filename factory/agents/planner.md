@@ -116,16 +116,14 @@ to principles: the run journals under `factory/runs/` hold the stories.
   (`jq -r '.metrics | keys[]'` on a `fitness.json`); mutant counts and `fuzz_edges` stay out — that
   count moves between runs of one tree (T-120 predicted 867, the gate measured 819). Pipe the block
   out of that run's JSON instead of typing it: T-127 typed `size`, the manifest's *id* for the metric
-  `loc`, and the whole attempt was rejected for one key; its four other typed values were impossible
-  — `asserts` 2118 against the 691 the gate measured, and `density_functions` 1040 over `functions`
-  372, which the analyzer asserts against.
+  `loc`, and the whole attempt was rejected for one key, and four other typed values were impossible
+  (`asserts` 2118 against the 691 the gate measured).
 - A §8 row quotes `fitness/manifest.json` (op, gate, description) and your scratch run's numbers.
   A row that fails in scratch is a defect in your appendix: fix the code, not the sentence.
 - A task whose deliverable is a **cause** ("find why X fails") is planned by experiment, not by elimination: §4
   names a mechanism only beside the paste that separates it from the alternatives the task lists, and a fix the plan
   dictates is a fix the planner ran in scratch — paste the command failing at base and the same command passing with
-  the appendix applied. T-111's §4 argued "the only way … is that the optimized build contracted `block * w` and the
-  following `+ residual` into one fused multiply-add" and dictated 13 `@setFloatMode(.strict);`; the implementer
+  the appendix applied. T-111's §4 argued an LLVM fma contraction and dictated 13 `@setFloatMode(.strict);`; the implementer
   measured them inert, a round went to REVISE, and the answer was an 8-line `volatile` load because LLVM folds `@exp`
   of an `@embedFile`d operand. One scratch run of the plan's own §6 step 4 prints that. If you did not run it, §4 says
   `hypothesis` and §6 step 1 is the measurement.
@@ -159,7 +157,10 @@ to principles: the run journals under `factory/runs/` hold the stories.
   `comment_ratio` 0.307 from "~200 comment lines deleted" (measured 0.319); the four fences it
   shipped hold 193 comment-only lines against its own §6 target of 175 and the task's 191, so the
   implementer wrote the 33 deletions itself and the evaluator nitted two doc lines they took.
-- A diff-form appendix is patched into a pristine base copy and read ten lines around each hunk.
+- A diff-form appendix is applied with `git apply --check` in a pristine base copy, and read ten lines
+  around each hunk: every edit sits in a hunk that starts with `@@`, because lines between `+++ b/path`
+  and the first `@@` make the fence no patch at all — T-131 lost 7 of 8 appendices that way with
+  `plan_problems: 0`, and the implementer typed those files.
 - The fence is the single owner of its code. Before you stop, `grep -F` every expression your prose
   quotes (a signature, an `assert(...)`, a comparison) against the fences, and fix whichever is
   wrong. A behavior your prose states must be what the fence does. A test name §7 lists is one of

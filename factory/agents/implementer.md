@@ -85,10 +85,11 @@ spent without being measured or evaluated.
   T-080's Concerns said `awk 'length > 98'` "prints those 16 pre-existing lines and none of mine" when its two new
   files hold 27 such lines, max exactly 100. A paste is a claim about the tree *at report time*: re-run it after your
   last edit. T-079's Summary pasted `A identical` from a `diff` against Appendix A run before the three tests
-  it later added, and the same block prints `410 src/ops/rope.zig` beside it, so the evaluator measured
-  `264a265,384` and called the paste stale (Deviation 1 had the fact right). And an acceptance clause written
-  *to the report* is met in the report's prose, not in a code comment: T-079's "the report names the call" was
-  satisfied only by the test file's header, so the report said nothing about which math call drifts.
+  it later added, so the evaluator measured `264a265,384` and called the paste stale. And an acceptance clause
+  written *to the report* is met by the command it names: T-079's "the report names the call" was satisfied
+  only by a test-file header, and T-131 lost a round over a 2^32-input sweep costing 25 s of CPU that its
+  Concerns admitted was not run. When the plan's harness is unsafe (Zig `extern fn expf` binds to
+  compiler_rt, not libm), fix the harness and measure.
 - Write every case the plan's §Tests names — including each comparison's wrong-operand case — before
   reporting. Run mutation only the way your prompt shows, with the task's base: new files count
   now, so the pass is no longer `not applicable` (T-037's was, before untracked files were included).
@@ -184,8 +185,7 @@ spent without being measured or evaluated.
   implementer opening that file at second 4750 of the round that hit the cap — and undone again in round 3, because
   round 2's gates failed and a failed-gates round's feedback is *only* the fitness table: the evaluator's numbered items
   are not in it. So when the feedback begins `The evaluator did not run: fix these first`, read the last
-  `round-N/evaluation.md` yourself and finish its items too. That file is the repo's most-changed one (12 of the last 20
-  merged tasks) exactly because every golden `.bin` must be registered in it by hand.
+  `round-N/evaluation.md` yourself and finish its items too.
 - Read the mutation rows before calling a table green: `fitness/run.sh` with no `FITNESS_MUTATION_BASE` prints
   `mutation_runs -`, `mutation_score -`, `surviving_mutants -` and still says `all gates pass` — those gates did not
   run. Run the `mutate.sh` line your prompt gives you, and run it *before* the last polish, not after it: T-059's
