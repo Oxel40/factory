@@ -331,8 +331,12 @@ plan_problems() {
 		return 0
 	fi
 	prediction_problems "$plan" "$prediction"
-	known=$(tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics | keys' 2>/dev/null || true)
-	[ -n "$known" ] || return 0
+	# A metric the manifest has just gained is not in the history until a task merges with it: T-115
+	# lost a whole plan over `pub_undocumented`.
+	known=$( { tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics | keys'
+		jq -c '[.functions[].metric]' "$WT/fitness/manifest.json"; } 2>/dev/null |
+		jq -sc 'add | unique' 2>/dev/null || true)
+	[ -n "$known" ] && [ "$known" != null ] || return 0
 	unknown=$(jq -r --argjson known "$known" 'keys - $known | join(", ")' <<<"$prediction")
 	[ -z "$unknown" ] && return 0
 	printf 'fitness-prediction keys that the analyzer does not measure: %s ' "$unknown"
@@ -340,25 +344,24 @@ plan_problems() {
 }
 
 # prediction_problems PLAN PREDICTION: a `fitness-prediction` block that was not measured. The
-# base tree's `loc` and `tests` are the last row of fitness/history.jsonl (every merge appends one),
-# and a change never shrinks them below that by much: `tests-never-shrink` is a gate. T-098's block
-# predicted `loc` 7199 for a 27,735-line base, remembered from another task and labelled "Not
-# measured as of this writing", and the plan-vs-actual signal for that task became noise.
+# base tree's metrics are the last row of fitness/history.jsonl (every merge appends one), and one
+# task moves a count by far less than a quarter of it. T-098's block predicted `loc` 7199 for a
+# 27,735-line base, remembered from another task; T-111's predicted `functions` 690 and `asserts`
+# 143 against 406 and 684, and the plan-vs-actual signal for both tasks became noise. The slack
+# of 20 leaves small counts and the 0/1 and ratio metrics alone.
 prediction_problems() {
 	local plan=$1 prediction=$2 base metric predicted actual
 	base=$(tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics' 2>/dev/null || true)
-	if [ -n "$base" ]; then
-		for metric in loc tests; do
-			predicted=$(jq -r --arg m "$metric" '.[$m] // empty' <<<"$prediction")
-			actual=$(jq -r --arg m "$metric" '.[$m] // empty' <<<"$base")
-			[ -n "$predicted" ] && [ -n "$actual" ] || continue
-			# Half the base: a move or a deletion sweep may shrink `loc`, never by half.
-			if jq -e -n --argjson p "$predicted" --argjson a "$actual" '$p < $a / 2' >/dev/null; then
-				printf 'fitness-prediction `%s` %s is far below the base tree'"'"'s %s: ' \
+	if [ -n "$base" ] && [ "$base" != null ]; then
+		jq -r --argjson base "$base" 'to_entries[] | .key as $k | .value as $p
+			| ($base[$k]) as $a | select(($a | type) == "number")
+			| select(($p - $a | fabs) > ([$a / 4, 20] | max))
+			| "\($k)\t\($p)\t\($a)"' <<<"$prediction" |
+			while IFS=$'\t' read -r metric predicted actual; do
+				printf 'fitness-prediction `%s` %s is far from the base tree'"'"'s %s: ' \
 					"$metric" "$predicted" "$actual"
 				printf 'paste it from fitness/run.sh on your scratch copy with every appendix applied\n'
-			fi
-		done
+			done
 	fi
 	# The hedge sits on the block's own lines or the three above it; elsewhere in §8 a line may
 	# fairly say a metric such as `fuzz_edges` is not measured.
@@ -424,7 +427,7 @@ appendix_problems() {
 					"$(grep -m 1 'error:' <<<"$output" || head -n 1 <<<"$output")"
 			# Named path first, so plan_apply still writes the file: the cut comment is the
 			# implementer's to finish, not a reason to retype the file.
-			comment_cut "$scratch/$index.zig" | head -n 3 | while IFS=$'\t' read -r line text; do
+			comment_cut "$scratch/$index.zig" "$WT/$path" | head -n 3 | while IFS=$'\t' read -r line text; do
 				printf '`%s` (%s): the comment block ending at fence line %s stops mid-sentence: ' \
 					"$path" "$name" "$line"
 				printf '`%s`\n' "$text"
@@ -443,14 +446,25 @@ appendix_problems() {
 	rm -rf "$scratch"
 }
 
-# comment_cut FILE: each block of two or more comment-only lines whose last line ends without
-# closing punctuation, as LINE<TAB>TEXT. T-114's plan held 14 blocks cut at the fence's line width
-# (some shipped and cost a round); the merged tree holds none, and no other plan in factory/runs/
-# but T-077's (one, also cut).
+# comment_cut FILE [BASE]: each block of comment-only lines whose last line ends without closing
+# punctuation, as LINE<TAB>TEXT. T-114's plan held 14 blocks cut at the fence's line width (some
+# shipped and cost a round). One line counts too (T-130 shipped six one-line danglers), unless
+# BASE, the file the fence replaces, already holds it: a label such as `// test-only: the writer`
+# is the base's, not the plan's. A section rule (`// ----- tests`) and a `// test-only:` label
+# are no sentences.
 comment_cut() {
-	awk '
+	awk -v base="${2:-}" '
+		BEGIN {
+			while (base != "" && (getline text < base) > 0) {
+				sub(/^[ \t]*/, "", text)
+				sub(/[ \t]+$/, "", text)
+				kept[text] = 1
+			}
+		}
 		function flush() {
-			if (run >= 2 && last !~ /[.:;?!`'"'"'")\]}>|*=-]$/ && last !~ /^\/\/[\/!]?$/)
+			if ((run >= 2 || (run == 1 && !(last in kept) &&
+				last !~ /^\/\/ ?(-+|test-only:)/)) &&
+				last !~ /[.:;?!`'"'"'")\]}>|*=-]$/ && last !~ /^\/\/[\/!]?$/)
 				printf "%d\t%s\n", start + run - 1, last
 			run = 0
 		}
@@ -624,7 +638,7 @@ plan_apply() {
 		fi
 		mkdir -p "$(dirname "$WT/$path")"
 		cp "$scratch/$index.${path##*.}" "$WT/$path"
-		APPLIED+="- \`$path\`: the whole file, $name ($lines lines)"$'\n'
+		APPLIED+="- \`$path\`: the whole file, $name ($lines lines)$(plan_fmt "$WT/$path")"$'\n'
 	done <"$scratch/index"
 	for patch in "$scratch"/diff-*.patch; do
 		[ -e "$patch" ] || continue
@@ -645,6 +659,15 @@ plan_apply() {
 	[ -n "$APPLIED$SKIPPED" ] || return 0
 	note "applied the plan's code: $(grep -c . <<<"$APPLIED" || true) applied, $(grep -c . <<<"$SKIPPED" || true) not"
 	worktree_commit "$WT" "$ID: the plan's code, applied by the orchestrator"
+}
+
+# plan_fmt FILE: format an applied Zig file with `zig fmt`, and say so when that changed it. T-127's
+# Appendix A ended in a blank line, and the orchestrator's own commit failed the `format` gate.
+plan_fmt() {
+	[[ $1 == *.zig ]] || return 0
+	timeout 30 zig fmt --check "$1" >/dev/null 2>&1 && return 0
+	timeout 30 zig fmt "$1" >/dev/null 2>&1 && printf ', reformatted by `zig fmt`'
+	return 0
 }
 
 # plan_named_line PLAN: the plan's second non-blank line, where it copies task.md's first line.
@@ -846,6 +869,13 @@ prompt_implementer() {
 			printf 'wrong or where the plan'"'"'s other steps need it, with small edits. The rest of the '
 			printf 'plan is yours: every edit it describes that is not listed here'
 			[ -n "$SKIPPED" ] && printf ', including these, which were not applied:\n\n%s\n' \
+				"$SKIPPED"
+			[ -z "$SKIPPED" ] && printf '.\n\n'
+		elif [ "$round" -eq 1 ] && [ "$APPLY_PLAN" = 1 ]; then
+			# T-111: no appendix applied and the prompt said nothing, so round 1 went on from prose.
+			printf '**No code from the plan was applied:** the orchestrator wrote nothing into the '
+			printf 'tree. Write every file in the plan'"'"'s §3 yourself'
+			[ -n "$SKIPPED" ] && printf ', including these, which it could not apply:\n\n%s\n' \
 				"$SKIPPED"
 			[ -z "$SKIPPED" ] && printf '.\n\n'
 		fi
@@ -1197,12 +1227,22 @@ finish_unapproved() {
 # ---------------------------------------------------------------------------------------------
 # Retro: always. The only phase that changes the factory itself, under the ratchet rule.
 
-# plan_prediction [PLAN]: the planner's predicted fitness metrics (a JSON object), or null.
+# plan_prediction [PLAN]: the planner's predicted fitness metrics (a JSON object), or null. A key
+# that is a manifest id and no metric's name is read as that id's metric: T-127 lost a finished
+# plan over `size` for `loc`. Metrics that differ between two runs of one tree are dropped, since
+# no plan can predict them: `fuzz_edges` (T-129 predicted 868, measured 843) and the mutation
+# counts.
 plan_prediction() {
-	local plan=${1:-$WT/$RUN_REL/plan.md} prediction
+	local plan=${1:-$WT/$RUN_REL/plan.md} prediction manifest=$WT/fitness/manifest.json ids='{}'
 	[ -s "$plan" ] || { echo null; return 0; }
+	[ -f "$manifest" ] && ids=$(jq -c '[.functions[].metric] as $metrics
+		| [.functions[] | select(.id as $id | $metrics | index($id) | not)
+			| {key: .id, value: .metric}] | from_entries' "$manifest" 2>/dev/null || echo '{}')
 	prediction=$(awk '/^```fitness-prediction/ { on = 1; next } /^```/ { on = 0 } on' "$plan" |
-		jq -c 'with_entries(select(.value | type == "number"))' 2>/dev/null || true)
+		jq -c --argjson ids "$ids" 'with_entries(select(.value | type == "number")
+			| .key = ($ids[.key] // .key)
+			| select(.key | test("^(fuzz_edges|mutants_|mutation_score)") | not))' \
+			2>/dev/null || true)
 	printf '%s\n' "${prediction:-null}"
 }
 
@@ -1282,7 +1322,12 @@ record_metrics() {
 			implementer_retries: $implementer_retries, empty_rounds: $empty,
 			product_diff_lines: $diff_lines, change_locality: $locality,
 			equivalents_claimed: $claimed, plan_files_applied: $applied,
-			plan_prediction: $predicted, plan_actual: $actual, mutation: $mutation,
+			plan_prediction: $predicted, plan_actual: $actual,
+			plan_prediction_off: (if ($predicted | type) == "object" and
+				($actual | type) == "object" then [$predicted | to_entries[]
+				| select($actual[.key] != null and $actual[.key] != .value)] | length
+				else null end),
+			mutation: $mutation,
 			models: {planner: $mp, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"
 }

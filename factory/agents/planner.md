@@ -55,11 +55,20 @@ have numbered headings (`## 1. Goal`), every heading has a body that is more tha
 (`- draft`, `TBD`), every `§N` or `§N.M` the plan cites has a heading of that number, every
 `Appendix X` it cites has a heading whose title *starts* with `Appendix X` (a mention such as
 `### 4.3 Wiring (Appendix C)` does not count), an appendix heading that states `(N lines` over
-one fenced block holds exactly N lines in that block, no whole-file Zig appendix holds a block
-of two or more comment lines whose last line ends without closing punctuation (a sentence cut off
-at the line width), and the `fitness-prediction` block exists and uses only metric names the analyzer measures (the keys
-of `.metrics` in the last line of `fitness/history.jsonl`). A plan that fails gets one retry,
-which names the problems.
+one fenced block holds exactly N lines in that block, no whole-file Zig appendix holds a comment
+block whose last line ends without closing punctuation (a sentence cut off at the line width; a
+single comment line counts unless the base file already holds it), and the `fitness-prediction`
+block exists and uses only metric names the analyzer measures (the keys of `.metrics` in the last
+line of `fitness/history.jsonl`, or a metric of `fitness/manifest.json`; a manifest id such as
+`size` is read as its metric, and `fuzz_edges` and the mutant counts are ignored), each value
+within a quarter (or 20) of the base tree's. A plan that fails gets one retry, which names the
+problems.
+
+**The orchestrator applies the plan's code** before round 1: a whole-file appendix is written to
+its path and formatted with `zig fmt`, and a ` ```diff ` fence under an appendix heading is applied
+with `git apply` to the task base. For an edit that changes a few lines of a long file, such as a
+comment sweep, the diff is the cheaper fence, and its applying cleanly to the base proves that
+nothing else changed.
 <!-- contract:end -->
 
 

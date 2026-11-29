@@ -41,7 +41,7 @@ task_commits() {
 	git -C "$1" log --no-merges --format='%H %s' HEAD |
 		awk '$2 ~ /^T-[0-9]+:$/ && $0 !~ /: (run journal and metrics|record fitness history)$/ {
 			id = $2; sub(":", "", id); print $1, id }' |
-		head -n "$2"
+		awk -v n="$2" 'NR <= n'
 }
 
 # changes REPO TASKS: "<task id> <path> <lines changed>" for every product file each task changed.
@@ -79,7 +79,7 @@ hotspot_rows() {
 			size=$(wc -l <"$repo/$file")
 			printf '%s %s %s %s %s\n' "$file" "$tasks" "$lines" "$size" "$((tasks * size))"
 		done |
-		sort -k5,5nr -k1,1 | head -n "$rows_max" |
+		sort -k5,5nr -k1,1 | awk -v n="$rows_max" 'NR <= n' |
 		awk '{ printf "| `%s` | %s | %s | %s | %s |\n", $1, $2, $3, $4, $5 }'
 }
 
@@ -111,7 +111,7 @@ coupling_rows() {
 	awk -v min="$coupling_tasks_min" '$3 >= min' <<<"$rows" |
 		while read -r a b n; do
 			[ -f "$repo/$a" ] && [ -f "$repo/$b" ] && printf '| `%s` | `%s` | %s |\n' "$a" "$b" "$n"
-		done | head -n "$rows_max"
+		done | awk -v n="$rows_max" 'NR <= n'
 }
 
 main "$@"
