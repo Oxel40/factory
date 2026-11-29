@@ -8,7 +8,9 @@
 # regenerated), $citations_bad (citations of blank or missing lines, or null without Strata's
 # checkout), $symbols_bad (cited names no code holds, or null without the checkout),
 # $line_citations (`path:N` citations in Zig sources), $comment_ratio, $pub_undocumented (one
-# `path:line: text` per public declaration under src/ with no doc comment), and the two hashes.
+# `path:line: text` per public declaration under src/ with no doc comment), $test_releasesafe_ok
+# (1, 0, or null when the Debug tests failed), $doc_lines_deleted (null without a base) with
+# $doc_deleted (one `path: N` per file), and the two hashes.
 
 def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
 def rel: ltrimstr($root);
@@ -27,6 +29,8 @@ def check($op; $value; $threshold; $before):
 def offenders($metric; $threshold):
   if $metric == "pub_undocumented" then
     [$pub_undocumented | split("\n")[] | select(. != "")]
+  elif $metric == "doc_lines_deleted" then
+    [$doc_deleted | split("\n")[] | select(. != "") | "\(.) doc-comment lines deleted"]
   elif $metric == "fn_lines_max" then
     [$analysis[0].functions[] | select(.lines > $threshold)
       | "\(.file | rel):\(.line) \(.name)() is \(.lines) lines"]
@@ -76,7 +80,8 @@ def offenders($metric; $threshold):
   else [] end;
 
 ($analysis[0].summary + {
-  build_ok: $build_ok, test_ok: $test_ok, fmt_ok: $fmt_ok, dependencies: $dependencies,
+  build_ok: $build_ok, test_ok: $test_ok, test_releasesafe_ok: $test_releasesafe_ok,
+  doc_lines_deleted: $doc_lines_deleted, fmt_ok: $fmt_ok, dependencies: $dependencies,
   inspect_real_ok: $inspect_real_ok, mutation_ok: $mutation_ok, fuzz_ok: $fuzz_ok,
   fuzz_edges: $fuzz_edges, golden_regen_ok: $golden_regen_ok, citations_bad: $citations_bad,
   symbols_bad: $symbols_bad, line_citations: $line_citations, comment_ratio: $comment_ratio,
@@ -110,6 +115,7 @@ def offenders($metric; $threshold):
     logs: {
       build: tail_lines($build_log),
       test: tail_lines($test_log),
+      test_releasesafe: tail_lines($test_releasesafe_log),
       fmt: ($fmt_log | split("\n") | map(rel) | join("\n"))
     }
   }

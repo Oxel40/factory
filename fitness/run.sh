@@ -11,10 +11,19 @@
 #
 # With FITNESS_MUTATION_BASE set to a revision (the orchestrator sets the task's base), the src/
 # and tests/ lines and golden files changed since it are mutation-tested too (fitness/mutate.sh),
-# once build and tests pass. `mutation_ok` says whether that run finished.
+# once build and tests pass. `mutation_ok` says whether that run finished. `doc_lines_deleted`
+# counts the `///` and `//!` lines of src/ and tests/ that the diff against it deletes (a move
+# counts too), per file in the report: advisory, so a comment sweep that drops a doc comment is
+# seen where `pub_undocumented` cannot look (T-116, T-121: private and tests/ declarations).
+#
+# Once the Debug tests pass, they run again with -Doptimize=ReleaseSafe: `test_releasesafe_ok`.
+# An optimized build can compute differently from Debug (T-111: LLVM folded `@exp` of embedded
+# golden bytes at compile time, 1 ulp off the runtime `@exp`), and deleting T-111's fix passes
+# Debug and fails only here.
 #
 # When the real model is on this machine (the factory host), `app inspect` runs on it and its
 # output must match fitness/holistic/inspect.expected: M0's done-criterion, checked every round.
+# `app inspect --metadata` must match fitness/holistic/inspect-metadata.expected (T-127).
 # Elsewhere `inspect_real_ok` is null. Tests never read the model; this check is the only reader.
 #
 # When the product has a `zig build fuzz` step, it runs with --fuzz=FITNESS_FUZZ_LIMIT (inputs per
@@ -81,27 +90,36 @@ run_step() {
 	[ -f "$log" ] || die "step $name produced no log"
 }
 
-# inspect_real: 1 when `app inspect` on the real model prints the expected output, 0 when not
-# (the diff goes to $work/inspect.md), null when the model is not on this machine.
+# inspect_real: 1 when `app inspect` and `app inspect --metadata` on the real model print the
+# expected outputs, 0 when not (the diff goes to $work/inspect.md), null when the model is not on
+# this machine.
 inspect_real() {
 	local expected=$here/holistic/inspect.expected
+	local expected_metadata=$here/holistic/inspect-metadata.expected
 	if [ ! -f "$model" ] || [ "$build_ok" -ne 1 ]; then
 		printf 'null'
 		return 0
 	fi
 	[ -s "$expected" ] || die "no expected output at $expected"
+	[ -s "$expected_metadata" ] || die "no expected output at $expected_metadata"
 	if (cd "$project" && timeout "$step_timeout_s" zig build --prefix "$work/zig-out") \
 		>"$work/inspect.log" 2>&1 &&
 		timeout 120 "$work/zig-out/bin/app" inspect "$model" \
 			>"$work/inspect.out" 2>>"$work/inspect.log" &&
-		cmp -s "$expected" "$work/inspect.out"; then
+		cmp -s "$expected" "$work/inspect.out" &&
+		timeout 120 "$work/zig-out/bin/app" inspect "$model" --metadata \
+			>"$work/inspect-metadata.out" 2>>"$work/inspect.log" &&
+		cmp -s "$expected_metadata" "$work/inspect-metadata.out"; then
 		printf '1'
 		return 0
 	fi
 	{
-		printf '### Real model: `app inspect` differs from fitness/holistic/inspect.expected\n\n'
+		printf '### Real model: `app inspect` differs from fitness/holistic/\n\n'
 		printf '```diff\n'
 		diff -u "$expected" "$work/inspect.out" 2>/dev/null | tail -n +3 | head -n 40 || true
+		[ -f "$work/inspect-metadata.out" ] &&
+			{ diff -u "$expected_metadata" "$work/inspect-metadata.out" 2>/dev/null |
+				tail -n +3 | head -n 40 || true; }
 		tail -n 20 "$work/inspect.log"
 		printf '```\n'
 	} >"$work/inspect.md"
@@ -254,6 +272,18 @@ line_citations() {
 	zig_sources | (cd "$project" && xargs -0 -r grep -ohE "$pattern" || true) | grep -c . || true
 }
 
+# doc_deleted: one `path: N` line per Zig file of src/ and tests/ whose `///` or `//!` lines the
+# diff against FITNESS_MUTATION_BASE deletes; empty without a base.
+doc_deleted() {
+	[ -n "${FITNESS_MUTATION_BASE:-}" ] || return 0
+	(cd "$project" && git diff -U0 --no-color "$FITNESS_MUTATION_BASE" -- 'src/*.zig' \
+		'tests/*.zig' 2>/dev/null || true) |
+		awk '/^--- a\// { file = substr($0, 7); next }
+			/^---/ { file = ""; next }
+			file != "" && /^-[ \t]*\/\/[\/!]/ { deleted[file]++ }
+			END { for (f in deleted) printf "%s: %d\n", f, deleted[f] }' | sort
+}
+
 # pub_undocumented: the public declarations under src/ with no `///` doc comment directly above,
 # one `path:line: text` per line. An `@import` and a plain alias (`pub const a = b.c;`) are left
 # out: their doc is at the declaration they name. Advisory: a comment sweep must not delete a doc
@@ -321,7 +351,7 @@ main() {
 
 	local fmt_targets=("${sources[@]+"${sources[@]}"}")
 	[ -f "$project/build.zig" ] && fmt_targets+=("$project/build.zig")
-	local fmt_ok=1 build_ok=0 test_ok=0
+	local fmt_ok=1 build_ok=0 test_ok=0 test_releasesafe_ok=null
 	if [ ${#fmt_targets[@]} -gt 0 ]; then
 		zig fmt --check "${fmt_targets[@]}" >"$work/fmt.log" 2>&1 || fmt_ok=0
 	else
@@ -330,10 +360,13 @@ main() {
 	if [ -f "$project/build.zig" ]; then
 		build_ok=$(run_step build "$work/build.log" zig build)
 		test_ok=$(run_step test "$work/test.log" zig build test --summary failures)
+		[ "$test_ok" -eq 1 ] && test_releasesafe_ok=$(run_step test-releasesafe \
+			"$work/test-releasesafe.log" zig build test -Doptimize=ReleaseSafe --summary failures)
 	else
 		echo "no build.zig" >"$work/build.log"
 		cp "$work/build.log" "$work/test.log"
 	fi
+	[ -f "$work/test-releasesafe.log" ] || : >"$work/test-releasesafe.log"
 
 	printf '{}\n' >"$work/mutation.json"
 	: >"$work/mutation.md"
@@ -372,6 +405,10 @@ main() {
 	line_citations_count=$(line_citations)
 	comment_ratio_value=$(comment_ratio)
 	pub_undocumented >"$work/pub-undocumented.txt"
+	doc_deleted >"$work/doc-deleted.txt"
+	local doc_lines_deleted=null
+	[ -n "${FITNESS_MUTATION_BASE:-}" ] &&
+		doc_lines_deleted=$(awk '{ n += $NF } END { print n + 0 }' "$work/doc-deleted.txt")
 
 	local manifest_hash analyzer_hash
 	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
@@ -398,6 +435,10 @@ main() {
 		--arg manifest_hash "$manifest_hash" --arg analyzer_hash "$analyzer_hash" \
 		--argjson previous "$previous" \
 		--argjson build_ok "$build_ok" --argjson test_ok "$test_ok" \
+		--argjson test_releasesafe_ok "$test_releasesafe_ok" \
+		--argjson doc_lines_deleted "$doc_lines_deleted" \
+		--rawfile doc_deleted "$work/doc-deleted.txt" \
+		--rawfile test_releasesafe_log "$work/test-releasesafe.log" \
 		--argjson fmt_ok "$fmt_ok" --argjson dependencies "$dependencies" \
 		--argjson inspect_real_ok "$inspect_real_ok" --argjson mutation_ok "$mutation_ok" \
 		--argjson fuzz_ok "$fuzz_ok" --argjson fuzz_edges "$fuzz_edges_count" \

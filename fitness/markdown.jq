@@ -17,4 +17,8 @@ def show: if . == null then "-" else tostring end;
 (if .metrics.build_ok == 0 then "**zig build** output (tail):", "```", .logs.build, "```", "" else empty end),
 (if .metrics.build_ok == 1 and .metrics.test_ok == 0 then
   "**zig build test** output (tail):", "```", .logs.test, "```", "" else empty end),
+(if .metrics.test_releasesafe_ok == 0 then
+  "**zig build test -Doptimize=ReleaseSafe** output (tail): Debug passes, so the optimized build",
+  "computes differently; rerun one module with `zig build test -Doptimize=ReleaseSafe` to see it.",
+  "```", .logs.test_releasesafe, "```", "" else empty end),
 (if .metrics.fmt_ok == 0 then "**zig fmt --check** wants to reformat:", "```", .logs.fmt, "```" else empty end)

@@ -21,6 +21,15 @@
       "gate": true
     },
     {
+      "id": "tests-releasesafe",
+      "description": "zig build test -Doptimize=ReleaseSafe succeeds, run once the Debug tests pass (null when they fail). An optimized build may compute what Debug computes at run time differently: T-111 found LLVM folding `@exp` of embedded golden bytes at compile time, 1 ulp off Zig's runtime `@exp`, and a tree without T-111's fix passes Debug 404/404 and fails ReleaseSafe 403/404. ReleaseFast is not gated: tests/golden/gdn_step_test.zig gave no verdict after 300 s of compiling in that mode (T-111).",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "test_releasesafe_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true
+    },
+    {
       "id": "format",
       "description": "zig fmt --check passes on all Zig sources.",
       "kind": ["atomic", "triggered", "static", "automated"],
@@ -198,7 +207,7 @@
     },
     {
       "id": "real-model-inspect",
-      "description": "M0's done-criterion, every round: on the factory host, `app inspect` on the real model prints exactly fitness/holistic/inspect.expected (2 shards, 1224 tensors, the config, bytes per format), as measured when T-010 merged. Not measured where the model is absent (a null metric passes). It held at 1 in every round since M0 closed (T-026, T-027, T-028), so it is now a gate: what M0 promised may not regress. Changing what `inspect` prints is a human decision about `fitness/holistic/inspect.expected`.",
+      "description": "M0's done-criterion, every round: on the factory host, `app inspect` on the real model prints exactly fitness/holistic/inspect.expected (2 shards, 1224 tensors, the config, bytes per format), as measured when T-010 merged. Not measured where the model is absent (a null metric passes). It held at 1 in every round since M0 closed (T-026, T-027, T-028), so it is now a gate: what M0 promised may not regress. Since T-127, `app inspect --metadata` must also print exactly fitness/holistic/inspect-metadata.expected (291 lines: the 41 above, then the first shard's 67 metadata entries; the chat template string spans many lines). Changing what `inspect` prints is a human decision about those two files.",
       "kind": ["holistic", "triggered", "dynamic", "automated"],
       "metric": "inspect_real_ok",
       "op": "==",
@@ -276,7 +285,7 @@
     },
     {
       "id": "line-citations-never-grow",
-      "description": "Ported code names its source by file and function, never by line number (docs/TIGER_STYLE.md): `line_citations` counts `path.ext:N` citations in the Zig sources of src/ and tests/ and may not exceed the last merged task's count. Line numbers go stale with every upstream edit and were the most common wrong fact in review (T-059 to T-098); the comment sweep tasks take the count to 0, and the retro then turns this into `<= 0`.",
+      "description": "Ported code names its source by file and function, never by line number (docs/TIGER_STYLE.md): `line_citations` counts `path.ext:N` citations in the Zig sources of src/ and tests/ and may not exceed the last merged task's count. Line numbers go stale with every upstream edit and were the most common wrong fact in review (T-059 to T-098); the comment sweeps leave only the string literals of the `tests/golden/*_test.zig` needle tables, which pin sentences the C generator prints into `tests/golden/ops/README.md` (15 of the 100 on 2026-11-29; T-121 counted 14). Once the `src/` sweeps (T-117 to T-125) merge, the humans gate this at that floor, about 15, not at 0.",
       "kind": ["atomic", "temporal", "static", "automated"],
       "metric": "line_citations",
       "op": "no_increase",
@@ -297,6 +306,14 @@
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "pub_undocumented",
       "op": "no_increase",
+      "gate": false
+    },
+    {
+      "id": "doc-lines-deleted",
+      "description": "Counts the `///` and `//!` lines of src/ and tests/ that the diff against the task base deletes, listed per file; null without a base (FITNESS_MUTATION_BASE). Tracked, never a gate: a comment sweep is paid for deleting comments, and `pub_undocumented` sees only public declarations under src/, so a deleted fact-bearing doc line in tests/ or on a private declaration was invisible to every gate (T-116, T-121). A move or a reworded doc line counts as deleted too; the reviewer reads the list.",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "doc_lines_deleted",
+      "op": "track",
       "gate": false
     },
     {
