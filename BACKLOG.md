@@ -2531,7 +2531,7 @@ In each file:
 
 
 ## T-121: Comments in the remaining golden op tests, part 2: fewer, and cite functions, not lines
-status: in-progress
+status: done
 
 A third of the product's Zig lines are comments, and about 350 of them cite reference code by
 line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
