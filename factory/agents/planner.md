@@ -138,6 +138,12 @@ to principles: the run journals under `factory/runs/` hold the stories.
   with a clock (T-084: 4 rounds). Before you stop, `awk` each fence out of `plan.md` and run
   `zig ast-check` (or `cc -c` with `tests/golden/gen/run.sh`'s flags for C), check
   `awk 'length > 100'` and `uniq -d`, and check the line count equals the heading, §3 and §6.
+- A count that `task.md`'s acceptance runs over the changed files is measured over the fence, with
+  that same command, before the plan is final: `not run` and `Provisional` belong to the seed write,
+  not to a finished §3 or §8. T-116 left §3's `after (fence)` column `not run` and §8 predicted
+  `comment_ratio` 0.307 from "~200 comment lines deleted" (measured 0.319); the four fences it
+  shipped hold 193 comment-only lines against its own §6 target of 175 and the task's 191, so the
+  implementer wrote the 33 deletions itself and the evaluator nitted two doc lines they took.
 - A diff-form appendix is patched into a pristine base copy and read ten lines around each hunk.
 - The fence is the single owner of its code. Before you stop, `grep -F` every expression your prose
   quotes (a signature, an `assert(...)`, a comparison) against the fences, and fix whichever is
