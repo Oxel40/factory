@@ -2678,7 +2678,7 @@ function body, and add no function.
 - The `tests` metric is unchanged, and every gate passes.
 
 ## T-099: `app forward --check`: run the model and compare it with the reference, layer by layer
-status: todo
+status: in-progress
 
 Milestone M3. The harness every later M3 task is measured with. `fitness/holistic/m3/README.md`
 describes the reference: one forward pass of llama.cpp's CPU `qwen4exp` graph (the same ggml
