@@ -18,6 +18,8 @@ const config = @import("config.zig"); // the two read tables this fixture is bui
 
 const Value = gguf_metadata.Value;
 const Config = config.Config;
+const Error = config.Error;
+const from_metadata = config.from_metadata;
 const key_reads = config.key_reads;
 const ple_key_reads = config.ple_key_reads;
 const ple_head_count_max = config.ple_head_count_max;
@@ -544,4 +546,19 @@ pub fn parse_fixture(allocator: std.mem.Allocator, buffer: []u8, fixture: Fixtur
     const file: gguf.File = try gguf.parse(allocator, bytes);
     assert(@as(u64, file.entries.len) + dropped == fixture_entry_count + added);
     return file;
+}
+
+/// Test helper: the fixture of this file built and parsed, then read by `config.zig` into the
+/// `Config` a test asks about. The caller owns the buffer.
+pub fn config_of(fixture: Fixture) !Config {
+    var buffer: [fixture_buffer_bytes]u8 = undefined;
+    var file: gguf.File = try parse_fixture(std.testing.allocator, &buffer, fixture);
+    defer gguf.deinit(&file, std.testing.allocator);
+    return from_metadata(&file);
+}
+
+/// Test helper: asserts that the file one of these fixtures describes is refused by
+/// `from_metadata` with `expected`.
+pub fn expect_config_error(fixture: Fixture, expected: Error) !void {
+    try std.testing.expectError(expected, config_of(fixture));
 }
