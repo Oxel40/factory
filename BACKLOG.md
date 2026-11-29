@@ -2653,7 +2653,7 @@ Some reference paths call ggml's `ggml_v_expf` SIMD polynomial instead (the soft
 - Every gate passes, `tests-releasesafe` included.
 
 ## T-132: Split `src/model/config.zig`: reading the metadata apart from the rules of a `Config`
-status: todo
+status: in-progress
 
 `src/model/config.zig` is the top churn-times-size row of `factory/hotspots.sh`: six of the last 20
 tasks changed it, 3,710 lines in all, and M3's tasks (T-100 to T-103) add configuration to it.
