@@ -2617,7 +2617,7 @@ binder's trace naming the dimension or product that went out of range, written o
 - Every gate passes, and the mutation score of `src/model/weights.zig` does not fall.
 
 ## T-131: An `expf` that matches the reference bit for bit
-status: todo
+status: in-progress
 
 Zig's runtime `@exp` on `f32` is compiler-rt's port of musl's older `expf`
 (`/usr/lib/zig/compiler_rt/exp.zig`). The golden generator links glibc 2.44's `expf` (`-lm` in
