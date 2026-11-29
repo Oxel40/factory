@@ -1,6 +1,7 @@
 //! The `inspect` command: open every shard of a model, read the first shard's hyperparameters, and
 //! print the report — architecture, shard count, tensor count over all shards, every `Config`
-//! field, and the bytes of tensor data per tensor type in GiB, largest first.
+//! field, and the bytes of tensor data per tensor type in GiB, largest first. With `--metadata`,
+//! one line per metadata key of the first shard follows that report.
 //!
 //! `inspect` reads no tensor *data*: its per-type totals come from `tensor_info.byte_count`, which
 //! prices each tensor from its own dimensions, so that whole report is built out of the parsed
@@ -10,7 +11,10 @@
 const std = @import("std");
 const assert = std.debug.assert;
 
+const gguf_builder = @import("../gguf/builder.zig"); // test-only: the fixture GGUF this file writes
+const gguf_cursor = @import("../gguf/cursor.zig");
 const gguf_file = @import("../gguf/file.zig"); // test-only: the alignment the fixture shards use
+const gguf_metadata = @import("../gguf/metadata.zig");
 const gguf_header = @import("../gguf/header.zig");
 const gguf_model = @import("../gguf/model_files.zig");
 const gguf_tensor_info = @import("../gguf/tensor_info.zig");
@@ -18,10 +22,14 @@ const gguf_tensor_type = @import("../gguf/tensor_type.zig");
 const gguf_testing = @import("../gguf/testing.zig"); // test-only: the fixture shard
 const model_config = @import("../model/config.zig");
 
+const Array = gguf_metadata.Array;
 const Config = model_config.Config;
+const Cursor = gguf_cursor.Cursor;
+const Entry = gguf_metadata.Entry;
 const ModelFiles = gguf_model.ModelFiles;
 const TensorInfo = gguf_tensor_info.TensorInfo;
 const TensorType = gguf_tensor_type.TensorType;
+const ValueType = gguf_metadata.ValueType;
 const Writer = std.Io.Writer;
 
 /// Bytes in one GiB, the divisor of the report's GiB column. Units: bytes.
@@ -189,9 +197,17 @@ fn print_type_bytes(out: *Writer, totals: *const TypeTotals) !void {
     }
 }
 
-/// `app inspect <path>`: open every shard, read the first shard's config, print the report.
-pub fn inspect(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !void {
-    var model: ModelFiles = try gguf_model.open(io, allocator, path);
+/// What `inspect` is asked for: the first shard's path, and whether to print that shard's metadata
+/// as well as its config.
+pub const Request = struct {
+    path: []const u8,
+    metadata: bool,
+};
+
+/// `app inspect`: open every shard, read the first shard's config, print the report -- and, when
+/// `request.metadata` asks for it, one line per metadata key of that shard as well.
+pub fn inspect(io: std.Io, allocator: std.mem.Allocator, request: Request) !void {
+    var model: ModelFiles = try gguf_model.open(io, allocator, request.path);
     defer gguf_model.close(&model, io); // unmaps every shard, whatever the printing does
     assert(model.shard_count >= 1); // Postcondition of `open`: it never hands back no shards.
     // The keys `from_metadata` reads are in the first shard, and `open` puts shard 1 in slot 0.
@@ -203,16 +219,147 @@ pub fn inspect(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !void
 
     // The architecture is the one `from_metadata` proved the file declares: it refuses any file
     // whose `general.architecture` entry says otherwise, so this prints the model's own name.
+    try write_report(&stdout.interface, &model, &config, request.metadata);
+    try out.flush(); // the whole report is buffered until here
+}
+
+/// The report itself, whatever it is asked to print: the shard and tensor counts, the config, and
+/// the bytes per tensor type, then -- when `metadata` asks for it -- one line per metadata entry of
+/// the shard the config came from. The dump goes last so that everything before it keeps the place
+/// and the order it has always had.
+fn write_report(
+    out: *Writer,
+    model: *const ModelFiles,
+    config: *const Config,
+    metadata: bool,
+) !void {
     try out.print("architecture = {s}\n", .{model_config.architecture_name});
     try out.print("shard_count = {d}\n", .{model.shard_count});
-    try out.print("tensor_count = {d}\n", .{count_tensors(&model)});
-    try print_config(out, &config);
+    try out.print("tensor_count = {d}\n", .{count_tensors(model)});
+    try print_config(out, config);
 
     var totals: TypeTotals = .{};
-    try collect_type_bytes(&totals, &model);
+    try collect_type_bytes(&totals, model);
     sort_type_bytes(&totals);
     try print_type_bytes(out, &totals);
-    try out.flush(); // the whole report is buffered until here
+    if (metadata) try print_entries(out, &model.files[0]);
+}
+
+/// A scalar value on its own line: the key, the type's own spelling, and the value in Zig's decimal
+/// form -- no float format, so the file's bytes come out as the number they are.
+fn print_scalar(out: *Writer, key: []const u8, value_type: ValueType, value: anytype) !void {
+    try out.print("{s}: {s} = {d}\n", .{ key, type_name(value_type), value });
+}
+
+/// The element count one array's line shows. Units: elements. The model's largest metadata array
+/// holds 248 320 tokens, so a dump that printed every element would bury the report it belongs to.
+const array_elements_printed: u8 = 8;
+
+/// The name the dump prints for a value type: the Zig type that holds the parsed value, which is
+/// the spelling of the array head in `key: [u32; 48] = 0, 1, ...`.
+fn type_name(value_type: ValueType) []const u8 {
+    return switch (value_type) {
+        .uint8 => "u8",
+        .int8 => "i8",
+        .uint16 => "u16",
+        .int16 => "i16",
+        .uint32 => "u32",
+        .int32 => "i32",
+        .uint64 => "u64",
+        .int64 => "i64",
+        .float32 => "f32",
+        .float64 => "f64",
+        .bool => "bool",
+        .string => "string",
+        // No array of arrays is ever printed: `print_array` refuses one before it prints a head.
+        .array => "array",
+    };
+}
+
+/// One line per metadata entry of `shard`, in the order the file holds them. `header.parse` bounds
+/// the entry count, so this walk needs no limit of its own.
+fn print_entries(out: *Writer, shard: *const gguf_file.File) !void {
+    assert(shard.entries.len <= gguf_header.metadata_count_max); // the cap `header.parse` enforces
+    var printed: u64 = 0; // units: entries
+    for (shard.entries) |entry| {
+        try print_entry(out, entry);
+        printed += 1;
+    }
+    assert(printed == shard.entries.len); // Postcondition: every entry reached the writer.
+}
+
+/// One entry: `key: type = value`, and for an array `key: [element; count] = e0, e1, ...`. A string
+/// prints between two quotes with no escaping, so what shows is the file's own bytes.
+fn print_entry(out: *Writer, entry: Entry) !void {
+    switch (entry.value) {
+        .array => |array| {
+            try out.print("{s}: ", .{entry.key});
+            try print_array(out, array);
+            try out.writeByte('\n'); // the line ends where the shown elements stop
+        },
+        .string => |value| try out.print(
+            "{s}: {s} = \"{s}\"\n",
+            .{ entry.key, type_name(.string), value },
+        ),
+        .bool => |value| try out.print(
+            "{s}: {s} = {s}\n",
+            .{ entry.key, type_name(.bool), if (value) "true" else "false" },
+        ),
+        .uint8 => |value| try print_scalar(out, entry.key, .uint8, value),
+        .int8 => |value| try print_scalar(out, entry.key, .int8, value),
+        .uint16 => |value| try print_scalar(out, entry.key, .uint16, value),
+        .int16 => |value| try print_scalar(out, entry.key, .int16, value),
+        .uint32 => |value| try print_scalar(out, entry.key, .uint32, value),
+        .int32 => |value| try print_scalar(out, entry.key, .int32, value),
+        .uint64 => |value| try print_scalar(out, entry.key, .uint64, value),
+        .int64 => |value| try print_scalar(out, entry.key, .int64, value),
+        .float32 => |value| try print_scalar(out, entry.key, .float32, value),
+        .float64 => |value| try print_scalar(out, entry.key, .float64, value),
+    }
+}
+
+/// An array's head and its first elements: `[u32; 48] = 0, 1, 2, 3, 4, 5, 6, 7, ...`, or `[u32; 0]`
+/// with no value part at all. `Array.bytes` are the encoded elements, which `metadata.zig` leaves
+/// undecoded on purpose; this is where they are read, at most `array_elements_printed` of them.
+fn print_array(out: *Writer, array: Array) !void {
+    if (array.element_type == .array) return error.NestedArray; // refused before a byte is printed
+    assert(array.count <= gguf_metadata.array_count_max); // the cap `parse_array` puts on a count
+    const shown: u64 = @min(array.count, @as(u64, array_elements_printed));
+    assert(shown <= array_elements_printed); // fires if `@min` ever becomes `@max`
+    try out.print("[{s}; {d}]", .{ type_name(array.element_type), array.count });
+    if (shown == 0) return; // an empty array prints no value, so no line ends in a space
+    try out.writeAll(" = ");
+    var cursor: Cursor = .{ .bytes = array.bytes, .position = 0 };
+    var written: u64 = 0; // units: elements
+    for (0..shown) |index| {
+        if (index > 0) try out.writeAll(", ");
+        try print_element(out, &cursor, array.element_type);
+        written += 1;
+    }
+    assert(written == shown); // Postcondition: the counted elements are the printed ones.
+    if (array.count > shown) try out.writeAll(", ..."); // the head counts what is not shown
+}
+
+/// One array element, decoded by the array's own element type. `Cursor` reads each type at its own
+/// width, so the elements are taken in order without any width arithmetic here.
+fn print_element(out: *Writer, cursor: *Cursor, element_type: ValueType) !void {
+    switch (element_type) {
+        .uint8 => try out.print("{d}", .{try cursor.read_u8()}),
+        .int8 => try out.print("{d}", .{try cursor.read_i8()}),
+        .uint16 => try out.print("{d}", .{try cursor.read_u16()}),
+        .int16 => try out.print("{d}", .{try cursor.read_i16()}),
+        .uint32 => try out.print("{d}", .{try cursor.read_u32()}),
+        .int32 => try out.print("{d}", .{try cursor.read_i32()}),
+        .uint64 => try out.print("{d}", .{try cursor.read_u64()}),
+        .int64 => try out.print("{d}", .{try cursor.read_i64()}),
+        .float32 => try out.print("{d}", .{try cursor.read_f32()}),
+        .float64 => try out.print("{d}", .{try cursor.read_f64()}),
+        .bool => try out.print("{s}", .{if (try cursor.read_bool()) "true" else "false"}),
+        .string => try out.print("\"{s}\"", .{try cursor.read_string()}),
+        // Reached only by a hand-built `Array`: `parse_array` refuses a nested one in a file, and
+        // `print_array` refuses it here, so an answer of its own rather than a panic.
+        .array => return error.NestedArray,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -254,10 +401,14 @@ test "inspect with a path that names no file is the file's own answer" {
 
     try std.testing.expectError(
         error.FileNotFound,
-        inspect(io, std.testing.allocator, "no-such-model.gguf"),
+        inspect(io, std.testing.allocator, .{ .path = "no-such-model.gguf", .metadata = false }),
     );
     // A directory is a path-shaped argument too, and `open` reads it as the bad path it is.
-    try std.testing.expectError(error.IsDir, inspect(io, std.testing.allocator, "."));
+    // The flag cannot change a refusal that happens before anything is printed.
+    try std.testing.expectError(
+        error.IsDir,
+        inspect(io, std.testing.allocator, .{ .path = ".", .metadata = true }),
+    );
 }
 
 test "the shard a report is read from is unregistered even when the config is refused" {
@@ -294,7 +445,7 @@ test "the shard a report is read from is unregistered even when the config is re
 
     try std.testing.expectError(
         error.MissingKey,
-        inspect(io, std.testing.allocator, path),
+        inspect(io, std.testing.allocator, .{ .path = path, .metadata = true }),
     );
 }
 
@@ -557,4 +708,374 @@ test "the report prints the fields the list names, in the order the list names t
         written.items,
     );
     written.deinit(std.testing.allocator);
+}
+
+/// The metadata entries of the dump fixture below. Units: entries.
+const dump_entry_count: u64 = 26;
+
+/// Room for a dump fixture and for the dump of one: 26 entries of a short key and a short value,
+/// and 26 printed lines. Units: bytes. `Builder` refuses a buffer too small rather than writing
+/// past it.
+const dump_buffer_bytes: u64 = 8192;
+
+/// The alignment the fixture's empty data section starts at, `docs/GGUF.md`'s default.
+/// Units: bytes.
+const dump_alignment_bytes: u32 = 32;
+
+/// Test helper: the fixture's entries, in the order the dump has to print them. Every GGUF value
+/// type appears once as an entry's value, and every type `builder.zig` can write appears once as an
+/// array's element type; the arrays hold 9, 8, 2, and 0 elements.
+fn add_dump_entries(builder: *gguf_builder.Builder) !void {
+    const nine: [9]u32 = .{ 0, 1, 2, 3, 4, 5, 6, 7, 8 };
+    const eight: [8]u32 = .{ 0, 1, 2, 3, 4, 5, 6, 7 };
+    const none: [0]u32 = .{};
+    const a_u8: [2]u8 = .{ 0, 255 };
+    const a_i8: [2]i8 = .{ -128, 127 };
+    const a_u16: [2]u16 = .{ 1, 65535 };
+    const a_i16: [2]i16 = .{ -32768, 32767 };
+    const a_u32: [2]u32 = .{ 2, 4294967295 };
+    const a_i32: [2]i32 = .{ -2147483648, 2147483647 };
+    const a_u64: [2]u64 = .{ 3, std.math.maxInt(u64) };
+    const a_i64: [2]i64 = .{ std.math.minInt(i64), 9 };
+    try builder.add_int("dump.u8", u8, 255);
+    try builder.add_int("dump.i8", i8, -128);
+    try builder.add_int("dump.u16", u16, 65535);
+    try builder.add_int("dump.i16", i16, -32768);
+    try builder.add_int("dump.u32", u32, 4294967295);
+    try builder.add_int("dump.i32", i32, -2147483648);
+    try builder.add_int("dump.u64", u64, std.math.maxInt(u64));
+    try builder.add_int("dump.i64", i64, std.math.minInt(i64));
+    try builder.add_f32("dump.f32", 0.5);
+    try builder.add_f64("dump.f64", -0.25);
+    try builder.add_bool("dump.bool", true);
+    try builder.add_string("dump.string", "hello world");
+    try builder.add_string("dump.empty", "");
+    try builder.add_int_array("dump.nine", u32, &nine);
+    try builder.add_int_array("dump.eight", u32, &eight);
+    try builder.add_int_array("dump.none", u32, &none);
+    try builder.add_int_array("dump.a_u8", u8, &a_u8);
+    try builder.add_int_array("dump.a_i8", i8, &a_i8);
+    try builder.add_int_array("dump.a_u16", u16, &a_u16);
+    try builder.add_int_array("dump.a_i16", i16, &a_i16);
+    try builder.add_int_array("dump.a_u32", u32, &a_u32);
+    try builder.add_int_array("dump.a_i32", i32, &a_i32);
+    try builder.add_int_array("dump.a_u64", u64, &a_u64);
+    try builder.add_int_array("dump.a_i64", i64, &a_i64);
+    try builder.add_string_array("dump.a_string", &.{ "qwen4exp", "next" });
+    try builder.add_string_array("dump.a_none", &.{});
+}
+
+/// Test helper: the dump fixture's bytes -- a header declaring `dump_entry_count` entries, no
+/// tensor, and an empty data section. The returned slice views `buffer`, which the caller owns.
+fn build_dump_fixture(buffer: []u8) ![]const u8 {
+    var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, 0, dump_entry_count);
+    try add_dump_entries(&builder);
+    const bytes: []const u8 = try builder.finish(dump_alignment_bytes, &.{});
+    // The fixture's own size, counted in the bytes the writer built: the header, 26 entries, and
+    // no tensor info.
+    try std.testing.expectEqual(@as(u64, 960), @as(u64, bytes.len));
+    return bytes;
+}
+
+/// Test helper: the fixture's dump appended to `captured`, which the caller grew and owns (the
+/// writer takes the buffer over and hands it back). The shard is parsed from the fixture's own
+/// bytes, so the keys, the type ids and the element bytes are the file's, not ones this test hands
+/// to the printer.
+fn append_fixture_dump(captured: *std.ArrayList(u8)) !void {
+    var shard_buffer: [dump_buffer_bytes]u8 = undefined;
+    const bytes: []const u8 = try build_dump_fixture(&shard_buffer);
+    var shard: gguf_file.File = try gguf_file.parse(std.testing.allocator, bytes);
+    defer gguf_file.deinit(&shard, std.testing.allocator);
+
+    var out: Writer = Writer.fromArrayList(captured);
+    try print_entries(&out, &shard);
+    try out.flush();
+    captured.* = Writer.toArrayList(&out); // the buffer, with its bytes back in it
+}
+
+/// Test helper: the line of `dump` whose key is `key`, or the empty slice when no line has it.
+/// A key is followed by a colon, so `dump.a_u8` never matches the line of `dump.a_u8_extra`.
+fn dump_line(dump: []const u8, key: []const u8) []const u8 {
+    assert(key.len > 0); // Precondition: an empty key would match every line of the dump.
+    var rest: []const u8 = dump; // the part of the dump not looked at yet
+    while (rest.len > 0) {
+        const end = std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len;
+        const line: []const u8 = rest[0..end];
+        if (std.mem.startsWith(u8, line, key) and line.len > key.len and line[key.len] == ':') {
+            return line;
+        }
+        rest = if (end == rest.len) "" else rest[end + 1 ..];
+    }
+    return "";
+}
+
+test "the dump prints one line per entry, in file order, for every value type" {
+    var captured: std.ArrayList(u8) = .empty;
+    try captured.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes); // room for 26 lines
+    try append_fixture_dump(&captured);
+    defer captured.deinit(std.testing.allocator);
+    const dump: []const u8 = captured.items;
+    try std.testing.expectEqual(dump_entry_count, std.mem.count(u8, dump, "\n"));
+    try std.testing.expectEqualStrings(
+        \\dump.u8: u8 = 255
+        \\dump.i8: i8 = -128
+        \\dump.u16: u16 = 65535
+        \\dump.i16: i16 = -32768
+        \\dump.u32: u32 = 4294967295
+        \\dump.i32: i32 = -2147483648
+        \\dump.u64: u64 = 18446744073709551615
+        \\dump.i64: i64 = -9223372036854775808
+        \\dump.f32: f32 = 0.5
+        \\dump.f64: f64 = -0.25
+        \\dump.bool: bool = true
+        \\dump.string: string = "hello world"
+        \\dump.empty: string = ""
+        \\dump.nine: [u32; 9] = 0, 1, 2, 3, 4, 5, 6, 7, ...
+        \\dump.eight: [u32; 8] = 0, 1, 2, 3, 4, 5, 6, 7
+        \\dump.none: [u32; 0]
+        \\dump.a_u8: [u8; 2] = 0, 255
+        \\dump.a_i8: [i8; 2] = -128, 127
+        \\dump.a_u16: [u16; 2] = 1, 65535
+        \\dump.a_i16: [i16; 2] = -32768, 32767
+        \\dump.a_u32: [u32; 2] = 2, 4294967295
+        \\dump.a_i32: [i32; 2] = -2147483648, 2147483647
+        \\dump.a_u64: [u64; 2] = 3, 18446744073709551615
+        \\dump.a_i64: [i64; 2] = -9223372036854775808, 9
+        \\dump.a_string: [string; 2] = "qwen4exp", "next"
+        \\dump.a_none: [string; 0]
+    ++ "\n", // every line of the dump, this one included, ends in a newline
+        dump,
+    );
+}
+
+test "an empty string and an empty array print their type and no value" {
+    var captured: std.ArrayList(u8) = .empty;
+    try captured.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes); // room for 26 lines
+    try append_fixture_dump(&captured);
+    defer captured.deinit(std.testing.allocator);
+    const dump: []const u8 = captured.items;
+    try std.testing.expectEqualStrings("dump.empty: string = \"\"", dump_line(dump, "dump.empty"));
+    try std.testing.expectEqualStrings("dump.none: [u32; 0]", dump_line(dump, "dump.none"));
+    try std.testing.expectEqualStrings("dump.a_none: [string; 0]", dump_line(dump, "dump.a_none"));
+    // The negative space of the value part: no line of the dump ends in a space, and no line holds
+    // an empty list of elements (`= ` with nothing after it).
+    try std.testing.expectEqual(@as(u64, 0), std.mem.count(u8, dump, " \n"));
+    try std.testing.expectEqual(@as(u64, 0), std.mem.count(u8, dump, "= \n"));
+}
+
+test "an array of exactly eight elements prints all eight and no ellipsis" {
+    var captured: std.ArrayList(u8) = .empty;
+    try captured.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes); // room for 26 lines
+    try append_fixture_dump(&captured);
+    defer captured.deinit(std.testing.allocator);
+    const dump: []const u8 = captured.items;
+    try std.testing.expectEqualStrings(
+        "dump.eight: [u32; 8] = 0, 1, 2, 3, 4, 5, 6, 7",
+        dump_line(dump, "dump.eight"),
+    );
+    // The count is 8, so nothing is left out and the ellipsis belongs to no line.
+    try std.testing.expect(std.mem.indexOf(u8, dump_line(dump, "dump.eight"), "...") == null);
+}
+
+test "an array of nine elements prints the first eight and an ellipsis" {
+    var captured: std.ArrayList(u8) = .empty;
+    try captured.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes); // room for 26 lines
+    try append_fixture_dump(&captured);
+    defer captured.deinit(std.testing.allocator);
+    const dump: []const u8 = captured.items;
+    try std.testing.expectEqualStrings(
+        "dump.nine: [u32; 9] = 0, 1, 2, 3, 4, 5, 6, 7, ...",
+        dump_line(dump, "dump.nine"),
+    );
+    // The ninth element, `8`, is counted by the head and never printed: it would sit after the last
+    // shown element, so `7` is the last element this line holds.
+    try std.testing.expect(std.mem.indexOf(u8, dump_line(dump, "dump.nine"), ", 8") == null);
+}
+
+test "an array of each integer element type prints its elements in that type's form" {
+    var captured: std.ArrayList(u8) = .empty;
+    try captured.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes); // room for 26 lines
+    try append_fixture_dump(&captured);
+    defer captured.deinit(std.testing.allocator);
+    const dump: []const u8 = captured.items;
+    try std.testing.expectEqualStrings("dump.a_u8: [u8; 2] = 0, 255", dump_line(dump, "dump.a_u8"));
+    try std.testing.expectEqualStrings(
+        "dump.a_i8: [i8; 2] = -128, 127",
+        dump_line(dump, "dump.a_i8"),
+    );
+    try std.testing.expectEqualStrings(
+        "dump.a_u16: [u16; 2] = 1, 65535",
+        dump_line(dump, "dump.a_u16"),
+    );
+    try std.testing.expectEqualStrings(
+        "dump.a_i16: [i16; 2] = -32768, 32767",
+        dump_line(dump, "dump.a_i16"),
+    );
+    try std.testing.expectEqualStrings(
+        "dump.a_u32: [u32; 2] = 2, 4294967295",
+        dump_line(dump, "dump.a_u32"),
+    );
+    try std.testing.expectEqualStrings(
+        "dump.a_i32: [i32; 2] = -2147483648, 2147483647",
+        dump_line(dump, "dump.a_i32"),
+    );
+    try std.testing.expectEqualStrings(
+        "dump.a_u64: [u64; 2] = 3, 18446744073709551615",
+        dump_line(dump, "dump.a_u64"),
+    );
+    try std.testing.expectEqualStrings(
+        "dump.a_i64: [i64; 2] = -9223372036854775808, 9",
+        dump_line(dump, "dump.a_i64"),
+    );
+}
+
+test "a string array prints its elements quoted, and an empty one prints no value" {
+    var captured: std.ArrayList(u8) = .empty;
+    try captured.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes); // room for 26 lines
+    try append_fixture_dump(&captured);
+    defer captured.deinit(std.testing.allocator);
+    const dump: []const u8 = captured.items;
+    try std.testing.expectEqualStrings(
+        "dump.a_string: [string; 2] = \"qwen4exp\", \"next\"",
+        dump_line(dump, "dump.a_string"),
+    );
+    try std.testing.expectEqualStrings("dump.a_none: [string; 0]", dump_line(dump, "dump.a_none"));
+}
+
+test "an array of float or bool elements prints each element in its own type's form" {
+    // `builder.zig` writes integer and string arrays only, so these three arrays are the bytes
+    // `metadata.zig` would hand the printer for them: little-endian elements, undecoded.
+    var raw: [32]u8 = undefined;
+    std.mem.writeInt(u32, raw[0..4], @bitCast(@as(f32, 0.5)), .little);
+    std.mem.writeInt(u32, raw[4..8], @bitCast(@as(f32, -0.25)), .little);
+    std.mem.writeInt(u64, raw[8..16], @bitCast(@as(f64, 0.125)), .little);
+    std.mem.writeInt(u64, raw[16..24], @bitCast(@as(f64, -1)), .little);
+    raw[24] = 1; // a bool is one byte, and `read_bool` refuses any other value
+    raw[25] = 0;
+    const arrays = [_]Array{
+        .{ .element_type = .float32, .count = 2, .bytes = raw[0..8] },
+        .{ .element_type = .float64, .count = 2, .bytes = raw[8..24] },
+        .{ .element_type = .bool, .count = 2, .bytes = raw[24..26] },
+    };
+    var captured: std.ArrayList(u8) = .empty;
+    try captured.ensureTotalCapacity(std.testing.allocator, 128); // room for the three lines
+    var out: Writer = Writer.fromArrayList(&captured);
+    for (arrays) |array| {
+        try print_array(&out, array);
+        try out.writeByte('\n');
+    }
+    try out.flush();
+    var written: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer written.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings(
+        "[f32; 2] = 0.5, -0.25\n[f64; 2] = 0.125, -1\n[bool; 2] = true, false\n",
+        written.items,
+    );
+}
+
+test "an array of arrays is refused before its head is printed" {
+    var captured: std.ArrayList(u8) = .empty; // no line at all is expected, but a real buffer
+    var out: Writer = Writer.fromArrayList(&captured);
+    const nested: Array = .{ .element_type = .array, .count = 2, .bytes = &.{} };
+    try std.testing.expectError(error.NestedArray, print_array(&out, nested));
+    try out.flush();
+    var written: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer written.deinit(std.testing.allocator);
+    // Nothing at all, not even a head: a half-printed line would miscount the dump.
+    try std.testing.expectEqualStrings("", written.items);
+}
+
+test "--metadata appends the dump after the report, byte for byte after the report without it" {
+    var shard_buffer: [dump_buffer_bytes]u8 = undefined;
+    const bytes: []const u8 = try build_dump_fixture(&shard_buffer);
+    var model: ModelFiles = .{ .shard_count = 1 }; // one shard, the config read from slot 0
+    model.files[0] = try gguf_file.parse(std.testing.allocator, bytes);
+    defer gguf_file.deinit(&model.files[0], std.testing.allocator);
+    var config: Config = std.mem.zeroes(Config); // the report prints these as zeros
+
+    var plain_buffer: std.ArrayList(u8) = .empty;
+    try plain_buffer.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes); // the report
+    var plain: Writer = Writer.fromArrayList(&plain_buffer);
+    try write_report(&plain, &model, &config, false);
+    try plain.flush();
+    var plain_written: std.ArrayList(u8) = Writer.toArrayList(&plain);
+    defer plain_written.deinit(std.testing.allocator);
+
+    var both_buffer: std.ArrayList(u8) = .empty;
+    try both_buffer.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes * 2); // and dump
+    var both: Writer = Writer.fromArrayList(&both_buffer);
+    try write_report(&both, &model, &config, true);
+    try both.flush();
+    var both_written: std.ArrayList(u8) = Writer.toArrayList(&both);
+    defer both_written.deinit(std.testing.allocator);
+
+    var dumped: std.ArrayList(u8) = .empty;
+    try dumped.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes); // room for 26 lines
+    try append_fixture_dump(&dumped);
+    defer dumped.deinit(std.testing.allocator);
+    const dump: []const u8 = dumped.items;
+
+    // The report the command always printed is a prefix of the report with the flag, and the bytes
+    // after it are exactly the dump: the flag adds a section, it does not reorder or reformat one.
+    try std.testing.expect(std.mem.startsWith(u8, both_written.items, plain_written.items));
+    try std.testing.expectEqualStrings(dump, both_written.items[plain_written.items.len..]);
+}
+
+test "every section of the report reaches the writer, in the report's own order" {
+    // A model of three tensors of three types and two metadata entries, so each of the report's
+    // sections has a line of its own to print: the prefix pins the counts and the first config
+    // line, the suffix pins the last config line, the whole type table and the whole dump, and the
+    // count pins how many lines there are between them. A count line that is never printed, a
+    // total that collects nothing, or a config printed after the table fails one of the three.
+    const q4_k_info: TensorInfo = test_info(.{ 256, 2, 1, 1 }, 2, .q4_k); // 2 rows × 144 = 288
+    const q8_0_info: TensorInfo = test_info(.{ 256, 1, 1, 1 }, 1, .q8_0); // 8 blocks × 34 = 272
+    const iq3_s_info: TensorInfo = test_info(.{ 512, 3, 1, 1 }, 2, .iq3_s); // 2 × 110 × 3 = 660
+    var tensors = [_]TensorInfo{ q4_k_info, q8_0_info, iq3_s_info };
+    var entries = [_]Entry{
+        .{ .key = "report.u32", .value = .{ .uint32 = 4294967295 } },
+        .{
+            .key = "report.pair",
+            .value = .{ .array = .{
+                .element_type = .uint8,
+                .count = 2,
+                .bytes = &.{ 0, 255 },
+            } },
+        },
+    };
+
+    var model: ModelFiles = .{};
+    model.files[0] = .{
+        .bytes = &.{},
+        .alignment = gguf_file.alignment_default,
+        .data_start = 0,
+        .entries = &entries,
+        .tensors = &tensors,
+    };
+    model.shard_count = 1; // the one shard whose tensors and entries the report reads
+    var config: Config = std.mem.zeroes(Config);
+    config.block_count = 48; // the config's first line, and its only non-zero field
+
+    var captured: std.ArrayList(u8) = .empty;
+    try captured.ensureTotalCapacity(std.testing.allocator, dump_buffer_bytes); // the whole report
+    var out: Writer = Writer.fromArrayList(&captured);
+    try write_report(&out, &model, &config, true);
+    try out.flush();
+    var written: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer written.deinit(std.testing.allocator);
+
+    try std.testing.expect(std.mem.startsWith(
+        u8,
+        written.items,
+        "architecture = qwen4exp\nshard_count = 1\ntensor_count = 3\nblock_count = 48\n",
+    ));
+    try std.testing.expect(std.mem.endsWith(
+        u8,
+        written.items,
+        "indexer_top_k = 0\n" ++
+            "iq3_s = 0.00 GiB\nq4_k = 0.00 GiB\nq8_0 = 0.00 GiB\n" ++
+            "report.u32: u32 = 4294967295\nreport.pair: [u8; 2] = 0, 255\n",
+    ));
+    // 3 counts, 25 config fields, 3 type rows and 2 entries: a section printed twice, or a row
+    // that printed nothing, lands on this number.
+    try std.testing.expectEqual(@as(u64, 33), @as(u64, std.mem.count(u8, written.items, "\n")));
 }

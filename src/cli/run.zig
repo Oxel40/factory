@@ -25,9 +25,16 @@ const command_dequantize: []const u8 = "dequantize";
 /// Arguments `inspect` takes: the command itself and the first shard's path. Units: arguments.
 const argument_count_inspect: u8 = 2;
 
+/// Arguments `inspect --metadata` takes: those two plus the flag. Units: arguments.
+const argument_count_inspect_metadata: u8 = 3;
+
 /// Arguments `dequantize` takes: the command, the first shard's path, the tensor's name, and the
 /// row number. Units: arguments.
 const argument_count_dequantize: u8 = 4;
+
+/// The one argument this CLI reads for its content rather than its position: it follows the path,
+/// and it makes `inspect` print the first shard's metadata as well as its config.
+const flag_metadata: []const u8 = "--metadata";
 
 /// The exit status of an argument list this program does not run. Units: exit status.
 const exit_status_usage: u8 = 2;
@@ -35,7 +42,7 @@ const exit_status_usage: u8 = 2;
 /// The two lines printed for every other argument list, one per command. Units: bytes, newlines
 /// included — the usage arm's buffer is exactly this long, which is why that arm writes once.
 const usage_message: []const u8 =
-    "usage: app inspect <path-to-first-shard.gguf>\n" ++
+    "usage: app inspect <path-to-first-shard.gguf> [--metadata]\n" ++
     "       app dequantize <path-to-first-shard.gguf> <tensor> <row>\n";
 
 comptime {
@@ -44,12 +51,14 @@ comptime {
     assert(command_dequantize.len > 0); // the same for the second command's name
     // The count alone picks the command, so the two lists it counts have to differ in length.
     assert(argument_count_inspect != argument_count_dequantize);
+    assert(argument_count_inspect_metadata == argument_count_inspect + 1); // the flag is one entry
+    assert(flag_metadata.len > 1); // a one-character flag could be a path
 }
 
 /// What an argument list asks for. `usage` is an answer rather than an error: it answers with
 /// `exit_status_usage`, not a failure to report.
 const Action = union(enum) {
-    inspect: []const u8, // the first shard's path, a view into `arguments`
+    inspect: cli_inspect.Request, // the path, and whether to dump the first shard's metadata
     dequantize: Request, // the model, the tensor and the row of one row to print
     usage, // anything else at all
 };
@@ -71,7 +80,7 @@ pub fn run(io: std.Io, gpa: std.mem.Allocator, argv: []const []const u8) !u8 {
             try write_usage(&stderr.interface);
             return exit_status_usage;
         },
-        .inspect => |path| try cli_inspect.inspect(io, gpa, path),
+        .inspect => |request| try cli_inspect.inspect(io, gpa, request),
         .dequantize => |request| try cli_dequantize.print_row(io, gpa, request),
     }
     return 0; // the command ran, and wrote its own answer to standard output
@@ -84,31 +93,44 @@ fn write_usage(out: *Writer) !void {
 }
 
 /// The command to run for `arguments` — the command line with its program name removed. The count
-/// picks the command: 2 arguments can only be `inspect` and 4 only `dequantize`, so a list of the
-/// wrong length is never read for its content, and a `dequantize` list of 2 or an `inspect` list
-/// of 4 is refused rather than half-parsed. The names come next and the row number last, so a
+/// picks the command: 2 or 3 entries can only be `inspect` and 4 only `dequantize`, so a list of
+/// the wrong length is never read for its content, and a `dequantize` list of 2 or an `inspect`
+/// list of 4 is refused rather than half-parsed. The names come next and the row number last, so a
 /// malformed list is answered before any number is read. There are no assertions here on purpose:
-/// every claim this function could make is about a caller-supplied list that already has a
+/// every claim these functions could make is about a caller-supplied list that already has a
 /// documented answer (`.usage`), and asserting it would turn a refusal into a panic — including
 /// the row number, whose unparseable spellings (`-1`, `0x10`, a leading space, a value past
 /// `maxInt(u64)`) are `.usage` for that same reason rather than an error to report.
 fn parse_args(arguments: []const []const u8) Action {
-    if (arguments.len != argument_count_inspect and arguments.len != argument_count_dequantize) {
-        return .usage; // 0, 1, 3, 5 or more arguments
-    }
-    if (arguments.len == argument_count_inspect) {
-        if (!std.mem.eql(u8, arguments[0], command_inspect)) return .usage; // another command
-        if (arguments[1].len == 0) return .usage; // an empty path names no file
-        // The path is the caller's own bytes, a view `open` reads while it opens the shards:
-        // nothing here copies or frees it, so there is no length or content claim left to check.
-        return .{ .inspect = arguments[1] };
-    }
-    if (!std.mem.eql(u8, arguments[0], command_dequantize)) return .usage; // another command
+    if (arguments.len == argument_count_inspect or
+        arguments.len == argument_count_inspect_metadata) return parse_inspect(arguments);
+    if (arguments.len == argument_count_dequantize) return parse_dequantize(arguments);
+    return .usage; // 0, 1 or 5 entries, or 3 whose last entry is not the flag
+}
+
+/// The `inspect` request for a list of 2 or 3 entries: the command's name, the path, and in the
+/// last slot the metadata flag when the list has room for one. The path stays the caller's own
+/// bytes, a view `open` reads while it opens the shards: nothing here copies or frees it. A third
+/// entry that is not the flag spells no command, so `inspect a.gguf b.gguf` and
+/// `inspect --metadata a.gguf` both stay usage.
+fn parse_inspect(arguments: []const []const u8) Action {
+    if (!std.mem.eql(u8, arguments[0], command_inspect)) return .usage; // another command's name
     if (arguments[1].len == 0) return .usage; // an empty path names no file
-    if (arguments[2].len == 0) return .usage; // an empty tensor name names no tensor
-    // The row number is the last thing read, and `parseInt` is taken at its word: it refuses a
-    // minus sign, a radix prefix, a leading space and a value past `u64`, and all of those are
-    // `.usage`.
+    if (arguments.len == argument_count_inspect) {
+        return .{ .inspect = .{ .path = arguments[1], .metadata = false } };
+    }
+    if (!std.mem.eql(u8, arguments[2], flag_metadata)) return .usage; // the flag spells itself
+    return .{ .inspect = .{ .path = arguments[1], .metadata = true } };
+}
+
+/// The `dequantize` request for a list of 4 entries: the command's name, the model, the tensor and
+/// the row. The two refusals come before the row is read, so an empty name answers before a row
+/// that is not a number. `parseInt` is taken at its word: it refuses a minus sign, a radix prefix,
+/// a leading space and a value past `u64`, and all of those are `.usage`.
+fn parse_dequantize(arguments: []const []const u8) Action {
+    if (!std.mem.eql(u8, arguments[0], command_dequantize)) return .usage; // another command's name
+    // One of the two names is empty.
+    if (arguments[1].len == 0 or arguments[2].len == 0) return .usage;
     const row: u64 = std.fmt.parseInt(u64, arguments[3], 10) catch return .usage;
     return .{ .dequantize = .{ .path = arguments[1], .name = arguments[2], .row = row } };
 }
@@ -151,7 +173,7 @@ test "the usage answer is both command lines, in full" {
 
     // Both commands, each with the arguments it takes, and a newline that ends the second line.
     try std.testing.expectEqualStrings(
-        "usage: app inspect <path-to-first-shard.gguf>\n" ++
+        "usage: app inspect <path-to-first-shard.gguf> [--metadata]\n" ++
             "       app dequantize <path-to-first-shard.gguf> <tensor> <row>\n",
         written.items,
     );
@@ -187,7 +209,7 @@ test "the usage lines are in the file they are written to, not still in the buff
     defer std.testing.allocator.free(written);
 
     // The fixture's own shape, counted in the file rather than in the constant: both lines, whole.
-    try std.testing.expectEqual(@as(u64, 110), @as(u64, written.len));
+    try std.testing.expectEqual(@as(u64, 123), @as(u64, written.len));
     try std.testing.expectEqualStrings(usage_message, written);
 }
 
@@ -216,21 +238,23 @@ test "a well-formed command whose path names no file is a failure, not a usage a
 test "inspect with a path is the inspect command, and its path is the caller's own bytes" {
     const arguments = [_][]const u8{ "inspect", "models/IQ3_S/model-00001-of-00002.gguf" };
     const action: Action = parse_args(&arguments);
-    try std.testing.expectEqualStrings("models/IQ3_S/model-00001-of-00002.gguf", action.inspect);
+    const wanted: []const u8 = "models/IQ3_S/model-00001-of-00002.gguf";
+    try std.testing.expectEqualStrings(wanted, action.inspect.path);
     // Not a copy: the answer is the caller's own bytes, which `open` reads while it opens shards.
-    try std.testing.expectEqual(@intFromPtr(arguments[1].ptr), @intFromPtr(action.inspect.ptr));
+    const path: []const u8 = action.inspect.path;
+    try std.testing.expectEqual(@intFromPtr(arguments[1].ptr), @intFromPtr(path.ptr));
 
     // The shortest path this accepts, and a file literally named `inspect`: a parser that matched
     // the command against both slots, or that refused a path shorter than some guess, gets one of
     // these wrong.
     const shortest = [_][]const u8{ "inspect", "m.gguf" };
-    try std.testing.expectEqualStrings("m.gguf", parse_args(&shortest).inspect);
+    try std.testing.expectEqualStrings("m.gguf", parse_args(&shortest).inspect.path);
     const named = [_][]const u8{ "inspect", "inspect" };
-    try std.testing.expectEqualStrings("inspect", parse_args(&named).inspect);
+    try std.testing.expectEqualStrings("inspect", parse_args(&named).inspect.path);
 }
 
 test "no arguments, a bare inspect, and an unknown command are all usage" {
-    // Nine lists, each answered `.usage`. The two wrong counts (1 and 3) pin the count guard at
+    // Nine lists, each answered `.usage`. The wrong counts (0, 1 and 5) pin the count guard at
     // both of its comparisons; `inspector` and `INSPECT` have the right count and the wrong name,
     // so they pin the name guard rather than the count guard, and they are what kills a prefix
     // compare and a case-insensitive one.
@@ -252,17 +276,19 @@ test "no arguments, a bare inspect, and an unknown command are all usage" {
 }
 
 test "an empty path is usage; a flag is passed on as the path it is spelled like" {
-    // The only guard that looks at content, at its boundary: "" is no path at all, "x" is one.
+    // A guard that reads content rather than position, at its boundary: "" is no path at all,
+    // "x" is one.
     const empty = [_][]const u8{ "inspect", "" };
     try std.testing.expectEqual(Action.usage, parse_args(&empty));
     const one_byte = [_][]const u8{ "inspect", "x" };
-    try std.testing.expectEqualStrings("x", parse_args(&one_byte).inspect);
+    try std.testing.expectEqualStrings("x", parse_args(&one_byte).inspect.path);
 
-    // This CLI parses no flags, so `--help` is a path-shaped argument and stays one: `open`
-    // answers it with a file error (`FileNotFound`, exit 1), which is a different answer from the
-    // usage line and status 2 that a malformed *argument list* gets.
+    // `--metadata` is the only entry this CLI reads for its content, and only in the third slot,
+    // so `--help` in the path's slot is a path-shaped argument and stays one: `open` answers it
+    // with a file error (`FileNotFound`, exit 1), which is a different answer from the usage line
+    // and status 2 that a malformed *argument list* gets.
     const flag = [_][]const u8{ "inspect", "--help" };
-    try std.testing.expectEqualStrings("--help", parse_args(&flag).inspect);
+    try std.testing.expectEqualStrings("--help", parse_args(&flag).inspect.path);
 }
 
 test "a row request is the command, its two names, and its row number" {
@@ -328,4 +354,37 @@ test "the row command's count, name, empty names and non-numbers are all usage" 
     for (lists) |list| {
         try std.testing.expectEqual(Action.usage, parse_args(list));
     }
+}
+
+test "the metadata flag is read for its content, and anything else in its slot is usage" {
+    // The flag in its own slot: the path stays the caller's own bytes, and the flag is remembered.
+    const flag: []const []const u8 = &.{ "inspect", "m.gguf", "--metadata" };
+    const action: Action = parse_args(flag);
+    try std.testing.expectEqual(true, action.inspect.metadata);
+    try std.testing.expectEqualStrings("m.gguf", action.inspect.path);
+    try std.testing.expectEqual(@intFromPtr(flag[1].ptr), @intFromPtr(action.inspect.path.ptr));
+
+    // No third entry: the flag is false, so the plain report is the one asked for.
+    const plain: []const []const u8 = &.{ "inspect", "m.gguf" };
+    try std.testing.expectEqual(false, parse_args(plain).inspect.metadata);
+
+    // Six lists on the flag's count, each answered `.usage`: another command with the flag, a
+    // second path where the flag belongs, and four near-miss spellings of the flag.
+    const wrong_name: []const []const u8 = &.{ "show", "m.gguf", "--metadata" };
+    const two_paths: []const []const u8 = &.{ "inspect", "a.gguf", "b.gguf" };
+    const one_dash: []const []const u8 = &.{ "inspect", "m.gguf", "-metadata" };
+    const misspelled: []const []const u8 = &.{ "inspect", "m.gguf", "--meta" };
+    const empty_path: []const []const u8 = &.{ "inspect", "", "--metadata" };
+    const four: []const []const u8 = &.{ "inspect", "m.gguf", "--metadata", "extra" };
+    const refused = [_][]const []const u8{
+        wrong_name, two_paths, one_dash, misspelled, empty_path, four,
+    };
+    for (refused) |list| {
+        try std.testing.expectEqual(Action.usage, parse_args(list));
+    }
+
+    // The flag in the *path's* slot: the path is what the count reserves a slot for, and a list
+    // whose third entry is a path is not `inspect --metadata`, so the whole list is usage.
+    const leading: []const []const u8 = &.{ "inspect", "--metadata", "m.gguf" };
+    try std.testing.expectEqual(Action.usage, parse_args(leading));
 }

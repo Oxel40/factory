@@ -1,0 +1,5 @@
+- 05:34:21Z started T-127: `inspect --metadata`: print every metadata key of the real model (branch factory/T-127-20261129T053414Z, base c34608067da6)
+- 06:51:40Z planner attempt 1 wrote an incomplete plan: fitness-prediction keys that the analyzer does not measure: size (it measures: alloc_untested_files, allocation_sites, assert_density, asserts, build_ok, citations_bad, comment_ratio, density_functions, dependencies, files, fmt_ok, fn_lines_max, functions, fuzz_edges, fuzz_ok, fuzz_tests, golden_regen_ok, history_refs, import_cycles, inspect_real_ok, layer_violations, line_citations, line_length_max, loc, mutants_equivalent, mutants_generated, mutants_invalid, mutants_killed, mutants_planted, mutants_survived, mutation_ok, parse_errors, pub_undocumented, recursive_fns, swallowed_errors, symbols_bad, test_ok, tests, todo_count, unbounded_loops, unlisted_areas, unreferenced_files, unregistered_files, usize_count, vacuous_asserts)
+- 06:54:00Z applied the plan's code: 2 applied, 0 not
+- 07:17:09Z round 1: fitness gates pass
+- 07:38:24Z round 1: evaluator verdict APPROVE
