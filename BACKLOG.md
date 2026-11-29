@@ -2492,7 +2492,7 @@ This is a move. Change no test, assertion or helper body, and add none.
 - Every gate passes, and the mutation score of `src/model/config.zig` does not fall.
 
 ## T-116: Comments in the remaining golden op tests, part 1: fewer, and cite functions, not lines
-status: todo
+status: in-progress
 
 A third of the product's Zig lines are comments, and about 350 of them cite reference code by
 line number (`ops.cpp:3960`). Those comments are where most REVISE verdicts now come from: each is
