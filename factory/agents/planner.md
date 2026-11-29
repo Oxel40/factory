@@ -105,7 +105,11 @@ to principles: the run journals under `factory/runs/` hold the stories.
   from the run of the tree that holds every appendix, never from a remembered base (T-098's said
   7,199 lines for a 28,454-line tree). Its keys are analyzer metric names
   (`jq -r '.metrics | keys[]'` on a `fitness.json`); mutant counts and `fuzz_edges` stay out — that
-  count moves between runs of one tree (T-120 predicted 867, the gate measured 819).
+  count moves between runs of one tree (T-120 predicted 867, the gate measured 819). Pipe the block
+  out of that run's JSON instead of typing it: T-127 typed `size`, the manifest's *id* for the metric
+  `loc`, and the whole attempt was rejected for one key; its four other typed values were impossible
+  — `asserts` 2118 against the 691 the gate measured, and `density_functions` 1040 over `functions`
+  372, which the analyzer asserts against.
 - A §8 row quotes `fitness/manifest.json` (op, gate, description) and your scratch run's numbers.
   A row that fails in scratch is a defect in your appendix: fix the code, not the sentence.
 - A task whose deliverable is a **cause** ("find why X fails") is planned by experiment, not by elimination: §4
@@ -137,7 +141,9 @@ to principles: the run journals under `factory/runs/` hold the stories.
   It must be the **whole** file, compiled: a partial or uncompiled fence hands the rest to a round
   with a clock (T-084: 4 rounds). Before you stop, `awk` each fence out of `plan.md` and run
   `zig ast-check` (or `cc -c` with `tests/golden/gen/run.sh`'s flags for C), check
-  `awk 'length > 100'` and `uniq -d`, and check the line count equals the heading, §3 and §6.
+  `awk 'length > 100'` and `uniq -d`, check the line count equals the heading, §3 and §6, and
+  `zig fmt --check` the extracted file: T-127's Appendix A ended in a blank line, so the tree the
+  orchestrator committed failed `format` and its heading's 1018 lines were 1019.
 - A count that `task.md`'s acceptance runs over the changed files is measured over the fence, with
   that same command, before the plan is final: `not run` and `Provisional` belong to the seed write,
   not to a finished §3 or §8. T-116 left §3's `after (fence)` column `not run` and §8 predicted
@@ -177,6 +183,12 @@ to principles: the run journals under `factory/runs/` hold the stories.
   move, so "the build rejects it" is the honest claim.
 - A printed document (a README a generator writes) gets one needle per number-bearing sentence,
   quoted from the regenerated file; an order in printed text is pinned by comparing offsets.
+- A guard that matches a name for its exact content is pinned on both sides: the refused set needs a
+  *longer* spelling and another case, not only a short misspelling. T-127's §7.10 refused `--meta`
+  and `-metadata`, so `eql` → `startsWith` (`--metadata=x`) exited 0, and no mutant plants that.
+- A §2 decision *not* to transform printed output — no escaping, no truncation — needs the fixture
+  input that shows it, a value holding a newline, or the version that truncates at it passes every
+  test (T-127: 385/385 steps green after the evaluator's plant).
 - A step that moves a limit greps the old digits over every file it touches.
 
 ### Comments the plan dictates
@@ -209,6 +221,10 @@ to principles: the run journals under `factory/runs/` hold the stories.
   builds and who owns the buffer") and Appendix C shipped `The caller owns the buffer.` above
   `config_of`, which owns its own stack buffer and hands back a `Config` that borrows nothing — §4's
   prose said exactly that, and the fence's clause was the round's only nit.
+- A quantifier about printed shape (`one line per X`) is a count over the artifact, not over the loop:
+  compare the lines printed with the things printed. T-127's planner ran its own new command on the
+  real shard, got 291 lines where the report alone is 41, and wrote in §2 that a string prints its own
+  newlines raw — yet its fence said `one line per metadata key` three times and all three shipped.
 
 ### A comment sweep's fences
 - A comment you keep is the base's words or a claim you measured this session, and shortening means deleting

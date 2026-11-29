@@ -233,3 +233,10 @@ One sharp lesson beats five vague ones.
   `measured_ulp = {8, 4_096}` inside its own Appendix C. The implementer caught all three and it cost zero
   rounds, but that is the third plan quoting literals from memory (T-110's two §9 exemptions, T-120's six of
   twelve §7 items, T-129), so it is the checker proposal, never a fifth planner paragraph.
+- Compare `plan_prediction` with `plan_actual` in one `jq`: it is the plan-honesty check no
+  `plan_problems` rule runs, and a typed key is a wrong key. T-127's block, `plan_problems: 0`, named
+  `size` — a manifest `id`, whose metric is `loc` — which rejected the whole attempt (140 s, because
+  attempt 1 had already written the plan to disk), plus four typed values, two of them impossible:
+  `asserts` 2118 against 691, and `density_functions` 1040 over `functions` 372, which
+  `fitness/analyzer/src/main.zig` asserts against. Quote the ratio; the fix is a `jq` paste in the
+  planner's prompt and a key list resolved through `jq -r '.functions[] | .metric, .id'`.
