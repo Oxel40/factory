@@ -2472,7 +2472,7 @@ In each file:
 - Every gate passes; `comment_ratio` and `line_citations` fall.
 
 ## T-126: Split `src/model/config_test.zig` in two
-status: todo
+status: in-progress
 
 `src/model/config_test.zig` is the #1 hotspot in `factory/hotspots.sh`: 1,446 lines and 54 tests,
 changed by four tasks in a row. Every task that touches it pastes it whole into its plan, and
