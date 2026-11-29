@@ -2653,7 +2653,7 @@ Some reference paths call ggml's `ggml_v_expf` SIMD polynomial instead (the soft
 - Every gate passes, `tests-releasesafe` included.
 
 ## T-132: Split `src/model/config.zig`: reading the metadata apart from the rules of a `Config`
-status: in-progress
+status: done
 
 `src/model/config.zig` is the top churn-times-size row of `factory/hotspots.sh`: six of the last 20
 tasks changed it, 3,710 lines in all, and M3's tasks (T-100 to T-103) add configuration to it.
@@ -3251,7 +3251,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3939,6 +3939,22 @@ comment is right. Leave it as it is.)
 >   the plant and paste the mode and numbers that show it. (`zig build test -Doptimize=ReleaseFast`
 >   did not finish inside my 840 s budget: `not run`; that is the one mode where the claim might
 >   still hold.)
+
+### Nits from T-132 (Split `src/model/config.zig`: reading the metadata apart from the rules of a `Config`)
+
+> - `src/model/config_rules.zig:13` — the doc line carried verbatim from base `config.zig:18`,
+>   ``Every way `from_metadata` can fail.``, is false for one of the set's 18 members:
+>   `FullAttentionIntervalZero` is returned at exactly one place in the tree,
+>   `config_rules.zig:199` inside `layer_kind` (measured: `grep -rn 'return error.FullAttentionIntervalZero\b' src`
+>   prints that one line), and `from_metadata` can never produce it — its `validate` refuses
+>   `full_attention_interval == 0` earlier with `BlockCountNotMultiple` (`config_rules.zig:164`, via
+>   `divides(count, 0)` returning false). The sentence is equally false at `b8477c2`, so this is not a
+>   regression, but the move is what puts it in a file that never mentions `from_metadata` while naming
+>   a function two files away. In a follow-up task (this one's byte-identity acceptance forbids it),
+>   reword to what the set is: the errors the reader and these rules answer with, e.g. "Every error
+>   these rules and the reader of `config.zig` answer with" — or keep the sentence and add that
+>   `FullAttentionIntervalZero` comes only from `layer_kind`, which `config_validate_test.zig:330-331`
+>   pins as the expected refusal.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
