@@ -2569,7 +2569,7 @@ In each file:
 - Every gate passes; `comment_ratio` and `line_citations` fall.
 
 ## T-127: `inspect --metadata`: print every metadata key of the real model
-status: todo
+status: in-progress
 
 Planners and evaluators keep needing to know what the real shards' metadata holds. In T-114 both
 roles wrote their own scratch GGUF parsers to find out, and the implementer's read an 8 MiB window
