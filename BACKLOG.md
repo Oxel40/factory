@@ -2569,7 +2569,7 @@ In each file:
 - Every gate passes; `comment_ratio` and `line_citations` fall.
 
 ## T-127: `inspect --metadata`: print every metadata key of the real model
-status: in-progress
+status: done
 
 Planners and evaluators keep needing to know what the real shards' metadata holds. In T-114 both
 roles wrote their own scratch GGUF parsers to find out, and the implementer's read an 8 MiB window
@@ -3172,7 +3172,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3760,6 +3760,27 @@ comment is right. Leave it as it is.)
 >   (`input 16..2064`, `aux 2064..2104`, `output 2104..2144`): 8 half a header, 16 a whole header and
 >   no section, 200 cut inside the logits, 2064 with the logits and no ids, 2104 with the ids and no
 >   weight.
+
+### Nits from T-127 (`inspect --metadata`: print every metadata key of the real model)
+
+> - `src/cli/inspect.zig:4`, `:208` and `:227` say the dump is "one line per metadata key/entry", and
+>   the plan's §2 decision is that a string prints with no escaping — so on the real model that
+>   sentence is false: the 67 entries of shard 1 occupy 250 lines because
+>   `tokenizer.chat_template`'s value holds newlines (`tokenizer.chat_template: string = "{%- set
+>   image_count = namespace(value=0) %}` starts one entry that runs to the end of the template). Do
+>   two things: reword those three sentences to say one entry per entry, a string's own newlines
+>   printing as the file holds them; and pin the no-escaping decision in the fixture, e.g. add
+>   `try builder.add_string("dump.newline", "a\nb");` at `src/cli/inspect.zig:751` and a `dump_line`
+>   expectation for it — measured gap: replacing the `.string` arm's value with
+>   `value[0..std.mem.indexOfScalar(u8, value, '\n') orelse value.len]` (a "one line per entry" fix)
+>   leaves `zig build test` at exit 0, 385/385 steps.
+> - `src/cli/run.zig:122`: the flag guard's content boundary is pinned only on the short side. Replacing
+>   `!std.mem.eql(u8, arguments[2], flag_metadata)` with
+>   `!std.mem.startsWith(u8, arguments[2], flag_metadata)` exits 0 (385/385), so nothing refuses
+>   `--metadata=x`; the §7.10 list at `src/cli/run.zig:375-380` refuses `--meta` and `-metadata` but
+>   never a longer or differently-cased spelling, unlike the command name, which is pinned against
+>   `inspector` and `INSPECT`. Add `&.{ "inspect", "m.gguf", "--metadata=x" }` and
+>   `&.{ "inspect", "m.gguf", "--METADATA" }` to that `refused` set.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
