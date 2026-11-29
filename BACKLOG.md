@@ -2595,7 +2595,7 @@ compares it with `fitness/holistic/inspect.expected`. Once this lands, the human
 - Every gate passes.
 
 ## T-128: `error.ShapeOutOfRange` names the quantity that is out of range
-status: todo
+status: in-progress
 
 The weight binder in `src/model/weights.zig` prices its tensor groups one after another
 (`price_stream`, `price_attention`, `price_delta_net`, `price_experts`, `price_ple`), and
