@@ -2595,7 +2595,7 @@ compares it with `fitness/holistic/inspect.expected`. Once this lands, the human
 - Every gate passes.
 
 ## T-128: `error.ShapeOutOfRange` names the quantity that is out of range
-status: in-progress
+status: done
 
 The weight binder in `src/model/weights.zig` prices its tensor groups one after another
 (`price_stream`, `price_attention`, `price_delta_net`, `price_experts`, `price_ple`), and
@@ -3251,7 +3251,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3885,6 +3885,41 @@ comment is right. Leave it as it is.)
 >   `src/model/weights_test.zig` "the next tensor starts on an aligned byte" and "five fields plus
 >   the PLE table", `tests/golden/gdn_step_test.zig` "the byte map, in the sentence the
 >   regenerated README prints".
+
+### Nits from T-128 (`error.ShapeOutOfRange` names the quantity that is out of range)
+
+> - `src/model/weights.zig:283-300,344-425` — the 28 quantity strings, the only new semantic content,
+>   are pinned for 4 of 27 distinct names (`embedding_length`, `attention_key_length`, `value_dim`,
+>   `expert_count`); the mutation tool cannot reach them (its operators never touch string
+>   literals), so `27 of 27 killed` says nothing about them. Plant run this session: exchange
+>   `"attn_kv_columns"` and `"attn_v_columns"` at `src/model/weights.zig:368,369` → `zig build test`
+>   in a scratch copy prints `29/29 steps succeeded`, nothing fails. The gap is not equivalent:
+>   probe inputs run this session reach a name for each of 19 more quantities, so add one fixture per
+>   reachable quantity in `src/model/weights_test.zig` (same shape as `fix_price` at :353) asserting
+>   the literal name — measured pairs: `hyper_connection_count=0`, `hyper_connection_low_rank=0`,
+>   `hc=2^24 & embedding_length=2^22` → `hc_dim`; `attention_value_length=0`, `head_count=0`,
+>   `head_count=head_count_kv=2^23 & attention_key_length=2^23` → `attn_out_rows`, with key_length
+>   `2^22` → `attn_q_columns`, and `head_count=head_count_kv=2^24 & key_length=1 &
+>   attention_value_length=maxInt(u32)` → `attn_v_columns`; `indexer_key_length=0`,
+>   `indexer_head_count=0`, `indexer_head_count=indexer_key_length=2^23` → `index_q_columns`;
+>   `ssm_state_size=0`, `ssm_time_step_rank=0`, `ssm_conv_kernel=0`, `ssm_group_count=0`,
+>   `ssm_state_size=ssm_group_count=maxInt(u32)` → `key_dim`, `ssm_state_size=2^23 &
+>   ssm_group_count=2^22` → `conv_columns`; `expert_feed_forward_length=0`,
+>   `expert_shared_feed_forward_length=0`. In the same edit, record that four names no input can
+>   report — measured: `head_count_kv=0` → `HeadCountNotMultiple` with `out_of_range == ""`; the two
+>   PLE counts as zero → their own `validate` errors, and a `u32` cannot pass `2^45`;
+>   `attn_kv_columns` is never the first refusal because `head_count_kv` tiles `head_count` and
+>   `attn_out_rows` and `attn_q_columns` are priced before it (probe with
+>   `head_count=head_count_kv=2^24, key_length=2^21, value_length=2^21` answers `attn_q_columns`).
+> - `src/model/weights.zig:718-719` — the comment's second clause is false as written: "a single count
+>   is refused by being zero, and `validate` refuses that first" holds only for the two PLE counts.
+>   For `embedding_length`, `head_count`, `ssm_state_size`, `ssm_conv_kernel`, `ssm_group_count` and
+>   `expert_count`, zero is refused by `dimension_range` itself (the new test at
+>   `src/model/weights_test.zig:795` proves the `embedding_length` case, and the probes above prove the
+>   others), so read as-is the comment says `dimension_range`'s `value < 1` branch is dead when it is
+>   the branch half the new tests exercise. Fix: qualify it, e.g. "Past a config count's own width, so
+>   only a product of counts can leave the top of the range; a PLE count of zero is refused earlier, by
+>   `validate` (`PleConvKernelZero`, `PleEmbeddingLengthZero`)."
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
