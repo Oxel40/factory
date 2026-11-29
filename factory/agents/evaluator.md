@@ -123,7 +123,11 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   `grep -n` the step or section it cites. A citation to something the plan has no heading or step for
   (`§5 step A`, `C.0`, `§6 C.2 line 542`) means the implementer deviated from an instruction that does
   not exist, so the deviation is a fiction and the change it justifies is out of scope: check the diff
-  for the file that phantom named. T-057's Deviation 1 said a step ordered a sentence fixed in
+  for the file that phantom named. A deviation that calls two plan sections *inconsistent* is grepped the
+  same way, against the section that defines the counter: T-121's Deviation 2 called §3's `7 → 2` and §6's
+  `0` a discrepancy, and the feedback repeated that the plan's own columns disagree, while §2 spells out that
+  the raw grep counts the needle literals and the blanked one does not. The false sentence then sat in the
+  approved record of a run whose `## Nits` was None. T-057's Deviation 1 said a step ordered a sentence fixed in
   `tests/golden/ops/README.md`, a file its §9 puts out of scope, quoting a sentence present in neither
   file; the implementer's `edit` there failed only because its remembered text did not match, and the
   false line still went into the approved record while every gate and every real deviation passed. "I

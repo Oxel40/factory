@@ -231,7 +231,8 @@ to principles: the run journals under `factory/runs/` hold the stories.
 - `awk` each fence and read the **last line** of every comment block: 36 of the blocks in T-114's six applied
   fences ended mid-sentence, 23 of them cut at 94-100 columns, and the implementer had to invent the lost
   tails. Never re-wrap a comment to fit the column limit — write the shorter sentence, and paste the scratch
-  file rather than your typing of it. The orchestrator's own check sees only blocks of **two or more** comment
+  file rather than your typing of it. Where §2 does allow a re-wrap, keep words whole: T-121's Appendix B
+  shipped `newest-` over `first`, and that hyphen was the run's only deviation. The orchestrator's own check sees only blocks of **two or more** comment
   lines, so a *single* comment line cut at the width goes through it: T-130's fence held six such danglers with
   `plan_problems: 0`, and its §7 claim `Measured clean` was true of the checker and false of the file. So run
   §7's block check over the fence you wrote, not over a scratch copy you no longer hold, and read the last word

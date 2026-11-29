@@ -79,7 +79,9 @@ spent without being measured or evaluated.
   `null` made T-029's report say the field was null "in both the `summary` and the per-file record", and it
   was wrong: `files[0].history_refs_first_line` carried `1`. Print `jq .` (or the unpiped output) before
   writing "absent", especially in `## Deviations from the plan`, where the deviation is a claim that the
-  plan's instruction does not work. A claim scoped to *your* change is measured over the files your change wrote:
+  plan's instruction does not work. A plan number you merely measured is not a deviation, and before calling
+  two plan sections inconsistent, grep the section that defines the counter: T-121's §2 reconciles the raw
+  and blanked citation greps that its Deviation 2 called a discrepancy. A claim scoped to *your* change is measured over the files your change wrote:
   T-080's Concerns said `awk 'length > 98'` "prints those 16 pre-existing lines and none of mine" when its two new
   files hold 27 such lines, max exactly 100. A paste is a claim about the tree *at report time*: re-run it after your
   last edit. T-079's Summary pasted `A identical` from a `diff` against Appendix A run before the three tests
