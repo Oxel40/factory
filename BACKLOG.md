@@ -2472,7 +2472,7 @@ In each file:
 - Every gate passes; `comment_ratio` and `line_citations` fall.
 
 ## T-126: Split `src/model/config_test.zig` in two
-status: in-progress
+status: done
 
 `src/model/config_test.zig` is the #1 hotspot in `factory/hotspots.sh`: 1,446 lines and 54 tests,
 changed by four tasks in a row. Every task that touches it pastes it whole into its plan, and
@@ -3172,7 +3172,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3730,6 +3730,16 @@ comment is right. Leave it as it is.)
 >   file checks `Q` or the gate section for finiteness. Base text, and the task owns false quantifiers:
 >   drop `Every recorded operand` to `The `K` and `V` the case records are finite, and so is everything
 >   the op wrote.`
+
+### Nits from T-126 (Split `src/model/config_test.zig` in two)
+
+> - `src/model/testing.zig:551-553` — the doc comment ends "The caller owns the buffer." That is false
+>   at this declaration: `config_of(fixture)` takes no buffer; `var buffer: [fixture_buffer_bytes]u8`
+>   is declared inside it at line 554 and dies with the call, and the `gguf.File` is deinits'ed at line
+>   556 before `from_metadata`'s `Config` is returned. It is copied from `parse_fixture`'s comment at
+>   `:534` ("The caller owns the buffer and deinits the file"), where it is true. Rewrite it to the
+>   invariant that holds here — the returned `Config` borrows nothing (every `Ple` array is a fixed
+>   `[N]u64`, `config.zig:169-172`), so it outlives the call.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
