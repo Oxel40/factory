@@ -1,0 +1,661 @@
+//! The forward pass `fitness/holistic/m3/README.md` describes, read back out of the directory
+//! `capture.sh` wrote: one raw little-endian file per tensor of that graph, and the `SHA256SUMS`
+//! list that records what each file's bytes must hash to. A file is read whole, sized against what
+//! the caller expects, and hashed against its row of that list before a single value is decoded, so
+//! a truncated or edited capture refuses rather than being compared against the wrong numbers. A
+//! refusal names the file it stopped at: an error tag carries no payload, and a report that says
+//! only `ChecksumMismatch` says nothing about which file of the directory to recapture.
+
+const std = @import("std");
+const assert = std.debug.assert;
+
+const Sha256 = std.crypto.hash.sha2.Sha256;
+
+/// The list every file's expected digest is read from, spelled as `capture.sh` writes it.
+pub const checksum_list_name: []const u8 = "SHA256SUMS";
+
+/// The one-token-per-line list the captured pass was run on.
+pub const token_list_name: []const u8 = "tokens.txt";
+
+/// The wide residual before block 0: `hc` copies of the first token's embedding row.
+pub const residual_first_name: []const u8 = "hc_init.bin";
+
+/// Bytes of the longest residual name this reader builds: `l_last-`, the block number, `.bin`.
+/// The reference holds 48 blocks, so two digits is all the number ever is. Units: bytes.
+const residual_name_bytes_max: u64 = 16;
+
+/// Bytes of the longest name kept in a `Trace`. The same width `model/weights.zig`'s trace holds.
+/// Units: bytes.
+const name_bytes_max: u64 = 64;
+
+/// Bytes the digest list is read up to. The real capture's list is 292 rows of 88 characters:
+/// 25 KiB. Units: bytes.
+const checksum_list_bytes_max: u64 = 32_768;
+
+/// Bytes the token list is read up to. Position 0 reads the first line, so a list longer than this
+/// is refused rather than searched. Units: bytes.
+const token_list_bytes_max: u64 = 64;
+
+/// Hex characters of one sha256 digest, as `sha256sum` writes them. Units: characters.
+const digest_hex_bytes: u64 = 2 * Sha256.digest_length;
+
+/// Bytes of one f32 of a `.bin` file, little-endian as ggml writes it. Units: bytes.
+const f32_bytes: u64 = 4;
+
+/// Two characters between a digest and the name that follows it on a row of the list.
+const digest_name_separator_bytes: u64 = 2;
+
+/// Why the reader stopped. Every refusal names the file it stopped at, in `Trace`.
+pub const Error = error{
+    /// The directory holds no file by that name — or the directory itself is not there.
+    FileNotFound,
+    /// The file's byte count is not exactly the width the caller's array is: a truncated or
+    /// extended capture, or one shaped for a different model.
+    SizeMismatch,
+    /// The file's bytes do not hash to its row of the digest list.
+    ChecksumMismatch,
+    /// The digest list holds no row for the file.
+    MissingChecksum,
+    /// A row of the digest list is not `64 lowercase hex digits`, two spaces, and a name.
+    BadChecksumList,
+    /// The token list is empty, or its first line is not a decimal token id.
+    BadTokenList,
+    /// The first token of the token list is `maxInt(u64)`, which indexes no embedding row.
+    TokenTooLarge,
+};
+
+/// What reading the directory adds to those reasons: opening a file, reading it, and allocating
+/// room for its bytes.
+pub const ReadError = Error || std.Io.Dir.ReadFileAllocError;
+
+/// What the last refusal stopped at, filled by `refuse` and read by the caller that reports it.
+pub const Trace = struct {
+    name: [name_bytes_max]u8 = undefined,
+    name_length: u64 = 0,
+
+    /// The refused name, as far as the buffer holds it.
+    pub fn name_of(self: *const Trace) []const u8 {
+        return self.name[0..self.name_length];
+    }
+};
+
+/// One row of the digest list: the hex digest, and the file's name with the `./` that
+/// `sha256sum` was told to write already taken off.
+const Row = struct {
+    digest: []const u8,
+    name: []const u8,
+};
+
+/// One captured directory, verified file by file. `dir` belongs to the caller and stays open for
+/// the run; `sums` is the digest list, read once by `open`.
+pub const Reference = struct {
+    dir: std.Io.Dir,
+    sums: []u8,
+    trace: Trace = .{},
+
+    /// Frees the digest list. The directory is the caller's to close.
+    pub fn deinit(self: *Reference, gpa: std.mem.Allocator) void {
+        gpa.free(self.sums);
+    }
+
+    /// The name of the residual after block `block`, into `buffer`, which `residual_name_bytes_max`
+    /// bounds. The reference's own names, which `capture.sh` took from the graph's node names.
+    pub fn residual_name(buffer: []u8, block: u64) []const u8 {
+        assert(@as(u64, buffer.len) == residual_name_bytes_max); // the caller's buffer is the bound
+        const name: []const u8 = std.fmt.bufPrint(
+            buffer,
+            "l_last-{d}.bin",
+            .{block},
+        ) catch unreachable; // the bound above prices the longest number ever printed here
+        assert(name.len <= residual_name_bytes_max); // the name fits the buffer it was built in
+        return name;
+    }
+
+    /// The wide residual of `out.len` f32 values, decoded out of `sub_path` into `out`. The file's
+    /// byte count is checked before a value is read, and its digest before the file is decoded.
+    pub fn residual(
+        self: *Reference,
+        io: std.Io,
+        gpa: std.mem.Allocator,
+        sub_path: []const u8,
+        out: []f32,
+    ) ReadError!void {
+        const bytes: []u8 = try self.read_bytes(
+            io,
+            gpa,
+            sub_path,
+            @as(u64, out.len) * f32_bytes, // the limit and the exact size are the same number here
+            @as(u64, out.len) * f32_bytes,
+        );
+        defer gpa.free(bytes); // the decoded values are copies, so the file's bytes end here
+        var at: u64 = 0; // units: bytes of `bytes` decoded so far
+        for (out) |*value| {
+            value.* = @bitCast(std.mem.readInt(u32, bytes[at..][0..4], .little));
+            at += f32_bytes;
+        }
+        assert(at == bytes.len); // Postcondition: the decode walked the file to its end
+        assert(at % f32_bytes == 0); // Postcondition: it walked whole values, never half one
+    }
+
+    /// The first token of `token_list_name`, the id the captured pass ran on. Its digest is checked
+    /// like any other file's, so a token list edited after the capture is caught here too.
+    pub fn first_token(self: *Reference, io: std.Io, gpa: std.mem.Allocator) ReadError!u64 {
+        const bytes: []u8 = try self.read_bytes(
+            io,
+            gpa,
+            token_list_name,
+            token_list_bytes_max,
+            null,
+        );
+        defer gpa.free(bytes);
+        assert(@as(u64, bytes.len) <= token_list_bytes_max); // kept to the limit the read was given
+        const line_end = std.mem.indexOfScalar(u8, bytes, '\n') orelse bytes.len;
+        const line: []const u8 = bytes[0..line_end];
+        assert(line.len == bytes.len or bytes[line.len] == '\n'); // the line ends at a newline
+        const token: u64 = std.fmt.parseInt(u64, line, 10) catch {
+            return self.refuse(token_list_name, error.BadTokenList); // the line is no decimal id
+        };
+        if (token == std.math.maxInt(u64)) {
+            // no embedding row of any model is indexed by the maximum
+            return self.refuse(token_list_name, error.TokenTooLarge);
+        }
+        return token;
+    }
+
+    /// Records the refused `name`, then answers `reason`. The name is the whole report: an error
+    /// tag says which check failed and this says which file it failed on.
+    fn refuse(self: *Reference, name: []const u8, reason: Error) ReadError {
+        assert(@as(u64, name.len) <= name_bytes_max); // the trace holds the whole name
+        self.trace.name_length = @intCast(name.len);
+        @memcpy(self.trace.name[0..name.len], name);
+        assert(std.mem.eql(u8, self.trace.name_of(), name)); // the refused name reached the trace
+        return reason;
+    }
+
+    /// The list's row for `name`. Every row walked is checked as it is walked, so a malformed list
+    /// is refused even when the row asked for would have been usable, and a list that simply does
+    /// not mention the file answers `MissingChecksum`.
+    fn row_of(self: *Reference, name: []const u8) ReadError!Row {
+        var rest: []const u8 = self.sums;
+        while (rest.len > 0) {
+            const cut: u64 = std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len;
+            const line: []const u8 = rest[0..cut];
+            rest = if (cut == rest.len) "" else rest[cut + 1 ..];
+            if (line.len == 0) continue; // the closing newline `sha256sum` writes
+            if (line.len <= digest_hex_bytes + digest_name_separator_bytes) {
+                return self.refuse(name, error.BadChecksumList); // no room for digest and name
+            }
+            if (!is_digest_hex(line[0..digest_hex_bytes])) {
+                return self.refuse(name, error.BadChecksumList); // a digest is lowercase hex
+            }
+            if (!std.mem.eql(u8, line[digest_hex_bytes..][0..digest_name_separator_bytes], "  ")) {
+                return self.refuse(name, error.BadChecksumList); // two spaces, no other bytes
+            }
+            const recorded: []const u8 = line[digest_hex_bytes + digest_name_separator_bytes ..];
+            var stripped: []const u8 = recorded; // `sha256sum` was told to write `./name`
+            if (std.mem.startsWith(u8, stripped, "./")) stripped = stripped[2..];
+            if (stripped.len == 0 or std.mem.indexOfScalar(u8, stripped, '/') != null) {
+                return self.refuse(name, error.BadChecksumList); // the list is flat: no path
+            }
+            // Postcondition: the row is the digest, the separator and the recorded name, and the
+            // name looked up is that name with at most the `./` prefix removed.
+            assert(line.len == digest_hex_bytes + digest_name_separator_bytes + recorded.len);
+            assert(stripped.len == recorded.len or stripped.len + 2 == recorded.len);
+            if (std.mem.eql(u8, stripped, name)) {
+                return .{ .digest = line[0..digest_hex_bytes], .name = stripped };
+            }
+        }
+        return self.refuse(name, error.MissingChecksum);
+    }
+
+    /// The bytes of `sub_path`, verified: read whole, sized to `expected_bytes` exactly, and hashed
+    /// against its row of the digest list. The caller owns the returned slice.
+    fn read_bytes(
+        self: *Reference,
+        io: std.Io,
+        gpa: std.mem.Allocator,
+        sub_path: []const u8,
+        limit_bytes: u64,
+        exact_bytes: ?u64,
+    ) ReadError![]u8 {
+        const row: Row = try self.row_of(sub_path); // the list is read before the file is opened
+        // One byte more than the caller's array prices: `readFileAlloc` reports a stream longer
+        // than its limit rather than filling it, so a file of exactly `limit_bytes + 1` bytes is
+        // read here and refused by the length check below.
+        const room: u64 = limit_bytes + 1;
+        const read: ReadError![]u8 = self.dir.readFileAlloc(io, sub_path, gpa, .limited(room));
+        const bytes: []u8 = read catch |err| switch (err) {
+            error.FileNotFound => return self.refuse(sub_path, error.FileNotFound),
+            // longer than the limit the caller's array prices
+            error.StreamTooLong => return self.refuse(sub_path, error.SizeMismatch),
+            else => |other| return other,
+        };
+        errdefer gpa.free(bytes);
+        // A residual is the size its shape says; a text file is anything up to its limit. Both are
+        // refused by name before the digest is spent on them: a truncated capture is the failure a
+        // reference directory actually suffers.
+        if (@as(u64, bytes.len) > limit_bytes) return self.refuse(sub_path, error.SizeMismatch);
+        if (exact_bytes) |want| {
+            // The `errdefer` above frees what the read allocated before the refusal leaves.
+            if (@as(u64, bytes.len) != want) return self.refuse(sub_path, error.SizeMismatch);
+        }
+        var digest: [Sha256.digest_length]u8 = undefined;
+        Sha256.hash(bytes, &digest, .{});
+        var hex: [digest_hex_bytes]u8 = undefined;
+        const written: []const u8 = std.fmt.bufPrint(&hex, "{x}", .{digest}) catch unreachable;
+        assert(written.len == digest_hex_bytes); // a digest prints as exactly its hex width
+        if (!std.mem.eql(u8, written, row.digest)) {
+            return self.refuse(sub_path, error.ChecksumMismatch); // the bytes are not the capture's
+        }
+        return bytes;
+    }
+};
+
+/// Whether every character of `text` is a lowercase hex digit, which is all `sha256sum` writes. An
+/// uppercase digest is refused rather than compared, so a list from another tool is caught rather
+/// than half-matched.
+fn is_digest_hex(text: []const u8) bool {
+    assert(@as(u64, text.len) == digest_hex_bytes); // the caller passed a whole digest
+    for (text) |character| {
+        const digit: bool = character >= '0' and character <= '9';
+        const letter: bool = character >= 'a' and character <= 'f';
+        if (!digit and !letter) return false;
+    }
+    return true;
+}
+
+/// The digest list of a directory, read whole and checked row by row. `dir` is the caller's, and
+/// stays open for every read that follows.
+pub fn open(io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir) ReadError!Reference {
+    var reference: Reference = .{ .dir = dir, .sums = undefined };
+    reference.sums = dir.readFileAlloc(
+        io,
+        checksum_list_name,
+        gpa,
+        .limited(checksum_list_bytes_max),
+    ) catch |err| switch (err) {
+        error.FileNotFound => return reference.refuse(checksum_list_name, error.FileNotFound),
+        error.StreamTooLong => return reference.refuse(checksum_list_name, error.SizeMismatch),
+        else => |other| return other,
+    };
+    errdefer gpa.free(reference.sums);
+    assert(@as(u64, reference.sums.len) <= checksum_list_bytes_max); // the limit the read was given
+    _ = try reference.row_of(residual_first_name); // the list names the first checkpoint
+    return reference;
+}
+
+comptime {
+    assert(checksum_list_bytes_max > token_list_bytes_max); // the digest list is the bigger file
+    assert(digest_hex_bytes == 64); // the width `sha256sum` writes, which the rows are read at
+    assert(residual_name_bytes_max > "l_last-47.bin".len); // the longest name the reference holds
+    assert(name_bytes_max >= "per_layer_causal_conv.weight".len); // a name of the reference's own
+}
+
+/// Test helper: the padding a token list needs to reach a byte bound. Units: bytes.
+const spaces: [64]u8 = @splat(' ');
+
+/// Test helper: a directory of three files — `hc_init.bin` holding `residual_bytes`, `tokens.txt`
+/// holding `token_text`, and the digest list `list`, written exactly as given, so a test can
+/// write a capture whose list is one row wrong or written for bytes the file does not hold.
+fn write_capture(
+    io: std.Io,
+    tmp: *std.testing.TmpDir,
+    residual_bytes: []const u8,
+    token_text: []const u8,
+    list: []const u8,
+) !void {
+    assert(@as(u64, residual_bytes.len) > 0); // a capture holds values a test reads back
+    assert(token_text.len > 0); // an empty token list would spell no token to read back
+    try tmp.dir.writeFile(io, .{ .sub_path = residual_first_name, .data = residual_bytes });
+    try tmp.dir.writeFile(io, .{ .sub_path = token_list_name, .data = token_text });
+    try tmp.dir.writeFile(io, .{ .sub_path = checksum_list_name, .data = list });
+}
+
+/// Test helper: the digest list of the two files above, of `hex`, two spaces, `./name`.
+fn digest_list(buffer: []u8, residual_bytes: []const u8, token_text: []const u8) []const u8 {
+    assert(buffer.len >= 2 * (digest_hex_bytes + digest_name_separator_bytes)); // two digest rows
+    assert(@as(u64, residual_bytes.len) > 0); // the first row names the residual a test reads back
+    var residual_digest: [Sha256.digest_length]u8 = undefined;
+    Sha256.hash(residual_bytes, &residual_digest, .{});
+    var token_digest: [Sha256.digest_length]u8 = undefined;
+    Sha256.hash(token_text, &token_digest, .{});
+    return std.fmt.bufPrint(
+        buffer,
+        "{x}  ./{s}\n{x}  ./{s}\n",
+        .{ residual_digest, residual_first_name, token_digest, token_list_name },
+    ) catch unreachable; // two rows of 88 bytes fit every buffer a test below declares
+}
+
+/// Test helper: the reference over `tmp`'s directory. The caller closes nothing but the reference:
+/// `open` does not own the directory it is handed, and `tmp.cleanup` removes it.
+fn open_fixture(io: std.Io, tmp: *std.testing.TmpDir) ReadError!Reference {
+    const dir: std.Io.Dir = try tmp.dir.openDir(io, ".", .{});
+    return open(io, std.testing.allocator, dir);
+}
+
+/// The fixture residual: four f32 values, 16 bytes of file.
+const fixture_residual = [_]f32{ 1, 2, 3, 4 };
+
+/// Test helper: the fixture's bytes, little-endian f32 as ggml writes them.
+fn fixture_bytes() [fixture_residual.len * 4]u8 {
+    var bytes: [fixture_residual.len * 4]u8 = undefined;
+    for (fixture_residual, 0..) |value, at| {
+        std.mem.writeInt(u32, bytes[@intCast(at * 4)..][0..4], @bitCast(value), .little);
+    }
+    assert(bytes[2] == 0x80); // 1.0 little-endian: an unwritten helper leaves this undefined
+    assert(bytes[7] == 0x40); // 2.0's last byte, so a loop that stopped after one value fails here
+    return bytes;
+}
+
+test "a capture that hashes reads its token and its first residual" {
+    const file_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [512]u8 = undefined;
+    const list: []const u8 = digest_list(&list_buffer, &file_bytes, "7\n");
+    try write_capture(std.testing.io, &tmp, &file_bytes, "7\n", list);
+
+    var reference: Reference = try open_fixture(std.testing.io, &tmp);
+    defer reference.deinit(std.testing.allocator);
+
+    const token: u64 = try reference.first_token(std.testing.io, std.testing.allocator);
+    try std.testing.expectEqual(@as(u64, 7), token);
+    var residual: [fixture_residual.len]f32 = @splat(0);
+    try reference.residual(std.testing.io, std.testing.allocator, residual_first_name, &residual);
+    try std.testing.expectEqualSlices(f32, &fixture_residual, &residual);
+}
+
+test "the residual file of a block is named by its block number" {
+    var buffer: [residual_name_bytes_max]u8 = undefined;
+    try std.testing.expectEqualStrings("l_last-0.bin", Reference.residual_name(&buffer, 0));
+    try std.testing.expectEqualStrings("l_last-47.bin", Reference.residual_name(&buffer, 47));
+    try std.testing.expectEqualStrings("l_last-100.bin", Reference.residual_name(&buffer, 100));
+}
+
+test "a residual one value shorter than the array is refused, naming the file" {
+    var file_bytes: [(fixture_residual.len - 1) * 4]u8 = undefined; // 12 bytes for a 16-byte array
+    @memset(&file_bytes, 0);
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [512]u8 = undefined;
+    const list: []const u8 = digest_list(&list_buffer, &file_bytes, "7\n");
+    try write_capture(std.testing.io, &tmp, &file_bytes, "7\n", list);
+
+    var reference: Reference = try open_fixture(std.testing.io, &tmp);
+    defer reference.deinit(std.testing.allocator);
+    var residual: [fixture_residual.len]f32 = @splat(0);
+    try std.testing.expectError(
+        error.SizeMismatch,
+        reference.residual(std.testing.io, std.testing.allocator, residual_first_name, &residual),
+    );
+    try std.testing.expectEqualStrings(residual_first_name, reference.trace.name_of());
+}
+
+test "a residual longer than the array is refused too, naming the file" {
+    var file_bytes: [(fixture_residual.len + 1) * 4]u8 = undefined; // 20 bytes for a 16-byte array
+    @memset(&file_bytes, 0);
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [512]u8 = undefined;
+    const list: []const u8 = digest_list(&list_buffer, &file_bytes, "7\n");
+    try write_capture(std.testing.io, &tmp, &file_bytes, "7\n", list);
+
+    var reference: Reference = try open_fixture(std.testing.io, &tmp);
+    defer reference.deinit(std.testing.allocator);
+    var residual: [fixture_residual.len]f32 = @splat(0);
+    try std.testing.expectError(
+        error.SizeMismatch,
+        reference.residual(std.testing.io, std.testing.allocator, residual_first_name, &residual),
+    );
+    try std.testing.expectEqualStrings(residual_first_name, reference.trace.name_of());
+}
+
+test "one byte edited after the list was written is a mismatch, naming the file" {
+    var file_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [512]u8 = undefined;
+    // The list is written first, from the bytes as they were, and only then is one bit of the file
+    // flipped: an edited capture, which is what the digest is here to catch.
+    const list: []const u8 = digest_list(&list_buffer, &file_bytes, "7\n");
+    file_bytes[3] ^= 1;
+    try write_capture(std.testing.io, &tmp, &file_bytes, "7\n", list);
+
+    var reference: Reference = try open_fixture(std.testing.io, &tmp);
+    defer reference.deinit(std.testing.allocator);
+    var residual: [fixture_residual.len]f32 = @splat(0);
+    try std.testing.expectError(
+        error.ChecksumMismatch,
+        reference.residual(std.testing.io, std.testing.allocator, residual_first_name, &residual),
+    );
+    try std.testing.expectEqualStrings(residual_first_name, reference.trace.name_of());
+}
+
+test "a file the digest list does not mention is refused by name" {
+    const file_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const other: []const u8 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const list: []const u8 = other ++ "  ./other.bin\n";
+    try write_capture(std.testing.io, &tmp, &file_bytes, "7\n", list);
+
+    // The list is checked against the checkpoints the report needs as soon as the directory is
+    // opened, so a capture with no row for `hc_init.bin` is refused there, before any file of its
+    // own is read.
+    try std.testing.expectError(
+        error.MissingChecksum,
+        open_fixture(std.testing.io, &tmp),
+    );
+}
+
+test "a digest list written in another shape is refused before it can match" {
+    // Three rows `sha256sum` never writes: an uppercase digest, a digest one character short, and
+    // one space where the separator is two. Each is the list's only row, so the walk that looks up
+    // `hc_init.bin` meets the malformed row itself rather than walking past it to a good one.
+    const file_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    const hex: []const u8 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const upper: []const u8 = "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef";
+    var buffers: [5][512]u8 = undefined;
+    const rows = [_][]const u8{
+        list_row(&buffers[0], upper, "  ", residual_first_name),
+        list_row(&buffers[1], hex[0..63], "  ", residual_first_name),
+        list_row(&buffers[2], hex, " ", residual_first_name),
+        list_row(&buffers[3], "abc", "  ", residual_first_name), // no room for a name at all
+        list_row(&buffers[4], hex, "  ", ""), // a row that names nothing: no file to check
+        hex ++ "\n", // a row of the digest alone: no separator, no name
+        hex ++ " \n", // one byte longer: still no separator of two
+    };
+    for (rows) |list| {
+        var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try write_capture(std.testing.io, &tmp, &file_bytes, "7\n", list);
+        try std.testing.expectError(error.BadChecksumList, open_fixture(std.testing.io, &tmp));
+    }
+}
+
+test "a token list that spells no token id is refused, naming the file" {
+    // The list hashes the bytes the fixture really writes, so what is refused is the token list's
+    // content and not a digest that stopped matching it.
+    const file_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [512]u8 = undefined;
+    const list: []const u8 = digest_list(&list_buffer, &file_bytes, "seven\n");
+    try write_capture(std.testing.io, &tmp, &file_bytes, "seven\n", list);
+
+    var reference: Reference = try open_fixture(std.testing.io, &tmp);
+    defer reference.deinit(std.testing.allocator);
+    try std.testing.expectError(
+        error.BadTokenList,
+        reference.first_token(std.testing.io, std.testing.allocator),
+    );
+    try std.testing.expectEqualStrings(token_list_name, reference.trace.name_of());
+}
+
+test "the first token of a multi-line list is the first line's, not every line's" {
+    // A second line that would parse to a different id: a reader that took the whole file, or the
+    // last line, would answer 11 rather than 7, or refuse the newline as part of the number.
+    const file_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [512]u8 = undefined;
+    const list: []const u8 = digest_list(&list_buffer, &file_bytes, "7\n11\n");
+    try write_capture(std.testing.io, &tmp, &file_bytes, "7\n11\n", list);
+
+    var reference: Reference = try open_fixture(std.testing.io, &tmp);
+    defer reference.deinit(std.testing.allocator);
+    const token: u64 = try reference.first_token(std.testing.io, std.testing.allocator);
+    try std.testing.expectEqual(@as(u64, 7), token);
+}
+
+/// Test helper: one digest-list row: `digest`, `separator`, `./name`.
+fn list_row(buffer: []u8, digest: []const u8, separator: []const u8, name: []const u8) []const u8 {
+    const columns: []const u8 = "{s}{s}./{s}\n";
+    return std.fmt.bufPrint(buffer, columns, .{ digest, separator, name }) catch unreachable;
+}
+
+/// Test helper: every read a capture answers, with the allocator under test: the digest list, the
+/// token list, and the first residual.
+fn read_capture_with_allocator(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir) !void {
+    var dir: std.Io.Dir = try tmp.dir.openDir(std.testing.io, ".", .{});
+    defer dir.close(std.testing.io);
+    var reference: Reference = try open(std.testing.io, allocator, dir);
+    defer reference.deinit(allocator);
+    const token: u64 = try reference.first_token(std.testing.io, allocator);
+    try std.testing.expectEqual(@as(u64, 7), token); // the one token this capture's list holds
+    var residual: [fixture_residual.len]f32 = @splat(0);
+    try reference.residual(std.testing.io, allocator, residual_first_name, &residual);
+    // The fixture's own values, decoded whole at whatever allocation the checker failed.
+    try std.testing.expectEqualSlices(f32, &fixture_residual, &residual);
+}
+
+test "every allocation of a capture read is reported, and none of them leaks" {
+    // The one allocation-heavy path the command takes: `open` reads the digest list, and
+    // `first_token` and `residual` each read a file. The checker fails one allocation at a time, so
+    // a missing `errdefer` shows up as a leaked byte count and a swallowed refusal as a success.
+    const file_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [512]u8 = undefined;
+    const list: []const u8 = digest_list(&list_buffer, &file_bytes, "7\n");
+    try write_capture(std.testing.io, &tmp, &file_bytes, "7\n", list);
+    try std.testing.checkAllAllocationFailures(
+        std.testing.allocator,
+        read_capture_with_allocator,
+        .{&tmp},
+    );
+}
+
+test "a residual one byte off its shape, in either direction, is refused, naming the file" {
+    // A file whose length is not a whole number of values at all: the size the reader prices comes
+    // from the caller's array, and a length check loose enough to ignore a stray byte would let the
+    // decode read the last value past the end of what the capture holds.
+    const sizes = [_]u64{ fixture_residual.len * 4 - 1, fixture_residual.len * 4 + 1 };
+    for (sizes) |size| {
+        var file_bytes: [fixture_residual.len * 4 + 1]u8 = @splat(0);
+        const bytes: []const u8 = file_bytes[0..size];
+        var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var list_buffer: [512]u8 = undefined;
+        const list: []const u8 = digest_list(&list_buffer, bytes, "7\n");
+        try write_capture(std.testing.io, &tmp, bytes, "7\n", list);
+
+        var reference: Reference = try open_fixture(std.testing.io, &tmp);
+        defer reference.deinit(std.testing.allocator);
+        var residual: [fixture_residual.len]f32 = @splat(0);
+        try std.testing.expectError(
+            error.SizeMismatch,
+            reference.residual(
+                std.testing.io,
+                std.testing.allocator,
+                residual_first_name,
+                &residual,
+            ),
+        );
+        const refused_name: []const u8 = reference.trace.name_of();
+        try std.testing.expectEqualStrings(residual_first_name, refused_name);
+    }
+}
+
+test "the token list is read up to its bound and refused one byte past it, naming it" {
+    // The bound is the second number in `token_list_bytes_max + 1`: a list of that many bytes is
+    // read, and one byte more is refused by name rather than searched. A reader that read past the
+    // bound would answer the token here instead of the refusal.
+    const file_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    var token_buffer: [64]u8 = undefined;
+    const inside: []const u8 = std.fmt.bufPrint(&token_buffer, "7\n{s}", .{spaces[0..62]}) catch
+        unreachable; // "7\n" plus the padding: exactly `token_list_bytes_max` bytes
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [1024]u8 = undefined;
+    const list: []const u8 = digest_list(&list_buffer, &file_bytes, inside);
+    try std.testing.expectEqual(@as(u64, 64), @as(u64, inside.len)); // the bound, from the fixture
+    try write_capture(std.testing.io, &tmp, &file_bytes, inside, list);
+    var reference: Reference = try open_fixture(std.testing.io, &tmp);
+    defer reference.deinit(std.testing.allocator);
+    const token: u64 = try reference.first_token(std.testing.io, std.testing.allocator);
+    try std.testing.expectEqual(@as(u64, 7), token); // read to the bound, and parsed
+
+    var past: [65]u8 = undefined; // one byte past the bound
+    @memcpy(past[0..64], inside);
+    past[64] = '\n';
+    var over: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer over.cleanup();
+    const over_list: []const u8 = digest_list(&list_buffer, &file_bytes, &past);
+    try write_capture(std.testing.io, &over, &file_bytes, &past, over_list);
+    var over_reference: Reference = try open_fixture(std.testing.io, &over);
+    defer over_reference.deinit(std.testing.allocator);
+    try std.testing.expectError(
+        error.SizeMismatch,
+        over_reference.first_token(std.testing.io, std.testing.allocator),
+    );
+    const refused_name: []const u8 = over_reference.trace.name_of();
+    try std.testing.expectEqualStrings(token_list_name, refused_name); // the file it refused
+}
+
+test "the digest list is read up to its bound and refused one byte past it, naming it" {
+    // Two lists of `x`: the bound itself is read, and its content is what is refused; one byte more
+    // never reaches a row. The tags are the whole point -- a smaller bound would answer the second
+    // fixture with `SizeMismatch` too, and a larger one would read the first past its rows.
+    var inside: [32767]u8 = @splat('x'); // units: bytes, one less than the bound this reader sets
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = checksum_list_name,
+        .data = &inside,
+    });
+    try std.testing.expectError(error.BadChecksumList, open_fixture(std.testing.io, &tmp));
+
+    var past: [32768]u8 = @splat('x'); // units: bytes, the bound itself: never read
+    var over: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer over.cleanup();
+    try over.dir.writeFile(std.testing.io, .{
+        .sub_path = checksum_list_name,
+        .data = &past,
+    });
+    var over_dir: std.Io.Dir = try over.dir.openDir(std.testing.io, ".", .{});
+    defer over_dir.close(std.testing.io);
+    try std.testing.expectError(
+        error.SizeMismatch,
+        open(std.testing.io, std.testing.allocator, over_dir),
+    );
+}
+
+test "the trace holds a refused name at the width its buffer is priced at" {
+    // The width is a number here, not `name_bytes_max`: a name of this many bytes fits whole, and
+    // `name_of` reads back exactly the bytes put in. A wider buffer would leave this fixture short.
+    var trace: Trace = .{};
+    try std.testing.expectEqual(@as(u64, 64), @as(u64, trace.name.len)); // units: bytes
+    @memcpy(trace.name[0..11], "hc_init.bin");
+    trace.name_length = 11;
+    try std.testing.expectEqualStrings("hc_init.bin", trace.name_of());
+}
+
+test "the block name is built into a buffer of the bound it is priced at" {
+    // The buffer's length is written here as the number the reference's own names need, not as
+    // `residual_name_bytes_max`: a bound that grew would leave this fixture the wrong size and the
+    // builder would refuse it rather than print the name.
+    var buffer: [16]u8 = undefined; // units: bytes, the width of `l_last-47.bin` and its room
+    try std.testing.expectEqualStrings("l_last-0.bin", Reference.residual_name(&buffer, 0));
+    try std.testing.expectEqualStrings("l_last-47.bin", Reference.residual_name(&buffer, 47));
+}

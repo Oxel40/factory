@@ -139,8 +139,8 @@ fn count_tensors(model: *const ModelFiles) u64 {
 
 /// The `Config` fields `app inspect` prints, one line each, in the order the report prints
 /// them. The list, not the struct, is the report's contract: a field added to `Config` later
-/// -- `dual_hidden_size`, or an array key such as a `[4]u32` -- reaches the report only when a
-/// row is added here, so `fitness/holistic/inspect.expected` does not move when the struct
+/// -- a count, or an array key such as a `[4]u32` -- reaches the report only when a row is
+/// added here, so `fitness/holistic/inspect.expected` does not move when the struct
 /// grows.
 const config_print_fields = [_][]const u8{
     "block_count",

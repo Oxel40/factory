@@ -13,6 +13,7 @@ const std = @import("std");
 const assert = std.debug.assert;
 
 const cli_dequantize = @import("dequantize.zig");
+const cli_forward = @import("forward.zig");
 const cli_inspect = @import("inspect.zig");
 
 const Request = cli_dequantize.Request;
@@ -21,6 +22,7 @@ const Writer = std.Io.Writer;
 /// The commands this program runs, one per line of `usage_message`.
 const command_inspect: []const u8 = "inspect";
 const command_dequantize: []const u8 = "dequantize";
+const command_forward: []const u8 = "forward";
 
 /// Arguments `inspect` takes: the command itself and the first shard's path. Units: arguments.
 const argument_count_inspect: u8 = 2;
@@ -32,18 +34,36 @@ const argument_count_inspect_metadata: u8 = 3;
 /// row number. Units: arguments.
 const argument_count_dequantize: u8 = 4;
 
+/// Arguments `forward` takes: its name, the mode, and the reference directory. Units: arguments.
+const argument_count_forward: u8 = 3;
+
+/// Those three plus the flag that asks for JSON. Units: arguments.
+const argument_count_forward_json: u8 = 4;
+
 /// The one argument this CLI reads for its content rather than its position: it follows the path,
 /// and it makes `inspect` print the first shard's metadata as well as its config.
 const flag_metadata: []const u8 = "--metadata";
 
+/// The mode `forward` runs, and the only one this build has: a `forward` line that does not ask for
+/// a comparison asks for something this program does not do.
+const flag_check: []const u8 = "--check";
+
+/// The flag that makes the comparison report one JSON object per line instead of one text line.
+const flag_json: []const u8 = "--json";
+
 /// The exit status of an argument list this program does not run. Units: exit status.
 const exit_status_usage: u8 = 2;
 
-/// The two lines printed for every other argument list, one per command. Units: bytes, newlines
+/// The exit status of a command that started and could not finish, the same status an error out
+/// of `main` gets. Units: exit status.
+const exit_status_failure: u8 = 1;
+
+/// The lines printed for every other argument list, one per command. Units: bytes, newlines
 /// included — the usage arm's buffer is exactly this long, which is why that arm writes once.
 const usage_message: []const u8 =
     "usage: app inspect <path-to-first-shard.gguf> [--metadata]\n" ++
-    "       app dequantize <path-to-first-shard.gguf> <tensor> <row>\n";
+    "       app dequantize <path-to-first-shard.gguf> <tensor> <row>\n" ++
+    "       app forward --check <path-to-reference-dir> [--json]\n";
 
 comptime {
     assert(usage_message[usage_message.len - 1] == '\n'); // the last line ends in a newline
@@ -53,6 +73,13 @@ comptime {
     assert(argument_count_inspect != argument_count_dequantize);
     assert(argument_count_inspect_metadata == argument_count_inspect + 1); // the flag is one entry
     assert(flag_metadata.len > 1); // a one-character flag could be a path
+    assert(command_forward.len > 0); // the same for the third command's name
+    assert(flag_check.len > 1 and flag_json.len > 1); // a one-character flag could be a directory
+    // `forward` shares its counts with the other two commands, which is why its name is read
+    // before any count is: these two equalities are what the parse order rests on.
+    assert(exit_status_failure != exit_status_usage); // a failed command is not a usage answer
+    assert(argument_count_forward == argument_count_inspect_metadata);
+    assert(argument_count_forward_json == argument_count_dequantize);
 }
 
 /// What an argument list asks for. `usage` is an answer rather than an error: it answers with
@@ -60,13 +87,16 @@ comptime {
 const Action = union(enum) {
     inspect: cli_inspect.Request, // the path, and whether to dump the first shard's metadata
     dequantize: Request, // the model, the tensor and the row of one row to print
+    forward: cli_forward.Request, // the reference directory, and the shape of the report
     usage, // anything else at all
 };
 
 /// The exit status for the argument vector `argv`, and `argv[0]` is its program name: a command
 /// line of no entries at all has no name either, and both it and a line of nothing but a name
-/// answer `exit_status_usage`. A command that runs answers 0, and a command that could not finish
-/// answers with the error its own file reported — `run` reports no error of its own beyond those.
+/// answer `exit_status_usage`. A command that runs answers 0 and a command that could not finish
+/// answers 1: `forward` answers `exit_status_failure` itself, because the line saying what it
+/// refused is already on standard error by then, and `inspect` and `dequantize` answer with the
+/// error their own file reported, which leaves `main` and becomes status 1 too.
 pub fn run(io: std.Io, gpa: std.mem.Allocator, argv: []const []const u8) !u8 {
     // The program name comes first, so the command starts one entry in — except when there is no
     // entry to skip, where `arguments` is the empty list again rather than a slice out of range.
@@ -74,7 +104,7 @@ pub fn run(io: std.Io, gpa: std.mem.Allocator, argv: []const []const u8) !u8 {
 
     switch (parse_args(arguments)) {
         .usage => {
-            // A buffer exactly as long as the two lines, so the one write is never partial.
+            // A buffer exactly as long as the usage lines, so the one write is never partial.
             var buffer: [usage_message.len]u8 = undefined;
             var stderr: std.Io.File.Writer = .init(.stderr(), io, &buffer);
             try write_usage(&stderr.interface);
@@ -82,26 +112,38 @@ pub fn run(io: std.Io, gpa: std.mem.Allocator, argv: []const []const u8) !u8 {
         },
         .inspect => |request| try cli_inspect.inspect(io, gpa, request),
         .dequantize => |request| try cli_dequantize.print_row(io, gpa, request),
+        // `check` writes the line that names the capture file it refused on, and an error that
+        // reaches `main` writes Zig's report at the start of standard error, on top of that line.
+        // So this command answers the status instead of the error.
+        .forward => |request| {
+            cli_forward.check(io, gpa, request) catch return exit_status_failure;
+        },
     }
     return 0; // the command ran, and wrote its own answer to standard output
 }
 
-/// The two usage lines, in one write, flushed here so the answer is out before the process exits.
+/// The usage lines, one per command, in one write flushed here so the answer is out before the
+/// process exits.
 fn write_usage(out: *Writer) !void {
     try out.writeAll(usage_message);
     try out.flush(); // flushed before the exit, or the line is lost
 }
 
 /// The command to run for `arguments` — the command line with its program name removed. The count
-/// picks the command: 2 or 3 entries can only be `inspect` and 4 only `dequantize`, so a list of
-/// the wrong length is never read for its content, and a `dequantize` list of 2 or an `inspect`
-/// list of 4 is refused rather than half-parsed. The names come next and the row number last, so a
-/// malformed list is answered before any number is read. There are no assertions here on purpose:
-/// every claim these functions could make is about a caller-supplied list that already has a
+/// picks the command between `inspect` (2 or 3 entries) and `dequantize` (4), so a list of the
+/// wrong length is never read for their content. `forward` takes 3 and 4, the same two counts, so
+/// its name is read first and its own parser checks the count: a list of 3 starting `inspect` is
+/// still the metadata dump and a list of 4 starting `dequantize` is still the row. The names come
+/// next and the row number last, so a malformed list is answered before any number is read.
+/// There are no assertions here on purpose: every claim these functions could make is about a
+/// caller-supplied list that already has a
 /// documented answer (`.usage`), and asserting it would turn a refusal into a panic — including
 /// the row number, whose unparseable spellings (`-1`, `0x10`, a leading space, a value past
 /// `maxInt(u64)`) are `.usage` for that same reason rather than an error to report.
 fn parse_args(arguments: []const []const u8) Action {
+    if (arguments.len > 0 and std.mem.eql(u8, arguments[0], command_forward)) {
+        return parse_forward(arguments); // the name is read before any count is
+    }
     if (arguments.len == argument_count_inspect or
         arguments.len == argument_count_inspect_metadata) return parse_inspect(arguments);
     if (arguments.len == argument_count_dequantize) return parse_dequantize(arguments);
@@ -135,6 +177,23 @@ fn parse_dequantize(arguments: []const []const u8) Action {
     return .{ .dequantize = .{ .path = arguments[1], .name = arguments[2], .row = row } };
 }
 
+/// The `forward` request for a list of 3 or 4 entries: the command's name, the `--check` mode, the
+/// reference directory, and in the last slot the JSON flag when the list has room for one. The mode
+/// is required and spelled itself, so `forward --json --check dir` — the flag in the mode's place —
+/// is usage, and so is an empty directory. No model is on the line: `cli/forward.zig` names the one
+/// the reference was captured on.
+fn parse_forward(arguments: []const []const u8) Action {
+    if (arguments.len != argument_count_forward and
+        arguments.len != argument_count_forward_json) return .usage; // 2 or 5 entries spell nothing
+    if (!std.mem.eql(u8, arguments[1], flag_check)) return .usage; // the mode, or another word
+    if (arguments[2].len == 0) return .usage; // an empty directory names no directory
+    if (arguments.len == argument_count_forward) {
+        return .{ .forward = .{ .reference = arguments[2], .json = false } };
+    }
+    if (!std.mem.eql(u8, arguments[3], flag_json)) return .usage; // the flag spells itself
+    return .{ .forward = .{ .reference = arguments[2], .json = true } };
+}
+
 // ---------------------------------------------------------------------------
 // Tests: every argument list here is a literal array of `[]const u8`, and the only paths handed to
 // a command are ones no operating system has, so nothing reads a model. `run` writes the usage
@@ -164,17 +223,18 @@ test "no arguments, a bare program name and an unknown command each answer exit 
     try std.testing.expectEqual(want, try run(io, std.testing.allocator, too_many));
 }
 
-test "the usage answer is both command lines, in full" {
+test "the usage answer is every command line, in full" {
     var captured: std.ArrayList(u8) = .empty;
-    try captured.ensureTotalCapacity(std.testing.allocator, 128); // room for the two lines
+    try captured.ensureTotalCapacity(std.testing.allocator, 256); // room for the three lines
     var out: Writer = Writer.fromArrayList(&captured);
     try write_usage(&out);
     var written: std.ArrayList(u8) = Writer.toArrayList(&out);
 
-    // Both commands, each with the arguments it takes, and a newline that ends the second line.
+    // Every command, each with the arguments it takes, and a newline that ends the last line.
     try std.testing.expectEqualStrings(
         "usage: app inspect <path-to-first-shard.gguf> [--metadata]\n" ++
-            "       app dequantize <path-to-first-shard.gguf> <tensor> <row>\n",
+            "       app dequantize <path-to-first-shard.gguf> <tensor> <row>\n" ++
+            "       app forward --check <path-to-reference-dir> [--json]\n",
         written.items,
     );
     written.deinit(std.testing.allocator);
@@ -183,7 +243,7 @@ test "the usage answer is both command lines, in full" {
 test "the usage lines are in the file they are written to, not still in the buffer" {
     // The sink the command actually answers through: a `File.Writer` keeps what it is handed in
     // its caller's buffer until something flushes it, and an `ArrayList` writer needs no flush at
-    // all, so only a real file shows whether `write_usage` pushed the two lines out. The buffer is
+    // all, so only a real file shows whether `write_usage` pushed the lines out. The buffer is
     // exactly as long as the message, so nothing drains before the flush either.
     const usage_file_name: []const u8 = "usage.txt";
 
@@ -208,8 +268,9 @@ test "the usage lines are in the file they are written to, not still in the buff
     );
     defer std.testing.allocator.free(written);
 
-    // The fixture's own shape, counted in the file rather than in the constant: both lines, whole.
-    try std.testing.expectEqual(@as(u64, 123), @as(u64, written.len));
+    // The fixture's own shape, counted in the file rather than in the constant: all three lines,
+    // whole.
+    try std.testing.expectEqual(@as(u64, 183), @as(u64, written.len));
     try std.testing.expectEqualStrings(usage_message, written);
 }
 
@@ -387,4 +448,60 @@ test "the metadata flag is read for its content, and anything else in its slot i
     // whose third entry is a path is not `inspect --metadata`, so the whole list is usage.
     const leading: []const []const u8 = &.{ "inspect", "--metadata", "m.gguf" };
     try std.testing.expectEqual(Action.usage, parse_args(leading));
+}
+
+test "a forward line asks for the comparison, with the directory it names" {
+    // The two shapes of the command: the reference directory alone, and the same with the JSON
+    // flag; then every near miss, each of which answers usage without opening a file.
+    switch (parse_args(&.{ "forward", "--check", "ref" })) {
+        .forward => |request| {
+            try std.testing.expectEqualStrings("ref", request.reference);
+            try std.testing.expectEqual(false, request.json);
+        },
+        else => return std.testing.expect(false), // this list spells the command
+    }
+    switch (parse_args(&.{ "forward", "--check", "ref", "--json" })) {
+        .forward => |request| {
+            try std.testing.expectEqualStrings("ref", request.reference);
+            try std.testing.expectEqual(true, request.json);
+        },
+        else => return std.testing.expect(false),
+    }
+    const near_misses = [_][]const []const u8{
+        &.{ "forward", "ref" }, // the mode missing
+        &.{ "check", "ref" }, // another word in the command's place
+        &.{ "forward", "--json", "--check", "ref" }, // the flag in the mode's place
+        &.{ "forward", "--check", "" }, // an empty directory names no directory
+        &.{ "forward", "--check" }, // the directory missing
+        &.{ "forward", "--check", "ref", "--jsonx" }, // a flag spelled wrong
+        &.{ "forward", "--check", "ref", "--json", "more" }, // one entry too many
+        &.{ "inspect", "--check", "ref" }, // another command's name in a list of 3
+    };
+    for (near_misses) |arguments| {
+        switch (parse_args(arguments)) {
+            .usage => {},
+            else => return std.testing.expect(false), // this list is a near miss above
+        }
+    }
+}
+
+test "a reference directory that is not there answers exit status 1, and is not usage" {
+    // The list parses, so the answer is the command's own failure and not exit status 2: the
+    // directory is the one path this command reads, and no model is opened to get to it. `run`
+    // answers the status rather than handing the reader's error to `main`, which is what keeps the
+    // refusal line the command printed the only thing on standard error. Both shapes of the
+    // command answer it: the JSON flag changes the report, not the exit status.
+    const want: u8 = 1; // units: exit status; `exit_status_failure`, spelled as the number
+    try std.testing.expectEqual(
+        want,
+        try run(std.testing.io, std.testing.allocator, &.{ "app", "forward", "--check", "nope" }),
+    );
+    try std.testing.expectEqual(
+        want,
+        try run(
+            std.testing.io,
+            std.testing.allocator,
+            &.{ "app", "forward", "--check", "nope", "--json" },
+        ),
+    );
 }

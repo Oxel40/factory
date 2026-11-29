@@ -80,4 +80,5 @@ test {
     _ = @import("ops/delta_net_gates.zig");
     _ = @import("ops/ple_gate.zig");
     _ = @import("ops/exp.zig");
+    _ = @import("ops/compare.zig");
 }

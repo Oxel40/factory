@@ -5,8 +5,9 @@
 //! `cli/dequantize.zig` print the two reports.
 //!
 //! The exit status is the CLI's, not this file's: 0 when a command ran, 2 when the argument list
-//! named no command, and 1 when a command could not finish — an error out of `main` is what Zig
-//! answers with status 1, and it is reported rather than swallowed here.
+//! named no command, and 1 when a command could not finish: either the status `cli/run.zig`
+//! answers for it, or an error out of `main`, which Zig answers with status 1. Neither is
+//! swallowed here.
 
 const std = @import("std");
 

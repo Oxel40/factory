@@ -6,6 +6,7 @@
 
 test {
     _ = @import("cli/dequantize.zig");
+    _ = @import("cli/forward.zig");
     _ = @import("cli/inspect.zig");
     _ = @import("cli/run.zig");
 }
