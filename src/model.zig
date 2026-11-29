@@ -4,6 +4,7 @@
 
 test {
     _ = @import("model/config.zig");
+    _ = @import("model/config_rules.zig");
     _ = @import("model/config_test.zig");
     _ = @import("model/config_validate_test.zig");
     _ = @import("model/testing.zig");
