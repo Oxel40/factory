@@ -146,7 +146,9 @@ to principles: the run journals under `factory/runs/` hold the stories.
   §7 numbered 12 items, six of which no file of the repository holds, under a §7 that also said
   `New tests: none` — the real 11 came back as a Deviation. With no fence at all it is worse: T-111 invented all six
   §7 test names and two of its five §4 helper names, so where §3 lists no appendix, `grep -n 'fn \|test ' <file at
-  base>` is the only source for a name.
+  base>` is the only source for a name. A rule's derived list is the same fact: T-126's §3 named the
+  `8` aliases to drop where §2's rule gives 10, and Appendix B shipped the two dead ones (`Fixture`,
+  `array_specs`) — the drop list comes out of `diff` of the fence against the base, never from memory.
 - A §7 or §9 line that calls a citation `verified` or `leave it alone` is a measurement claim: paste
   the line it names beside it, or write `not read`. Both of T-110's §9 exemptions were false
   (`qwen4exp.cpp:916` named for the reshape, which is `:917`; `:34,36` mapping `group_count` to the
@@ -195,6 +197,12 @@ to principles: the run journals under `factory/runs/` hold the stories.
   while `bind_layer`, 400 lines lower in that same Appendix A, prices `Layer.ple` on two conjuncts.
   The implementer repaired the copy the plan wrote into `bind_ple_table`; the base sentence it
   quoted stayed, and that survivor was the round's only shipped false line.
+- A `///` you write for a declaration the move promotes or relocates is read clause by clause the
+  same way, and a §5 `Template:` that says *take this sibling's comment shape* makes every clause of
+  that sibling's comment your claim. T-126's §5 named `parse_fixture` ("a doc comment naming what it
+  builds and who owns the buffer") and Appendix C shipped `The caller owns the buffer.` above
+  `config_of`, which owns its own stack buffer and hands back a `Config` that borrows nothing — §4's
+  prose said exactly that, and the fence's clause was the round's only nit.
 
 ### A comment sweep's fences
 - A comment you keep is the base's words or a claim you measured this session, and shortening means deleting
