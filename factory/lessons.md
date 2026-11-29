@@ -22,17 +22,19 @@ paragraph.
     reference symbol lives in (`dladdr`), or it compares a function with itself (T-131).
   - `zig fmt` wraps nothing: keep lines at 98 columns by hand and give a long call's arguments
     named locals.
-  - `zig build test` can print `failed command: …` and still exit 0; a passing run prints `N/N
-    steps succeeded` with no test counts, and a cached run prints nothing. Read the exit code; use
-    a fresh `ZIG_LOCAL_CACHE_DIR` for the log.
+  - `zig build test --summary all` prints `N/N steps succeeded; X/X tests passed` when the tests
+    ran (a cached run prints only the first half), and a green tree still prints 11
+    `failed command:` lines of golden ulp output. Read the exit code, not that noise. Across a
+    move, compare X with the base: the `tests` metric counts blocks statically, never whether they
+    ran (T-132).
 - Zig compiles only what is referenced: a `pub fn` with no caller is never compiled or tested
   (T-018). Anchor code whose caller comes later with `_ = &f;` in the file's `comptime` block, and
   delete the anchor when the caller lands — never as `test { _ = &f; }`.
 
 ### Comments
-- Fewer comments, each one true. TigerStyle: a doc comment on each public declaration says what
-  it is for; a line comment explains a non-obvious *why*. Every comment is a claim a reviewer must
-  verify, and the cheapest true comment is the one not written.
+- Fewer comments, each one true: a doc comment on each public declaration says what it is for, a
+  line comment gives a non-obvious *why*. Every comment is a claim to verify, and the cheapest true
+  comment is the one not written.
 - Ported code names its source **file and function** once, in the doc comment:
   `Ported from ggml-cpu/ops.cpp, ggml_compute_forward_rms_norm_f32.` Never a line number
   (`ops.cpp:3960`): line numbers go stale, the most common wrong fact in every review.
@@ -43,8 +45,8 @@ paragraph.
   `fitness/analyzer/src/layers.zig`), or left out. What a *variant* of the code would answer
   is measured by planting the variant and running it, never by arithmetic (T-098; T-128 shipped
   `validate refuses that first`, true of the two PLE counts alone). A
-  rewritten comment is a new claim; keep a base comment that is still true as it is, and check that
-  it is (T-114, round 1: copied base text `the blk.N.ple_* tensors are hc_dim wide`, false for
+  rewritten comment is a new claim; keep a base comment only if it is still true (T-114, round 1:
+  copied base text `the blk.N.ple_* tensors are hc_dim wide`, false for
   `ple_value.weight`).
 - A `path:N` inside a **string literal** is data, not a comment: the needle tables of
   `tests/golden/*_test.zig` pin the generated `ops/README.md` sentence by sentence, so deleting one
@@ -98,11 +100,9 @@ paragraph.
   `app inspect`; about a tool by running it and pasting its output. Write `not run` rather than
   report a measurement you did not take. What a compiler *does* at an optimize level is a tool fact
   too: plant the alternative and run it (T-111: LLVM constant-folds `@exp` of an `@embedFile`d load).
-- Reconcile the counts your own command printed. A read of a bounded window says nothing about bytes
-  past it, and a negative from one is not a
-  fact: T-114 round 2 wrote `key absent from the real
-  file` over an `n_kv=67` header whose 8 MiB scan of an 83 GB shard read 44 entries, the key sitting
-  at byte 10 946 006.
+- Reconcile the counts your own command printed: a read of a bounded window says nothing past it,
+  and a negative from one is not a fact (T-114 round 2's `key absent from the real file`, from an
+  8 MiB scan of an 83 GB shard whose key sits at byte 10 946 006).
 
 ## Planner
 - Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,
@@ -131,8 +131,8 @@ paragraph.
 - Never background a long command and poll it with `sleep` (`nohup`, `tmux`, a `seq` loop): the
   idle watchdog stops you at 900 s with nothing reported. Run it in the foreground with a `timeout`
   *under* that 900 s and a `$TMPDIR` cache dir that survives, so a cut build resumes where it
-  stopped; a longer `timeout` is a self-inflicted stall (T-111 ran `timeout 1800 zig build test` and
-  died idle at 900 s). A pass that dies is re-run, not
+  stopped. A longer `timeout` is self-inflicted (T-111 ran `timeout 1800 zig build test`, idle at
+  900 s). A pass that dies is re-run, not
   wrapped (T-098).
 - Claim an equivalent mutant by appending to `tests/equivalent_mutants.jsonl` (`cat >>`), never by
   rewriting it (T-106). Every fact in the claim's reason, and every number in your Deviations,
