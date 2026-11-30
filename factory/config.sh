@@ -11,6 +11,7 @@ export GITHUB_URL=https://github.com/$FACTORY_REPO
 # models: factory/metrics.jsonl records which model played each role.
 MODEL_PLANNER=${MODEL_PLANNER:-strata/strata}
 MODEL_IMPLEMENTER=${MODEL_IMPLEMENTER:-strata/strata}
+MODEL_BUILDER=${MODEL_BUILDER:-$MODEL_IMPLEMENTER}
 MODEL_EVALUATOR=${MODEL_EVALUATOR:-strata/strata}
 MODEL_RETRO=${MODEL_RETRO:-strata/strata}
 STRATA_URL=${STRATA_URL:-http://127.0.0.1:8080/v1}
@@ -23,6 +24,15 @@ GGML_DIR=${GGML_DIR:-/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml
 # metrics.jsonl's plan_files_applied and seconds.implementer measure it; 0 turns it off.
 APPLY_PLAN=${APPLY_PLAN:-1}
 
+# builder: round 1 is one `builder` session that writes a short prose plan.md and then builds and
+# verifies the change in the worktree; rounds 2+ are the implementer, as before. planner: the
+# read-only planner writes plan.md with code appendices, plan_apply writes them into the tree, and
+# the implementer finishes round 1. Measured on T-099..T-132 (2026-11-30): planner sessions were
+# 47% of agent time, building and testing the whole change in a $TMPDIR copy, and the implementer
+# then spent 2-21 min re-checking it on a clean handoff and 74-78 min repairing a broken one.
+# metrics.jsonl's `pipeline` says which ran.
+PIPELINE=${PIPELINE:-builder}
+
 # Limits on everything. The model does not always stop on its own, so every role has a hard
 # timeout, and is stopped when its session has been idle for STALL_S: no reply ended and no tool
 # call returned, which is one command that never returns. A role whose result file is whole is
@@ -32,6 +42,9 @@ APPLY_PLAN=${APPLY_PLAN:-1}
 ROUNDS_MAX=${ROUNDS_MAX:-5}
 TIMEOUT_PLANNER_S=${TIMEOUT_PLANNER_S:-5400}
 TIMEOUT_IMPLEMENTER_S=${TIMEOUT_IMPLEMENTER_S:-4800}
+# The builder plans and implements, with nothing handed over in between (planner p90 ~80 min,
+# implementer ~30 min on a clean handoff, T-099..T-132).
+TIMEOUT_BUILDER_S=${TIMEOUT_BUILDER_S:-7200}
 # A planner with no plan.md this far in is stopped and its own session resumed with an order to
 # write the plan now from what it has (lib.sh run_agent). 0 disables. T-096 and T-097 each spent
 # 2 x TIMEOUT_PLANNER_S building code in $TMPDIR and wrote no plan.

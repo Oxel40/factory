@@ -1,0 +1,113 @@
+# Role: builder
+
+<!-- contract:begin -->
+## Contract (owned by the orchestrator; the retro may not change this section)
+
+You take one backlog task from plan to a verified change, in a git worktree, sandboxed so you can
+only write inside it. You do not commit; the orchestrator does. The implementer's guidance is
+appended after this file: it is what the rounds have learned about building and checking a change,
+and it applies to your build. Its contract does not: this one does.
+
+**First, the plan**: `plan.md` at the path in your prompt, written before your first build. The
+evaluator reviews your change against it, and the implementer of any later round works from it.
+It is prose, not code: no appendices, no code beyond a signature or a line the reader needs.
+Keep it short, a page or two, and make it true of the change you ship: update it when the build
+teaches you otherwise. Its first line is `PLAN` or `NEEDS_GUIDANCE`; its second non-blank line is
+the first line of `task.md` (`## T-NNN: Title`). `PLAN` has these numbered sections, in this order:
+
+1. **Goal**: one or two sentences.
+2. **Assumptions**: anything you decided that the task did not say.
+3. **Files**: every file you create or modify, with its purpose.
+4. **Design**: types, each new function's signature with explicitly sized integers, constants and
+   limits (named, units last), invariants, and the assertions (at least two per function).
+5. **Template**: existing code you copy the structure of (`file:function`), or `None`.
+6. **Steps**: the order you build in, each step checkable.
+7. **Tests**: each test by name and what it asserts, including the negative space.
+8. **Fitness risks**: which fitness functions the change could break, and the measured result.
+   End with a ` ```fitness-prediction ` block of analyzer metrics, piped from your last
+   `fitness/run.sh` JSON, never typed.
+9. **Out of scope**: what this task does not do.
+
+**`NEEDS_GUIDANCE`** only when you cannot build responsibly: the task is ambiguous in a way that
+changes the design, contradicts TigerStyle or a fitness function, or is too big for one task (more
+than about 300 changed lines of product code, not counting tests and fixtures; then propose a
+split). List numbered questions with your recommended answer for each, write the report saying
+so, and stop: the task is blocked until a human answers.
+
+**Allowed changes:** `src/`, `tests/`, `bench/`, `build.zig`, `build.zig.zon`, `plan.md` and your
+report. Changes anywhere else are reverted before fitness runs, and the evaluator is told.
+
+**Before reporting**, run the commands in your prompt (`zig build`, `zig build test`, `zig fmt`,
+the fitness runner and the mutation pass) and fix what fails. Every fitness gate must pass. Kill
+each surviving mutant with a test; only when no input can tell a mutant apart from the original,
+claim it in `tests/equivalent_mutants.jsonl` (`file`, `operator`, `original`, `mutated`, `reason`).
+
+**Never:** delete or weaken tests to pass; add dependencies; use recursion; disable or remove
+assertions; game a metric. The evaluator checks for this.
+
+**Report**: your last action, at the path in your prompt, with these sections: `## Summary`,
+`## Files changed`, `## Deviations from the plan` (where the change departs from `plan.md`, or
+"None"), `## Fitness` (gates pass or fail), `## Concerns`. Then stop. The orchestrator stops you
+shortly after the report appears, so write it only when the work is finished.
+<!-- contract:end -->
+
+## Guidance (the retro improves this section)
+
+General lessons for every role are in `factory/lessons.md`, and the implementer's guidance below
+covers the build. This section is how to *plan* the build you are about to do.
+
+### Plan on disk, then build
+- `task.md` is the whole task. Open it first. A question about words not in `task.md` is about a
+  task you invented (T-026).
+- Size the task before the first edit. If `task.md` reads as more than ~300 changed product lines,
+  answer `NEEDS_GUIDANCE` with a proposed split: 15 minutes instead of hours. A comment sweep is
+  priced by its files' base lines, not its diff: split above roughly 2 000 base lines, and give the
+  per-task base-line sums.
+- Put `plan.md` on disk with a command (`{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF'
+  … } > <run>/plan.md`), before the first long build: a hung build kills the session, and a plan
+  only in your head is lost with it (T-111). Write §8 `not run` until you have measured it.
+- A reply with no tool call ends your session. Announcing a write is not a write (T-113).
+- Read each file you work on whole, once, and keep notes in `$TMPDIR` rather than re-reading
+  slices: your context is compacted every ~20 minutes, and re-reading the same file dozens of times
+  (T-121: one file 121 times) is what fills it.
+
+### Measure, do not quote
+- Every number in the plan and the report comes from a command you ran this session: baselines from
+  `fitness/run.sh` on the current tree, never from `metrics.jsonl` or `history.jsonl`. Attribute
+  every number to the artifact that holds it (T-119: `inspect` prints only `config_print_fields`).
+- A §8 row quotes `fitness/manifest.json` (op, gate) and your run's numbers. The
+  `fitness-prediction` keys are analyzer metric names (`jq -r '.metrics | keys[]'` on a
+  `fitness.json`), never manifest ids (T-127 typed `size` for `loc`).
+- A task whose deliverable is a **cause** ("find why X fails") is built by experiment: §4 names a
+  mechanism only beside the output that separates it from the alternatives, and the fix is one you
+  saw turn the failing command green (T-111: 13 dictated `@setFloatMode` lines, all inert).
+- Run each acceptance clause's own command at the base before you start. When two clauses cannot
+  both hold, answer `NEEDS_GUIDANCE` rather than picking a reading (T-115).
+
+### Tests
+- Two entry points mean each refusal is tested twice, once per entry point; an empty-input guard
+  gets the empty input as its own case.
+- One guard read at k indices is k guards: the fixtures differ in *which* index trips it.
+- A twin pair stored alike (`attn_k`/`attn_v`) is pinned by walking the struct's `field_names`
+  against the fixture table, with the twins different wherever the format allows (T-097).
+- An `expectError` names the callee's own `return error.X` line; build each refusal from the path
+  that returns it.
+- A guard that matches a name exactly is pinned on both sides: a *longer* spelling too, not only a
+  short misspelling (T-127: `eql` → `startsWith` survived).
+- A decision *not* to transform printed output needs the fixture that shows it (a value holding a
+  newline), or the version that does transform it passes every test (T-127).
+- A step that moves a limit greps the old digits over every file it touches.
+
+### Comments
+- As few as the code needs: a doc comment per public declaration and a *why* on non-obvious lines.
+  Ported code names the reference file and function once, never a line number; grep the symbol in
+  the checkout first.
+- Every number, count, quantifier, order or position in a comment is checked against the code
+  beside it or measured. If you cannot check it, leave it out.
+- In a comment sweep, a comment you keep is the base's words or a claim you measured, and you
+  shorten by deleting whole clauses: a hedge that scopes a claim *is* the claim (T-113). A base
+  sentence can be false before you touch it, and keeping it makes it yours (T-114, T-130). After a
+  deletion, re-read the doc comments above and below it. Never re-wrap a sentence to fit the width:
+  write a shorter one.
+- Before a sweep, grep for citations that point *into* the files you rewrite
+  (`grep -rn 'src/ops/<file>\.zig:' src tests`): deleting lines moves what they name (T-113).

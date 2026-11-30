@@ -76,6 +76,7 @@ question_answer() {
 ID='' TITLE='' STAMP='' RUN_REL='' WT='' BRANCH='' BASE=''
 OUTCOME='' REASON='' ROUNDS=0 QUESTION_FILE='' VERDICT=''
 SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0 PLANNER_ATTEMPTS=0 PLAN_PROBLEMS=null
+SECONDS_BUILDER=0 COMPACTIONS_BUILDER=0
 COMPACTIONS_PLANNER=0 COMPACTIONS_IMPLEMENTER=0 COMPACTIONS_EVALUATOR=0
 FITNESS_FAIL_ROUNDS=0 REVISE_ROUNDS=0 VIOLATIONS=0 STALLS=0 TIMEOUTS=0 FIRST_ROUND_PASS=false
 IMPLEMENTED=true IMPLEMENTER_RETRIES=0 EMPTY_ROUNDS=0 APPLIED='' SKIPPED=''
@@ -101,7 +102,8 @@ task_start() {
 	backlog_task "$ID" >"$WT/$RUN_REL/task.md"
 	note "started $ID: $TITLE (branch $BRANCH, base ${BASE:0:12})"
 	notify "Started $ID" "$TITLE"
-	status_update "Planning $ID: $TITLE"
+	if [ "$PIPELINE" = builder ]; then status_update "Building $ID: $TITLE"
+	else status_update "Planning $ID: $TITLE"; fi
 }
 
 earlier_attempts() {
@@ -907,27 +909,62 @@ prompt_implementer() {
 				"$SKIPPED"
 			[ -z "$SKIPPED" ] && printf '.\n\n'
 		fi
-		printf 'You may change only `src/`, `tests/`, `bench/`, `build.zig`, `build.zig.zon`. '
-		printf 'Anything else is reverted automatically before fitness runs.\n\n'
-		# T-059 proposal 1: three rounds in ten ran into the cap mid-edit, with a green run.sh behind
-		# them and no report.
-		printf 'You have %s s. Stop editing by %s s at the latest: the checks below and the report ' \
-			"$TIMEOUT_IMPLEMENTER_S" "$((TIMEOUT_IMPLEMENTER_S * 3 / 4))"
-		printf 'need the rest, and at the cap you are stopped without a report.\n\n'
-		printf 'Check your work before you report:\n\n```sh\nzig build && zig build test\n'
-		printf 'zig fmt src build.zig\n%s/fitness/run.sh . "$TMPDIR/fitness"\n```\n\n' "$FACTORY_HOME"
-		printf 'Every fitness gate must pass; the table names what fails and where.\n\n'
-		# Mutants only: a second whole fitness/run.sh also re-runs the fuzz step and the real-model
-		# check (T-050 proposal 3). Its budget keeps it under STALL_S: the watchdog sees no progress
-		# while one command runs. The round's own run has the full budget.
-		printf 'Once they pass, plant mutants on every line you changed since the task began, '
-		printf 'one `zig build test` each, for at most %s s:\n\n```sh\n' "$((STALL_S * 2 / 3))"
-		printf 'MUTATION_JOBS=2 MUTATION_BUDGET_S=%s timeout %s %s/fitness/mutate.sh . "$TMPDIR/mutation" %s\n```\n\n' \
-			"$((STALL_S * 2 / 3))" "$((STALL_S - 60))" "$FACTORY_HOME" "$BASE"
-		printf 'Kill every survivor it lists, or claim a true equivalent as its report says. '
-		printf 'The round runs the same check after your report, with every mutant.\n\n'
-		printf 'Last action: write your report to `%s/round-%s/implementer.md`, ' "$RUN_REL" "$round"
-		printf 'then stop. You are stopped shortly after it appears, so write it only when done.\n'
+		prompt_checks "$round" "$TIMEOUT_IMPLEMENTER_S"
+	} >"$file"
+	printf '%s\n' "$file"
+}
+
+# prompt_checks ROUND TIMEOUT_S: the end of a round-N prompt for the role that writes the change:
+# its paths, its clock, the checks before its report, and the report itself. The implementer's
+# and the builder's prompts share it, so they cannot drift apart.
+prompt_checks() {
+	local round=$1 timeout_s=$2
+	printf 'You may change only `src/`, `tests/`, `bench/`, `build.zig`, `build.zig.zon`'
+	[ "$round" -eq 1 ] && [ "$PIPELINE" = builder ] && printf ' and `%s/plan.md`' "$RUN_REL"
+	printf '. Anything else is reverted automatically before fitness runs.\n\n'
+	# T-059 proposal 1: three rounds in ten ran into the cap mid-edit, with a green run.sh behind
+	# them and no report.
+	printf 'You have %s s. Stop editing by %s s at the latest: the checks below and the report ' \
+		"$timeout_s" "$((timeout_s * 3 / 4))"
+	printf 'need the rest, and at the cap you are stopped without a report.\n\n'
+	printf 'Check your work before you report:\n\n```sh\nzig build && zig build test\n'
+	printf 'zig fmt src build.zig\n%s/fitness/run.sh . "$TMPDIR/fitness"\n```\n\n' "$FACTORY_HOME"
+	printf 'Every fitness gate must pass; the table names what fails and where.\n\n'
+	# Mutants only: a second whole fitness/run.sh also re-runs the fuzz step and the real-model
+	# check (T-050 proposal 3). Its budget keeps it under STALL_S: the watchdog sees no progress
+	# while one command runs. The round's own run has the full budget.
+	printf 'Once they pass, plant mutants on every line you changed since the task began, '
+	printf 'one `zig build test` each, for at most %s s:\n\n```sh\n' "$((STALL_S * 2 / 3))"
+	printf 'MUTATION_JOBS=2 MUTATION_BUDGET_S=%s timeout %s %s/fitness/mutate.sh . "$TMPDIR/mutation" %s\n```\n\n' \
+		"$((STALL_S * 2 / 3))" "$((STALL_S - 60))" "$FACTORY_HOME" "$BASE"
+	printf 'Kill every survivor it lists, or claim a true equivalent as its report says. '
+	printf 'The round runs the same check after your report, with every mutant.\n\n'
+	printf 'Last action: write your report to `%s/round-%s/implementer.md`, ' "$RUN_REL" "$round"
+	printf 'then stop. You are stopped shortly after it appears, so write it only when done.\n'
+}
+
+# prompt_builder [RETRY]: round 1 of the builder pipeline. RETRY, when set, says why the previous
+# attempt failed.
+prompt_builder() {
+	local retry=${1:-} file=$FACTORY_STATE/prompts/$ID-builder-1.md earlier
+	earlier=$(earlier_attempts)
+	{
+		printf '# Task %s, round 1 of %s: plan and build the change\n\n' "$ID" "$ROUNDS_MAX"
+		[ -n "$retry" ] && printf '**This is a retry.** %s\n\n' "$retry"
+		printf 'Read, in this order:\n\n'
+		printf -- '1. `%s/task.md`: the task, as written in BACKLOG.md.\n' "$RUN_REL"
+		if [ -f "$WT/factory/runs/$ID/guidance.md" ]; then
+			printf -- '2. `factory/runs/%s/guidance.md`: answers from the human. ' "$ID"
+			printf 'They override the task text where they conflict.\n'
+		fi
+		printf -- '3. `AGENTS.md`, `docs/TIGER_STYLE.md`, `fitness/manifest.json`.\n'
+		printf -- '4. The existing code under `src/` that the task touches.\n\n'
+		[ -n "$earlier" ] && printf 'Earlier attempts at this task:\n%s\n\n' "$earlier"
+		printf 'First write the plan to `%s/plan.md`, in the format of your contract and ' "$RUN_REL"
+		printf 'without code appendices, before your first build. The evaluator reviews your change '
+		printf 'against it, and the implementer of any later round works from it. Then build the '
+		printf 'change in this worktree and check it.\n\n'
+		prompt_checks 1 "$TIMEOUT_BUILDER_S"
 	} >"$file"
 	printf '%s\n' "$file"
 }
@@ -961,25 +998,38 @@ prompt_evaluator() {
 # in $(...), so its counters survive.
 implement_step() {
 	local round=$1 dir=$RUN_REL/round-$1 attempt started status violations retry='' spent
+	local role=implementer timeout_s=$TIMEOUT_IMPLEMENTER_S prompt
+	if [ "$round" -eq 1 ] && [ "$PIPELINE" = builder ]; then
+		role=builder timeout_s=$TIMEOUT_BUILDER_S
+	fi
 	IMPLEMENTED=true
 	for attempt in 1 2; do
 		started=$SECONDS
 		status=0
-		task_agent implementer "$WT" "$WT/$dir/implementer.md" "$TIMEOUT_IMPLEMENTER_S" write \
-			"$(prompt_implementer "$round" "$retry")" || status=$?
+		if [ "$role" = builder ]; then
+			prompt=$(prompt_builder "$retry")
+		else
+			prompt=$(prompt_implementer "$round" "$retry")
+		fi
+		task_agent "$role" "$WT" "$WT/$dir/implementer.md" "$timeout_s" write "$prompt" ||
+			status=$?
 		spent=$((SECONDS - started))
-		SECONDS_IMPLEMENTER=$((SECONDS_IMPLEMENTER + spent))
+		if [ "$role" = builder ]; then
+			SECONDS_BUILDER=$((SECONDS_BUILDER + spent))
+		else
+			SECONDS_IMPLEMENTER=$((SECONDS_IMPLEMENTER + spent))
+		fi
 		# Enforce before any note: note() appends to the run journal in this worktree, and a journal
 		# line written first would be reverted as the implementer's violation and fail the round.
-		violations=$(enforce_paths implementer "$WT" "$dir/implementer.md")
+		violations=$(enforce_paths "$role" "$WT" "$dir/implementer.md")
 		case $status in
 		0) ;;
-		2) TIMEOUTS=$((TIMEOUTS + 1)) && note "round $round: implementer timed out" ;;
+		2) TIMEOUTS=$((TIMEOUTS + 1)) && note "round $round: $role timed out" ;;
 		3)
 			STALLS=$((STALLS + 1))
-			note "round $round: implementer idle for ${STALL_S} s, stopped; evaluating its diff"
+			note "round $round: $role idle for ${STALL_S} s, stopped; evaluating its diff"
 			;;
-		*) note "round $round: implementer exited without a report ($(status_words "$status"))" ;;
+		*) note "round $round: $role exited without a report ($(status_words "$status"))" ;;
 		esac
 		if [ -n "$violations" ]; then
 			VIOLATIONS=$((VIOLATIONS + 1))
@@ -988,11 +1038,11 @@ implement_step() {
 		fi
 		[ -s "$WT/$dir/implementer.md" ] && return 0
 		product_changed && return 0
-		note "round $round: implementer attempt $attempt changed nothing (status $status, ${spent} s)"
+		note "round $round: $role attempt $attempt changed nothing (status $status, ${spent} s)"
 		[ "$attempt" -eq 2 ] && break
 		IMPLEMENTER_RETRIES=$((IMPLEMENTER_RETRIES + 1))
 		# The journal lines above are not the next attempt's to answer for.
-		worktree_commit "$WT" "$ID: round $round, implementer attempt $attempt changed nothing"
+		worktree_commit "$WT" "$ID: round $round, $role attempt $attempt changed nothing"
 		retry=$(printf 'Attempt %s ended after %s s without a report and without changing ' \
 			"$attempt" "$spent")
 		retry+='a product file. Every turn must end in a tool call until the report is written: a '
@@ -1111,13 +1161,46 @@ round_notify() {
 
 branch_url() { printf '%s/tree/%s\n' "$GITHUB_URL" "$BRANCH"; }
 
+# builder_plan_check: after the builder's round, what the planner pipeline checks before round 1.
+# A NEEDS_GUIDANCE plan blocks the task; a plan for another task, or none, is noted and the round
+# goes on to be measured and evaluated against task.md. PLAN_PROBLEMS counts the document checks
+# the plan fails, as for the planner.
+builder_plan_check() {
+	local plan=$WT/$RUN_REL/plan.md first_line
+	if [ ! -s "$plan" ]; then
+		note "round 1: the builder wrote no plan.md"
+		return 0
+	fi
+	first_line=$(grep -m 1 -v '^[[:space:]]*$' "$plan" || true)
+	if [[ $first_line == *NEEDS_GUIDANCE* ]]; then
+		OUTCOME=blocked REASON="the builder needs guidance" QUESTION_FILE=$plan
+		return 1
+	fi
+	plan_names_task "$plan" || note "round 1: the plan is not for $ID: $(plan_named_line "$plan")"
+	PLAN_PROBLEMS=$(plan_problems "$plan" | grep -c . || true)
+	[ "$PLAN_PROBLEMS" -eq 0 ] ||
+		note "round 1: plan.md fails $PLAN_PROBLEMS document check(s): $(plan_problems "$plan" |
+			paste -sd ';' -)"
+	return 0
+}
+
 rounds_phase() {
 	local round verdict
-	plan_apply
+	if [ "$PIPELINE" = builder ]; then
+		# The run's task.md and journal are the orchestrator's: committed here, as plan_phase does in
+		# the planner pipeline, or the builder's path check reverts them as its own changes.
+		worktree_commit "$WT" "$ID: task"
+		branch_push
+	else
+		plan_apply
+	fi
 	for round in $(seq 1 "$ROUNDS_MAX"); do
 		ROUNDS=$round
 		status_update "$ID round $round/$ROUNDS_MAX: implementing"
 		implement_step "$round"
+		if [ "$round" -eq 1 ] && [ "$PIPELINE" = builder ]; then
+			builder_plan_check || return 1
+		fi
 		verdict=REVISE
 		if [ "$IMPLEMENTED" = false ]; then
 			EMPTY_ROUNDS=$((EMPTY_ROUNDS + 1))
@@ -1332,6 +1415,8 @@ record_metrics() {
 		--argjson planner "$SECONDS_PLANNER" --argjson implementer "$SECONDS_IMPLEMENTER" \
 		--argjson evaluator "$SECONDS_EVALUATOR" --argjson first "$FIRST_ROUND_PASS" \
 		--argjson cp "$COMPACTIONS_PLANNER" --argjson ci "$COMPACTIONS_IMPLEMENTER" \
+		--argjson builder "$SECONDS_BUILDER" --argjson cb "$COMPACTIONS_BUILDER" \
+		--arg pipeline "$PIPELINE" --arg mb "$MODEL_BUILDER" \
 		--argjson ce "$COMPACTIONS_EVALUATOR" \
 		--argjson fitness_fail "$FITNESS_FAIL_ROUNDS" --argjson revise "$REVISE_ROUNDS" \
 		--argjson violations "$VIOLATIONS" --argjson stalls "$STALLS" \
@@ -1341,9 +1426,10 @@ record_metrics() {
 		--arg mp "$MODEL_PLANNER" --arg mi "$MODEL_IMPLEMENTER" \
 		--arg me "$MODEL_EVALUATOR" --arg mr "$MODEL_RETRO" '{
 			task: $task, attempt: $attempt, title: $title, date: $date, outcome: $outcome,
-			reason: $reason, rounds: $rounds,
-			seconds: {planner: $planner, implementer: $implementer, evaluator: $evaluator},
-			compactions: {planner: $cp, implementer: $ci, evaluator: $ce},
+			reason: $reason, rounds: $rounds, pipeline: $pipeline,
+			seconds: {planner: $planner, builder: $builder, implementer: $implementer,
+				evaluator: $evaluator},
+			compactions: {planner: $cp, builder: $cb, implementer: $ci, evaluator: $ce},
 			first_round_fitness_pass: $first, fitness_fail_rounds: $fitness_fail,
 			revise_rounds: $revise, path_violations: $violations, stalls: $stalls,
 			timeouts: $timeouts, planner_attempts: $planner_attempts, plan_problems: $plan_problems,
@@ -1356,7 +1442,7 @@ record_metrics() {
 				| select($actual[.key] != null and $actual[.key] != .value)] | length
 				else null end),
 			mutation: $mutation,
-			models: {planner: $mp, implementer: $mi, evaluator: $me, retro: $mr}
+			models: {planner: $mp, builder: $mb, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"
 }
 
@@ -1526,7 +1612,7 @@ status_update() {
 
 run_task() {
 	task_start "$1"
-	if plan_phase && rounds_phase; then
+	if { [ "$PIPELINE" = builder ] || plan_phase; } && rounds_phase; then
 		finish_approved || finish_unapproved
 	else
 		finish_unapproved

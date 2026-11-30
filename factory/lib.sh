@@ -335,6 +335,11 @@ agent_launch() {
 	local role=$1 worktree=$2 mode=$3 result=$4 model=$5 tools=$6 tmp=$7 sessions=$8 log_file=$9
 	local prompt=${10}
 	shift 10
+	# The builder's build phase is the implementer's work, and the implementer's guidance holds
+	# what the rounds learned about it; the builder's own contract comes first and governs.
+	local extra=()
+	[ "$role" = builder ] &&
+		extra=(--append-system-prompt "$FACTORY_HOME/factory/agents/implementer.md")
 	local guard_args=(--allow "$(dirname "$result")" --allow "$sessions"
 		--allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer")
 	[ "$mode" = readonly ] && guard_args=(--readonly "${guard_args[@]}")
@@ -349,6 +354,7 @@ agent_launch() {
 		guard "${guard_args[@]}" pi -p --session-dir "$sessions" "$@" \
 		--provider "${model%%/*}" --model "${model#*/}" --tools "$tools" \
 		--append-system-prompt "$FACTORY_HOME/factory/agents/$role.md" \
+		"${extra[@]+"${extra[@]}"}" \
 		--append-system-prompt "$FACTORY_HOME/factory/lessons.md" \
 		"$prompt") >>"$log_file" 2>&1 &
 	AGENT_PID=$!
@@ -500,6 +506,8 @@ role_allows() {
 	case "$role:$path" in
 	implementer:src/* | implementer:tests/* | implementer:bench/*) return 0 ;;
 	implementer:build.zig | implementer:build.zig.zon) return 0 ;;
+	builder:src/* | builder:tests/* | builder:bench/* | builder:build.zig) return 0 ;;
+	builder:build.zig.zon | builder:factory/runs/*/*/plan.md) return 0 ;;
 	retro:factory/lessons.md | retro:fitness/manifest.json) return 0 ;;
 	retro:factory/agents/*.md) return 0 ;;
 	*) return 1 ;;
