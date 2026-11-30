@@ -1374,7 +1374,8 @@ prompt_retro() {
 		printf -- '- The last 10 lines of `factory/metrics.jsonl`: how the factory is doing.\n'
 		printf -- '- `factory/lessons.md`, `factory/agents/*.md`, `fitness/manifest.json`.\n'
 		printf -- '- `factory/hotspots.sh report . 20`: the files recent tasks keep changing '
-		printf '(churn x size) and the file pairs that change together across areas. If this '
+		printf '(churn x complexity, in quadrants) and the file pairs that change together across '
+		printf 'areas. If this '
 		printf 'task'"'"'s trouble came from one of them, propose the refactoring that would have '
 		printf 'kept the change local, as a backlog task under `## Proposals`.\n\n'
 		printf 'Metrics the analyzer already measures (for new fitness functions): %s.\n\n' "$metrics"

@@ -58,6 +58,8 @@ const Function = struct {
     line: u32,
     lines: u32,
     asserts: u32,
+    /// Cyclomatic complexity: one plus the decision points of `decision_tags` in its body.
+    complexity: u32,
     recursive: bool,
 };
 
@@ -80,6 +82,11 @@ const FileStats = struct {
     alloc_failure_tests: u32,
     /// Calls of `testing.fuzz(`: fuzz tests, which `zig build fuzz --fuzz=N` runs.
     fuzz_tests: u32,
+    /// The sum of its functions' complexity, and the largest. Test blocks are not functions, so a
+    /// test file of fixture tables is long but not complex: churn x complexity sees the difference
+    /// (factory/hotspots.sh, after Feathers' churn-versus-complexity quadrants).
+    complexity: u32,
+    complexity_fn_max: u32,
 };
 
 const Summary = struct {
@@ -323,7 +330,10 @@ fn analyze_source(
         const function =
             try analyze_function(arena, &tree, span, spans, path, line_starts, collection);
         try collection.functions.append(arena, function);
+        stats.complexity += function.complexity;
+        stats.complexity_fn_max = @max(stats.complexity_fn_max, function.complexity);
     }
+    assert(stats.complexity_fn_max <= stats.complexity);
     try collection.units.append(arena, .{
         .resolved = try std.fs.path.resolveAlloc(arena, &.{path}),
         .function_first = function_first,
@@ -386,6 +396,7 @@ fn analyze_function(
     const unit: u32 = @intCast(collection.units.items.len);
 
     var asserts: u32 = 0;
+    var decisions: u32 = 0;
     var lines_nested: u32 = 0;
     var token = name_token + 1;
     while (token < span.last) : (token += 1) {
@@ -395,6 +406,7 @@ fn analyze_function(
             token = nested.last;
             continue;
         }
+        if (is_decision(tree.tokenTag(token))) decisions += 1;
         if (tree.tokenTag(token) != .identifier) continue;
         if (tree.tokenTag(token + 1) != .l_paren) continue;
         if (std.mem.eql(u8, tree.tokenSlice(token), "assert")) {
@@ -418,8 +430,24 @@ fn analyze_function(
         .line = line_of(line_starts, tree.tokenStart(span.first)) + 1,
         .lines = lines_total - lines_nested,
         .asserts = asserts,
+        .complexity = 1 + decisions,
         .recursive = false, // Set by mark_recursion once every file is parsed.
     };
+}
+
+/// The tokens that open a path through a function: a branch or loop, a short-circuit operand, an
+/// error or null fallback, and each switch prong (`=>`). `try` is left out: it is on nearly every
+/// line of Zig that does I/O, and would rank files by how much they read.
+const decision_tags = [_]Tag{
+    .keyword_if,    .keyword_while,  .keyword_for,               .keyword_and, .keyword_or,
+    .keyword_catch, .keyword_orelse, .equal_angle_bracket_right,
+};
+
+fn is_decision(tag: Tag) bool {
+    for (decision_tags) |decision| {
+        if (tag == decision) return true;
+    }
+    return false;
 }
 
 /// Whether `token` calls one of `std.testing`'s `expect*` functions: `testing.expectEqual(`, or a
@@ -918,6 +946,52 @@ test "line_of finds the line containing an offset" {
     try std.testing.expectEqual(@as(u32, 0), line_of(&starts, 3));
     try std.testing.expectEqual(@as(u32, 1), line_of(&starts, 4));
     try std.testing.expectEqual(@as(u32, 2), line_of(&starts, 99));
+}
+
+test "complexity counts decision points per function, apart from nested functions and tests" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn flat(a: u32) u32 {
+        \\    return a + 1;
+        \\}
+        \\fn branchy(a: u32, b: ?u32, c: anyerror!u32) u32 {
+        \\    if (a > 1 and a < 9 or a == 0) return 0 else if (a == 5) return 1;
+        \\    var i: u32 = 0;
+        \\    while (i < a) : (i += 1) {}
+        \\    for (0..a) |_| {}
+        \\    const d = b orelse 0;
+        \\    const e = c catch 0;
+        \\    return switch (a) {
+        \\        1 => d,
+        \\        2, 3 => e,
+        \\        else => 7,
+        \\    };
+        \\}
+        \\fn Outer(comptime n: u32) type {
+        \\    return struct {
+        \\        fn inner(x: u32) bool {
+        \\            return x < n or x > 2 * n;
+        \\        }
+        \\    };
+        \\}
+        \\test "not a function" {
+        \\    if (flat(1) == 2) {}
+        \\}
+    ;
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"a.zig"}, &.{source});
+    const functions = collection.functions.items;
+    try std.testing.expectEqual(@as(usize, 4), functions.len);
+    try std.testing.expectEqualStrings("flat", functions[0].name);
+    try std.testing.expectEqual(@as(u32, 1), functions[0].complexity);
+    // Two ifs, an and, an or, a while, a for, an orelse, a catch and three prongs.
+    try std.testing.expectEqual(@as(u32, 1 + 11), functions[1].complexity);
+    // `Outer` holds `inner`, whose `or` counts for `inner` alone.
+    try std.testing.expectEqual(@as(u32, 1), functions[2].complexity);
+    try std.testing.expectEqual(@as(u32, 2), functions[3].complexity);
+    const file = collection.files.items[0];
+    try std.testing.expectEqual(@as(u32, 1 + 12 + 1 + 2), file.complexity);
+    try std.testing.expectEqual(@as(u32, 12), file.complexity_fn_max);
 }
 
 test "analyze_function counts asserts and detects direct recursion" {

@@ -12,8 +12,9 @@ functions, answers to its questions, and changes to the orchestrator itself.
    - Open questions: `grep -l '^status: open' factory/questions/T-*.md`, then read each one.
    - Open proposals: `grep -l '^status: open' factory/proposals/*.md`, then read each one.
    - The newest retros: `ls -t factory/runs/*/*/retro.md | head -3`, then read them.
-   - Evolvability: `factory/hotspots.sh report . 20` (files that keep changing, churn x size, and
-     file pairs that change together across areas), and `change_locality` in the last 10 lines
+   - Evolvability: `factory/hotspots.sh report . 20` (files that keep changing, churn x
+     complexity in Feathers' quadrants, complex files nobody changes, and file pairs that change
+     together across areas), and `change_locality` in the last 10 lines
      of `factory/metrics.jsonl` (files and areas each task touched).
    - Live status and work in progress:
      `cat ~/.local/state/factory/status.md; tail -n 30 ~/.local/state/factory/factory.log` (this
@@ -22,7 +23,8 @@ functions, answers to its questions, and changes to the orchestrator itself.
 3. **Report** briefly: what the factory is doing now, what got merged since last time, the
    factory's own fitness (approval rate, rounds to approval, stalls and timeouts, plan
    prediction drift), the product fitness trend (chart it when there are several data points),
-   evolvability (a new hotspot or coupled pair, and tasks that reached across more areas than
+   evolvability (a new hotspot or coupled pair, with the churn-versus-complexity scatter
+   charted from the report, and tasks that reached across more areas than
    their concern needs: those are refactoring tasks to queue), and then every open question and
    proposal with the factory's recommended answer and ours.
 4. **Discuss and decide** with the user. Then act on the decisions:
