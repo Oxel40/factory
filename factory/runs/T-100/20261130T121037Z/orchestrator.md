@@ -1,0 +1,2 @@
+- 12:10:44Z started T-100: The MoE FFN for one token (branch factory/T-100-20261130T121037Z, base 0194d02b4909)
+- 12:28:47Z not approved: the planner needs guidance
