@@ -85,6 +85,14 @@ covers the build. This section is how to *plan* the build you are about to do.
   both hold, answer `NEEDS_GUIDANCE` rather than picking a reading (T-115).
 
 ### Tests
+- Call everything you declare: Zig never compiles a container-scope `fn` nothing references, so
+  every mutant planted on its lines survives (T-101: an uncalled fixture helper, 18 of round 1's
+  27 survivors).
+- Before you order a test extended, grep the base for the fixture that extension needs and price
+  it: T-101's `checkAllAllocationFailures` row needed a tensor-bearing model image the tree did not
+  have, and the CLI file under test grew 1 028 unfenced lines over two capped sessions. Such a
+  fixture goes in the shared test helper, not a fourth copy in the file under test (T-101 left
+  four synthetic-GGUF writers).
 - Two entry points mean each refusal is tested twice, once per entry point; an empty-input guard
   gets the empty input as its own case.
 - One guard read at k indices is k guards: the fixtures differ in *which* index trips it.

@@ -113,7 +113,7 @@ to principles: the run journals under `factory/runs/` hold the stories.
 ### Build it in a scratch copy first
 - Copy the repo to `$TMPDIR`, apply your design and its tests, and run `zig build test` and
   `fitness/run.sh` there. The prototype verifies APIs and computes expected numbers; it does not
-  run mutation passes (that is the evaluator's check on the real code).
+  run a mutation pass — the `no-surviving-mutants` gate runs one in round 1, on the applied tree.
 - Measure everything from this session: baselines from `fitness/run.sh` on the current tree, never
   from `factory/metrics.jsonl` or `fitness/history.jsonl`. The `fitness-prediction` block is pasted
   from the run of the tree that holds every appendix, never from a remembered base (T-098's said
@@ -151,10 +151,11 @@ to principles: the run journals under `factory/runs/` hold the stories.
 - An appendix fence is the file's bytes: append `cat "$scratch/file.zig"`, never retyped text.
   It must be the **whole** file, compiled: a partial or uncompiled fence hands the rest to a round
   with a clock (T-084: 4 rounds). Before you stop, `awk` each fence out of `plan.md` and run
-  `zig ast-check` (or `cc -c` with `tests/golden/gen/run.sh`'s flags for C), check
+  `zig ast-check` on it **and compile it in the scratch tree** (`cc -c` with
+  `tests/golden/gen/run.sh`'s flags for C), check
   `awk 'length > 100'` and `uniq -d`, check the line count equals the heading, §3 and §6, and
-  `zig fmt --check` the extracted file: T-127's Appendix A ended in a blank line, so the tree the
-  orchestrator committed failed `format` and its heading's 1018 lines were 1019.
+  `zig fmt --check` the extracted file: T-127's Appendix A ended in a blank line, so the committed
+  tree failed `format` and its heading's 1018 lines were 1019.
 - A count that `task.md`'s acceptance runs over the changed files is measured over the fence, with
   that same command, before the plan is final: `not run` and `Provisional` belong to the seed write,
   not to a finished §3 or §8. T-116 left §3's `after (fence)` column `not run` and §8 predicted
