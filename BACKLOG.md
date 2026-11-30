@@ -2707,7 +2707,7 @@ function can read it. Position 0 only: more positions need state, which is M4.
   (it must report a failure, never a match).
 
 ## T-100: The MoE FFN for one token
-status: in-progress
+status: todo
 
 Milestone M3. Port `build_layer_ffn` (`qwen4exp.cpp:988`) for one token, reusing the M2 ops:
 1. The router picks 10 of 512 experts (`ops.route`).
