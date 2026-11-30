@@ -207,7 +207,13 @@ main() {
 	done
 	mkdir -p "$(dirname "$out")"
 	analyzer=$(build_analyzer)
-	work=$(mktemp -d) # Global: the EXIT trap runs after main returns.
+	# On disk, never in /tmp: /tmp is a tmpfs on the factory host, and the copy's zig cache grows
+	# by every mutant's build (14 GB for 51 mutants of src/ops/hyper.zig). That, beside Strata's
+	# 47 GB, was the global OOM of 2026-11-29 that took the loop down.
+	local parent=${TMPDIR:-/tmp}
+	case $parent in /tmp | /tmp/*) parent=$state/tmp ;; esac
+	mkdir -p "$parent"
+	work=$(mktemp -d -p "$parent") # Global: the EXIT trap runs after main returns.
 	trap 'rm -rf "$work"' EXIT
 	tree=$work/tree
 	mkdir -p "$tree"
