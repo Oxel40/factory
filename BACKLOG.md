@@ -2726,7 +2726,7 @@ Read only the 10 chosen experts' rows of the expert stacks, never the whole stac
   line per layer, `ffn <N> route <id> x 10`, after the input line and before the `layer` lines.
 
 ## T-101: The DeltaNet mixer for one token
-status: in-progress
+status: done
 
 Milestone M3. Port `build_layer_attn_linear` (`qwen4exp.cpp:861-987`) for one token from a zero
 state: the qkv and gate projections, the causal conv1d over a zero history (`ops.conv1d`), the L2
