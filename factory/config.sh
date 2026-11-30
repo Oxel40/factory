@@ -49,6 +49,8 @@ NUDGE_QUIET_S=${NUDGE_QUIET_S:-600}
 TIMEOUT_EVALUATOR_S=${TIMEOUT_EVALUATOR_S:-3600}
 TIMEOUT_RETRO_S=${TIMEOUT_RETRO_S:-2400}
 DONE_GRACE_S=${DONE_GRACE_S:-45}
+# A session that ends without its result is resumed once only when this much of its time is left.
+RESUME_MIN_S=${RESUME_MIN_S:-300}
 # Longer than the longest single reply seen (~7 min, T-050's planner) and than one mutation pass
 # (~500 s), the longest command a role is asked to run.
 STALL_S=${STALL_S:-900}

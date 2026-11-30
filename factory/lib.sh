@@ -264,12 +264,30 @@ run_agent() {
 	agent_launch "${launch[@]}" "$(cat "$prompt_file")"
 	local pid=$AGENT_PID started=$SECONDS
 	local status=0 session first_s=${AGENT_NUDGE_FIRST_S:-0} nudge_s=${AGENT_NUDGE_S:-0} nudges=0
+	local resumed=0
 	while :; do
 		status=0
 		agent_watch "$role" "$worktree" "$result" "$((timeout_s - (SECONDS - started)))" \
 			"$pid" "$sessions" "$marker" "$complete_fn" \
 			"$(nudge_left "$nudge_s" "$started")" "$(nudge_left "$first_s" "$started")" ||
 			status=$?
+		# A session that ends its turn without a tool call and without its result is resumed
+		# once, with its context: T-128's evaluator announced its verdict file and stopped (3 of
+		# 12 runs did), and T-099's retro ended on a reply that held only reasoning. A cold retry
+		# cost T-128 ~24 minutes; the T-099 retro had none and was lost. A crashed engine is the
+		# caller's to wait out, not a session to resume.
+		if [ "$status" -eq 1 ] && [ "$resumed" -eq 0 ] &&
+			[ $((timeout_s - (SECONDS - started))) -gt "$RESUME_MIN_S" ] && ! engine_fault; then
+			session=$(find "$sessions" -maxdepth 1 -name '*.jsonl' -newer "$marker" \
+				-printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)
+			if [ -n "$session" ]; then
+				resumed=1
+				log "$role: ended without its result after $((SECONDS - started))s; resuming its session once"
+				agent_launch "${launch[@]}" "$(agent_resume_message "$result")" --session "$session"
+				pid=$AGENT_PID
+				continue
+			fi
+		fi
 		# At most two nudges: the early one, then the half-time one.
 		[ "$status" -eq 4 ] && [ "$nudges" -lt 2 ] || break
 		nudges=$((nudges + 1))
@@ -300,6 +318,13 @@ run_agent() {
 	[ "$status" -eq 1 ] && log "$role: exited on its own without its result: $(agent_last_line)"
 	log "$role: finished with status $status (log: $log_file)"
 	return $status
+}
+
+# agent_resume_message RESULT: the user message that resumes a session which ended its turn
+# without writing RESULT.
+agent_resume_message() {
+	printf 'Your turn ended, but %s does not exist. Nothing reads your replies: only that file ' "$1"
+	printf 'counts. Continue from where you stopped, write the file with your write tool, then stop.\n'
 }
 
 # agent_launch ROLE WORKTREE MODE RESULT MODEL TOOLS TMP SESSIONS LOG PROMPT [PI_ARG...]: start

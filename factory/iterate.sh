@@ -443,7 +443,35 @@ appendix_problems() {
 					"$(grep -m 1 'error:' <<<"$output" || head -n 1 <<<"$output")"
 		fi
 	done <"$scratch/index"
+	diff_problems "$scratch"
 	rm -rf "$scratch"
+}
+
+# diff_problems DIR: each ```diff fence of appendix_extract's DIR that `git apply` refuses against
+# the task's tree, with git's first complaint. T-131's seven diff fences each lacked the `@@` line
+# of their first hunk; the plan passed with no problem and plan_apply skipped all seven, so the
+# implementer typed them out by hand. A diff of a file another appendix writes whole is plan_apply's
+# second step, after that file exists, and is not checked here.
+diff_problems() {
+	local dir=$1 patch k paths output path
+	for patch in "$dir"/diff-*.patch; do
+		[ -e "$patch" ] || continue
+		k=${patch##*/diff-}
+		k=${k%.patch}
+		paths=$(sed -n 's#^+++ [ab]/##p; s#^+++ \(/dev/null\)$#\1#p' "$patch" | grep -v '^/dev/null$' |
+			sort -u || true)
+		while IFS= read -r path; do
+			[ -n "$path" ] && [ ! -e "$WT/$path" ] && grep -qF "$(printf '\t%s\t' "$path")" \
+				"$dir/index" && continue 2
+		done <<<"$paths"
+		output=$(g -C "$WT" apply --check --recount --whitespace=nowarn "$patch" 2>&1) && continue
+		output=${output//"at $patch:"/at line }
+		printf 'the ```diff block %s%s does not apply to the task base: %s; ' "$k" \
+			"${paths:+ ($(sed 's/.*/`&`/' <<<"$paths" | paste -sd, - | sed 's/,/, /g'))}" \
+			"$(grep -m 1 -E 'error|fatal' <<<"$output" || head -n 1 <<<"$output")"
+		printf 'every hunk opens with its own `@@ -a,b +c,d @@` line: run `git apply --check` '
+		printf 'on each fence in the scratch tree before you paste it\n'
+	done
 }
 
 # comment_cut FILE [BASE]: each block of comment-only lines whose last line ends without closing
