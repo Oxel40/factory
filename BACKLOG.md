@@ -2719,10 +2719,11 @@ Read only the 10 chosen experts' rows of the expert stacks, never the whole stac
 
 ### Acceptance
 - Unit tests on synthetic weights of a few experts, including two experts with equal scores.
-- On the real model, the experts chosen for layer 0 at position 0 equal the reference's routing
-  dump (`fitness/holistic/m3/README.md`), given the reference's residual as input. The plan shows
-  the probe.
-- Wired into `app forward` so the next tasks can use it, even though no layer matches yet.
+- On the real model, layer 0's routing for `hc_init.bin`'s first stream (ten expert ids and ten
+  weights) is pinned in a test as a regression line: our output, not the reference's. The equality
+  with the reference's routing dump is T-102's (`factory/questions/T-100.md`).
+- Wired into `app forward` so the next tasks can use it, even though no layer matches yet: one
+  line per layer, `ffn <N> route <id> x 10`, after the input line and before the `layer` lines.
 
 ## T-101: The DeltaNet mixer for one token
 status: in-progress
@@ -2753,6 +2754,9 @@ Use the M2 hyper-connection ops. `app forward` runs layer 0 for real.
 - **`app forward --check` reports layer 0 within tolerance of the reference.** The humans fix the
   tolerance from the measured error (the plan states it). The reference residual after layer 0
   is the target, and the input is our own embedding.
+- The experts layer 0's router picks at position 0, from the FFN input this task produces, equal
+  the reference's routing dump `ffn_moe_topk-0.bin` (`fitness/holistic/m3/README.md`): moved here
+  from T-100, which had no FFN input to give the router (`factory/questions/T-100.md`).
 - Layers 1 and 2 run too, and the plan reports their errors (PLE is missing at layer 1, so that
   one may not match yet).
 - A unit test runs the whole layer on a synthetic two-stream, small-width model.
