@@ -22,7 +22,7 @@ pub const residual_first_name: []const u8 = "hc_init.bin";
 
 /// Bytes of the longest residual name this reader builds: `l_last-`, the block number, `.bin`.
 /// The reference holds 48 blocks, so two digits is all the number ever is. Units: bytes.
-const residual_name_bytes_max: u64 = 16;
+pub const residual_name_bytes_max: u64 = 16;
 
 /// Bytes of the longest name kept in a `Trace`. The same width `model/weights.zig`'s trace holds.
 /// Units: bytes.

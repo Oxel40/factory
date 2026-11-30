@@ -4,6 +4,7 @@
 
 test {
     _ = @import("model/config.zig");
+    _ = @import("model/delta_net.zig");
     _ = @import("model/forward.zig");
     _ = @import("model/reference.zig");
     _ = @import("model/config_rules.zig");
