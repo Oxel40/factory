@@ -2725,7 +2725,7 @@ Read only the 10 chosen experts' rows of the expert stacks, never the whole stac
 - Wired into `app forward` so the next tasks can use it, even though no layer matches yet.
 
 ## T-101: The DeltaNet mixer for one token
-status: todo
+status: in-progress
 
 Milestone M3. Port `build_layer_attn_linear` (`qwen4exp.cpp:861-987`) for one token from a zero
 state: the qkv and gate projections, the causal conv1d over a zero history (`ops.conv1d`), the L2
