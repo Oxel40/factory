@@ -310,7 +310,7 @@
     },
     {
       "id": "doc-lines-deleted",
-      "description": "Counts the `///` and `//!` lines of src/ and tests/ that the diff against the task base deletes, listed per file; null without a base (FITNESS_MUTATION_BASE). Tracked, never a gate: a comment sweep is paid for deleting comments, and `pub_undocumented` sees only public declarations under src/, so a deleted fact-bearing doc line in tests/ or on a private declaration was invisible to every gate (T-116, T-121). A move or a reworded doc line counts as deleted too; the reviewer reads the list.",
+      "description": "Counts the `///` and `//!` lines of src/ and tests/ that the diff against the task base deletes, listed per file; null without a base (FITNESS_MUTATION_BASE). Tracked, never a gate: a comment sweep is paid for deleting comments, and `pub_undocumented` sees only public declarations under src/, so a deleted fact-bearing doc line in tests/ or on a private declaration was invisible to every gate (T-116, T-121). A reworded doc line counts as deleted; one the diff adds back verbatim anywhere in src/ or tests/ is listed apart as `moved` and not counted (T-132 split a file and showed 56 deletions, 6 real). The reviewer reads the list.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "doc_lines_deleted",
       "op": "track",

@@ -33,6 +33,13 @@
 //!   or `errdefer` that frees. Only calls, `try`, assignments and `defer`/`errdefer` are deleted,
 //!   and only when the statement is alone on its lines: a declaration's uses would stop compiling,
 //!   and `return`, `break` and `continue` are control flow the guard operators already reach.
+//!
+//! And the bug of a switch or a port, which T-131's evaluator planted by hand: `expf(x)` back to
+//! `@exp(x)` left 564 tests green at three of six sites.
+//!
+//! - `call-swap`: a call of a function named after a float builtin (`exp`, or `expf` in the C
+//!   style), `exp.expf(v)`, becomes the builtin, `@exp(v)`; and `@min` and `@max`, `@floor` and
+//!   `@ceil`, `@trunc` and `@round` are swapped. A swap that does not compile counts for nothing.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -102,6 +109,7 @@ fn token_mutants(
     const tree = source.tree;
     assert(token < tree.tokens.len);
     const tag = tree.tokenTag(token);
+    try wrapper_mutant(arena, source, token, mutants);
     const rule = try rule_of(arena, tree, token);
     const with = rule.with orelse return;
     const operator = rule.operator;
@@ -112,6 +120,8 @@ fn token_mutants(
     const arithmetic = tag == .plus or tag == .minus or tag == .asterisk or tag == .slash;
     if (arithmetic and binary(tree, token)) {
         const last = operand_end(tree, token + 1) orelse return;
+        // `a +` at a line's end: a mutant replaces one line, and the operand is on the next.
+        if (line_of_token(source, last) != line_of_token(source, token)) return;
         const drop_end = tree.tokenStart(last) + @as(u32, @intCast(tree.tokenSlice(last).len));
         const drop_start = operator_start(tree, token);
         try mutants.append(arena, try replaced(arena, source, drop_start, drop_end, "", "operand"));
@@ -138,6 +148,7 @@ fn rule_of(arena: std.mem.Allocator, tree: *const Ast, token: Ast.TokenIndex) !R
         .angle_bracket_angle_bracket_left => .{ .with = ">>", .operator = "shift" },
         .angle_bracket_angle_bracket_right => .{ .with = "<<", .operator = "shift" },
         .number_literal => try literal_rule(arena, tree, token),
+        .builtin => .{ .with = builtin_swap(tree.tokenSlice(token)), .operator = "call-swap" },
         .identifier => identifier_rule(tree, token),
         else => .{ .with = null, .operator = "none" },
     };
@@ -245,6 +256,62 @@ fn operator_start(tree: *const Ast, token: Ast.TokenIndex) u32 {
     assert(start > 0); // A binary operator has a left operand before it.
     assert(start < tree.source.len);
     return if (tree.source[start - 1] == ' ') start - 1 else start;
+}
+
+/// The float builtins a wrapper may stand in for: one argument, a float or a vector of floats.
+const float_builtins = [_][]const u8{
+    "sqrt",  "sin", "cos", "tan", "exp", "exp2", "log", "log2", "log10", "floor", "ceil", "trunc",
+    "round", "abs",
+};
+
+/// The builtins that are each other's plausible slip, both ways.
+const builtin_pairs = [_][2][]const u8{
+    .{ "@min", "@max" }, .{ "@floor", "@ceil" }, .{ "@trunc", "@round" },
+};
+
+fn builtin_swap(name: []const u8) ?[]const u8 {
+    assert(name.len > 0);
+    for (builtin_pairs) |pair| {
+        if (std.mem.eql(u8, name, pair[0])) return pair[1];
+        if (std.mem.eql(u8, name, pair[1])) return pair[0];
+    }
+    return null;
+}
+
+/// `exp.expf(v)` as `@exp(v)`: the call of a function named after a float builtin, with the
+/// builtin in its place. The callee is the identifier at `token` and the `a.b.` path before it.
+fn wrapper_mutant(
+    arena: std.mem.Allocator,
+    source: Source,
+    token: Ast.TokenIndex,
+    mutants: *std.ArrayList(Mutant),
+) !void {
+    const tree = source.tree;
+    assert(token < tree.tokens.len);
+    if (tree.tokenTag(token) != .identifier) return;
+    if (token + 1 >= tree.tokens.len or tree.tokenTag(token + 1) != .l_paren) return;
+    if (token > 0 and tree.tokenTag(token - 1) == .keyword_fn) return; // A declaration.
+    const builtin = wrapped_builtin(tree.tokenSlice(token)) orelse return;
+    var first = token;
+    while (first >= 2 and tree.tokenTag(first - 1) == .period and
+        tree.tokenTag(first - 2) == .identifier) first -= 2;
+    assert(first <= token);
+    if (line_of_token(source, first) != line_of_token(source, token)) return;
+    const start = tree.tokenStart(first);
+    const end = tree.tokenStart(token) + @as(u32, @intCast(tree.tokenSlice(token).len));
+    const with = try std.fmt.allocPrint(arena, "@{s}", .{builtin});
+    try mutants.append(arena, try replaced(arena, source, start, end, with, "call-swap"));
+}
+
+/// The float builtin `name` is named after: `exp` for `exp` and for `expf`.
+fn wrapped_builtin(name: []const u8) ?[]const u8 {
+    assert(name.len > 0);
+    for (float_builtins) |builtin| {
+        if (std.mem.eql(u8, name, builtin)) return builtin;
+        if (name.len == builtin.len + 1 and name[builtin.len] == 'f' and
+            std.mem.startsWith(u8, name, builtin)) return builtin;
+    }
+    return null;
 }
 
 fn boolean_flip(name: []const u8) ?[]const u8 {
@@ -647,6 +714,52 @@ test "tests, comptime blocks, test helpers and unary minus are not mutated" {
     ;
     const mutants = try mutants_of(arena_state.allocator(), source);
     try std.testing.expectEqual(@as(usize, 0), mutants.len);
+}
+
+test "a float wrapper becomes its builtin, and min, max, floor and ceil swap" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn expf(x: f32) f32 {
+        \\    return @exp(x);
+        \\}
+        \\fn gate(x: f32, y: f32) f32 {
+        \\    const e = exp.expf(x) + sqrt(y);
+        \\    return @min(@floor(e), 1.0);
+        \\}
+        \\fn expand(x: f32) f32 {
+        \\    return expansion(x);
+        \\}
+    ;
+    const mutants = try mutants_of(arena_state.allocator(), source);
+    const expected = [_]struct { u32, []const u8, []const u8 }{
+        .{ 5, "call-swap", "    const e = @exp(x) + sqrt(y);" },
+        .{ 5, "arithmetic", "    const e = exp.expf(x) - sqrt(y);" },
+        .{ 5, "call-swap", "    const e = exp.expf(x) + @sqrt(y);" },
+        .{ 6, "call-swap", "    return @max(@floor(e), 1.0);" },
+        .{ 6, "call-swap", "    return @min(@ceil(e), 1.0);" },
+    };
+    try std.testing.expectEqual(expected.len, mutants.len);
+    for (expected, mutants) |want, mutant| {
+        try std.testing.expectEqual(want[0], mutant.line);
+        try std.testing.expectEqualStrings(want[1], mutant.operator);
+        try std.testing.expectEqualStrings(want[2], mutant.text);
+    }
+}
+
+test "an operand on the next line is not dropped" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn total(a: u64, b: u64) u64 {
+        \\    return a +
+        \\        b;
+        \\}
+    ;
+    const mutants = try mutants_of(arena_state.allocator(), source);
+    try std.testing.expectEqual(@as(usize, 1), mutants.len);
+    try std.testing.expectEqualStrings("arithmetic", mutants[0].operator);
+    try std.testing.expectEqualStrings("    return a -", mutants[0].text);
 }
 
 test "calls, tries, assignments and defers are deleted whole; declarations and returns are not" {

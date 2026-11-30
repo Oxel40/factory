@@ -12,9 +12,10 @@
 # With FITNESS_MUTATION_BASE set to a revision (the orchestrator sets the task's base), the src/
 # and tests/ lines and golden files changed since it are mutation-tested too (fitness/mutate.sh),
 # once build and tests pass. `mutation_ok` says whether that run finished. `doc_lines_deleted`
-# counts the `///` and `//!` lines of src/ and tests/ that the diff against it deletes (a move
-# counts too), per file in the report: advisory, so a comment sweep that drops a doc comment is
-# seen where `pub_undocumented` cannot look (T-116, T-121: private and tests/ declarations).
+# counts the `///` and `//!` lines of src/ and tests/ that the diff against it deletes and does
+# not add back elsewhere (moves are listed apart), per file in the report: advisory, so a comment
+# sweep that drops a doc comment is seen where `pub_undocumented` cannot look (T-116, T-121:
+# private and tests/ declarations).
 #
 # Once the Debug tests pass, they run again with -Doptimize=ReleaseSafe: `test_releasesafe_ok`.
 # An optimized build can compute differently from Debug (T-111: LLVM folded `@exp` of embedded
@@ -273,15 +274,30 @@ line_citations() {
 }
 
 # doc_deleted: one `path: N` line per Zig file of src/ and tests/ whose `///` or `//!` lines the
-# diff against FITNESS_MUTATION_BASE deletes; empty without a base.
+# diff against FITNESS_MUTATION_BASE deletes, and one `path: moved N` line for those that the
+# diff adds back verbatim (indentation aside) somewhere in src/ or tests/; empty without a base.
+# Each added line answers for one deleted line. T-132's split moved 56 doc lines and deleted none,
+# and the old count handed the reviewer 56 deletions to check. New files count once they are
+# tracked (`git add -N` does it): an untracked file is not in the diff.
 doc_deleted() {
 	[ -n "${FITNESS_MUTATION_BASE:-}" ] || return 0
 	(cd "$project" && git diff -U0 --no-color "$FITNESS_MUTATION_BASE" -- 'src/*.zig' \
 		'tests/*.zig' 2>/dev/null || true) |
-		awk '/^--- a\// { file = substr($0, 7); next }
+		awk 'function text(line) { line = substr(line, 2); sub(/^[ \t]+/, "", line)
+				sub(/[ \t]+$/, "", line); return line }
+			/^--- a\// { file = substr($0, 7); next }
 			/^---/ { file = ""; next }
-			file != "" && /^-[ \t]*\/\/[\/!]/ { deleted[file]++ }
-			END { for (f in deleted) printf "%s: %d\n", f, deleted[f] }' | sort
+			/^\+\+\+/ { next }
+			/^\+[ \t]*\/\/[\/!]/ { added[text($0)]++; next }
+			file != "" && /^-[ \t]*\/\/[\/!]/ { n++; where[n] = file; line[n] = text($0) }
+			END {
+				for (i = 1; i <= n; i++) {
+					if (added[line[i]] > 0) { added[line[i]]--; moved[where[i]]++ }
+					else deleted[where[i]]++
+				}
+				for (f in deleted) printf "%s: %d\n", f, deleted[f]
+				for (f in moved) printf "%s: moved %d\n", f, moved[f]
+			}' | sort
 }
 
 # pub_undocumented: the public declarations under src/ with no `///` doc comment directly above,
@@ -408,7 +424,8 @@ main() {
 	doc_deleted >"$work/doc-deleted.txt"
 	local doc_lines_deleted=null
 	[ -n "${FITNESS_MUTATION_BASE:-}" ] &&
-		doc_lines_deleted=$(awk '{ n += $NF } END { print n + 0 }' "$work/doc-deleted.txt")
+		doc_lines_deleted=$(awk '$2 ~ /^[0-9]+$/ { n += $2 } END { print n + 0 }' \
+			"$work/doc-deleted.txt")
 
 	local manifest_hash analyzer_hash
 	manifest_hash=$(sha256sum "$manifest" | cut -c 1-12)
