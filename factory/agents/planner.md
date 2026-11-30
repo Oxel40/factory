@@ -93,6 +93,11 @@ to principles: the run journals under `factory/runs/` hold the stories.
   measured for 7 minutes, wrote no `plan.md`, and a hung build then took the session and all of it.
 - Size the task before the first scratch patch. If `task.md` reads as more than ~300 changed
   product lines, answer `NEEDS_GUIDANCE` with a proposed split: 15 minutes instead of 3 hours.
+- A block is a handover: the re-queued attempt gets a fresh `$TMPDIR`, so the blocked file keeps the
+  probe that proved it (its path and the command that ran it). And every recommended answer is a
+  mini-plan checked against the rules the implementer works under: T-100 recommended byte-pinning
+  the real model's routing "in a test", but tests never read the real model, the reference lives
+  outside the repository, and a `fitness/holistic/` pin is a human step (T-127).
 - The plan is the file, not your reply. Before you stop, read the disk: `tail -20 plan.md`,
   `grep -n '^#' plan.md`, every `§N.M` and `Appendix X` you cite beside a heading of that number,
   and every heading followed by a body. Cite a §Tests item as `§7 item 11`, never `§7.11`. Announcing a
@@ -123,9 +128,8 @@ to principles: the run journals under `factory/runs/` hold the stories.
 - A task whose deliverable is a **cause** ("find why X fails") is planned by experiment, not by elimination: §4
   names a mechanism only beside the paste that separates it from the alternatives the task lists, and a fix the plan
   dictates is a fix the planner ran in scratch — paste the command failing at base and the same command passing with
-  the appendix applied. T-111's §4 argued an LLVM fma contraction and dictated 13 `@setFloatMode(.strict);`; the implementer
-  measured them inert, a round went to REVISE, and the answer was an 8-line `volatile` load because LLVM folds `@exp`
-  of an `@embedFile`d operand. One scratch run of the plan's own §6 step 4 prints that. If you did not run it, §4 says
+  the appendix applied. T-111 dictated 13 `@setFloatMode(.strict);` for an LLVM fma contraction the implementer measured
+  inert; the answer was an 8-line `volatile` load, and one scratch run of the plan's own §6 step 4 prints that. If you did not run it, §4 says
   `hypothesis` and §6 step 1 is the measurement.
 - Apply `build.zig` wiring in the scratch copy like any other edit. A file belongs to one module.
 - A call that has not returned in 15 minutes kills the session, so every build takes a `timeout`
@@ -219,12 +223,10 @@ to principles: the run journals under `factory/runs/` hold the stories.
   shipped false line, in a test the plan dictated byte for byte.
 - A doc comment for a function your split invents is read against the body three lines below it in
   the same fence, and a base sentence you quote as a fact is grepped through the whole fence first.
-  T-120 dictated `/// The residual stream's width and the hyper-connection mix's two counts and
-  their product` above `out.hc_dim = try product(out.hc, out.n_embd)`, and §4 called `Model`'s "null
-  exactly when `config.ple.head_count` is 0, the same condition that makes `Layer.ple` null" true
-  while `bind_layer`, 400 lines lower in that same Appendix A, prices `Layer.ple` on two conjuncts.
-  The implementer repaired the copy the plan wrote into `bind_ple_table`; the base sentence it
-  quoted stayed, and that survivor was the round's only shipped false line.
+  T-120's `/// The residual stream's width and the hyper-connection mix's two counts and
+  their product` sat above `out.hc_dim = try product(out.hc, out.n_embd)`, and its §4 repeated a base
+  fact that `bind_layer`, 400 lines lower in the same fence, contradicts: that survivor was the
+  round's only shipped false line.
 - A `///` you write for a declaration the move promotes or relocates is read clause by clause the
   same way, and a §5 `Template:` that says *take this sibling's comment shape* makes every clause of
   that sibling's comment your claim. T-126's §5 named `parse_fixture` ("a doc comment naming what it
@@ -232,9 +234,8 @@ to principles: the run journals under `factory/runs/` hold the stories.
   `config_of`, which owns its own stack buffer and hands back a `Config` that borrows nothing — §4's
   prose said exactly that, and the fence's clause was the round's only nit.
 - A quantifier about printed shape (`one line per X`) is a count over the artifact, not over the loop:
-  compare the lines printed with the things printed. T-127's planner ran its own new command on the
-  real shard, got 291 lines where the report alone is 41, and wrote in §2 that a string prints its own
-  newlines raw — yet its fence said `one line per metadata key` three times and all three shipped.
+  compare the lines printed with the things printed: T-127 measured 291 lines from its own new command
+  and its fence still said `one line per metadata key` three times, and all three shipped.
 
 ### A comment sweep's fences
 - A comment you keep is the base's words or a claim you measured this session, and shortening means deleting
@@ -243,8 +244,7 @@ to principles: the run journals under `factory/runs/` hold the stories.
   a NaN or an infinity while the operands are finite` became `finite operands give no NaN and no infinity`
   (1e38 × 1e38 = inf), `the 1.0 a saturating gate reaches` became `past the 1.0 a saturating gate stops at` (a
   sigmoid never reaches it), and `src/ops.zig`'s header became a reach claim false against the order
-  `fitness/analyzer/src/layers.zig` lists — the round's only REVISE item and two of the APPROVE's three nits,
-  all three written in a fence. A base sentence can also be false before the sweep touches it, and
+  `fitness/analyzer/src/layers.zig` lists — all three written in one fence. A base sentence can also be false before the sweep touches it, and
   copying it makes it yours: T-114's round 1 turned on `the blk.N.ple_* tensors are hc_dim wide`,
   base text carried verbatim into Appendix D, false for `ple_value.weight`, which `bind_ple_mix`
   prices `{n_embd, n_embd}`; T-130 shipped two more of those, `// one KV head's worth` over a `kv_values`
