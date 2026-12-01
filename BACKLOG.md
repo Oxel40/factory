@@ -2738,7 +2738,7 @@ the output projection. Keep the state in a struct the caller owns: M4 carries it
 - Wired into `app forward` for DeltaNet layers.
 
 ## T-102: One whole layer: hyper-connections around the mixer and the FFN
-status: in-progress
+status: done
 
 Milestone M3. Assemble a DeltaNet layer as Strata's layer loop does (`qwen4exp.cpp:394-443`):
 1. `hc` mix with the attention weights.
