@@ -1,0 +1,1 @@
+- 13:27:52Z started T-102: One whole layer: hyper-connections around the mixer and the FFN (branch factory/T-102-20261201T132746Z, base 6cefbab2c719)
