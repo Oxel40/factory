@@ -1327,8 +1327,8 @@ fn write_routing(
 /// already holds, replacing the list `write_capture` wrote. The files are read back rather than
 /// re-encoded, so a digest always describes the bytes on disk.
 fn write_digest_list(io: std.Io, tmp: *std.testing.TmpDir, names: []const []const u8) !void {
-    var list_buffer: [88 * 5]u8 = undefined; // a row is 69 bytes plus the name; five rows fit
-    assert(names.len <= 5); // the buffer above is priced for five rows
+    var list_buffer: [88 * 7]u8 = undefined; // a row is 69 bytes plus the name; seven rows fit
+    assert(names.len <= 7); // the buffer above is priced for seven rows
     var end: u64 = 0;
     for (names) |name| {
         // The widest residual the command reads at all, in bytes: no capture file these tests
@@ -1778,45 +1778,103 @@ fn image_attention_rows(comptime layer: []const u8) [10]Image_row {
     };
 }
 
-/// Test helper: block 0's nine DeltaNet tensors, over the fixture mixer's bytes with the identity
-/// output projection, so what the gated norm leaves reaches the residual.
-const image_delta_rows: [9]Image_row = .{
-    .{ .name = image_name("0", "attn_qkv.weight"), .dims = .{ 2, 6, 1, 1 }, .bytes = &qkv_bytes },
-    .{ .name = image_name("0", "attn_gate.weight"), .dims = .{ 2, 2, 1, 1 }, .bytes = &gate_bytes },
-    .{
-        .name = image_name("0", "ssm_conv1d.weight"),
-        .dims = .{ 2, 6, 1, 1 },
-        .bytes = &conv_bytes,
-    },
-    .{ .name = image_name("0", "ssm_dt.bias"), .dims = .{ 1, 1, 1, 1 }, .bytes = &dt_bias_bytes },
-    .{
-        .name = image_name("0", "ssm_alpha.weight"),
-        .dims = .{ 2, 1, 1, 1 },
-        .bytes = &alpha_bytes,
-    },
-    .{ .name = image_name("0", "ssm_beta.weight"), .dims = .{ 2, 1, 1, 1 }, .bytes = &beta_bytes },
-    .{ .name = image_name("0", "ssm_a"), .dims = .{ 1, 1, 1, 1 }, .bytes = &a_bytes },
-    .{ .name = image_name("0", "ssm_norm.weight"), .dims = .{ 2, 1, 1, 1 }, .bytes = &norm_bytes },
-    .{ .name = image_name("0", "ssm_out.weight"), .dims = .{ 2, 2, 1, 1 }, .bytes = &open_bytes },
-};
+/// Test helper: block `layer`'s nine DeltaNet tensors, over the fixture mixer's bytes with the
+/// identity output projection, so what the gated norm leaves reaches the residual.
+fn image_delta_rows(comptime layer: []const u8) [9]Image_row {
+    const rows: [9]Image_row = .{
+        .{
+            .name = image_name(layer, "attn_qkv.weight"),
+            .dims = .{ 2, 6, 1, 1 },
+            .bytes = &qkv_bytes,
+        },
+        .{
+            .name = image_name(layer, "attn_gate.weight"),
+            .dims = .{ 2, 2, 1, 1 },
+            .bytes = &gate_bytes,
+        },
+        .{
+            .name = image_name(layer, "ssm_conv1d.weight"),
+            .dims = .{ 2, 6, 1, 1 },
+            .bytes = &conv_bytes,
+        },
+        .{
+            .name = image_name(layer, "ssm_dt.bias"),
+            .dims = .{ 1, 1, 1, 1 },
+            .bytes = &dt_bias_bytes,
+        },
+        .{
+            .name = image_name(layer, "ssm_alpha.weight"),
+            .dims = .{ 2, 1, 1, 1 },
+            .bytes = &alpha_bytes,
+        },
+        .{
+            .name = image_name(layer, "ssm_beta.weight"),
+            .dims = .{ 2, 1, 1, 1 },
+            .bytes = &beta_bytes,
+        },
+        .{ .name = image_name(layer, "ssm_a"), .dims = .{ 1, 1, 1, 1 }, .bytes = &a_bytes },
+        .{
+            .name = image_name(layer, "ssm_norm.weight"),
+            .dims = .{ 2, 1, 1, 1 },
+            .bytes = &norm_bytes,
+        },
+        .{
+            .name = image_name(layer, "ssm_out.weight"),
+            .dims = .{ 2, 2, 1, 1 },
+            .bytes = &open_bytes,
+        },
+    };
+    // The nine tensors are the shapes `tiny_derived` prices: `qkv`'s rows are the convolution's
+    // channels, and `out` reads a row of `value_dim`.
+    assert(rows[0].dims[1] == tiny_derived.conv_columns);
+    assert(rows[2].dims[1] == tiny_derived.conv_columns);
+    assert(rows[8].dims[0] == tiny_derived.value_dim);
+    return rows;
+}
+
+/// Test helper: the eight mix tensors of block `layer`, with both of that block's norms weighing
+/// every element of the wide row by one. The row the mixer reads and the row the router read are
+/// then not all zeros: the block leaves a state behind for the next one, and its gate keeps the
+/// experts its own router rows single out.
+fn image_mix_rows_normed(comptime layer: []const u8) [8]Image_row {
+    var rows: [8]Image_row = image_mix_rows(layer);
+    assert(rows[0].dims[0] == 8 and rows[4].dims[0] == 8); // both norms, wide as `hc_dim`
+    rows[0].bytes = &norm_ones_bytes; // `hc_attn_norm.weight`, the first of the eight
+    rows[4].bytes = &norm_ones_bytes; // `hc_ffn_norm.weight`, the fifth
+    return rows;
+}
+
+/// The wide row's norm weight: one value per element of the image's `hc_dim` of 8.
+const norm_ones_bytes: [8 * 4]u8 = tensor_bytes(&@as([8]f32, @splat(1.0)));
 
 /// The image's tensor table, in the order the data section holds it: the model's own tensors, then
 /// block 0 (the DeltaNet mixer), then block 1 (full attention). `image_block_one_row` is where a
 /// table stops short of block 1, which is a file with no weights for that block.
 const image_rows = image_model_rows ++
-    image_mix_rows("0") ++ image_ffn_rows("0", block_zero_logits) ++ image_delta_rows ++
+    image_mix_rows("0") ++ image_ffn_rows("0", block_zero_logits) ++ image_delta_rows("0") ++
     image_mix_rows("1") ++ image_ffn_rows("1", block_one_logits) ++ image_attention_rows("1");
 const image_block_one_row: u64 = image_model_rows.len + image_mix_rows("0").len +
-    image_ffn_rows("0", block_zero_logits).len + image_delta_rows.len;
+    image_ffn_rows("0", block_zero_logits).len + image_delta_rows("0").len;
+
+/// A second table, walked by its own test below: three blocks with `full_attention_interval` 3, the
+/// count `validate` insists divides `block_count`, so the first two blocks bind the recurrent mixer
+/// and the third binds full attention, and each of those two norms the wide row into both of its
+/// mixes. Two blocks that each run a whole layer is where the walk hands one block's ids and
+/// expected ids a window of their own, and the attention block after them is where a route line and
+/// a layer line carry nothing at all.
+const image_rows_two_delta = image_model_rows ++
+    image_mix_rows_normed("0") ++ image_ffn_rows("0", block_zero_logits) ++ image_delta_rows("0") ++
+    image_mix_rows_normed("1") ++ image_ffn_rows("1", block_one_logits) ++ image_delta_rows("1") ++
+    image_mix_rows("2") ++ image_ffn_rows("2", block_one_logits) ++ image_attention_rows("2");
 
 /// The image's router rows, three rows of two per block: the row of expert `e` holds `logits[e]`
-/// and a zero, so over a stream whose first value is `v` the three logits are the elements of these
-/// rows times `v`. Block 0 routes over the row the token embedding writes and keeps expert 1, then
-/// expert 0, the lower of the two that tie at nothing; block 1 routes over what block 0's mixer
-/// left in stream 0, and two of its gate rows tie for first, so the gate keeps them in index order.
-/// The route lines these produce are pinned by the walk test below.
-const block_zero_logits: [3]f32 = .{ 0, 1, 0 }; // logits 0, v, 0: the ids kept are 1 then 0
-const block_one_logits: [3]f32 = .{ 1, 0, 1 }; // logits v, 0, v: a tie for first, ids 0 then 2
+/// and a zero, so over a mean row whose first value is `v` the three logits are the elements of
+/// these rows times `v`. Where the mix left `v` at zero every logit ties and the gate keeps the
+/// lower expert indices first; where the mix normed its row `v` is above zero, and the one logit
+/// above zero singles its expert out first. Each walk test below pins the pair its block's own gate
+/// kept: `0x1` over the un-normed image, `1x0` and `2x0` over the normed one.
+const block_zero_logits: [3]f32 = .{ 0, 1, 0 }; // the middle expert leads once the row is normed
+const block_one_logits: [3]f32 = .{ 0, 0, 1 }; // and the last one, once that row is normed
 
 /// Test helper: the offset a tensor starts at when the data section has used `used` bytes: the next
 /// multiple of the alignment the file declares. The rule `gguf/tensor_info.zig`'s `data_start`
@@ -1825,17 +1883,53 @@ fn image_data_start(used: u64) u64 {
     return gguf_tensor_info.data_start(used, gguf_file.alignment_default);
 }
 
-/// Test helper: bytes the widest image's data section holds, walked the way `image_file` walks it.
-/// Units: bytes.
-const image_data_bytes_max: u64 = blk: {
+/// Test helper: bytes the data section of a tensor table holds: every row placed after the aligned
+/// end of the one before it. Units: bytes.
+fn image_data_bytes(rows: []const Image_row) u64 {
+    @setEvalBranchQuota(20000); // the comptime walk over the widest table's rows
+    assert(rows.len > 0); // a table of no tensors places no section at all
     var used: u64 = 0; // units: bytes of the section the walk has placed
-    for (image_rows) |row| used = image_data_start(used) + @as(u64, row.bytes.len);
-    break :blk used;
-};
-/// Test helper: bytes of the buffer the image is written into: its metadata, its infos, the padding
-/// before its data section and the section itself. It is the widest image's own length, so the test
-/// that writes that image finds a buffer one byte off the run.
+    for (rows) |row| used = image_data_start(used) + @as(u64, row.bytes.len);
+    assert(used >= @as(u64, rows.len) * 4); // every row of the table weighs at least one value
+    return used;
+}
+
+/// Test helper: bytes the widest of the two images above holds in its data section. Units: bytes.
+const image_data_bytes_max: u64 = @max(
+    image_data_bytes(&image_rows),
+    image_data_bytes(&image_rows_two_delta),
+);
+/// Test helper: the capacity, in bytes, of the buffer the first of the two images above is written
+/// into: its metadata, its infos, the padding before its data section and the section itself.
 const image_file_bytes_max: u64 = 8132;
+
+/// Test helper: bytes of the buffer the two-recurrent-block image is written into. Units: bytes.
+const image_two_delta_file_bytes_max: u64 = 11268;
+
+/// Test helper: the wide residual each recurrent block of that image leaves, and the experts each
+/// block's gate kept. The capture's `l_last-N.bin` and `ffn_moe_topk-N.bin` hold them, so that
+/// block's own two lines print a distance of zero and the word `match`. The residuals are hex float
+/// literals because they are the bits this fixture's layer leaves, and those lines compare them
+/// element for element.
+const two_delta_after_0: [8]f32 = .{
+    0x1.7de25ep0, 0x1.5e77fp1, 0x1.7de25ep0, 0x1.5e77fp1,
+    0x1.7de25ep0, 0x1.5e77fp1, 0x1.7de25ep0, 0x1.5e77fp1,
+};
+const two_delta_after_1: [8]f32 = .{
+    0x1.fb17b2p0, 0x1.bd52bap1, 0x1.fb17b2p0, 0x1.bd52bap1,
+    0x1.fb17b2p0, 0x1.bd52bap1, 0x1.fb17b2p0, 0x1.bd52bap1,
+};
+const two_delta_ids_0: [2]u32 = .{ 1, 0 };
+const two_delta_ids_1: [2]u32 = .{ 2, 0 };
+
+comptime {
+    // What makes that walk measure the windows at all: the second block moved the residual again,
+    // and its gate kept a different pair, so reading one block's window at another block's offset
+    // meets a capture that does not hold it.
+    assert(two_delta_after_0[0] != two_delta_after_1[0]);
+    assert(two_delta_after_0[1] != two_delta_after_1[1]);
+    assert(!std.mem.eql(u32, &two_delta_ids_0, &two_delta_ids_1));
+}
 
 /// Test helper: the metadata the image declares: the architecture, the 26 `qwen4exp.*` counts
 /// `model/config.zig` reads, and one entry more, which `from_metadata` asserts a file holds. The
@@ -1843,10 +1937,13 @@ const image_file_bytes_max: u64 = 8132;
 /// the ones the table above holds dimensions for: an embedding of 2 over 4 streams of a low rank
 /// of 1, one key head and one value head of one element each, one DeltaNet mixer of 6 channels
 /// and 2 taps over a state of 2 by 2, and three experts of two values each, two of them kept.
-fn add_image_metadata(builder: *gguf_builder.Builder) !void {
+/// `interval` is `full_attention_interval`, the count that decides which blocks bind a
+/// full-attention mixer: every `interval`-th block, counting from one. `count` is `block_count`,
+/// which `validate` insists the interval divides.
+fn add_image_metadata(builder: *gguf_builder.Builder, count: i32, interval: i32) !void {
     try builder.add_string("general.architecture", "qwen4exp");
     try builder.add_string("general.name", "tiny");
-    try builder.add_int("qwen4exp.block_count", i32, 2);
+    try builder.add_int("qwen4exp.block_count", i32, count);
     try builder.add_int("qwen4exp.context_length", i32, 32);
     try builder.add_int("qwen4exp.embedding_length", i32, 2);
     try builder.add_int("qwen4exp.attention.head_count", i32, 1);
@@ -1861,7 +1958,7 @@ fn add_image_metadata(builder: *gguf_builder.Builder) !void {
     try builder.add_int("qwen4exp.expert_used_count", i32, 2);
     try builder.add_int("qwen4exp.expert_feed_forward_length", i32, 2);
     try builder.add_int("qwen4exp.expert_shared_feed_forward_length", i32, 1);
-    try builder.add_int("qwen4exp.full_attention_interval", i32, 2);
+    try builder.add_int("qwen4exp.full_attention_interval", i32, interval);
     try builder.add_int("qwen4exp.ssm.conv_kernel", i32, 2);
     try builder.add_int("qwen4exp.ssm.state_size", i32, 2);
     try builder.add_int("qwen4exp.ssm.group_count", i32, 1);
@@ -1880,13 +1977,13 @@ const image_metadata_count: u64 = 28;
 /// Test helper: the image file: `rows` as its tensor table, each row at its own aligned offset in
 /// the data section, over the metadata above. The answer views `buffer`, which the caller keeps
 /// alive.
-fn image_file(buffer: []u8, rows: []const Image_row) ![]const u8 {
+fn image_file(buffer: []u8, rows: []const Image_row, count: i32, interval: i32) ![]const u8 {
     var builder: gguf_builder.Builder = try gguf_builder.Builder.init(
         buffer,
         rows.len,
         image_metadata_count,
     );
-    try add_image_metadata(&builder);
+    try add_image_metadata(&builder, count, interval);
 
     var used: u64 = 0; // units: bytes of the data section the walk has placed
     for (rows) |row| {
@@ -1921,6 +2018,7 @@ fn image_file(buffer: []u8, rows: []const Image_row) ![]const u8 {
 const image_paths = struct {
     shard: []const u8,
     reference: []const u8,
+    image_bytes: u64, // units: bytes of the image written as the shard
 };
 
 /// Test helper: the image built from `rows`, written as the capture's shard, and the two paths
@@ -1932,11 +2030,14 @@ fn write_image_capture(
     shard_buffer: []u8,
     reference_buffer: []u8,
     rows: []const Image_row,
+    count: i32,
+    interval: i32,
 ) !image_paths {
-    const image: []const u8 = try image_file(buffer, rows);
+    const image: []const u8 = try image_file(buffer, rows, count, interval);
     try captured.dir.writeFile(io, .{ .sub_path = gguf_testing.fixture_shard_name, .data = image });
     return .{
         .shard = gguf_testing.tmp_path(shard_buffer, captured, gguf_testing.fixture_shard_name),
+        .image_bytes = image.len,
         .reference = std.fmt.bufPrint(
             reference_buffer,
             "{s}/{s}",
@@ -1947,14 +2048,15 @@ fn write_image_capture(
 
 /// Test helper: the whole command over the image above, with a capture whose `l_last-0.bin` holds
 /// the residual block 0 leaves and whose `ffn_moe_topk-0.bin` holds `recorded` as the experts block
-/// 0's gate kept. The capture directory and the file buffers live here, and the walk is over before
-/// the helper returns.
+/// 0's gate kept -- or, when `recorded` is null, no routing file at all, which is a capture that
+/// recorded no route for a block this build runs a layer over. The capture directory and the file
+/// buffers live here, and the walk is over before the helper returns.
 fn walk_image_capture(
     io: std.Io,
     alloc: std.mem.Allocator,
     printed: *Writer,
     refused: *Writer,
-    recorded: []const u32,
+    recorded: ?[]const u32,
 ) !void {
     var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
     defer captured_dir.cleanup();
@@ -1973,13 +2075,18 @@ fn walk_image_capture(
     // streams, so the residual it hands the next block is that same one.
     const after: [8]f32 = .{ 1, 2, 1, 2, 1, 2, 1, 2 }; // 4 streams of the row 1 2
     try write_layer_residual(io, &captured_dir, 0, &after);
-    try write_routing(io, &captured_dir, 0, recorded);
-    try write_digest_list(io, &captured_dir, &[_][]const u8{
+    var names: [4][]const u8 = .{
         model_reference.residual_first_name,
         model_reference.token_list_name,
         "l_last-0.bin",
         "ffn_moe_topk-0.bin",
-    });
+    };
+    var listed: u64 = 3; // units: capture files written, before any routing file
+    if (recorded) |ids| { // the capture's own record of the experts this block's gate kept
+        try write_routing(io, &captured_dir, 0, ids);
+        listed += 1;
+    }
+    try write_digest_list(io, &captured_dir, names[0..listed]);
 
     var file_buffer: [image_file_bytes_max]u8 = undefined;
     var shard_buffer: [gguf_model.path_bytes_max]u8 = undefined;
@@ -1991,6 +2098,8 @@ fn walk_image_capture(
         &shard_buffer,
         &reference_buffer,
         &image_rows,
+        2,
+        2,
     );
 
     try check_model(
@@ -2001,6 +2110,126 @@ fn walk_image_capture(
         printed,
         refused,
     );
+}
+
+/// Test helper: the whole command over the two-recurrent-block table, with a capture holding the
+/// wide residual each block's layer leaves and the experts each block's gate kept. The capture
+/// directory and the file buffers live here, and the walk is over before the helper returns.
+fn walk_two_delta_capture(
+    io: std.Io,
+    alloc: std.mem.Allocator,
+    printed: *Writer,
+    refused: *Writer,
+) !void {
+    var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer captured_dir.cleanup();
+
+    const streams: u64 = 4; // the model's hyper-connection count, which the image declares
+    const row: [2]f32 = .{ 1, 2 }; // `token_embd.weight`'s row 7, the token the capture names
+    try write_capture(io, &captured_dir, &row, streams, 7);
+    try write_layer_residual(io, &captured_dir, 0, &two_delta_after_0);
+    try write_layer_residual(io, &captured_dir, 1, &two_delta_after_1);
+    try write_routing(io, &captured_dir, 0, &two_delta_ids_0);
+    try write_routing(io, &captured_dir, 1, &two_delta_ids_1);
+    try write_digest_list(io, &captured_dir, &[_][]const u8{
+        model_reference.residual_first_name,
+        model_reference.token_list_name,
+        "l_last-0.bin",
+        "l_last-1.bin",
+        "ffn_moe_topk-0.bin",
+        "ffn_moe_topk-1.bin",
+    });
+
+    var file_buffer: [image_two_delta_file_bytes_max]u8 = undefined;
+    var shard_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    var reference_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    const paths: image_paths = try write_image_capture(
+        io,
+        &captured_dir,
+        &file_buffer,
+        &shard_buffer,
+        &reference_buffer,
+        &image_rows_two_delta,
+        3,
+        3,
+    );
+    // Pinned to the fixture: the image this table builds is exactly as long as the buffer it was
+    // built into, so that constant is the table's size and not slack above it.
+    assert(paths.image_bytes == image_two_delta_file_bytes_max);
+
+    try check_model(
+        io,
+        alloc,
+        .{ .reference = paths.reference, .json = false },
+        paths.shard,
+        printed,
+        refused,
+    );
+}
+
+test "two recurrent blocks walk, and each block's own ids meet its own capture" {
+    // Block 1 is recurrent too here (`full_attention_interval` 3 over three blocks), and both
+    // blocks norm the wide row into both of their mixes, so the walk runs a whole layer over each
+    // of them and each block's gate answers on a row of its own. The capture holds both residuals
+    // and both lists of experts, so the two route lines and the two layer lines of those blocks
+    // carry a distance of zero and the word `match`, and the attention block that follows them
+    // answers `missing` twice.
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+
+    var out_list: std.ArrayList(u8) = .empty;
+    var out: Writer = try capture(&out_list);
+    var refused_list: std.ArrayList(u8) = .empty;
+    var refused: Writer = try capture(&refused_list);
+
+    try walk_two_delta_capture(io, alloc, &out, &refused);
+
+    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer printed.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "input max_abs 0e0 rel_l2 0e0\n" ++
+            "ffn 0 route 1x0 x 2 match\n" ++ // block 0's gate, and the capture's are the same pair
+            "ffn 1 route 2x0 x 2 match\n" ++ // block 1's own gate kept a different pair
+            "ffn 2 route  x 0 missing\n" ++ // no FFN ran for the block this build skips
+            "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++ // its state left the next block nothing to carry
+            "layer 2 missing\n" ++
+            "logits missing\n",
+        printed.items,
+    );
+    var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
+    defer refused_written.deinit(alloc);
+    try std.testing.expectEqualStrings("", refused_written.items);
+}
+
+test "a block this build runs a layer over, with no routing in the capture, says missing" {
+    // The digest list of the two-block image's capture leaves `ffn_moe_topk-0.bin` out altogether:
+    // the gate still kept its two experts, and there is nothing to compare them with, so the line
+    // names the ids and their count and answers `missing` instead of a verdict.
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+
+    var out_list: std.ArrayList(u8) = .empty;
+    var out: Writer = try capture(&out_list);
+    var refused_list: std.ArrayList(u8) = .empty;
+    var refused: Writer = try capture(&refused_list);
+
+    try walk_image_capture(io, alloc, &out, &refused, null);
+
+    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer printed.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "input max_abs 0e0 rel_l2 0e0\n" ++
+            "ffn 0 route 0x1 x 2 missing\n" ++ // the ids stand; no capture file names them
+            "ffn 1 route  x 0 missing\n" ++
+            "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
+            "layer 1 missing\n" ++
+            "logits missing\n",
+        printed.items,
+    );
+    var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
+    defer refused_written.deinit(alloc);
+    try std.testing.expectEqualStrings("", refused_written.items);
 }
 
 test "the command walks two blocks: the mixer prints numbers, the attention block says missing" {
@@ -2097,6 +2326,8 @@ test "a model whose file stops short of a block frees the walk's list of checkpo
         &shard_buffer,
         &reference_buffer,
         image_rows[0..image_block_one_row],
+        2,
+        2,
     );
 
     var out_list: std.ArrayList(u8) = .empty;
@@ -2129,7 +2360,7 @@ test "the image declares the config numbers that price its tensors" {
     // because the tensors above are priced from the metadata that holds them.
     const alloc = std.testing.allocator;
     var buffer: [image_file_bytes_max]u8 = undefined;
-    const image: []const u8 = try image_file(&buffer, &image_rows);
+    const image: []const u8 = try image_file(&buffer, &image_rows, 2, 2);
     const image_bytes: u64 = @intCast(image.len);
     try std.testing.expectEqual(@as(u64, image_file_bytes_max), image_bytes); // the buffer is exact
     var parsed: gguf_file.File = try gguf_file.parse(alloc, image);
@@ -2189,6 +2420,8 @@ test "the command's walk frees everything it allocated when one of those allocat
         &shard_buffer,
         &reference_buffer,
         &image_rows,
+        2,
+        2,
     );
     try std.testing.checkAllAllocationFailures(
         std.testing.allocator,

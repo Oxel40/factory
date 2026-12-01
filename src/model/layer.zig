@@ -302,6 +302,13 @@ fn config_used(comptime used: u32) model_config.Config {
 
 const keep_two: model_config.Config = config_used(2);
 
+comptime {
+    // `Binder.price_experts` prices `ff_expert` and `ff_shared` from these two config keys, so the
+    // fixture's `Derived` and its config cannot state two different pairs of FFN widths.
+    assert(keep_two.expert_feed_forward_length == small.ff_expert);
+    assert(keep_two.expert_shared_feed_forward_length == small.ff_shared);
+}
+
 const layer_shape: Shape = shape(&small);
 const mixer_shape: model_delta_net.Shape = model_delta_net.shape(&small);
 const ffn_shape: model_ffn.Shape = model_ffn.shape(&keep_two, &small);
