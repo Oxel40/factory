@@ -1,0 +1,11 @@
+- 18:57:06Z started T-100: The MoE FFN for one token (branch factory/T-100-20261130T185700Z, base bcc380aac8ce)
+- 20:57:15Z round 1: builder timed out
+- 20:57:15Z round 1: plan.md fails 1 document check(s): the ```fitness-prediction block is not a JSON object of numbers
+- 20:57:48Z round 1: fitness gates failed
+- 22:17:56Z round 2: implementer timed out
+- 22:21:08Z round 2: fitness gates pass
+- 22:57:40Z round 2: evaluator verdict REVISE
+- 23:50:04Z round 3: fitness gates pass
+- 00:04:04Z round 3: evaluator verdict REVISE
+- 00:30:41Z round 4: fitness gates pass
+- 00:44:58Z round 4: evaluator verdict APPROVE

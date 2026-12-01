@@ -14,6 +14,7 @@ const gguf_tensor_info = @import("../gguf/tensor_info.zig"); // test-only: the s
 const gguf_testing = @import("../gguf/testing.zig"); // test-only: the fixture path these tests open
 const model_config = @import("../model/config.zig");
 const model_delta_net = @import("../model/delta_net.zig");
+const model_ffn = @import("../model/ffn.zig");
 const model_forward = @import("../model/forward.zig");
 const model_reference = @import("../model/reference.zig");
 const model_testing = @import("../model/testing.zig"); // test-only: the config fixture
@@ -30,9 +31,11 @@ const Writer = std.Io.Writer;
 pub const model_path: []const u8 = "/home/erik/Documents/gits/Strata-data/models/IQ3_S/" ++
     "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
 
-/// The three checkpoint names the report prints. `layer` is the only one printed with a number.
+/// The four checkpoint names the report prints. `layer` and `ffn` are the two printed with a
+/// number; the `ffn` line names the experts that block's router picked.
 const checkpoint_input: []const u8 = "input";
 const checkpoint_layer: []const u8 = "layer";
+const checkpoint_ffn: []const u8 = "ffn";
 const checkpoint_logits: []const u8 = "logits";
 
 /// The command's two arguments after its name: the reference directory, and in the last slot the
@@ -79,8 +82,33 @@ fn print_checkpoint(
     }
 }
 
+/// One block's route: the ids of the experts this build's router picked for it, joined by `x` and
+/// followed by their count, and the JSON line's `ids` list with its `count`. One line per block. A
+/// config that keeps no expert — `expert_used_count` of zero, which `validate` accepts — names no
+/// ids and counts none.
+fn print_route(out: *Writer, json: bool, block: u64, ids: []const u32) !void {
+    const kept: u64 = @intCast(ids.len); // units: experts this block's gating kept
+    if (json) {
+        const head = "{{\"checkpoint\":\"{s}\",\"layer\":{d},\"ids\":[";
+        try out.print(head, .{ checkpoint_ffn, block });
+        for (ids, 0..) |expert, at| {
+            if (at != 0) try out.print(",", .{}); // between two ids, never before the first
+            try out.print("{d}", .{expert});
+        }
+        try out.print("],\"count\":{d}}}\n", .{kept});
+        return;
+    }
+    try out.print("{s} {d} route ", .{ checkpoint_ffn, block }); // the ids follow the word `route`
+    for (ids, 0..) |expert, at| {
+        if (at != 0) try out.print("x", .{}); // between two ids, never before the first
+        try out.print("{d}", .{expert});
+    }
+    try out.print(" x {d}\n", .{kept}); // and the count of them, after ` x `
+}
+
 /// The whole report: the input checkpoint compared against the residual the capture holds before
-/// block 0, then one line per block of the model, then the logits line. A block line carries the
+/// block 0, then one route line and one line per block of the model, then the logits line. A block
+/// line carries the
 /// numbers `layer_diff` measured over its mixer, and says `missing` for a block this build runs no
 /// mixer over. The logits line says `missing`: the output norm, the hyper-connection combine that
 /// picks the last stream and the output projection are tasks after this one.
@@ -91,6 +119,8 @@ fn write_report(
     out: *Writer,
     json: bool,
     diffs: []const ?ops_compare.Diff,
+    routes: []const u32,
+    used: u64,
     given: []const f32,
     expected: []f32,
     refused: *Writer,
@@ -100,6 +130,15 @@ fn write_report(
     try read_residual(io, gpa, reference, model_reference.residual_first_name, expected, refused);
     const input: ops_compare.Diff = try ops_compare.compare(expected, given);
     try print_checkpoint(out, json, checkpoint_input, null, input);
+
+    // One route line per block, before the block's own line: the ids the FFN of that block reads
+    // its expert rows for, `used` of them per block, in the order the walk routed them.
+    assert(routes.len == diffs.len * used); // one id list per layer line
+    var routed: u64 = 0; // units: blocks whose route line printed
+    while (routed < diffs.len) : (routed += 1) {
+        try print_route(out, json, routed, routes[routed * used ..][0..used]);
+    }
+    assert(routed == diffs.len); // Postcondition: one route line for every block of the model
 
     // Each diff was measured in `check_model`, where the model's weights are bound; a null is a
     // block this build runs no mixer over.
@@ -162,12 +201,128 @@ fn mixer_run(
     const shape: model_delta_net.Shape = model_delta_net.shape(derived);
     const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
     errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
-    return .{
+    const run: Mixer_run = .{
         .shape = shape,
         .memory = memory,
         .buffers = try model_delta_net.Buffers.from_slice(memory, &shape),
         .epsilon = epsilon,
     };
+    assert(run.buffers.out.len == shape.embd); // the answer view is one row of the wide residual
+    assert(run.buffers.qkv.len == shape.conv_columns); // and the projection view is the whole qkv
+    return run;
+}
+
+/// What one block's FFN gating needs: the counts `model_ffn.shape` priced from the binder's
+/// `Derived` and the config's expert counts, the views carved out of one caller-owned run of f32
+/// values, and the flat list of expert ids the walk collects, `used` of them per block. The run is
+/// re-used by every block, as the mixer's is; only the id list grows across the walk.
+const Ffn_run = struct {
+    shape: model_ffn.Shape,
+    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
+    buffers: model_ffn.Buffers,
+    routes: []u32, // one id per expert of every block: `blocks * shape.used` of them
+
+    fn deinit(self: *Ffn_run, gpa: std.mem.Allocator) void {
+        gpa.free(self.memory);
+        gpa.free(self.routes);
+    }
+};
+
+/// The run of f32 values one block's FFN gating writes, allocated and carved, with the id list the
+/// whole walk needs. `total_elements` is the shape's own sum of the parts, so `from_slice` takes
+/// it; the caller frees both runs through `Ffn_run.deinit`.
+fn ffn_run(
+    gpa: std.mem.Allocator,
+    config: *const Config,
+    derived: *const model_weights.Derived,
+    blocks: u64,
+) !Ffn_run {
+    const shape: model_ffn.Shape = model_ffn.shape(config, derived);
+    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
+    errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
+    const slots: u64 = blocks * shape.used; // one id list per block of the model
+    const routes: []u32 = try gpa.alloc(u32, @intCast(slots)); // zero wide when none are kept
+    errdefer gpa.free(routes);
+    const run: Ffn_run = .{
+        .shape = shape,
+        .memory = memory,
+        .buffers = try model_ffn.Buffers.from_slice(memory, &shape),
+        .routes = routes,
+    };
+    assert(run.buffers.logits.len == shape.expert_count); // one logit per expert of the model
+    assert(run.buffers.out.len == shape.embd); // one answer row, the width the mixer's row has
+    return run;
+}
+
+/// The three wide residuals of the walk, carved out of one run of f32 values: `given` is what the
+/// token embedding writes and the input line compares, `residual` is the copy the blocks step
+/// over, and `captured` is the scratch each checkpoint read decodes into.
+const Residuals = struct {
+    memory: []f32, // three runs of `width` values, carved in the order of the fields
+    width: u64,
+    given: []f32,
+    residual: []f32,
+    captured: []f32,
+};
+
+/// Everything one walk of the model allocates and re-uses for every block: the three wide
+/// residuals, the mixer's run of f32 scratch, and the FFN gate's run with the id list of every
+/// block. The three are freed together, in the order they were taken.
+const Runs = struct {
+    residuals: Residuals,
+    mixer: Mixer_run,
+    ffn: Ffn_run,
+
+    fn deinit(self: *Runs, gpa: std.mem.Allocator) void {
+        self.ffn.deinit(gpa);
+        gpa.free(self.mixer.memory);
+        gpa.free(self.residuals.memory);
+    }
+};
+
+/// The three runs above, each handed over only after its own allocation and its own carve succeed,
+/// so a failure part-way through frees what came before it and leaves nothing half-owned.
+fn walk_runs(
+    gpa: std.mem.Allocator,
+    config: *const Config,
+    derived: *const model_weights.Derived,
+    row: u64,
+    streams: u64,
+    blocks: u64,
+) !Runs {
+    const residuals: Residuals = try residual_run(gpa, row, streams);
+    errdefer gpa.free(residuals.memory);
+    const mixer: Mixer_run = try mixer_run(gpa, derived, config.layer_norm_rms_epsilon);
+    errdefer gpa.free(mixer.memory); // the mixer's run is the caller's only once this returns
+    var ffn: Ffn_run = try ffn_run(gpa, config, derived, blocks);
+    errdefer ffn.deinit(gpa); // and so are the gate's run and its id list, together
+    assert(mixer.shape.embd == row); // the mixer reads one stream of the wide residual
+    assert(ffn.shape.embd == row); // the router reads that same stream, the mixer's own row
+    assert(ffn.routes.len == blocks * ffn.shape.used); // one id list per block, `used` ids in each
+    return .{ .residuals = residuals, .mixer = mixer, .ffn = ffn };
+}
+
+/// The three residuals, at the width `model_forward.residual_width` prices for a stream of `row`
+/// values over `streams` of them. Each view is one third of the run, so a `width` that does not
+/// divide evenly into it is refused here rather than overlapping two of them.
+fn residual_run(gpa: std.mem.Allocator, row: u64, streams: u64) !Residuals {
+    const width: u64 = try model_forward.residual_width(row, streams);
+    const total: u64 = width * 3; // three residuals, each `width` values wide
+    assert(total >= width); // the three lengths are priced, not added into a wrap
+    assert(width >= row); // each view is wide enough for the row a block's mixer reads
+    const memory: []f32 = try gpa.alloc(f32, @intCast(total));
+    errdefer gpa.free(memory); // no view of the run is the caller's until this returns
+    const run: Residuals = .{
+        .memory = memory,
+        .width = width,
+        .given = memory[0..width],
+        .residual = memory[width .. 2 * width],
+        .captured = memory[2 * width ..][0..width],
+    };
+    // three views of one allocation, in order: each starts where the one before it ends
+    assert(run.residual.ptr == run.given.ptr + width);
+    assert(run.captured.ptr == run.residual.ptr + width);
+    return run;
 }
 
 /// One block's checkpoint as numbers: the mixer's answer over stream 0 of `residual`, and that
@@ -194,6 +349,7 @@ fn layer_diff(
     const tensors: *const model_weights.Delta_net = mixer orelse return null;
     assert(captured.len == residual.len); // the comparison lines up one element of each operand
     const row: u64 = run.shape.embd; // the stream the mixer reads, and writes
+    assert(row <= residual.len); // the row sits inside the wide residual the walk steps over
     model_delta_net.zero_state(&run.buffers);
     try model_delta_net.step(
         &run.buffers,
@@ -229,9 +385,10 @@ pub fn check(io: std.Io, gpa: std.mem.Allocator, request: Request) !void {
 /// shard of its own. The digest list and the shards it opens are freed on every path out, the
 /// refusal paths included; a reference that is not the capture -- a file of the wrong size, or
 /// bytes that hash to something else -- refuses before anything prints. The recurrent blocks'
-/// mixers run here, one after the other over the residual; the two hyper-connection mixes, the
-/// mixture-of-experts FFN and the output norm run nowhere in this build, so a block's line compares
-/// those mixers' answer against a residual the reference reached through all of them.
+/// mixers run here, one after the other over the residual, and so does each block's FFN gate,
+/// whose ids the report prints and nothing else reads: the FFN's answer, the two hyper-connection
+/// mixes and the output norm reach nothing the report compares, so a block's line compares those
+/// mixers' answer against the residual the reference's block left, its own mixes and FFN included.
 fn check_model(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -253,52 +410,63 @@ fn check_model(
 
     var binder: model_weights.Binder = model_weights.Binder.init(&files, &config);
     const bound: model_weights.Model = try binder.bind_model();
-    const embedding_width: u64 = bound.token_embd.info.dimensions[0];
-    // the binder priced the embedding on the config, so the row it reads is the row of `hc_init`
-    assert(embedding_width == config.embedding_length);
-
-    const streams: u64 = @intCast(config.hyper_connection_count);
     const row: u64 = @intCast(config.embedding_length);
-    const width: u64 = try model_forward.residual_width(row, streams);
-    // 64 KiB each, on the stack: the widest residual either side can reach. `residual` is the one
-    // the blocks step over, `given` stays the residual the input line compares, and `captured` is
-    // the scratch each checkpoint read decodes into, which `write_report` re-reads as `hc_init`.
-    var given_buffer: [model_forward.residual_elements_max]f32 = undefined;
-    var captured_buffer: [model_forward.residual_elements_max]f32 = undefined;
-    var residual_buffer: [model_forward.residual_elements_max]f32 = undefined;
-    const given: []f32 = given_buffer[0..@intCast(width)];
-    const captured: []f32 = captured_buffer[0..@intCast(width)];
-    const residual: []f32 = residual_buffer[0..@intCast(width)];
-    try model_forward.init_wide_residual(bound.token_embd, token, streams, given);
-    @memcpy(residual, given); // block 0 steps over the row the input line compares
+    const streams: u64 = @intCast(config.hyper_connection_count);
+    const blocks: u64 = @intCast(config.block_count); // the blocks the walk steps, one line each
+    // the binder priced the embedding on the config, so the row it reads is the row of `hc_init`
+    assert(bound.token_embd.info.dimensions[0] == row);
 
-    // One run of f32 values, re-used by every block: the mixer's buffers are the shape's own total.
     const derived: model_weights.Derived = try binder.derived();
-    var run: Mixer_run = try mixer_run(gpa, &derived, config.layer_norm_rms_epsilon);
-    defer gpa.free(run.memory);
-    assert(run.shape.embd == row); // the stream the mixer reads is one stream of the wide residual
+    var runs: Runs = try walk_runs(gpa, &config, &derived, row, streams, blocks);
+    defer runs.deinit(gpa);
+    try model_forward.init_wide_residual(bound.token_embd, token, streams, runs.residuals.given);
+    @memcpy(runs.residuals.residual, runs.residuals.given); // block 0 reads the input line's row
 
-    var diffs: std.ArrayList(?ops_compare.Diff) = try block_diffs(
+    var walk: Walk = try block_diffs(
         io,
         gpa,
         &reference,
         &binder,
-        @intCast(config.block_count),
-        &run,
-        residual,
-        captured,
+        blocks,
+        &runs.mixer,
+        &runs.ffn,
+        runs.residuals.residual,
+        runs.residuals.captured,
         refused,
     );
-    defer diffs.deinit(gpa);
+    defer walk.diffs.deinit(gpa);
+    defer walk.routes.deinit(gpa);
 
     // `write_report` flushes what it prints, and names the capture file it refused:
     // a buffered writer keeps its bytes in the process, and the command's exit does not.
-    try write_report(io, gpa, &reference, out, request.json, diffs.items, given, captured, refused);
+    try write_report(
+        io,
+        gpa,
+        &reference,
+        out,
+        request.json,
+        walk.diffs.items,
+        walk.routes.items,
+        runs.ffn.shape.used,
+        runs.residuals.given,
+        runs.residuals.captured,
+        refused,
+    );
 }
 
-/// One entry per block of the model: the comparison of what this build's mixer left in `residual`
-/// with the capture's residual after that block, or `null` for a block whose mixer runs nowhere in
-/// this build. The blocks step in order, each over what the one before it left.
+/// The two lists one walk of the model leaves behind: `diffs` holds one entry per block -- the
+/// comparison of what this build's mixer left in `residual` with the capture's residual after that
+/// block, or `null` for a block whose mixer runs nowhere in this build -- and `routes` holds the
+/// expert ids of the same blocks, `used` of them per block in the same order.
+const Walk = struct {
+    diffs: std.ArrayList(?ops_compare.Diff),
+    routes: std.ArrayList(u32),
+};
+
+/// The walk of the blocks, in order, each over what the one before it left. Before a block's step
+/// the block's FFN gate runs over the same stream, and the ids it picks go to `ffn.routes`, `used`
+/// of them per block. The diffs go to the returned list, so the report reads the two lists of one
+/// walk side by side.
 fn block_diffs(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -306,15 +474,32 @@ fn block_diffs(
     binder: *model_weights.Binder,
     blocks: u64,
     run: *Mixer_run,
+    ffn: *Ffn_run,
     residual: []f32,
     captured: []f32,
     refused: *Writer,
-) !std.ArrayList(?ops_compare.Diff) {
-    var diffs: std.ArrayList(?ops_compare.Diff) = .empty;
-    errdefer diffs.deinit(gpa);
+) !Walk {
+    var walk: Walk = .{ .diffs = .empty, .routes = .empty };
+    errdefer walk.diffs.deinit(gpa);
+    errdefer walk.routes.deinit(gpa);
     var block: u64 = 0; // units: blocks of the model, from the first
     while (block < blocks) : (block += 1) {
         const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
+        // The gate runs before the step below, over the residual this block steps over. The
+        // capture holds one residual per block boundary -- `hc_init.bin` before block 0, and
+        // `l_last-N.bin` after block N -- and no residual from inside a block, none between a
+        // block's mixer and its FFN. So the gate reads the boundary stream the walk carried this
+        // far, the only value a gate can be given here until the real FFN input is fed, and the
+        // ids it picked are what this block's line prints.
+        const picked: []u32 = ffn.routes[block * ffn.shape.used ..][0..ffn.shape.used];
+        assert(picked.ptr == ffn.routes.ptr + block * ffn.shape.used); // block N's ids, at N*used
+        try model_ffn.route(
+            &ffn.buffers,
+            &ffn.shape,
+            &layer.ffn,
+            residual[0..ffn.shape.embd],
+            picked,
+        );
         const mixer: ?*const model_weights.Delta_net =
             if (runs_mixer(layer.kind)) &layer.mixer.delta_net else null;
         const diff: ?ops_compare.Diff = try layer_diff(
@@ -328,10 +513,12 @@ fn block_diffs(
             captured,
             refused,
         );
-        try diffs.append(gpa, diff);
+        try walk.diffs.append(gpa, diff);
+        try walk.routes.appendSlice(gpa, picked);
     }
-    assert(diffs.items.len == blocks); // one entry per block, in the order the blocks step
-    return diffs;
+    assert(walk.diffs.items.len == blocks); // one entry per block, in the order the blocks step
+    assert(walk.routes.items.len == blocks * ffn.shape.used); // and one id list per block
+    return walk;
 }
 
 /// Test helper: a captured directory in `tmp` -- `hc_init.bin` holding `row` repeated `streams`
@@ -405,8 +592,12 @@ fn capture(captured: *std.ArrayList(u8)) !Writer {
     return Writer.fromArrayList(captured);
 }
 
-/// The whole text of the smallest report: an input line, one layer line, a logits line.
-const report_lines: []const u8 = "input max_abs 0e0 rel_l2 0e0\nlayer 0 missing\nlogits missing\n";
+/// The whole text of the smallest report: an input line, one route line, one layer line, a logits
+/// line.
+// One route line per block, after `input` and before that block's line: the ids the block's
+// gating kept, `x`-joined, and their count after ` x `.
+const report_lines: []const u8 =
+    "input max_abs 0e0 rel_l2 0e0\nffn 0 route 9 x 1\nlayer 0 missing\nlogits missing\n";
 
 /// The line `write_report` writes for a capture it refuses: the command's name, the file, the tag.
 const refusal_text: []const u8 = "forward: hc_init.bin: ChecksumMismatch\n";
@@ -442,6 +633,8 @@ test "the report of a two-block model: input, two layers, logits" {
         &out,
         false,
         &[_]?ops_compare.Diff{ null, null },
+        &[_]u32{ 9, 5, 100, 42 },
+        2,
         expected_row,
         expected_row,
         &refused,
@@ -452,7 +645,10 @@ test "the report of a two-block model: input, two layers, logits" {
     defer refused_list.deinit(std.testing.allocator);
     const written: []const u8 = list.items;
     try std.testing.expectEqualStrings(
-        "input max_abs 0e0 rel_l2 0e0\nlayer 0 missing\nlayer 1 missing\nlogits missing\n",
+        "input max_abs 0e0 rel_l2 0e0\n" ++
+            "ffn 0 route 9x5 x 2\n" ++ // the first block's two ids, in the order it picked them
+            "ffn 1 route 100x42 x 2\n" ++ // and the second block's, which differ from the first's
+            "layer 0 missing\nlayer 1 missing\nlogits missing\n",
         written,
     );
 }
@@ -489,6 +685,8 @@ test "the same report as one JSON object per line" {
         &out,
         true,
         &[_]?ops_compare.Diff{ null, null },
+        &[_]u32{ 9, 5, 100, 42 },
+        2,
         &given,
         &expected,
         &refused,
@@ -500,6 +698,8 @@ test "the same report as one JSON object per line" {
     const written: []const u8 = list.items;
     try std.testing.expectEqualStrings(
         "{\"checkpoint\":\"input\",\"max_abs\":1e0,\"rel_l2\":5e-1}\n" ++
+            "{\"checkpoint\":\"ffn\",\"layer\":0,\"ids\":[9,5],\"count\":2}\n" ++
+            "{\"checkpoint\":\"ffn\",\"layer\":1,\"ids\":[100,42],\"count\":2}\n" ++
             "{\"checkpoint\":\"layer\",\"layer\":0,\"missing\":true}\n" ++
             "{\"checkpoint\":\"layer\",\"layer\":1,\"missing\":true}\n" ++
             "{\"checkpoint\":\"logits\",\"missing\":true}\n",
@@ -544,6 +744,8 @@ test "a capture file of the wrong size names the file it refused, and prints no 
             &out,
             false,
             &[_]?ops_compare.Diff{ null, null },
+            &[_]u32{ 9, 5, 100, 42 },
+            2,
             &given,
             &expected,
             &refused,
@@ -607,6 +809,8 @@ test "the report reaches a file, and a match writes nothing to the error channel
         &out_writer.interface,
         false,
         &[_]?ops_compare.Diff{null},
+        &[_]u32{9},
+        1,
         &given,
         &expected,
         &refused_writer.interface,
@@ -690,6 +894,8 @@ test "a capture edited after it was opened is refused by name, after no report l
             &out_writer.interface,
             false,
             &[_]?ops_compare.Diff{null},
+            &[_]u32{9},
+            1,
             &given,
             &expected,
             &refused_writer.interface,
@@ -841,6 +1047,8 @@ fn write_report_with_allocator(allocator: std.mem.Allocator, tmp: *std.testing.T
         &report.writer,
         false,
         &diffs,
+        &[_]u32{ 9, 5, 100, 42 },
+        2,
         &given,
         &expected,
         &refused.writer,
@@ -880,6 +1088,8 @@ fn fixture_layer_diffs(
         captured,
         refused,
     );
+    assert(first != null); // the closed mixer's tensors are known, so its line carries numbers
+    assert(second != null); // and so are the open mixer's
     return .{ first, second };
 }
 
@@ -925,6 +1135,7 @@ fn write_layer_residual(
     var bytes: [16 * 4]u8 = undefined; // the widest residual a test below writes: 16 values
     const width: u64 = @as(u64, values.len) * 4; // four bytes per value
     assert(width <= bytes.len); // the comment above prices the widest table below
+    assert(values.len >= 1); // an empty residual would write a file that compares nothing
     const file_bytes: []const u8 = residual_file_bytes(values, bytes[0..width]);
     try tmp.dir.writeFile(io, .{
         .sub_path = model_reference.Reference.residual_name(&name_buffer, block),
@@ -1100,6 +1311,8 @@ test "a block's line carries its numbers, and a block this build skips says miss
         &out,
         false,
         &diffs,
+        &[_]u32{ 9, 5, 100, 42 },
+        2,
         &given,
         &expected_row,
         &refused,
@@ -1110,6 +1323,8 @@ test "a block's line carries its numbers, and a block this build skips says miss
     defer refused_list.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
+            "ffn 0 route 9x5 x 2\n" ++
+            "ffn 1 route 100x42 x 2\n" ++ // one route line per block, before the block's own line
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
             "layer 1 max_abs 4e0 rel_l2 5e-1\n" ++
             "logits missing\n",
@@ -1127,6 +1342,8 @@ test "a block's line carries its numbers, and a block this build skips says miss
         &json,
         true,
         &diffs,
+        &[_]u32{ 9, 5, 100, 42 },
+        2,
         &given,
         &expected_row,
         &refused,
@@ -1135,9 +1352,53 @@ test "a block's line carries its numbers, and a block this build skips says miss
     defer json_list.deinit(std.testing.allocator);
     try std.testing.expectEqualStrings(
         "{\"checkpoint\":\"input\",\"max_abs\":0e0,\"rel_l2\":0e0}\n" ++
+            "{\"checkpoint\":\"ffn\",\"layer\":0,\"ids\":[9,5],\"count\":2}\n" ++
+            "{\"checkpoint\":\"ffn\",\"layer\":1,\"ids\":[100,42],\"count\":2}\n" ++
             "{\"checkpoint\":\"layer\",\"layer\":0,\"max_abs\":0e0,\"rel_l2\":0e0}\n" ++
             "{\"checkpoint\":\"layer\",\"layer\":1,\"max_abs\":4e0,\"rel_l2\":5e-1}\n" ++
             "{\"checkpoint\":\"logits\",\"missing\":true}\n",
+        json_list.items,
+    );
+}
+
+test "a route line names the block, every id in the gating's order, and their count" {
+    // Three ids, so the join between them is pinned at both separators, and the count printed is
+    // the length of the list the gating handed over, not a number the caller chose.
+    var plain_capture: std.ArrayList(u8) = .empty;
+    var plain: Writer = try capture(&plain_capture);
+    try print_route(&plain, false, 0, &[_]u32{ 9, 5, 100 });
+    var plain_list: std.ArrayList(u8) = Writer.toArrayList(&plain);
+    defer plain_list.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("ffn 0 route 9x5x100 x 3\n", plain_list.items);
+
+    var json_capture: std.ArrayList(u8) = .empty;
+    var json: Writer = try capture(&json_capture);
+    try print_route(&json, true, 12, &[_]u32{ 9, 5, 100 });
+    var json_list: std.ArrayList(u8) = Writer.toArrayList(&json);
+    defer json_list.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings(
+        "{\"checkpoint\":\"ffn\",\"layer\":12,\"ids\":[9,5,100],\"count\":3}\n",
+        json_list.items,
+    );
+}
+
+test "a block whose gating kept no expert prints an empty route and a count of zero" {
+    // `validate` refuses `expert_used_count` only above `expert_count`, so a model may keep none,
+    // and its line still carries the block and the count.
+    var plain_capture: std.ArrayList(u8) = .empty;
+    var plain: Writer = try capture(&plain_capture);
+    try print_route(&plain, false, 3, &.{});
+    var plain_list: std.ArrayList(u8) = Writer.toArrayList(&plain);
+    defer plain_list.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings("ffn 3 route  x 0\n", plain_list.items);
+
+    var json_capture: std.ArrayList(u8) = .empty;
+    var json: Writer = try capture(&json_capture);
+    try print_route(&json, true, 3, &.{});
+    var json_list: std.ArrayList(u8) = Writer.toArrayList(&json);
+    defer json_list.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings(
+        "{\"checkpoint\":\"ffn\",\"layer\":3,\"ids\":[],\"count\":0}\n",
         json_list.items,
     );
 }
@@ -1295,13 +1556,36 @@ fn image_mix_rows(comptime layer: []const u8) [8]Image_row {
 
 /// Test helper: the eight tensors of block `layer`'s mixture-of-experts FFN: the router and its
 /// bias, the routed experts' gate, up and down, and the shared expert's three.
-fn image_ffn_rows(comptime layer: []const u8) [8]Image_row {
+fn image_ffn_rows(comptime layer: []const u8, comptime logits: [3]f32) [8]Image_row {
+    const router: [6]f32 = .{ logits[0], 0, logits[1], 0, logits[2], 0 }; // 3 rows of 2
+    const image_expert_count: u64 = 3; // the `qwen4exp.expert_count` `add_image_metadata` writes
+    const image_expert_ff: u64 = 2; // and the `qwen4exp.expert_feed_forward_length` it writes
+    assert(router.len == image_expert_count * 2); // one router row of two values per expert
+    const gate_stack: Image_row = .{
+        .name = image_name(layer, "ffn_gate_exps.weight"),
+        .dims = .{ 2, 2, 3, 1 }, // `expert_ff` rows of `n_embd` values, one plane per expert
+        .bytes = &image_zeros(12),
+    };
+    // the stack's own dimensions, against the counts `add_image_metadata` writes
+    assert(gate_stack.dims[1] == image_expert_ff and gate_stack.dims[2] == image_expert_count);
     return .{
-        zero_row(image_name(layer, "ffn_gate_inp.weight"), 2, 1),
+        .{
+            .name = image_name(layer, "ffn_gate_inp.weight"),
+            .dims = .{ 2, 3, 1, 1 },
+            .bytes = &tensor_bytes(&router),
+        },
         zero_row(image_name(layer, "ffn_gate_inp_shexp.weight"), 2, 1),
-        zero_row(image_name(layer, "ffn_gate_exps.weight"), 2, 1),
-        zero_row(image_name(layer, "ffn_up_exps.weight"), 2, 1),
-        zero_row(image_name(layer, "ffn_down_exps.weight"), 1, 2),
+        gate_stack,
+        .{
+            .name = image_name(layer, "ffn_up_exps.weight"),
+            .dims = .{ 2, 2, 3, 1 },
+            .bytes = &image_zeros(12),
+        },
+        .{
+            .name = image_name(layer, "ffn_down_exps.weight"),
+            .dims = .{ 2, 2, 3, 1 },
+            .bytes = &image_zeros(12),
+        },
         zero_row(image_name(layer, "ffn_gate_shexp.weight"), 2, 1),
         zero_row(image_name(layer, "ffn_up_shexp.weight"), 2, 1),
         zero_row(image_name(layer, "ffn_down_shexp.weight"), 1, 2),
@@ -1352,10 +1636,19 @@ const image_delta_rows: [9]Image_row = .{
 /// block 0 (the DeltaNet mixer), then block 1 (full attention). `image_block_one_row` is where a
 /// table stops short of block 1, which is a file with no weights for that block.
 const image_rows = image_model_rows ++
-    image_mix_rows("0") ++ image_ffn_rows("0") ++ image_delta_rows ++
-    image_mix_rows("1") ++ image_ffn_rows("1") ++ image_attention_rows("1");
+    image_mix_rows("0") ++ image_ffn_rows("0", block_zero_logits) ++ image_delta_rows ++
+    image_mix_rows("1") ++ image_ffn_rows("1", block_one_logits) ++ image_attention_rows("1");
 const image_block_one_row: u64 = image_model_rows.len + image_mix_rows("0").len +
-    image_ffn_rows("0").len + image_delta_rows.len;
+    image_ffn_rows("0", block_zero_logits).len + image_delta_rows.len;
+
+/// The image's router rows, three rows of two per block: the row of expert `e` holds `logits[e]`
+/// and a zero, so over a stream whose first value is `v` the three logits are the elements of these
+/// rows times `v`. Block 0 routes over the row the token embedding writes and keeps expert 1, then
+/// expert 0, the lower of the two that tie at nothing; block 1 routes over what block 0's mixer
+/// left in stream 0, and two of its gate rows tie for first, so the gate keeps them in index order.
+/// The route lines these produce are pinned by the walk test below.
+const block_zero_logits: [3]f32 = .{ 0, 1, 0 }; // logits 0, v, 0: the ids kept are 1 then 0
+const block_one_logits: [3]f32 = .{ 1, 0, 1 }; // logits v, 0, v: a tie for first, ids 0 then 2
 
 /// Test helper: the offset a tensor starts at when the data section has used `used` bytes: the next
 /// multiple of the alignment the file declares. The rule `gguf/tensor_info.zig`'s `data_start`
@@ -1374,14 +1667,14 @@ const image_data_bytes_max: u64 = blk: {
 /// Test helper: bytes of the buffer the image is written into: its metadata, its infos, the padding
 /// before its data section and the section itself. It is the widest image's own length, so the test
 /// that writes that image finds a buffer one byte off the run.
-const image_file_bytes_max: u64 = 7940;
+const image_file_bytes_max: u64 = 8132;
 
 /// Test helper: the metadata the image declares: the architecture, the 26 `qwen4exp.*` counts
 /// `model/config.zig` reads, and one entry more, which `from_metadata` asserts a file holds. The
 /// PLE gate is absent, which is what leaves the model with no PLE block to bind. The counts are
 /// the ones the table above holds dimensions for: an embedding of 2 over 4 streams of a low rank
 /// of 1, one key head and one value head of one element each, one DeltaNet mixer of 6 channels
-/// and 2 taps over a state of 2 by 2, and one expert of one value each.
+/// and 2 taps over a state of 2 by 2, and three experts of two values each, two of them kept.
 fn add_image_metadata(builder: *gguf_builder.Builder) !void {
     try builder.add_string("general.architecture", "qwen4exp");
     try builder.add_string("general.name", "tiny");
@@ -1396,9 +1689,9 @@ fn add_image_metadata(builder: *gguf_builder.Builder) !void {
     try builder.add_int("qwen4exp.rope.dimension_count", i32, 2);
     try builder.add_int_array("qwen4exp.rope.dimension_sections", i32, &[_]i32{ 1, 1, 0, 0 });
     try builder.add_f32("qwen4exp.rope.freq_base", 10000.0);
-    try builder.add_int("qwen4exp.expert_count", i32, 1);
-    try builder.add_int("qwen4exp.expert_used_count", i32, 1);
-    try builder.add_int("qwen4exp.expert_feed_forward_length", i32, 1);
+    try builder.add_int("qwen4exp.expert_count", i32, 3);
+    try builder.add_int("qwen4exp.expert_used_count", i32, 2);
+    try builder.add_int("qwen4exp.expert_feed_forward_length", i32, 2);
     try builder.add_int("qwen4exp.expert_shared_feed_forward_length", i32, 1);
     try builder.add_int("qwen4exp.full_attention_interval", i32, 2);
     try builder.add_int("qwen4exp.ssm.conv_kernel", i32, 2);
@@ -1429,7 +1722,9 @@ fn image_file(buffer: []u8, rows: []const Image_row) ![]const u8 {
 
     var used: u64 = 0; // units: bytes of the data section the walk has placed
     for (rows) |row| {
-        assert(@as(u64, row.bytes.len) == row.dims[0] * row.dims[1] * 4); // the bytes hold the row
+        // The bytes hold the whole tensor: the expert stacks of the FFN carry a third dimension.
+        const elements: u64 = row.dims[0] * row.dims[1] * row.dims[2];
+        assert(@as(u64, row.bytes.len) == elements * 4); // f32, so four bytes per element
         used = image_data_start(used) + @as(u64, row.bytes.len); // the offsets price the section
     }
     const section_bytes: u64 = used; // what the data section of this table weighs
@@ -1486,10 +1781,10 @@ test "the command walks two blocks: the mixer prints numbers, the attention bloc
     // The image above is a whole qwen4exp model two blocks deep, and its metadata declares
     // `block_count` 2 with `full_attention_interval` 2, so block 0 runs the DeltaNet mixer and
     // block 1 binds a full-attention mixer this build runs nowhere. The report therefore prints one
-    // line per block: block 0 with the numbers of a step the command really took, block 1 saying
-    // `missing`. The loop bound is what this test walks to: a bound that reached a third block
-    // would bind `blk.2.*`, which the file does not hold, and the call below would answer
-    // `MissingTensor`.
+    // layer line per block: block 0 with the numbers of a step the command really took, block 1
+    // saying `missing`. Every block's route line comes before all of those. The loop bound is what
+    // this test walks to: a bound that reached a third block would bind `blk.2.*`, which the file
+    // does not hold, and the call below would answer `MissingTensor`.
     const io = std.testing.io;
     const alloc = std.testing.allocator;
     var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
@@ -1551,6 +1846,8 @@ test "the command walks two blocks: the mixer prints numbers, the attention bloc
     defer printed.deinit(alloc);
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
+            "ffn 0 route 1x0 x 2\n" ++ // expert 1 first, then 0: see the router rows above
+            "ffn 1 route 0x2 x 2\n" ++ // the two blocks keep different experts, in order
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
             "layer 1 missing\n" ++
             "logits missing\n",
@@ -1650,7 +1947,7 @@ fn check_with_allocator(allocator: std.mem.Allocator, paths: *const image_paths)
         &refused.writer,
     );
     // The capture holds a model that binds, so the walk answers without refusing: the report holds
-    // at least the three lines of the smallest walk below, and the refusal sink holds nothing.
+    // at least the bytes of `report_lines`, and the refusal sink holds nothing.
     assert(report.fullCount() >= report_lines.len);
     assert(refused.fullCount() == 0);
 }
