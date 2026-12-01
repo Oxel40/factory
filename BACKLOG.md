@@ -2762,7 +2762,7 @@ Use the M2 hyper-connection ops. `app forward` runs layer 0 for real.
 - A unit test runs the whole layer on a synthetic two-stream, small-width model.
 
 ## T-133: Split `src/cli/forward.zig`, with one synthetic model-image builder
-status: todo
+status: in-progress
 
 A refactoring task, with no change in behaviour. `src/cli/forward.zig` is the tree's worst
 hotspot: 1,986 lines on main before T-102 (about 2,800 after it), and 2,188 lines changed over
