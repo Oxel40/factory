@@ -2707,7 +2707,7 @@ function can read it. Position 0 only: more positions need state, which is M4.
   (it must report a failure, never a match).
 
 ## T-100: The MoE FFN for one token
-status: in-progress
+status: done
 
 Milestone M3. Port `build_layer_ffn` (`qwen4exp.cpp:988`) for one token, reusing the M2 ops:
 1. The router picks 10 of 512 experts (`ops.route`).
@@ -3255,7 +3255,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -3996,6 +3996,19 @@ comment is right. Leave it as it is.)
 >   Round 2 left this as a Note on the belief that T-102's fixture covers it; that belief does not
 >   hold: T-102's unit test is of the layer ("A unit test runs the whole layer on a synthetic
 >   two-stream, small-width model", `BACKLOG.md:2758`), not of `check_model`.
+
+### Nits from T-100 (The MoE FFN for one token)
+
+> - `src/model/ffn.zig:589-590` — the comment's last figure is false: "The same three adds in f64
+>   reach 1073741902, which narrows to `0x4E80_0080`." Narrowing 1073741902 to f32 gives
+>   `0x4E80_0001`, not `0x4E80_0080` (= 2^30 + 16384 = 1073758208). Measured in this session with
+>   Zig itself: `@bitCast(@as(f32, @floatCast(@as(f64, 1073741902.0))))` prints `4E800001` (numpy
+>   agrees: `np.float32(1073741902).view(np.uint32) == 0x4e800001`); the spacing at 2^30 is 128 and
+>   the offset is 78, which rounds up to 2^30 + 128. Fix: write `0x4E80_0001` on :590, or drop the
+>   clause — the test's own witness (`0x4E80_0000`, asserted at :598) is the f32-order answer and is
+>   already pinned. The same wrong figure is in the round-3 evaluation's `## Notes` and is repeated
+>   in this round's `## Deviations from the plan` (Deviation 4); the retro should not read it as
+>   measured.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
