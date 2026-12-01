@@ -41,9 +41,14 @@ design problem: hot weights in VRAM, all experts in RAM, the n-gram table on dis
 - **Weights:** 13 formats, mixed per tensor: F32, F16, BF16, Q8_0, Q2_0, Q4_K, Q5_K, Q6_K,
   IQ4_NL, IQ4_XS, IQ3_XXS, IQ3_S, IQ2_S. See `docs/GGUF.md`.
 
-**Strata today:** ~46-56 tok/s decode at 40k context, over 1,000 tok/s prefill. It keeps an
-expert cache filling VRAM (~4,500 experts, 72-78% hit rate), computes the other experts on the
-CPU in parallel, and drafts with the MTP head (2.4-3.2 tokens per pass). Its source, with the
+**Strata today** (measured 2026-12-01, `fitness/holistic/agent-replay/`): the factory's brain
+(engine 0.1.61) decodes ~47-52 tok/s and prefills ~500-585 tok/s; Strata main (0.1.70) decodes
+57-66 tok/s and prefills 1,000-1,500 tok/s, from 4k to 99k context. It keeps an expert cache
+filling VRAM (~4,000-4,500 experts, 72-78% hit rate), computes the other experts on the CPU in
+parallel, reads the PLE shard with direct I/O, and drafts with the MTP head (~25% of its decode
+speed). llama.cpp on this host reaches 17-20 tok/s decode and ~570 tok/s prefill when tuned, and
+collapses to under 3 tok/s in agent use with its defaults: it memory-maps a model larger than RAM
+and the page cache thrashes. Its source, with the
 ggml it builds on (MIT), is at `/home/erik/Documents/gits/Strata`: a functional and
 performance reference to read and port from, never a dependency.
 
@@ -89,7 +94,7 @@ experts in RAM and fills VRAM with its expert cache. So tests come in three tier
 |---|---|---|---|
 | 1. Unit and golden tests | `zig build test`: tiny synthetic tensors and checked-in golden blocks | every round (triggered) | trivial |
 | 2. Micro-benchmarks | `zig build bench`: one kernel at a time on synthetic weights, median of N, reported as roofline fraction | every round (triggered) | RAM ≤ 4 GB, VRAM ≤ the reserve Strata leaves (`--vram-reserve-mib`), ≤ 60 s |
-| 3. Holistic runs | the real model end to end: logits parity, tok/s at 4k/32k/120k, memory, side by side with Strata | in an **exclusive window**: every N merges or when idle | the whole machine |
+| 3. Holistic runs | the real model end to end: logits parity, tok/s at 4k/32k/120k, memory, side by side with Strata; once it serves chat, the agent replay (`fitness/holistic/agent-replay/`) | in an **exclusive window**: every N merges or when idle | the whole machine |
 
 **The exclusive window** runs inside the outer loop, between iterations, so it never overlaps
 a task. It asks Strata to unload (`POST /unload?wait=1`), runs the holistic suite, records the
@@ -128,6 +133,7 @@ instrument or the orchestrator, or because they are open-ended. In order of need
 | 9 | `vacuous.zig` learns the fixed-length shape: `.len` of a `*const [N]T` compared with `N` (T-037 proposal 2) | now | Done 2026-11-20: the `fixed_length` shape |
 | 10 | Allocation-failure and fuzz gates: every allocating function has a `std.testing.checkAllAllocationFailures` test, and the GGUF parser survives a fixed `zig build test --fuzz` budget with no panic | M2 | Done 2026-11-20 on our side: `allocation-failure-tests` (no_increase; tighten to <= 0 after T-053), `fuzz-tests-never-shrink`, and `fuzz` running `zig build fuzz --fuzz=50K`; the tests are T-053 and T-054 |
 | 11 | `real-model-dequantize` holistic gate, on the pattern of `real-model-inspect`: `app dequantize` on the real model equals the golden values | when T-038 merges | Ours: `fitness/run.sh` and `fitness/holistic/` |
+| 12 | Agent-replay holistic run: a recorded factory session replayed against the product's chat server, prefix cache on, normalized seconds versus Strata | M4 (chat), the dogfooding decision | Done 2026-12-01 for Strata and llama.cpp: `fitness/holistic/agent-replay/` (tool, reference session, baselines). The brain's time is 87% decode at 64k+ context with 97.5% of prompt tokens cached, so this, not synthetic tok/s, decides promotion |
 
 **Considered but deferred (2026-11-18):** two task fields that would let the factory build most
 of the above itself. `scope:` would extend one task's allowed paths (never to `factory/*.sh`,

@@ -1,0 +1,116 @@
+{
+ "S-old": {
+  "kind": "strata",
+  "version": "old"
+ },
+ "S-new": {
+  "kind": "strata",
+  "version": "new"
+ },
+ "S-new-mtp": {
+  "kind": "strata",
+  "version": "new",
+  "set": {
+   "drafting": "mtp"
+  }
+ },
+ "S-new-dflash2": {
+  "kind": "strata",
+  "version": "new",
+  "override": {
+   "--mtp": null,
+   "--spec-min-p": null,
+   "--spec": "6"
+  },
+  "args": [
+   "--draft",
+   "dflash2",
+   "--draft-model",
+   "/home/erik/Documents/gits/Strata-latest-data/dflash2/qwen3.8-flash-next-dflash2.q4_0.pack",
+   "--draft-fallback",
+   "none",
+   "--mtp-draft-vocab",
+   "/home/erik/Documents/gits/Strata-latest-data/dflash2/draft_vocab.bin",
+   "--draft-conf",
+   "0.35"
+  ]
+ },
+ "S-new-off": {
+  "kind": "strata",
+  "version": "new",
+  "set": {
+   "drafting": "off"
+  },
+  "override": {
+   "--spec": "2",
+   "--spec-min-p": null,
+   "--mtp": null
+  }
+ },
+ "L-old": {
+  "kind": "llama",
+  "version": "old",
+  "args": [
+   "-c",
+   "131072",
+   "-np",
+   "1"
+  ]
+ },
+ "L-new": {
+  "kind": "llama",
+  "version": "new",
+  "args": [
+   "-c",
+   "131072",
+   "-np",
+   "1"
+  ]
+ },
+ "L-new-tuned": {
+  "kind": "llama",
+  "version": "new",
+  "args": [
+   "-c",
+   "131072",
+   "-np",
+   "1",
+   "--cache-ram",
+   "0",
+   "-ctk",
+   "q8_0",
+   "-ctv",
+   "q8_0",
+   "-fa",
+   "on",
+   "-ub",
+   "2048",
+   "-b",
+   "2048"
+  ]
+ },
+ "L-new-tuned-ngram": {
+  "kind": "llama",
+  "version": "new",
+  "args": [
+   "-c",
+   "131072",
+   "-np",
+   "1",
+   "--cache-ram",
+   "0",
+   "-ctk",
+   "q8_0",
+   "-ctv",
+   "q8_0",
+   "-fa",
+   "on",
+   "-ub",
+   "2048",
+   "-b",
+   "2048",
+   "--spec-type",
+   "ngram-mod"
+  ]
+ }
+}
