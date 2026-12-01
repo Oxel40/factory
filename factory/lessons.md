@@ -19,28 +19,25 @@ paragraph.
   - `extern "c" fn expf` binds to compiler_rt's musl port, not libm: prove which object a sweep's
     reference symbol lives in (`dladdr`), or it compares a function with itself (T-131).
   - `zig fmt` wraps nothing: keep lines at 98 columns by hand.
-  - `zig build test --summary all` prints `N/N steps succeeded; X/X tests passed` when the tests
-    ran (a cached run prints only the first half), and a green tree still prints 11
-    `failed command:` lines of golden ulp output — read the exit code. Across a
-    move, compare X with the base: the `tests` metric counts blocks statically, never whether they
-    ran (T-132).
+  - `zig build test --summary all` prints `X/X tests passed` only when the tests ran (a cached run
+    prints the first half only); read the exit code, not the `failed command:` lines a green tree
+    still prints. Across a move compare X with the base: `tests` counts blocks statically (T-132).
 - Zig compiles only what is referenced: a declaration nothing calls is never compiled or tested
   (T-018), and every mutant planted on its lines survives (T-101: 18 of round 1's 27). Anchor code
   whose caller comes later with `_ = &f;` in the file's `comptime` block (never
   `test { _ = &f; }`), and delete it when the caller lands.
 
 ### Comments
-- Fewer comments, each one true: a doc comment on each public declaration says what it is for, a
-  line comment gives a non-obvious *why*. Every comment is a claim to verify, and the cheapest true
-  comment is the one not written.
+- Fewer comments, each one true: a doc comment per public declaration says what it is for, a line
+  comment gives a non-obvious *why*. Every comment is a claim to verify; the cheapest true comment
+  is the one not written.
 - Ported code names its source **file and function** once, in the doc comment
   (`Ported from ggml-cpu/ops.cpp, ggml_compute_forward_rms_norm_f32.`). Never a line number
   (`ops.cpp:3960`): line numbers go stale, the most common wrong fact in every review.
   `grep -rn` each symbol name in the reference checkout first (T-098 shipped `ggml_sign`; it is
   `ggml_sgn`).
 - A number, count, bit pattern, quantifier (`every`, `both`, `only`), order or comparison in a
-  comment is pasted from a command that measured it (a layering claim from the order in
-  `fitness/analyzer/src/layers.zig`), or left out. What a *variant* of the code would answer
+  comment is pasted from a command that measured it, or left out. What a *variant* of the code would answer
   is measured by planting the variant and running it, never by arithmetic (T-098; T-128 shipped
   `validate refuses that first`, true of the two PLE counts alone). A rewritten comment is a new
   claim, whether it keeps a base sentence (T-114: `the blk.N.ple_* tensors are hc_dim wide`, false
@@ -54,9 +51,9 @@ paragraph.
 ### Asserts
 - An assert pins something independent: name the edit to the lines above that would make it
   fire, or delete it. Never write one to reach the 2.0 density.
-- Shapes the vacuous gate cannot see: a guard restated a few lines up, a fact the loop bounds
-  give, a length assert on a `*const [N]T`, a precondition no input can reach. A relation between
-  constants or fixed sizes goes in `comptime { … }`.
+- The analyzer flags self-comparison, a restated assignment or guard, a comptime twin and a length
+  assert on `*const [N]T`. Unseen: a fact the loop bounds give, and a precondition no input can
+  reach. A relation between constants goes in `comptime { … }`.
 - An assert on a value a caller can hand over turns a documented error into a panic: a `pub fn`
   that re-checks what `parse` guaranteed returns an error, with a test (T-007).
 - In a test the independent thing is the fixture: assert its shape, write its keys as literal
@@ -68,8 +65,10 @@ paragraph.
   side and one *at* it, written as a literal, never `limit + 1` (a limit mutant moves both).
 - A chain of n guards needs n−1 inputs that each trip two adjacent guards and expect the earlier
   one's error; the same for a validator answering an enum of verdicts (T-095).
-- Two same-typed arguments need a fixture where they differ; a first-winner scan needs a tie at the
-  winner; zero and one get their own cases; every header field gets a non-zero, asymmetric value.
+- Two same-typed arguments need a fixture where they differ, and one where *swapping* them answers
+  differently (T-102: a capture list that repeats an id). An equivalence claim about that swap covers
+  only what the code validates on each input. A first-winner scan needs a tie at the winner; zero
+  and one get their own cases; every header field gets a non-zero, asymmetric value.
 - A tolerance is pinned to the measured worst by equality, not by a slack bound (T-082).
 - An arithmetic order (association, where a scale applies) is pinned only by an input whose bits
   differ between the orders: find it by planting the other order. Powers of two hide it, and no
@@ -112,7 +111,7 @@ paragraph.
   18 of round 1's 27 survivors).
 - A §8 row that orders an existing test extended names the fixture that extension needs, grepped
   for at the base: T-101's `allocation-failure-tests` row needed a tensor-bearing model image that
-  did not exist, and `src/cli/forward.zig` grew 1 028 unfenced lines over two capped sessions.
+  did not exist, and `forward.zig` grew 1 028 unfenced lines over two capped sessions.
 - Never dictate text a gate's grep rejects (`fitness/manifest.json` patterns and §7's greps).
 - After the orchestrator applies the appendices, `HEAD` is the changed tree: every "before"
   command names the task base hash (T-067).

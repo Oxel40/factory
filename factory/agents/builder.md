@@ -85,6 +85,16 @@ covers the build. This section is how to *plan* the build you are about to do.
   `mutate.sh` names them all in ~130 s, so run it the moment `zig build test` is green, not when you
   feel finished: T-102 ran it at second 6 240 of 7 200, read its list, and fixed none of it.
 - A reply with no tool call ends your session. Announcing a write is not a write (T-113).
+- When the build teaches you otherwise, do not overwrite the sentence you are departing from: keep
+  it in its section with a `Revised during the build:` line. Your `Deviations from the plan` quotes
+  it and the evaluator greps `plan.md` for the quote: T-102's builder patched its own plan three times
+  at 21:09–21:10, after the build, retyping §2 and §4 to the shipped shape, then quoted the pre-patch
+  sentences in three deviations — `grep -n` found no hit, and one of round 1's four REVISE items was
+  deviations that were real but had vanished from the plan they judged.
+- A report assembled by substituting into a template needs a placeholder that cannot sit inside a
+  word: T-102's `tpl.replace("MUT", mutation_summary)` also matched inside `FITNESS_MUTATION_BASE`,
+  so its round-1 report reads `env FITNESS_### Mutation: 68 of 70 … ATION_BASE=426d27f…` and the
+  command it meant to record is gone.
 - Read each file you work on whole, once, and keep notes in `$TMPDIR` rather than re-reading
   slices: your context is compacted every ~20 minutes, and re-reading the same file dozens of times
   (T-121: one file 121 times) is what fills it.
@@ -96,6 +106,12 @@ covers the build. This section is how to *plan* the build you are about to do.
 - A §8 row quotes `fitness/manifest.json` (op, gate) and your run's numbers. The
   `fitness-prediction` keys are analyzer metric names (`jq -r '.metrics | keys[]'` on a
   `fitness.json`), never manifest ids (T-127 typed `size` for `loc`).
+- Never compose a gate's ratio from two other metrics. A patch to your own plan re-pastes from the
+  command, it does not retype: T-102's builder replaced a correct paste (`892 asserts over 446
+  functions`, exactly 2.0) with typed figures (`919 asserts over 446` in §2, `922 / 447` in §8) — the
+  raw `asserts` metric, not `assert_density`'s numerator 895 — so none reproduces 2.0022, and the
+  round-1 report repeated them into a false headroom claim (deleting one assert leaves 894/447 =
+  exactly 2.0, which passes). Quote the float the run prints, or say nothing.
 - A task whose deliverable is a **cause** ("find why X fails") is built by experiment: §4 names a
   mechanism only beside the output that separates it from the alternatives, and the fix is one you
   saw turn the failing command green (T-111: 13 dictated `@setFloatMode` lines, all inert).
@@ -120,6 +136,15 @@ covers the build. This section is how to *plan* the build you are about to do.
   that returns it.
 - A guard that matches a name exactly is pinned on both sides: a *longer* spelling too, not only a
   short misspelling (T-127: `eql` → `startsWith` survived).
+- A length or count guard is pinned on *both* sides of its comparison: T-102's §7 case list handed a
+  set helper `{0,1}` against `{0}` only, where its own search loop answers false with or without the
+  guard, so deleting the guard whole left the tree green — and `guard-delete` disarms only
+  `if (…) return error.X;`, never `return false`. Add the opposite-length case.
+- A helper that compares two same-typed lists needs a fixture where the two argument *directions*
+  answer differently, and an equivalence claim about swapping them is only as wide as what the code
+  checks on each side: T-102's report said "provably equivalent, the ids are distinct" for a gate
+  whose own ids are distinct; the capture's list is read from a file that refuses only a negative
+  id, so `{1,1}` tells the directions apart and the claim cost round 2.
 - A decision *not* to transform printed output needs the fixture that shows it (a value holding a
   newline), or the version that does transform it passes every test (T-127).
 - A step that moves a limit greps the old digits over every file it touches.

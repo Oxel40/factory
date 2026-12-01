@@ -163,6 +163,14 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   right and that nit queues a human task to *insert* a false sentence. A count of a delta between two implementations
   belongs to the exact expressions and build mode compared (`@exp` on an `f32`, not "the exponential Zig lowers");
   an unqualified one is unfalsifiable, yours included.
+- An equivalence or "unpinable" verdict in your Notes is a survivor verdict and gets the same plant:
+  make the change and paste the build. T-102's round-1 Notes wrote that swapping the two `[]const u32`
+  arguments of `keeps_same_experts(ids, expected)` at its call site was "unpinable and provably
+  equivalent", argued from the gate's distinct ids and never planted; round 2 planted it (whole tree
+  green) and found a capture list of `{1,1}` that answers `reordered` where the shipped direction
+  answers `differ` — `model/reference.zig` refuses a negative id and nothing else, so the list read
+  from the file may repeat. That argument held only for the side the code writes, and the sentence
+  reached the next round's Concerns and cost a round.
 - Your own numbers are re-read by the next round as already measured, so an unrun one becomes the tree's. T-100:
   round 2's Notes wrote that the f64 sum `1073741902` "narrows to `0x4E80_0080`", arithmetic done in decimal on a
   mantissa field; round 3's Notes repeated it as "round 2's numbers were right"; round 4 re-measured with the cast
