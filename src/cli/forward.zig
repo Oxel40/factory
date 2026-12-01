@@ -1279,14 +1279,16 @@ const mix_down_bytes = tensor_bytes(&mix_down_weights);
 const mix_up_bytes = tensor_bytes(&mix_up_weights);
 const mix_inject_bytes = tensor_bytes(&mix_inject_weights);
 
-/// Test helper: one fixture mix, over the tables above, at the widths `tiny_block_derived` prices.
-/// The five names are the block's own, spelled out by the caller, and `up` picks the gate.
+/// Test helper: one fixture mix at the widths `tiny_block_derived` prices. The caller spells out
+/// the four tensor names and hands over this mix's gate and injection tables; the norm and the
+/// down table are the ones above.
 fn fixture_hc_mix(
     norm: []const u8,
     down: []const u8,
     up: []const u8,
     inject: []const u8,
     up_bytes: []const u8,
+    inject_bytes: []const u8,
 ) model_weights.Hc_mix {
     assert(tiny_block_derived.hc_dim == 4); // the widths the four tensors below are written at
     assert(tiny_block_derived.hc_lr == 1 and tiny_block_derived.hc == 2);
@@ -1294,15 +1296,22 @@ fn fixture_hc_mix(
         .norm = tensor_of(norm, 4, 1, &mix_norm_bytes),
         .down = tensor_of(down, 4, 1, &mix_down_bytes),
         .up = tensor_of(up, 1, 4, up_bytes),
-        .inject = tensor_of(inject, 4, 2, &mix_inject_bytes),
+        .inject = tensor_of(inject, 4, 2, inject_bytes),
     };
 }
 
-/// The bytes of `count` zero f32 values, for a fixture tensor that carries nothing.
-fn zero_tensor_bytes(comptime count: u64) [count * 4]u8 {
-    const values: [count]f32 = @splat(0);
-    return tensor_bytes(&values);
-}
+/// Test helper: the empty tables of the fixture FFN, one per shape its tensors are built at: 48
+/// bytes for each expert stack of 3 planes of 2 by 2, 16 for a 2 by 2 projection and 8 for the
+/// shared expert's 1-row gate bias. They live at file scope because a bound tensor's `data` views
+/// these bytes, and a local array of the function that built the tensor is gone by the time the
+/// block steps over it.
+const ffn_zero_stack_bytes: [48]u8 = @splat(0);
+const ffn_zero_square_bytes: [16]u8 = @splat(0);
+const ffn_zero_bias_bytes: [8]u8 = @splat(0);
+
+/// Test helper: the 2-by-2 identity, a projection that answers its input row unchanged.
+const identity_values: [4]f32 = .{ 1, 0, 0, 1 };
+const identity_bytes: [16]u8 = tensor_bytes(&identity_values);
 
 /// Test helper: a stacked tensor of `planes` experts, `per_expert` rows of `per_expert[0]` values.
 fn tensor_stack(
@@ -1325,25 +1334,33 @@ fn tensor_stack(
     };
 }
 
-/// Test helper: the FFN of the fixture block: a router that names nothing, and expert rows that
-/// carry nothing, so the FFN's answer row is zero and only its ids reach the report.
+/// Test helper: the three rows of the fixture router: expert 0 reads the row's first value, expert
+/// 1 its second, and expert 2 their sum. Over the row of zeros the saturating fixture mixes leave,
+/// every logit ties at zero and the gating keeps the first two ids; over a row of two positive
+/// values expert 2 has the largest logit of the three.
+const ffn_router_weights: [6]f32 = .{ 1, 0, 0, 1, 1, 1 };
+const ffn_router_bytes: [24]u8 = tensor_bytes(&ffn_router_weights);
+
+/// Test helper: the FFN of the fixture block: expert stacks and shared expert that carry nothing,
+/// and a router whose three rows read the first value, the second and their sum out of the row the
+/// FFN is handed.
 fn fixture_ffn() model_weights.Ffn {
     return .{
-        .router = tensor_of("blk.0.ffn_gate_inp.weight", 2, 3, &zero_tensor_bytes(6)),
-        .gate_bias = tensor_of("blk.0.ffn_gate_inp_shexp.weight", 2, 1, &zero_tensor_bytes(2)),
-        .gate_exps = tensor_stack("blk.0.ffn_gate_exps.weight", 2, 2, 3, &zero_tensor_bytes(12)),
-        .up_exps = tensor_stack("blk.0.ffn_up_exps.weight", 2, 2, 3, &zero_tensor_bytes(12)),
-        .down_exps = tensor_stack("blk.0.ffn_down_exps.weight", 2, 2, 3, &zero_tensor_bytes(12)),
-        .gate_shexp = tensor_of("blk.0.ffn_gate_shexp.weight", 2, 2, &zero_tensor_bytes(4)),
-        .up_shexp = tensor_of("blk.0.ffn_up_shexp.weight", 2, 2, &zero_tensor_bytes(4)),
-        .down_shexp = tensor_of("blk.0.ffn_down_shexp.weight", 2, 2, &zero_tensor_bytes(4)),
+        .router = tensor_of("blk.0.ffn_gate_inp.weight", 2, 3, &ffn_router_bytes),
+        .gate_bias = tensor_of("blk.0.ffn_gate_inp_shexp.weight", 2, 1, &ffn_zero_bias_bytes),
+        .gate_exps = tensor_stack("blk.0.ffn_gate_exps.weight", 2, 2, 3, &ffn_zero_stack_bytes),
+        .up_exps = tensor_stack("blk.0.ffn_up_exps.weight", 2, 2, 3, &ffn_zero_stack_bytes),
+        .down_exps = tensor_stack("blk.0.ffn_down_exps.weight", 2, 2, 3, &ffn_zero_stack_bytes),
+        .gate_shexp = tensor_of("blk.0.ffn_gate_shexp.weight", 2, 2, &ffn_zero_square_bytes),
+        .up_shexp = tensor_of("blk.0.ffn_up_shexp.weight", 2, 2, &ffn_zero_square_bytes),
+        .down_shexp = tensor_of("blk.0.ffn_down_shexp.weight", 2, 2, &ffn_zero_square_bytes),
     };
 }
 
-/// Test helper: the FFN of the live fixture block: the shared expert passes its input row through
-/// twice, so whatever the FFN mix left reaches the block's second combine.
+/// Test helper: the FFN of the live fixture block: the shared expert's three 2-by-2 projections are
+/// the identity and the routed experts carry nothing, so whatever the FFN mix left reaches the
+/// block's second combine.
 fn fixture_ffn_live() model_weights.Ffn {
-    const identity_bytes = tensor_bytes(&[_]f32{ 1, 0, 0, 1 });
     const ffn: model_weights.Ffn = fixture_ffn();
     return .{
         .router = ffn.router,
@@ -1369,6 +1386,7 @@ fn fixture_layer(index: u32, mixer: model_weights.Delta_net) model_weights.Layer
             "blk.0.hc_attn_up.weight",
             "blk.0.hc_attn_inject.weight",
             &mix_up_bytes,
+            &mix_inject_bytes,
         ),
         .hc_ffn = fixture_hc_mix(
             "blk.0.hc_ffn_norm.weight",
@@ -1376,6 +1394,7 @@ fn fixture_layer(index: u32, mixer: model_weights.Delta_net) model_weights.Layer
             "blk.0.hc_ffn_up.weight",
             "blk.0.hc_ffn_inject.weight",
             &mix_up_bytes,
+            &mix_inject_bytes,
         ),
         .mixer = .{ .delta_net = mixer },
         .ffn = fixture_ffn(),
@@ -1387,6 +1406,15 @@ fn fixture_layer(index: u32, mixer: model_weights.Delta_net) model_weights.Layer
 // itself, so every stage of the mix reaches the row the stage after it reads.
 const live_up_weights: [4]f32 = @splat(1);
 const live_up_bytes = tensor_bytes(&live_up_weights);
+
+// The two injections of the live block, two rows of four -- one row per stream -- different in the
+// two mixes, one the reverse of the other: each combine scales its own stage's answer by
+// `2 * sigmoid` of its own injection, so an injection read from the other mix, or never written,
+// scales that answer by the other table's weights or by the `2 * sigmoid(0)` of an unwritten one.
+const attn_inject_weights: [8]f32 = .{ 1, 2, 3, 4, 4, 3, 2, 1 };
+const ffn_inject_weights: [8]f32 = .{ 4, 3, 2, 1, 1, 2, 3, 4 };
+const attn_inject_bytes = tensor_bytes(&attn_inject_weights);
+const ffn_inject_bytes = tensor_bytes(&ffn_inject_weights);
 
 /// Test helper: the fixture block, live on both mixes and passing its FFN's input through the
 /// shared expert, so both mixes and both answers reach the residual.
@@ -1400,6 +1428,7 @@ fn live_layer(mixer: model_weights.Delta_net) model_weights.Layer {
             "blk.0.hc_attn_up.weight",
             "blk.0.hc_attn_inject.weight",
             &live_up_bytes,
+            &attn_inject_bytes,
         ),
         .hc_ffn = fixture_hc_mix(
             "blk.0.hc_ffn_norm.weight",
@@ -1407,6 +1436,7 @@ fn live_layer(mixer: model_weights.Delta_net) model_weights.Layer {
             "blk.0.hc_ffn_up.weight",
             "blk.0.hc_ffn_inject.weight",
             &live_up_bytes,
+            &ffn_inject_bytes,
         ),
         .mixer = .{ .delta_net = mixer },
         .ffn = fixture_ffn_live(),
@@ -1726,22 +1756,26 @@ test "a block that mixes nothing and answers nothing leaves every stream as it w
 }
 
 test "every stage of a mix reaches the residual the block leaves" {
-    // Both mixes of this block are live: the down projection weighs every stream element by one,
-    // the up projection answers the bottleneck value itself, and the injection weighs one. So the
-    // row the mixer reads is the mean of the RMS-normed streams, each weighted by the sigmoid of
-    // the down projection's answer, and what the block leaves in the wide residual is that mix's
-    // answer reaching the mixer's own output. The capture below holds those values, written from
-    // the bits this build answers for the row 1 2 3 4: the line says nothing, and every stage the
-    // mix runs -- the norm's gamma, the bottleneck, its activation, the gate, the gated mean and
-    // the injection -- holds one of them. Drop any one and the residual stops matching these bits.
+    // Both mixes of this block are live. Their down tables weigh every value of the normed streams
+    // by one, so the bottleneck answers their sum; their up tables weigh the bottleneck by one in
+    // every row, so each of the four gate values answers the bottleneck itself; and the two
+    // injections hold different tables, one the reverse of the other. So the row the mixer reads is
+    // the RMS-normed streams, each weighted by `sigmoid` of its gate value and averaged over the
+    // streams; what the mixer answers comes back to every stream scaled by the attention mix's own
+    // injection; and the second mix reads that residual and hands the FFN a row whose shared
+    // expert's answer the second combine adds back. The capture below holds the four values this
+    // build answers for the wide residual 1 2 3 4, and every stage the block runs holds one of them
+    // -- the norm's gamma, the bottleneck, its activation, the gate, the gated mean, the injection,
+    // the mixer's answer, the second mix, the FFN's answer and both combines. Drop the injection,
+    // the second mix or the second combine and the residual stops matching these bits.
     var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try write_capture(std.testing.io, &tmp, &[_]f32{ 1, 2, 3, 4 }, 2, 760);
     const left: [4]f32 = .{
-        @bitCast(@as(u32, 0x3F_C5_10_A8)),
-        @bitCast(@as(u32, 0x40_35_CF_71)),
-        @bitCast(@as(u32, 0x40_62_88_54)),
-        @bitCast(@as(u32, 0x40_9A_E7_B8)),
+        @bitCast(@as(u32, 0x40_15_DA_DC)),
+        @bitCast(@as(u32, 0x40_8D_0C_D5)),
+        @bitCast(@as(u32, 0x40_8A_D0_1D)),
+        @bitCast(@as(u32, 0x40_CC_E8_A4)),
     };
     try write_layer_residual(std.testing.io, &tmp, 0, &left);
     try write_digest_list(std.testing.io, &tmp, &[_][]const u8{
@@ -1784,6 +1818,11 @@ test "every stage of a mix reaches the residual the block leaves" {
         &captured,
         &refused,
     );
+    // The row the FFN mix handed the gating holds two positive values, the second the larger, so of
+    // the fixture router's three rows -- the first value, the second and their sum -- the sum's
+    // expert has the largest logit of the three and the second value the next largest.
+    try std.testing.expectEqual(@as(u32, 2), ids[0]);
+    try std.testing.expectEqual(@as(u32, 1), ids[1]);
     try std.testing.expectEqual(@as(f64, 0), diff.?.max_abs);
     try std.testing.expectEqual(@as(f64, 0), diff.?.rel_l2);
     try std.testing.expect(refused.end == 0); // every checkpoint file was in the capture

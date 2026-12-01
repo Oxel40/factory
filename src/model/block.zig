@@ -23,6 +23,10 @@ const model_delta_net = @import("delta_net.zig");
 const model_ffn = @import("ffn.zig");
 const weights = @import("weights.zig");
 
+const expectEqual = std.testing.expectEqual;
+const expectEqualSlices = std.testing.expectEqualSlices;
+const expectError = std.testing.expectError;
+
 /// The counts one block's mix scratch is carved for. Every field is an element count.
 pub const Shape = struct {
     embd: u64, // one stream: `n_embd`
@@ -206,4 +210,47 @@ pub fn step(
 comptime {
     _ = &step; // anchored so an unbuilt caller cannot hide a compile error in this file
 }
- 
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+/// A block over two streams of two values, with a bottleneck of one: the wide residual is four
+/// values, and one row of it is what the mixer reads.
+const small: weights.Derived = blk: {
+    var d: weights.Derived = std.mem.zeroes(weights.Derived);
+    d.n_embd = 2;
+    d.hc = 2;
+    d.hc_dim = 4;
+    d.hc_lr = 1;
+    break :blk d;
+};
+
+const small_shape: Shape = shape(&small);
+
+test "a buffer that is not the whole carve is refused" {
+    // The run the shape prices holds the eight views at the widths these counts give: 4, 4, 1, 4,
+    // 2, 2, 2 and 4 values, 23 in all.
+    var exact: [small_shape.total_elements]f32 = @splat(0);
+    const carve: Buffers = try Buffers.from_slice(&exact, &small_shape);
+    const widths: [part_count]u64 = .{
+        carve.xn.len,
+        carve.gamma.len,
+        carve.down.len,
+        carve.gate.len,
+        carve.inject.len,
+        carve.attn_stream.len,
+        carve.ffn_stream.len,
+        carve.row.len,
+    };
+    try expectEqualSlices(u64, &[_]u64{ 4, 4, 1, 4, 2, 2, 2, 4 }, &widths);
+    try expectEqual(@as(u64, 23), small_shape.total_elements);
+
+    // One value off each side of the run the shape prices, and the run that holds nothing at all.
+    var short_run: [small_shape.total_elements - 1]f32 = @splat(0);
+    try expectError(Error.BufferLengthMismatch, Buffers.from_slice(&short_run, &small_shape));
+    var long_run: [small_shape.total_elements + 1]f32 = @splat(0);
+    try expectError(Error.BufferLengthMismatch, Buffers.from_slice(&long_run, &small_shape));
+    var empty_run: [0]f32 = .{};
+    try expectError(Error.NoMemory, Buffers.from_slice(&empty_run, &small_shape));
+}
