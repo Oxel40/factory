@@ -88,7 +88,9 @@ spent without being measured or evaluated.
   it later added, so the evaluator measured `264a265,384` and called the paste stale. And an acceptance clause
   written *to the report* is met by the command it names: T-079's "the report names the call" was satisfied
   only by a test-file header, and T-131 lost a round over a 2^32-input sweep costing 25 s of CPU that its
-  Concerns admitted was not run. When the plan's harness is unsafe (Zig `extern fn expf` binds to
+  Concerns admitted was not run. When an acceptance clause compares with a capture artifact, its command is
+  the whole program: T-102 round 2 pasted a green gate table and never ran `app forward --check`, and the
+  evaluator ran it and found the clause failing. When the plan's harness is unsafe (Zig `extern fn expf` binds to
   compiler_rt, not libm), fix the harness and measure.
 - Write every case the plan's §Tests names — including each comparison's wrong-operand case — before
   reporting. Run mutation only the way your prompt shows, with the task's base: new files count
@@ -122,11 +124,8 @@ spent without being measured or evaluated.
   clause you keep from the plan against the numbers that made you rewrite it: T-063 dropped a plan clause its own
   rebuild had refuted (0 of 640 SwiGLU words move under `-mavx2 -mfma`) and kept the one next to it, "each pair is a
   different polynomial" — the `__m128` and `__m256` overloads take the same coefficients, and that kept clause was the
-  round's only nit. T-058 round 1
-  rewrote a plan comment as "a guard that refused only the short side would answer the long vector with row 0's
-  dot, 36.0, and both the second refusal below and the untouched buffer would catch that it was taken" — the
-  weakened guard produces no value at all (`panic: for loop over objects with non-equal lengths`, lengths 8 and 9),
-  so that sentence became the round's second feedback item. And an appended appendix that does not compile because
+  round's only nit; T-058 round 1's rewrite promised that a weakened guard "would answer the long vector
+  with row 0's dot, 36.0", and that guard panics and returns no value at all. And an appended appendix that does not compile because
   it names a symbol the file does not hold is a plan gap, not your mistake: the paste lost the join. Add the import
   the block needs, count those lines in the report, and measure the gap by comparing §3's `+N` with `wc -l` of the
   appendix's fenced block (T-058: 233 fenced against `+236`, the difference a blank and two `@import("ops")` consts).

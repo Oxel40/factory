@@ -119,6 +119,15 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   `## Notes` recorded that `.f32` → `.f16` at `src/gguf/testing.zig:34` passes 266/266 (and did so at the
   base, 265/265), so the one property of the fixture three areas now share that no test pins — its element
   type, and with it any decoded value — would have been lost with the run.
+- Every REVISE item and every nit is an instruction to a role that may write only `src/ tests/
+  bench/ build.zig build.zig.zon` and its own report: never order it to write a file outside that.
+  T-102's round-2 item 2 told the implementer to "file `factory/questions/T-102.md`", which it is
+  not allowed to write and it rightly ignored; the questions mechanism is your own `NEEDS_GUIDANCE`
+  verdict, which the orchestrator turns into that file (`iterate.sh`, `QUESTION_FILE`). And an item
+  that orders asserts *deleted* spends the `assert_density` margin: read this round's value and its
+  headroom over the `>= 2` floor first, because that floor is exactly why an assert that can never
+  fire stays in the tree — T-102 round 2's item 5 deleted four to buy room and round 3 read `2` flat,
+  which is why round 3 kept an assert that panics on a legal config instead of removing it.
 - Audit **every** `## Deviations from the plan` item against `plan.md` before weighing any of them:
   `grep -n` the step or section it cites. A citation to something the plan has no heading or step for
   (`§5 step A`, `C.0`, `§6 C.2 line 542`) means the implementer deviated from an instruction that does

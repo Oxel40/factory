@@ -67,13 +67,23 @@ covers the build. This section is how to *plan* the build you are about to do.
   … } > <run>/plan.md`), before the first long build: a hung build kills the session, and a plan
   only in your head is lost with it (T-111). §8's rows may say `not run` until you measure them;
   the fitness-prediction fence never does — it is pasted JSON from a `fitness/run.sh` run, and
-  `not run` there is a document-check failure (T-100, `plan_problems: 1`).
+  `not run` there is a document-check failure (T-100, `plan_problems: 1`). So is an *empty* fence:
+  paste the base run's JSON when you write §8 and re-paste it from your last `run.sh` before you
+  stop editing, or `plan_prediction` is null in the metrics and the plan's own numbers are never
+  checked (T-100 and T-102 each shipped one, `plan_problems: 1` apiece).
 - Size is the code you have not written: `awk '/^test /{exit}{n++} END{print n}'` on each new file
   plus the non-test hunks of each file you change. T-100 was 433 non-test lines in one new file plus
   edits to a 1 689-line CLI file: its plan landed 47 minutes in and the session died at the 7 200 s
   cap before its first full check, so round 1 bought only a gate table — 2 compile errors, 5 gates
   failing, no report. Past the contract's size the split goes in `NEEDS_GUIDANCE` before the first
   edit, and `plan.md` is on disk inside a third of the clock.
+- The clock in your prompt starts at your first turn: `date -u` once, add the seconds, and hold the
+  stop-editing line as a hard stop — at it the checks, the mutation pass and the report come before
+  the next case. T-102's builder last edited 1 570 s past its 5 400 s deadline and died at the cap
+  with no report, the second builder run in a row to do it: its round bought a 1 146-line diff plus
+  a failing `no-surviving-mutants` gate, and round 2 spent its whole budget on the ten survivors.
+  `mutate.sh` names them all in ~130 s, so run it the moment `zig build test` is green, not when you
+  feel finished: T-102 ran it at second 6 240 of 7 200, read its list, and fixed none of it.
 - A reply with no tool call ends your session. Announcing a write is not a write (T-113).
 - Read each file you work on whole, once, and keep notes in `$TMPDIR` rather than re-reading
   slices: your context is compacted every ~20 minutes, and re-reading the same file dozens of times
