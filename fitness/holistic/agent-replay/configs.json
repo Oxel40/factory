@@ -112,5 +112,42 @@
    "--spec-type",
    "ngram-mod"
   ]
+ },
+ "S-new-mtp-capture": {
+  "kind": "strata",
+  "version": "new",
+  "set": {
+   "drafting": "mtp",
+   "exe": "/home/erik/factory/fitness/holistic/agent-replay/engine-tee.sh"
+  }
+ },
+ "S-new-fp16kv": {
+  "kind": "strata",
+  "version": "new",
+  "set": {
+   "drafting": "mtp"
+  },
+  "override": {
+   "--kv": "fp16"
+  }
+ },
+ "S-new-exact": {
+  "kind": "strata",
+  "version": "new",
+  "set": {
+   "drafting": "mtp",
+   "env": {
+    "STRATA_PREFILL_CPU_SHARE": "0",
+    "STRATA_ROUTE_TAIL_SKIP": "0",
+    "STRATA_IQ_MT_MIN": "1"
+   }
+  },
+  "override": {
+   "--kv": "fp16",
+   "--pcie-frac": "0",
+   "--adapt-every": "100000",
+   "--adapt-swaps": "0",
+   "--expert-cache": "2800"
+  }
  }
 }

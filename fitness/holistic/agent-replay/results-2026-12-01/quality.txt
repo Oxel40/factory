@@ -1,0 +1,27 @@
+reference: exact
+arm              context       pos    top1   mean KL   KL p99     PPL PPL ref same rows
+exact-b          0k-32k       4053 100.00%  0.000000  0.00000 68.3072 68.3072    100.0%
+exact-b          32k-64k      1386 100.00%  0.000000  0.00000 11.4365 11.4365    100.0%
+exact-b          64k-        16507 100.00%  0.000000  0.00000 17.7610 17.7610    100.0%
+exact-b          all         21946 100.00%  0.000000  0.00000 22.1529 22.1529    100.0%
+                 probes: {"greedy": {"distinct_answers": 1, "of": 3, "same_as_ref_first": true, "tokens_until_divergence_from_ref": 256}, "sampled": {"distinct_answers": 1, "of": 3, "same_as_ref_first": true, "tokens_until_divergence_from_ref": 256}}
+default          0k-32k       4053  77.37%  0.350642  4.47947 71.1209 68.3072      0.0%
+default          32k-64k      1386  82.32%  0.262114  3.43623 11.8833 11.4365      0.0%
+default          64k-        16507  80.87%  0.294443  3.84495 17.7439 17.7610      0.0%
+default          all         21946  80.32%  0.302780  3.96246 22.3567 22.1529      0.0%
+                 probes: {"greedy": {"distinct_answers": 3, "of": 3, "same_as_ref_first": false, "tokens_until_divergence_from_ref": 1}, "sampled": {"distinct_answers": 3, "of": 3, "same_as_ref_first": false, "tokens_until_divergence_from_ref": 6}}
+default-b        0k-32k       4053  77.37%  0.350642  4.47947 71.1209 68.3072      0.0%
+default-b        32k-64k      1386  82.32%  0.262114  3.43623 11.8833 11.4365      0.0%
+default-b        64k-        16507  80.87%  0.294443  3.84495 17.7439 17.7610      0.0%
+default-b        all         21946  80.32%  0.302780  3.96246 22.3567 22.1529      0.0%
+                 probes: {"greedy": {"distinct_answers": 3, "of": 3, "same_as_ref_first": false, "tokens_until_divergence_from_ref": 1}, "sampled": {"distinct_answers": 3, "of": 3, "same_as_ref_first": false, "tokens_until_divergence_from_ref": 6}}
+default-fp16kv   0k-32k       4053  78.78%  0.297786  3.83886 71.2530 68.3072      0.0%
+default-fp16kv   32k-64k      1386  82.54%  0.248271  2.73264 11.0366 11.4365      0.0%
+default-fp16kv   64k-        16507  81.41%  0.281105  3.69493 17.5170 17.7610      0.0%
+default-fp16kv   all         21946  80.99%  0.282112  3.72966 22.0457 22.1529      0.0%
+                 probes: {"greedy": {"distinct_answers": 3, "of": 3, "same_as_ref_first": false, "tokens_until_divergence_from_ref": 1}, "sampled": {"distinct_answers": 3, "of": 3, "same_as_ref_first": false, "tokens_until_divergence_from_ref": 8}}
+old-default      0k-32k       4053  73.85%  0.408182  4.39138 78.9602 68.3072      0.0%
+old-default      32k-64k      1386  79.22%  0.369912  4.65087 11.2960 11.4365      0.0%
+old-default      64k-        16507  79.55%  0.346744  4.33603 17.6463 17.7610      0.0%
+old-default      all         21946  78.47%  0.359554  4.37273 22.6256 22.1529      0.0%
+                 probes: {"greedy": {"distinct_answers": 3, "of": 3, "same_as_ref_first": false, "tokens_until_divergence_from_ref": 1}, "sampled": {"distinct_answers": 3, "of": 3, "same_as_ref_first": false, "tokens_until_divergence_from_ref": 3}}
