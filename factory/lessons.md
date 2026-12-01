@@ -18,8 +18,7 @@ paragraph.
   - `+` and `*` trap on overflow. `for (a..b)` panics when `a > b`, and its capture is `usize`.
   - `extern "c" fn expf` binds to compiler_rt's musl port, not libm: prove which object a sweep's
     reference symbol lives in (`dladdr`), or it compares a function with itself (T-131).
-  - `zig fmt` wraps nothing: keep lines at 98 columns by hand and give a long call's arguments
-    named locals.
+  - `zig fmt` wraps nothing: keep lines at 98 columns by hand.
   - `zig build test --summary all` prints `N/N steps succeeded; X/X tests passed` when the tests
     ran (a cached run prints only the first half), and a green tree still prints 11
     `failed command:` lines of golden ulp output — read the exit code. Across a
@@ -43,10 +42,10 @@ paragraph.
   comment is pasted from a command that measured it (a layering claim from the order in
   `fitness/analyzer/src/layers.zig`), or left out. What a *variant* of the code would answer
   is measured by planting the variant and running it, never by arithmetic (T-098; T-128 shipped
-  `validate refuses that first`, true of the two PLE counts alone). A
-  rewritten comment is a new claim; keep a base comment only if it is still true (T-114, round 1:
-  copied base text `the blk.N.ple_* tensors are hc_dim wide`, false for
-  `ple_value.weight`).
+  `validate refuses that first`, true of the two PLE counts alone). A rewritten comment is a new
+  claim, whether it keeps a base sentence (T-114: `the blk.N.ple_* tensors are hc_dim wide`, false
+  for `ple_value.weight`) or paraphrases a sentence already checked (T-100: `the capture holds
+  nothing from after a block`, false where its plan §2 was true).
 - A `path:N` inside a **string literal** is data, not a comment: the needle tables of
   `tests/golden/*_test.zig` pin the generated `ops/README.md` sentence by sentence, so deleting one
   is invisible to every gate (T-115, T-116), and a citation a generator stops
@@ -96,6 +95,8 @@ paragraph.
   `app inspect`; about a tool by running it and pasting output. Write `not run` rather than report
   an unmeasured number. What a compiler *does* at an optimize level is a tool fact
   too: plant the alternative and run it (T-111: LLVM constant-folds `@exp` of an `@embedFile`d load).
+  A float's narrowed bits come from the cast run, not decimal arithmetic (T-100 shipped
+  `0x4E80_0080`; the cast answers `0x4E80_0001`).
 - Reconcile the counts your own command printed: a read of a bounded window says nothing past it,
   and a negative from one is not a fact (T-114 round 2: an 8 MiB scan of an 83 GB shard, key at
   byte 10 946 006).
@@ -103,22 +104,20 @@ paragraph.
 ## Planner
 - Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,
   the base hash (`git rev-parse --short HEAD`) and the `fitness-prediction` block, taken from the
-  scratch copy that holds every appendix, after the last patch. Never retype a paste: T-120's
-  §6 step 8 named `88280945`, no such object; the base was `88a6744`.
+  scratch copy that holds every appendix, after the last patch. Never retype a paste (T-120's §6 named `88280945`; the base was `88a6744`).
 - Give each fact one owner. The appendix fence owns the code; §4 and §7 name it and do not
   restate it. Dictate an index as arithmetic, not as a second literal.
 - Nothing declared may be inert: every constant, alias and `fn` in a fence is read by code below
-  it (`zig ast-check` parses, never compiles: T-101's fence held a second fixture builder no test
-  called, and its lines gave 18 of round 1's 27 survivors).
+  it (`zig ast-check` parses, never compiles: T-101's fence held a fixture builder no test called —
+  18 of round 1's 27 survivors).
 - A §8 row that orders an existing test extended names the fixture that extension needs, grepped
   for at the base: T-101's `allocation-failure-tests` row needed a tensor-bearing model image that
-  did not exist, and `src/cli/forward.zig` grew 661 to 1 689 unfenced lines over two sessions
-  killed at the cap.
+  did not exist, and `src/cli/forward.zig` grew 1 028 unfenced lines over two capped sessions.
 - Never dictate text a gate's grep rejects (`fitness/manifest.json` patterns and §7's greps).
 - After the orchestrator applies the appendices, `HEAD` is the changed tree: every "before"
   command names the task base hash (T-067).
-- A sweep is defined by its class: run the gate's own grep, or one of the shape, over the whole tree
-  and rule every hit. A list in the task is where to start, not the set (T-096).
+- A sweep is defined by its class: run the gate's own grep over the whole tree and rule every hit;
+  the task's list is where to start, not the set (T-096).
 - In a split or move, `diff` each fence against the base text it replaces and read every hunk that
   is not a move: T-120's fence reworded a comment it was told to carry, and in a sweep the fence *is*
   the product: T-115's three false kept sentences were reworded base text in its fences. Before
@@ -133,8 +132,7 @@ paragraph.
 - Never background a long command and poll it with `sleep` (`nohup`, `tmux`, a `seq` loop): the
   idle watchdog stops you at 900 s with nothing reported. Run it in the foreground with a `timeout`
   *under* that 900 s and a `$TMPDIR` cache dir that survives, so a cut build resumes where it
-  stopped. A longer `timeout` is self-inflicted (T-111 ran `timeout 1800 zig build test`, idle at
-  900 s). A pass that dies is re-run, not
+  stopped. A longer `timeout` is self-inflicted (T-111). A pass that dies is re-run, not
   wrapped (T-098).
 - Claim an equivalent mutant by appending to `tests/equivalent_mutants.jsonl` (`cat >>`), never by
   rewriting it (T-106). Every fact in the claim's reason, and every number in your Deviations,

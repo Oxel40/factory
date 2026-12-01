@@ -154,3 +154,8 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   right and that nit queues a human task to *insert* a false sentence. A count of a delta between two implementations
   belongs to the exact expressions and build mode compared (`@exp` on an `f32`, not "the exponential Zig lowers");
   an unqualified one is unfalsifiable, yours included.
+- Your own numbers are re-read by the next round as already measured, so an unrun one becomes the tree's. T-100:
+  round 2's Notes wrote that the f64 sum `1073741902` "narrows to `0x4E80_0080`", arithmetic done in decimal on a
+  mantissa field; round 3's Notes repeated it as "round 2's numbers were right"; round 4 re-measured with the cast
+  and got `0x4E80_0001`. The clause that run shipped is now a nits task. Run the cast — a bit pattern, a count or a
+  size you did not run is unmeasured however exact it looks, and a later round will trust it.

@@ -65,7 +65,15 @@ covers the build. This section is how to *plan* the build you are about to do.
   per-task base-line sums.
 - Put `plan.md` on disk with a command (`{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF'
   … } > <run>/plan.md`), before the first long build: a hung build kills the session, and a plan
-  only in your head is lost with it (T-111). Write §8 `not run` until you have measured it.
+  only in your head is lost with it (T-111). §8's rows may say `not run` until you measure them;
+  the fitness-prediction fence never does — it is pasted JSON from a `fitness/run.sh` run, and
+  `not run` there is a document-check failure (T-100, `plan_problems: 1`).
+- Size is the code you have not written: `awk '/^test /{exit}{n++} END{print n}'` on each new file
+  plus the non-test hunks of each file you change. T-100 was 433 non-test lines in one new file plus
+  edits to a 1 689-line CLI file: its plan landed 47 minutes in and the session died at the 7 200 s
+  cap before its first full check, so round 1 bought only a gate table — 2 compile errors, 5 gates
+  failing, no report. Past the contract's size the split goes in `NEEDS_GUIDANCE` before the first
+  edit, and `plan.md` is on disk inside a third of the clock.
 - A reply with no tool call ends your session. Announcing a write is not a write (T-113).
 - Read each file you work on whole, once, and keep notes in `$TMPDIR` rather than re-reading
   slices: your context is compacted every ~20 minutes, and re-reading the same file dozens of times
@@ -105,6 +113,10 @@ covers the build. This section is how to *plan* the build you are about to do.
 - A decision *not* to transform printed output needs the fixture that shows it (a value holding a
   newline), or the version that does transform it passes every test (T-127).
 - A step that moves a limit greps the old digits over every file it touches.
+- A test whose name sets one implementation against another (`the shared gate's exponential is the
+  reference's expf, not the compiler's`) pins nothing until its fixture answers *different bits* for
+  each, and the assert goes on the value that differs: T-100 asserted `out`, which stayed
+  `0x4350_0022` under both exponentials, and an inline `@exp` plant survived a whole round.
 
 ### Comments
 - As few as the code needs: a doc comment per public declaration and a *why* on non-obvious lines.
@@ -119,3 +131,12 @@ covers the build. This section is how to *plan* the build you are about to do.
   write a shorter one.
 - Before a sweep, grep for citations that point *into* the files you rewrite
   (`grep -rn 'src/ops/<file>\.zig:' src tests`): deleting lines moves what they name (T-113).
+- A comment that explains *why an input or an artifact is what it is* copies the sentence that
+  checked it — the human's answer, your own §2, the feedback — because a paraphrase is a new claim.
+  T-100's round 3 wrote `the capture holds nothing from after a block`, compressing a true §2 row
+  into a false one: the capture holds 48 post-block residuals (`l_last-N.bin`, its own file table at
+  `fitness/holistic/m3/README.md`), and the `Walk` doc comment 30 lines above says so. Cost a round.
+  Before writing one, grep the file for the sentence that already states it.
+- A float's narrowed bits are the cast run: `@bitCast(@as(f32, @floatCast(@as(f64, 1073741902.0))))`
+  is `0x4E80_0001`. T-100 wrote `0x4E80_0080` from decimal arithmetic and three sessions repeated it;
+  it is the one false line that run merged.
