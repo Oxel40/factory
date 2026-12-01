@@ -925,7 +925,7 @@ prompt_checks() {
 	# T-059 proposal 1: three rounds in ten ran into the cap mid-edit, with a green run.sh behind
 	# them and no report.
 	printf 'You have %s s. Stop editing by %s s at the latest: the checks below and the report ' \
-		"$timeout_s" "$((timeout_s * 3 / 4))"
+		"$timeout_s" "$(edit_deadline_s "$timeout_s")"
 	printf 'need the rest, and at the cap you are stopped without a report.\n\n'
 	printf 'Check your work before you report:\n\n```sh\nzig build && zig build test\n'
 	printf 'zig fmt src build.zig\n%s/fitness/run.sh . "$TMPDIR/fitness"\n```\n\n' "$FACTORY_HOME"
@@ -1011,8 +1011,10 @@ implement_step() {
 		else
 			prompt=$(prompt_implementer "$round" "$retry")
 		fi
+		AGENT_NUDGE_S=$(edit_deadline_s "$timeout_s") AGENT_NUDGE_FN=edit_deadline_nudge
 		task_agent "$role" "$WT" "$WT/$dir/implementer.md" "$timeout_s" write "$prompt" ||
 			status=$?
+		AGENT_NUDGE_S='' AGENT_NUDGE_FN=''
 		spent=$((SECONDS - started))
 		if [ "$role" = builder ]; then
 			SECONDS_BUILDER=$((SECONDS_BUILDER + spent))
@@ -1049,6 +1051,34 @@ implement_step() {
 		retry+='reply with no tool call ends your session.'
 	done
 	IMPLEMENTED=false
+}
+
+# edit_deadline_s TIMEOUT_S: the second at which the role that writes the change must stop
+# editing. Its prompt states it (prompt_checks), and at that second implement_step's nudge stops
+# the session and resumes it with an order to check and report. The line alone was advice: T-100's
+# and T-102's builders were taken at the cap with no report, their last edits 359 s and 1,570 s
+# past it, and T-101's implementer twice.
+edit_deadline_s() {
+	printf '%s' "$(($1 * 3 / 4))"
+}
+
+# edit_deadline_nudge RESULT: the next user message of a builder or implementer that has no report
+# at its edit deadline.
+edit_deadline_nudge() {
+	local report=$1
+	printf 'The orchestrator here. %s s are gone: this is the stop-editing line in your prompt. ' \
+		"$AGENT_NUDGE_ELAPSED"
+	printf 'Stop editing now, and do this, in order, before anything else:\n\n'
+	if [ ! -s "$WT/$RUN_REL/plan.md" ]; then
+		printf -- '- Write `%s/plan.md` from what you have built and measured.\n' "$RUN_REL"
+	fi
+	printf -- '- Run the build, the tests and `fitness/run.sh` as your prompt says. Fix only what '
+	printf 'makes them fail, with the smallest change.\n'
+	printf -- '- Run the mutation pass in your prompt if time is left, and kill or claim what it '
+	printf 'lists.\n'
+	printf -- '- Write your report to `%s`: what is done, what is not, and the state of every ' \
+		"${report#"$WT"/}"
+	printf 'gate.\n\nA report of unfinished work keeps the round. No report at the cap loses it.\n'
 }
 
 # product_changed: whether the worktree changes a product path since the last commit.
