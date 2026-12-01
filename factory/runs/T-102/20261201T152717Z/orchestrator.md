@@ -1,1 +1,4 @@
 - 15:27:23Z started T-102: One whole layer: hyper-connections around the mixer and the FFN (branch factory/T-102-20261201T152717Z, base e9eaa8da9e8e)
+- 17:27:41Z round 1: builder timed out
+- 17:27:42Z round 1: plan.md fails 1 document check(s): the ```fitness-prediction block is not a JSON object of numbers
+- 17:31:08Z round 1: fitness gates failed

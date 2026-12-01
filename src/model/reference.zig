@@ -24,6 +24,10 @@ pub const residual_first_name: []const u8 = "hc_init.bin";
 /// The reference holds 48 blocks, so two digits is all the number ever is. Units: bytes.
 pub const residual_name_bytes_max: u64 = 16;
 
+/// Bytes of the longest routing name this reader builds: `ffn_moe_topk-`, the block number,
+/// `.bin`. Units: bytes.
+pub const routing_name_bytes_max: u64 = 24;
+
 /// Bytes of the longest name kept in a `Trace`. The same width `model/weights.zig`'s trace holds.
 /// Units: bytes.
 const name_bytes_max: u64 = 64;
@@ -42,6 +46,10 @@ const digest_hex_bytes: u64 = 2 * Sha256.digest_length;
 /// Bytes of one f32 of a `.bin` file, little-endian as ggml writes it. Units: bytes.
 const f32_bytes: u64 = 4;
 
+/// Bytes of one routing id: the `int32_t` of the reference's `ffn_moe_topk` tensor.
+/// Units: bytes.
+const routing_id_bytes: u64 = 4;
+
 /// Two characters between a digest and the name that follows it on a row of the list.
 const digest_name_separator_bytes: u64 = 2;
 
@@ -58,6 +66,8 @@ pub const Error = error{
     MissingChecksum,
     /// A row of the digest list is not `64 lowercase hex digits`, two spaces, and a name.
     BadChecksumList,
+    /// A routing id is negative: the `int32_t` the reference writes names no expert.
+    BadRoutingId,
     /// The token list is empty, or its first line is not a decimal token id.
     BadTokenList,
     /// The first token of the token list is `maxInt(u64)`, which indexes no embedding row.
@@ -109,6 +119,50 @@ pub const Reference = struct {
         ) catch unreachable; // the bound above prices the longest number ever printed here
         assert(name.len <= residual_name_bytes_max); // the name fits the buffer it was built in
         return name;
+    }
+
+    /// The name of the routing of block `block`, into `buffer`, which `routing_name_bytes_max`
+    /// bounds. The reference's own names, which `capture.sh` took from the graph's node names.
+    pub fn routing_name(buffer: []u8, block: u64) []const u8 {
+        assert(@as(u64, buffer.len) == routing_name_bytes_max); // the caller's buffer is the bound
+        const name: []const u8 = std.fmt.bufPrint(
+            buffer,
+            "ffn_moe_topk-{d}.bin",
+            .{block},
+        ) catch unreachable; // the bound above prices the longest number ever printed here
+        assert(name.len <= routing_name_bytes_max); // the name fits the buffer it was built in
+        return name;
+    }
+
+    /// The `out.len` expert ids the router of block `sub_path` chose, in the router's own order.
+    /// The file holds `int32_t` values as ggml writes them; an id that is negative names no expert
+    /// and is refused, so no caller has to know what a negative expert index would mean.
+    pub fn routing(
+        self: *Reference,
+        io: std.Io,
+        gpa: std.mem.Allocator,
+        sub_path: []const u8,
+        out: []u32,
+    ) ReadError!void {
+        const bytes: []u8 = try self.read_bytes(
+            io,
+            gpa,
+            sub_path,
+            @as(u64, out.len) * routing_id_bytes, // the limit and the exact size are one number
+            @as(u64, out.len) * routing_id_bytes,
+        );
+        defer gpa.free(bytes); // the decoded ids are copies, so the file's bytes end here
+        var at: u64 = 0; // units: bytes of `bytes` decoded so far
+        for (out) |*id| {
+            const signed: i32 = std.mem.readInt(i32, bytes[at..][0..4], .little);
+            if (signed < 0) {
+                return self.refuse(sub_path, error.BadRoutingId); // no expert has that id
+            }
+            id.* = @intCast(signed);
+            at += routing_id_bytes;
+        }
+        assert(at == bytes.len); // Postcondition: the decode walked the file to its end
+        assert(at % routing_id_bytes == 0); // Postcondition: it walked whole ids, never half one
     }
 
     /// The wide residual of `out.len` f32 values, decoded out of `sub_path` into `out`. The file's
@@ -285,6 +339,7 @@ pub fn open(io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir) ReadError!Refer
 }
 
 comptime {
+    assert(routing_name_bytes_max > "ffn_moe_topk-47.bin".len); // the longest routing name
     assert(checksum_list_bytes_max > token_list_bytes_max); // the digest list is the bigger file
     assert(digest_hex_bytes == 64); // the width `sha256sum` writes, which the rows are read at
     assert(residual_name_bytes_max > "l_last-47.bin".len); // the longest name the reference holds
@@ -658,4 +713,244 @@ test "the block name is built into a buffer of the bound it is priced at" {
     var buffer: [16]u8 = undefined; // units: bytes, the width of `l_last-47.bin` and its room
     try std.testing.expectEqualStrings("l_last-0.bin", Reference.residual_name(&buffer, 0));
     try std.testing.expectEqualStrings("l_last-47.bin", Reference.residual_name(&buffer, 47));
+}
+
+/// The fixture routing file: the ten `int32_t` ids of the real capture's block 0.
+const fixture_routing = [_]i32{ 71, 215, 32, 286, 309, 130, 342, 160, 46, 226 };
+
+/// Test helper: the fixture's routing bytes, little-endian `int32_t` as ggml writes them.
+fn routing_fixture_bytes() [fixture_routing.len * 4]u8 {
+    var bytes: [fixture_routing.len * 4]u8 = undefined;
+    for (fixture_routing, 0..) |id, at| {
+        std.mem.writeInt(i32, bytes[@intCast(at * 4)..][0..4], id, .little);
+    }
+    assert(bytes[3] == 0x00); // 71 little-endian: four bytes, and the top one is zero
+    assert(bytes[7] == 0x00); // 215's fourth byte, so a loop over one value fails here
+    return bytes;
+}
+
+/// Test helper: a capture of the three files a routing read needs: the first residual, the token
+/// list, and `ffn_moe_topk-0.bin`, plus the digest list `list` written exactly as given.
+fn write_routing_capture(
+    io: std.Io,
+    tmp: *std.testing.TmpDir,
+    residual_bytes: []const u8,
+    token_text: []const u8,
+    routing_bytes: []const u8,
+    list: []const u8,
+    block: u64,
+) !void {
+    assert(@as(u64, routing_bytes.len) > 0); // a routing file holds ids a test reads back
+    assert(@as(u64, routing_bytes.len) % routing_id_bytes == 0); // whole ids, never a half one
+    try write_capture(io, tmp, residual_bytes, token_text, list);
+    var name_buffer: [routing_name_bytes_max]u8 = undefined;
+    const name: []const u8 = Reference.routing_name(&name_buffer, block);
+    try tmp.dir.writeFile(io, .{ .sub_path = name, .data = routing_bytes });
+}
+
+/// Test helper: the digest list of the three files above, of `hex`, two spaces, `./name`.
+fn routing_digest_list(
+    buffer: []u8,
+    residual_bytes: []const u8,
+    token_text: []const u8,
+    routing_bytes: []const u8,
+    block: u64,
+) []const u8 {
+    assert(buffer.len >= 3 * (digest_hex_bytes + digest_name_separator_bytes + 32)); // three rows
+    var name_buffer: [routing_name_bytes_max]u8 = undefined;
+    const name: []const u8 = Reference.routing_name(&name_buffer, block);
+    var residual_digest: [Sha256.digest_length]u8 = undefined;
+    Sha256.hash(residual_bytes, &residual_digest, .{});
+    var token_digest: [Sha256.digest_length]u8 = undefined;
+    Sha256.hash(token_text, &token_digest, .{});
+    var routing_digest: [Sha256.digest_length]u8 = undefined;
+    Sha256.hash(routing_bytes, &routing_digest, .{});
+    return std.fmt.bufPrint(
+        buffer,
+        "{x}  ./{s}\n{x}  ./{s}\n{x}  ./{s}\n",
+        .{
+            residual_digest, residual_first_name,
+            token_digest,    token_list_name,
+            routing_digest,  name,
+        },
+    ) catch unreachable; // three rows of 88 bytes fit the buffer every routing test declares
+}
+
+/// Test helper: the routing of the fixture directory, read back into `out`.
+fn read_fixture_routing(io: std.Io, reference: *Reference, out: []u32) ReadError!void {
+    var name_buffer: [routing_name_bytes_max]u8 = undefined;
+    const name: []const u8 = Reference.routing_name(&name_buffer, 0);
+    return reference.routing(io, std.testing.allocator, name, out);
+}
+
+test "a routing file answers the block's expert ids in the router's order" {
+    const residual_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    const routing_bytes: [fixture_routing.len * 4]u8 = routing_fixture_bytes();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [1024]u8 = undefined;
+    const list: []const u8 = routing_digest_list(
+        &list_buffer,
+        &residual_bytes,
+        "7\n",
+        &routing_bytes,
+        0,
+    );
+    try write_routing_capture(
+        std.testing.io,
+        &tmp,
+        &residual_bytes,
+        "7\n",
+        &routing_bytes,
+        list,
+        0,
+    );
+
+    var reference: Reference = try open_fixture(std.testing.io, &tmp);
+    defer reference.deinit(std.testing.allocator);
+    var ids: [fixture_routing.len]u32 = @splat(0xFFFF_FFFF); // a value no capture holds, so an
+    // unwritten slot cannot match the fixture by luck
+    try read_fixture_routing(std.testing.io, &reference, &ids);
+    const want = [_]u32{ 71, 215, 32, 286, 309, 130, 342, 160, 46, 226 };
+    try std.testing.expectEqualSlices(u32, &want, &ids);
+}
+
+test "a routing file of a different id count than the array is refused, naming the file" {
+    // Both directions: the capture's ten ids into an array of nine, and nine ids into an array of
+    // ten. A size check that only looked one way would compare a short read, or decode past the
+    // end of the file.
+    const residual_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    const sizes = [_]u64{ (fixture_routing.len - 1) * 4, (fixture_routing.len + 1) * 4 };
+    for (sizes) |size| {
+        var file_bytes: [fixture_routing.len * 4 + 4]u8 = @splat(0);
+        const routing_bytes: []const u8 = file_bytes[0..size];
+        var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var list_buffer: [1024]u8 = undefined;
+        const list: []const u8 = routing_digest_list(
+            &list_buffer,
+            &residual_bytes,
+            "7\n",
+            routing_bytes,
+            0,
+        );
+        try write_routing_capture(
+            std.testing.io,
+            &tmp,
+            &residual_bytes,
+            "7\n",
+            routing_bytes,
+            list,
+            0,
+        );
+
+        var reference: Reference = try open_fixture(std.testing.io, &tmp);
+        defer reference.deinit(std.testing.allocator);
+        var ids: [fixture_routing.len]u32 = @splat(0xFFFF_FFFF);
+        try std.testing.expectError(
+            error.SizeMismatch,
+            read_fixture_routing(std.testing.io, &reference, &ids),
+        );
+        try std.testing.expectEqualStrings("ffn_moe_topk-0.bin", reference.trace.name_of());
+    }
+}
+
+test "a routing id that is negative is refused, naming the file" {
+    // The reference writes `int32_t`, and every id of a real capture names an expert. One negative
+    // value, with the file's digest written for the bytes as they are, so what is refused is the
+    // id and not the checksum.
+    const residual_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    var file_bytes: [fixture_routing.len * 4]u8 = routing_fixture_bytes();
+    file_bytes[4 * 5] = 0xFF; // the low byte of id 5, and its sign bit is set by the bytes above
+    std.mem.writeInt(i32, file_bytes[4 * 5 ..][0..4], -1, .little);
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [1024]u8 = undefined;
+    const list: []const u8 = routing_digest_list(
+        &list_buffer,
+        &residual_bytes,
+        "7\n",
+        &file_bytes,
+        0,
+    );
+    try write_routing_capture(
+        std.testing.io,
+        &tmp,
+        &residual_bytes,
+        "7\n",
+        &file_bytes,
+        list,
+        0,
+    );
+
+    var reference: Reference = try open_fixture(std.testing.io, &tmp);
+    defer reference.deinit(std.testing.allocator);
+    var ids: [fixture_routing.len]u32 = @splat(0xFFFF_FFFF);
+    try std.testing.expectError(
+        error.BadRoutingId,
+        read_fixture_routing(std.testing.io, &reference, &ids),
+    );
+    try std.testing.expectEqualStrings("ffn_moe_topk-0.bin", reference.trace.name_of());
+    try std.testing.expectEqual(@as(u32, 71), ids[0]); // the ids before the refusal decoded as read
+}
+
+test "the routing name bound is the length of the longest name it builds" {
+    // `ffn_moe_topk-` is 13 bytes and `.bin` 4, so the block number of seven digits above fills
+    // the caller's buffer exactly: the constant is that length, not a slack around it.
+    var buffer: [routing_name_bytes_max]u8 = undefined;
+    const name: []const u8 = Reference.routing_name(&buffer, 9_999_999);
+    try std.testing.expectEqualStrings("ffn_moe_topk-9999999.bin", name);
+    try std.testing.expectEqual(@as(u64, name.len), routing_name_bytes_max);
+}
+
+test "the routing file of a block is named by its block number" {
+    var buffer: [routing_name_bytes_max]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        "ffn_moe_topk-0.bin",
+        Reference.routing_name(&buffer, 0),
+    );
+    try std.testing.expectEqualStrings(
+        "ffn_moe_topk-47.bin",
+        Reference.routing_name(&buffer, 47),
+    );
+}
+
+/// Test helper: every read of a routing file, with the allocator under test.
+fn read_routing_with_allocator(allocator: std.mem.Allocator, tmp: *std.testing.TmpDir) !void {
+    var dir: std.Io.Dir = try tmp.dir.openDir(std.testing.io, ".", .{});
+    defer dir.close(std.testing.io);
+    var reference: Reference = try open(std.testing.io, allocator, dir);
+    defer reference.deinit(allocator);
+    var name_buffer: [routing_name_bytes_max]u8 = undefined;
+    const name: []const u8 = Reference.routing_name(&name_buffer, 3);
+    var ids: [fixture_routing.len]u32 = @splat(0xFFFF_FFFF);
+    try reference.routing(std.testing.io, allocator, name, &ids);
+    const want = [_]u32{ 71, 215, 32, 286, 309, 130, 342, 160, 46, 226 };
+    try std.testing.expectEqualSlices(u32, &want, &ids);
+}
+
+test "every allocation of a routing read is reported, and none of them leaks" {
+    const residual_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+    const routing_bytes: [fixture_routing.len * 4]u8 = routing_fixture_bytes();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var list_buffer: [1024]u8 = undefined;
+    // The list names block 3's routing file, which is the one `read_routing_with_allocator` reads.
+    const list: []const u8 = routing_digest_list(
+        &list_buffer,
+        &residual_bytes,
+        "7\n",
+        &routing_bytes,
+        3,
+    );
+    try write_capture(std.testing.io, &tmp, &residual_bytes, "7\n", list);
+    try tmp.dir.writeFile(std.testing.io, .{
+        .sub_path = "ffn_moe_topk-3.bin",
+        .data = &routing_bytes,
+    });
+    try std.testing.checkAllAllocationFailures(
+        std.testing.allocator,
+        read_routing_with_allocator,
+        .{&tmp},
+    );
 }
