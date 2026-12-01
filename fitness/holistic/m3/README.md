@@ -47,6 +47,25 @@ tokens are `Ġ`, `Ġpassage`, `Ġfollowing`, `Ġtext`, `Ġauthor` (logits 12.568
 
 ## Tolerance
 
-The humans fix the tolerance per checkpoint once T-099 and T-102 have measured the product
-against this reference. Both sides use the same ggml arithmetic for the ops M2 matched, so the
-expected error is the summation order of the steps no M2 golden pinned.
+Fixed by the humans on 2026-12-01 from T-102's measurements (`factory/questions/T-102.md`).
+
+The product and this reference do **not** share the matvec arithmetic yet. `src/ops/matvec.zig`
+dequantizes each weight row and dots it with `x` exactly, in f64. ggml's `vec_dot` first quantizes
+`x` to the format's `vec_dot_type` (Q8_K or Q8_0, or BF16/F16 for those formats) and dots in
+integers. `tests/golden/ops/README.md` measured that gap at 2.7 % to 9.4 % per row for four
+formats. T-102 measured `rel_l2 1.02e-2` and `max_abs 1.35e-3` at layer 0, with experts 130
+and 309 swapped in the router's order. T-134 to T-138 port ggml's arithmetic.
+
+Until T-138 is done:
+
+- A layer checkpoint passes at `rel_l2 <= 2e-2` and `max_abs <= 5e-3`, for layer 0 only. Later
+  layers are reported, not judged: the walk is chained, so the gap compounds.
+- A route passes when its ten ids are the same set as `ffn_moe_topk-N.bin`'s (`reordered`).
+
+From T-138 on, the product computes what this reference computes, so the gap closes:
+
+- Every layer checkpoint passes at `rel_l2 <= 1e-3`, and every route must `match` in order.
+- A task that cannot reach this asks the humans, with the numbers it measured. It does not
+  propose a looser bound itself.
+
+The logits' tolerance (T-105) is set when T-105 is planned.

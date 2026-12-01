@@ -2761,8 +2761,119 @@ Use the M2 hyper-connection ops. `app forward` runs layer 0 for real.
   one may not match yet).
 - A unit test runs the whole layer on a synthetic two-stream, small-width model.
 
+## T-133: Split `src/cli/forward.zig`, with one synthetic model-image builder
+status: todo
+
+A refactoring task, with no change in behaviour. `src/cli/forward.zig` is the tree's worst
+hotspot: 1,986 lines on main before T-102 (about 2,800 after it), and 2,188 lines changed over
+the last 3 tasks. T-103, T-104 and T-105 each add to it next. The retros of T-101, T-100 and
+T-102 all asked for this split.
+
+1. **One synthetic model-image builder.** Move `Image_row`, `image_file` and the `image_*` row
+   builders out of `forward.zig` into `src/model/testing.zig`, beside `build_fixture`. Make them
+   one builder that writes metadata, tensor infos and aligned tensor data. Drive
+   `src/model/weights_test.zig`'s `fix_file` from it too, and delete that file's own writer.
+   (`src/quant/testing.zig:build_fixture_file` stays: `quant` is below `model`.)
+2. **Tests apart from the command.** Move `forward.zig`'s tests, and the capture fixtures they
+   use, into `src/cli/forward_test.zig`, as T-108, T-120 and T-126 did for their files.
+3. `forward.zig` keeps the command, the walk and the report. If it is still over 1,000 lines,
+   the plan proposes where the report splits off.
+
+### Acceptance
+- No behaviour change: on the real model, `app forward --check` prints the same bytes before
+  and after. The plan pastes both outputs.
+- `forward.zig` is under 1,000 lines and holds no GGUF writer. The tree has one synthetic
+  model-image writer in `src/model/`, and the `quant` fixture.
+- The test count does not drop, and every gate passes.
+
+## T-134: Golden data for ggml's matvec in every format the model uses
+status: todo
+
+Milestone M3; see "Tolerance" in `fitness/holistic/m3/README.md`. Our `ops.matvec` dots
+dequantized rows in f64. ggml first quantizes the input vector to the format's `vec_dot_type`
+and dots in integers. `tests/golden/ops/README.md` measured that gap at up to 9.4 % per row, and
+T-102 measured 1 % at layer 0 and a swapped expert pair. T-134 to T-138 port ggml's arithmetic,
+so the product computes what the reference computes. This task writes the goldens. It adds no
+code to `src/`.
+
+- `tests/golden/gen/matvec.c` records `ggml_mul_mat` for Q4_K, Q6_K, IQ3_S, IQ4_XS and BF16.
+  Add a case for every other format the model's tensors use: IQ4_NL, IQ3_XXS, IQ2_S, Q2_0, Q5_K,
+  Q8_0, F16 and F32 (`app inspect` lists the tensors; take real rows). A format whose tensors
+  are short gets the rows it has.
+- For every case, also record the input vector **as ggml quantized it**: the `vec_dot_type`
+  blocks that `from_float` in that type's CPU traits writes. Then T-135 can test the quantizer
+  apart from the dot.
+- Keep the existing flags and pins (`run.sh`: x86-64 baseline, `-ffp-contract=off`).
+
+### Acceptance
+- Running `tests/golden/gen/run.sh` again reproduces every file under `tests/golden/` byte for
+  byte.
+- The table in `tests/golden/ops/README.md` lists every format the model uses, with its
+  `vec_dot_type` and the largest relative difference between ggml's output and the exact one.
+- The framing test reads the new layout, and the existing `matvec_test.zig` still passes.
+
+## T-135: Quantize the input vector as ggml does: Q8_K and Q8_0
+status: todo
+
+Milestone M3. Port the two quantizers ggml-cpu runs on a matvec's input vector: Q8_K's and
+Q8_0's `from_float`, on the path T-134's goldens pin (no SIMD). Put them in `src/quant/`, next to
+the formats' dequantizers. Cite each ported function once.
+
+Be careful with the arithmetic. Copy ggml's order of operations: the reciprocal it multiplies by,
+the round-to-nearest it uses, and how the Q8_K block's sums of 16 are formed. Layouts: a Q8_K
+block is an f32 scale, 256 `i8` and 16 `i16` sums; a Q8_0 block is an f16 scale and 32 `i8`.
+No allocation: the caller owns the output.
+
+### Acceptance
+- For every case in T-134's goldens, the quantized input equals ggml's byte for byte.
+- Unit tests cover an all-zero block (scale 0), a block whose largest magnitude is negative,
+  values that round to exactly ±127, and an input whose length is not a whole block (refused
+  with an error).
+
+## T-136: ggml's dot product for the K-quants, Q8_0, Q2_0 and the float formats
+status: todo
+
+Milestone M3. One row of a weight format dotted with one quantized input row, as ggml-cpu's
+`vec_dot` for that format computes it on the path the goldens pin: integer sums per block,
+scaled in ggml's float order. Formats: Q4_K, Q5_K, Q6_K (input Q8_K); Q8_0, Q2_0 (input Q8_0);
+and BF16, F16, F32. ggml converts the input to BF16 or F16 first for those two formats; find
+which accumulator type ggml uses. Put the dot products in `src/ops/` (the plan picks the files).
+Cite each ported function once.
+
+### Acceptance
+- For each of these formats, the T-134 input, quantized by T-135 and dotted row by row, equals
+  ggml's golden output bit for bit.
+- Unit tests cover one block, the last block of a row, and a row of several blocks.
+
+## T-137: ggml's dot product for the IQ formats
+status: todo
+
+Milestone M3. As T-136, for IQ4_NL (input Q8_0) and IQ4_XS, IQ3_XXS, IQ3_S and IQ2_S (input
+Q8_K). Use the grids and sign tables in `src/quant/iq_tables.zig`. Do not add second copies.
+
+### Acceptance
+- For each of these formats, the T-134 input, quantized by T-135 and dotted row by row, equals
+  ggml's golden output bit for bit.
+- Unit tests cover one block, the last block of a row, and a row of several blocks.
+
+## T-138: The model's matvec computes what ggml computes
+status: todo
+
+Milestone M3. `ops.matvec` quantizes `x` once per call to the format's `vec_dot_type` (T-135),
+then dots each row with T-136's or T-137's dot product. This replaces dequantize + f64. Every
+caller (the FFN, the DeltaNet mixer, the layer) gets the new arithmetic through `ops.matvec`.
+The quantized input goes in a caller-owned scratch buffer, and the op still allocates nothing.
+Drop the dequantize scratch if nothing needs it any more.
+
+### Acceptance
+- The matvec golden test compares every format with ggml's output bit for bit. The exact column
+  stays in the goldens as documentation only.
+- On the real model, `app forward --check` reports layer 0 at `rel_l2 <= 1e-3`, and its route
+  line says `match`. Paste the whole output. If this is not reached, answer `NEEDS_GUIDANCE`
+  with the numbers (see "Tolerance" in `fitness/holistic/m3/README.md`).
+
 ## T-103: PLE injection
-status: in-progress
+status: todo
 
 Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) for one token:
 1. Look up the token's n-gram rows (`ops.ple_token_rows`), reading only those rows of
@@ -2772,14 +2883,16 @@ Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) fo
 4. Add the result to the residual before the layer's mixer, at every layer `injects_ple` names.
 
 ### Acceptance
-- `app forward --check` reports every layer up to the first attention layer within tolerance.
+- `app forward --check` reports every layer up to the first attention layer within the tolerance
+  in `fitness/holistic/m3/README.md`, and every route `match`es. Paste the whole output.
 - The plan states how many bytes of the PLE shard one token reads.
 - Unit tests on a synthetic table of a few rows.
 
 ## T-104: The attention mixer for one token
 status: todo
 
-Milestone M3. Port `build_layer_attn` (`qwen4exp.cpp:775-860`) for one token at position 0:
+Milestone M3. Port `build_layer_attn` (`qwen4exp.cpp:775-860`) for one token at position 0, as a
+mixer of its own with unit tests. T-139 wires it into the layer and `app forward`.
 1. The q, k and v projections.
 2. The q and k RMSNorm.
 3. Partial mRoPE (`ops.mrope`).
@@ -2790,8 +2903,21 @@ Milestone M3. Port `build_layer_attn` (`qwen4exp.cpp:775-860`) for one token at 
 Keep the KV cache in a struct the caller owns, for M4.
 
 ### Acceptance
-- **`app forward --check` reports all 48 layers within tolerance at position 0.**
-- Unit tests on synthetic weights of one query head and one KV head.
+- Unit tests on synthetic weights of one query head and one KV head, with the arithmetic of each
+  step checked against the M2 ops it composes.
+- No change to `src/cli/`.
+
+## T-139: `app forward` runs every layer: the attention mixer in the walk
+status: todo
+
+Milestone M3. Wire T-104's attention mixer into the layer (T-102) and into `app forward`'s
+walk, so every layer of the model runs for one token at position 0. Keep the KV cache in the
+struct T-104 gives the caller.
+
+### Acceptance
+- **`app forward --check` reports all 48 layers within the tolerance in
+  `fitness/holistic/m3/README.md`, and every route `match`es.** Paste the whole output.
+- A unit test runs an attention layer on the synthetic model image (T-133).
 
 ## T-105: The output head: logits for the first token
 status: todo
