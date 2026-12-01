@@ -59,7 +59,7 @@ Raw rows: `results-2026-12-01/`. Engines:
 
 | Config | Engine | Settings |
 |---|---|---|
-| S-old | Strata CLI 0.2.15, engine 0.1.61 (the factory's brain) | production profile: `--spec 4 --spec-min-p 0.5 --mtp`, int8 KV, expert cache auto |
+| S-old | Strata CLI 0.2.15, engine 0.1.61 (the factory's brain until 2026-12-01) | production profile: `--spec 4 --spec-min-p 0.5 --mtp`, int8 KV, expert cache auto |
 | S-new | Strata main 8db8753d5 (engine 0.1.70, gfx1101) | same profile; drafting `auto` picks DFlash2 |
 | S-new-mtp / -dflash2 / -off | same | drafting MTP / DFlash2 / none (`--spec 2`, the minimum a native pack takes) |
 | S-new-fp16kv | same | S-new-mtp with `--kv fp16` (setup writes `int8` into the profile; the engine's own default is fp16) |
@@ -163,6 +163,18 @@ context). Reference: `exact` (the reproducible setup). Rows: `results-2026-12-01
     for no measurable gain. **Keep the defaults** (with MTP); use the exact setup only where
     reproducible output is the point, such as golden files for the runtime's tests.
 
+12. **The brain now runs S-new-mtp** (2026-12-01, 13:27 UTC): Strata main with setup's args,
+    `"drafting": "mtp"`, lazy load and a 600 s idle unload. Strata's thorough tune
+    (`strata tune auto --mode thorough --use coding --allow-small-differences`) found nothing above
+    its +3% bar: more KV in VRAM (`--kv-resident 65536`) +1.7%, `--kv-grow` +2.4%, faster expert
+    forgetting (`--adapt-decay 0.9`) +2.0%, a 3-token speculative window -2.0%.
+13. **`--kv-grow` crashes the engine on this card.** It grows the KV through HIP virtual memory
+    management; in 2 of its 3 tune runs the GPU hit "Memory access fault ... Page not present"
+    (kernel: amdgpu gfxhub page fault) within 30 s and the engine aborted. Every such fault since
+    2026-11-25 (Nov 28, Dec 1 06:21 and 06:46, which requeued T-102 twice) came from an engine with
+    `--kv-grow`, which the old brain's profile had; main's setup leaves it out, and main ran for
+    hours today without one. Never turn it on here.
+
 ## Lessons for the runtime
 
 - **Never let the experts depend on the page cache.** The model is larger than RAM. Strata reads
@@ -173,6 +185,8 @@ context). Reference: `exact` (the reproducible setup). Rows: `results-2026-12-01
 - **Small appends must be fast.** The median turn appends 408 tokens to a 74k prefix: chunked
   prefill and prefix reuse (M7) must not fall back to a slow path for small batches.
 - **Speculation (M8) is worth ~25%** and the MTP head is enough; DFlash2 gains nothing here.
+- **Remapping memory the GPU reads is fragile.** Strata's `--kv-grow` (HIP VMM) faulted the GPU on
+  this card; size the KV once at load.
 - **Golden logits need a fixed arithmetic order.** On this model at long context, any change of
   kernel, chunking or offload moves the next-token distribution by KL ~0.3 with no loss of
   quality. Compare against a reference by perplexity on real text, and only expect bit-exact

@@ -41,9 +41,9 @@ design problem: hot weights in VRAM, all experts in RAM, the n-gram table on dis
 - **Weights:** 13 formats, mixed per tensor: F32, F16, BF16, Q8_0, Q2_0, Q4_K, Q5_K, Q6_K,
   IQ4_NL, IQ4_XS, IQ3_XXS, IQ3_S, IQ2_S. See `docs/GGUF.md`.
 
-**Strata today** (measured 2026-12-01, `fitness/holistic/agent-replay/`): the factory's brain
-(engine 0.1.61) decodes ~47-52 tok/s and prefills ~500-585 tok/s; Strata main (0.1.70) decodes
-57-66 tok/s and prefills 1,000-1,500 tok/s, from 4k to 99k context. It keeps an expert cache
+**Strata today** (measured 2026-12-01, `fitness/holistic/agent-replay/`): the factory's old brain
+(engine 0.1.61) decodes ~47-52 tok/s and prefills ~500-585 tok/s; Strata main (0.1.70), the brain
+since 2026-12-01 (MTP drafting, no `--kv-grow`), decodes 57-66 tok/s and prefills 1,000-1,500 tok/s, from 4k to 99k context. It keeps an expert cache
 filling VRAM (~4,000-4,500 experts, 72-78% hit rate), computes the other experts on the CPU in
 parallel, reads the PLE shard with direct I/O, and drafts with the MTP head (~25% of its decode
 speed). llama.cpp on this host reaches 17-20 tok/s decode and ~570 tok/s prefill when tuned, and
