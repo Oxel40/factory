@@ -2762,7 +2762,7 @@ Use the M2 hyper-connection ops. `app forward` runs layer 0 for real.
 - A unit test runs the whole layer on a synthetic two-stream, small-width model.
 
 ## T-103: PLE injection
-status: todo
+status: in-progress
 
 Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) for one token:
 1. Look up the token's n-gram rows (`ops.ple_token_rows`), reading only those rows of
