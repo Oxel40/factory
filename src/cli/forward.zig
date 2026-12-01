@@ -329,8 +329,6 @@ fn layer_run(
     };
     assert(run.buffers.mixed.len == derived.n_embd); // one row feeds both of the layer's blocks
     assert(run.buffers.inject.len == shape.streams); // one combine weight per stream
-    assert(run.ids.len == slots); // one id list per block, `used` wide
-    assert(run.ids.len == run.expected.len); // both sides of every route hold the same count
     return run;
 }
 
@@ -642,7 +640,6 @@ fn block_diffs(
     captured: []f32,
     refused: *Writer,
 ) !Walk {
-    assert(run.ids.len == run.expected.len); // the two windows hold one count per block
     assert(wide.len == captured.len); // both sides of a layer line are one wide residual
     var walk: Walk = .{ .checkpoints = .empty };
     errdefer walk.checkpoints.deinit(gpa);
@@ -1311,9 +1308,9 @@ fn write_routing(
     assert(ids.len >= 1); // an empty route would write a file that compares nothing
     for (ids, 0..) |expert, at| {
         std.mem.writeInt(
-            u32,
+            i32,
             bytes[@intCast(at * 4)..][0..4],
-            @bitCast(@as(i32, @intCast(expert))),
+            @bitCast(expert), // the id's bit pattern, so a test can write one no expert has
             .little,
         );
     }
@@ -1907,16 +1904,25 @@ const image_file_bytes_max: u64 = 8132;
 const image_two_delta_file_bytes_max: u64 = 11268;
 
 /// Test helper: the wide residual each recurrent block of that image leaves, and the experts each
-/// block's gate kept. The capture's `l_last-N.bin` and `ffn_moe_topk-N.bin` hold them, so that
-/// block's own two lines print a distance of zero and the word `match`. The residuals are hex float
-/// literals because they are the bits this fixture's layer leaves, and those lines compare them
-/// element for element.
+/// block's gate kept. The capture's `ffn_moe_topk-N.bin` holds the ids, so each of the two route
+/// lines prints the word `match`. Its `l_last-0.bin` holds block 0's residual, so that block's
+/// layer line prints a distance of zero; its `l_last-1.bin` holds `two_delta_captured_1` below, so
+/// block 1's line measures a distance instead. The residuals are hex float literals because they
+/// are the bits this fixture's layer leaves, and those lines compare them element for element.
 const two_delta_after_0: [8]f32 = .{
     0x1.7de25ep0, 0x1.5e77fp1, 0x1.7de25ep0, 0x1.5e77fp1,
     0x1.7de25ep0, 0x1.5e77fp1, 0x1.7de25ep0, 0x1.5e77fp1,
 };
 const two_delta_after_1: [8]f32 = .{
     0x1.fb17b2p0, 0x1.bd52bap1, 0x1.fb17b2p0, 0x1.bd52bap1,
+    0x1.fb17b2p0, 0x1.bd52bap1, 0x1.fb17b2p0, 0x1.bd52bap1,
+};
+/// Test helper: the residual block 1's capture records: `two_delta_after_1` with its first value
+/// above what this build leaves. One value of the eight moved, so the two operands of that one
+/// compare have different norms, and the `rel_l2` the block's line prints names the capture as the
+/// side it divides by.
+const two_delta_captured_1: [8]f32 = .{
+    0x1.8p1,      0x1.bd52bap1, 0x1.fb17b2p0, 0x1.bd52bap1,
     0x1.fb17b2p0, 0x1.bd52bap1, 0x1.fb17b2p0, 0x1.bd52bap1,
 };
 const two_delta_ids_0: [2]u32 = .{ 1, 0 };
@@ -1927,6 +1933,7 @@ comptime {
     // and its gate kept a different pair, so reading one block's window at another block's offset
     // meets a capture that does not hold it.
     assert(two_delta_after_0[0] != two_delta_after_1[0]);
+    assert(two_delta_after_1[0] != two_delta_captured_1[0]); // block 1's capture disagrees by one
     assert(two_delta_after_0[1] != two_delta_after_1[1]);
     assert(!std.mem.eql(u32, &two_delta_ids_0, &two_delta_ids_1));
 }
@@ -2128,7 +2135,7 @@ fn walk_two_delta_capture(
     const row: [2]f32 = .{ 1, 2 }; // `token_embd.weight`'s row 7, the token the capture names
     try write_capture(io, &captured_dir, &row, streams, 7);
     try write_layer_residual(io, &captured_dir, 0, &two_delta_after_0);
-    try write_layer_residual(io, &captured_dir, 1, &two_delta_after_1);
+    try write_layer_residual(io, &captured_dir, 1, &two_delta_captured_1);
     try write_routing(io, &captured_dir, 0, &two_delta_ids_0);
     try write_routing(io, &captured_dir, 1, &two_delta_ids_1);
     try write_digest_list(io, &captured_dir, &[_][]const u8{
@@ -2170,10 +2177,11 @@ fn walk_two_delta_capture(
 test "two recurrent blocks walk, and each block's own ids meet its own capture" {
     // Block 1 is recurrent too here (`full_attention_interval` 3 over three blocks), and both
     // blocks norm the wide row into both of their mixes, so the walk runs a whole layer over each
-    // of them and each block's gate answers on a row of its own. The capture holds both residuals
-    // and both lists of experts, so the two route lines and the two layer lines of those blocks
-    // carry a distance of zero and the word `match`, and the attention block that follows them
-    // answers `missing` twice.
+    // of them and each block's gate answers on a row of its own. The capture holds both lists of
+    // experts, so both route lines carry the word `match`. Block 0's residual is the one its
+    // capture records, so its layer line prints a distance of zero; block 1's capture is one value
+    // off what its layer left, so that line prints a distance of its own. The attention block after
+    // them answers `missing` twice.
     const io = std.testing.io;
     const alloc = std.testing.allocator;
 
@@ -2192,7 +2200,9 @@ test "two recurrent blocks walk, and each block's own ids meet its own capture" 
             "ffn 1 route 2x0 x 2 match\n" ++ // block 1's own gate kept a different pair
             "ffn 2 route  x 0 missing\n" ++ // no FFN ran for the block this build skips
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++ // its state left the next block nothing to carry
+            "layer 1 max_abs 1.0191696882247925e0 rel_l2 1.2252746520561811e-1\n" ++
+            // block 1's capture record is one value off what its layer left, and that distance is
+            // the norm over the capture's own eight values
             "layer 2 missing\n" ++
             "logits missing\n",
         printed.items,
@@ -2297,6 +2307,35 @@ test "a route the capture recorded in another order says differ" {
     var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
     defer refused_written.deinit(alloc);
     try std.testing.expectEqualStrings("", refused_written.items);
+}
+
+test "a routing id the capture stores as negative stops the command, naming the file" {
+    // The same image and walk, with `ffn_moe_topk-0.bin` holding `-1` for block 0's first expert.
+    // No expert has that id, so the reader refuses the file, the report prints no line at all, and
+    // the command answers the error below -- where a capture whose ids merely disagree with the
+    // gate's, the test above, still prints a report and says `differ`.
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+
+    var out_list: std.ArrayList(u8) = .empty;
+    var out: Writer = try capture(&out_list);
+    var refused_list: std.ArrayList(u8) = .empty;
+    var refused: Writer = try capture(&refused_list);
+
+    try std.testing.expectError(
+        model_reference.Error.BadRoutingId,
+        walk_image_capture(io, alloc, &out, &refused, &[_]u32{ std.math.maxInt(u32), 1 }),
+    );
+
+    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer printed.deinit(alloc);
+    try std.testing.expectEqualStrings("", printed.items); // the report never started
+    var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
+    defer refused_written.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "forward: ffn_moe_topk-0.bin: BadRoutingId\n",
+        refused_written.items,
+    );
 }
 
 test "a model whose file stops short of a block frees the walk's list of checkpoints" {

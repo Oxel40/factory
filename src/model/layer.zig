@@ -57,8 +57,7 @@ pub fn shape(derived: *const weights.Derived) Shape {
     assert(streams <= std.math.maxInt(u32)); // the mixing ops count streams in a u32
     // The widest row a mix dequantizes: one row of `hc_*_down.weight`, of `hc_*_up.weight`, or of
     // `hc_*_inject.weight`, each as wide as the row it multiplies.
-    const row_elements: u64 = @max(hc_dim, hc_lr);
-    assert(row_elements >= hc_dim and row_elements >= hc_lr); // every weight row fits the scratch
+    const row_elements: u64 = @max(hc_dim, hc_lr); // every weight row fits this scratch
 
     var s: Shape = .{
         .embd = embd,
