@@ -15,6 +15,7 @@ const gguf_testing = @import("../gguf/testing.zig"); // test-only: the fixture p
 const model_config = @import("../model/config.zig");
 const model_delta_net = @import("../model/delta_net.zig");
 const model_ffn = @import("../model/ffn.zig");
+const model_block = @import("../model/block.zig");
 const model_forward = @import("../model/forward.zig");
 const model_reference = @import("../model/reference.zig");
 const model_testing = @import("../model/testing.zig"); // test-only: the config fixture
@@ -212,6 +213,31 @@ fn mixer_run(
     return run;
 }
 
+/// What one block's two hyper-connection mixes and two combines need: the counts
+/// `model_block.shape` priced from the binder's `Derived`, and the views carved out of one
+/// caller-owned run of f32 values. The run is re-used by every block, as the mixer's is.
+const Block_run = struct {
+    shape: model_block.Shape,
+    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
+    buffers: model_block.Buffers,
+};
+
+/// The run of f32 values one block's mixes write, allocated and carved. `total_elements` is the
+/// shape's own sum of the parts, so `from_slice` takes it; the caller frees `memory`.
+fn block_run_new(gpa: std.mem.Allocator, derived: *const model_weights.Derived) !Block_run {
+    const shape: model_block.Shape = model_block.shape(derived);
+    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
+    errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
+    const run: Block_run = .{
+        .shape = shape,
+        .memory = memory,
+        .buffers = try model_block.Buffers.from_slice(memory, &shape),
+    };
+    assert(run.buffers.attn_stream.len == shape.embd); // the row the block's mixer reads
+    assert(run.buffers.inject.len == shape.streams); // and one injection value per stream
+    return run;
+}
+
 /// What one block's FFN gating needs: the counts `model_ffn.shape` priced from the binder's
 /// `Derived` and the config's expert counts, the views carved out of one caller-owned run of f32
 /// values, and the flat list of expert ids the walk collects, `used` of them per block. The run is
@@ -271,10 +297,12 @@ const Residuals = struct {
 const Runs = struct {
     residuals: Residuals,
     mixer: Mixer_run,
+    block: Block_run,
     ffn: Ffn_run,
 
     fn deinit(self: *Runs, gpa: std.mem.Allocator) void {
         self.ffn.deinit(gpa);
+        gpa.free(self.block.memory);
         gpa.free(self.mixer.memory);
         gpa.free(self.residuals.memory);
     }
@@ -296,10 +324,13 @@ fn walk_runs(
     errdefer gpa.free(mixer.memory); // the mixer's run is the caller's only once this returns
     var ffn: Ffn_run = try ffn_run(gpa, config, derived, blocks);
     errdefer ffn.deinit(gpa); // and so are the gate's run and its id list, together
+    const block: Block_run = try block_run_new(gpa, derived);
+    errdefer gpa.free(block.memory); // and the two mixes' scratch, which holds no list
     assert(mixer.shape.embd == row); // the mixer reads one stream of the wide residual
     assert(ffn.shape.embd == row); // the router reads that same stream, the mixer's own row
+    assert(block.shape.hc_dim == row * streams); // the block steps over every stream at once
     assert(ffn.routes.len == blocks * ffn.shape.used); // one id list per block, `used` ids in each
-    return .{ .residuals = residuals, .mixer = mixer, .ffn = ffn };
+    return .{ .residuals = residuals, .mixer = mixer, .block = block, .ffn = ffn };
 }
 
 /// The three residuals, at the width `model_forward.residual_width` prices for a stream of `row`
@@ -325,40 +356,49 @@ fn residual_run(gpa: std.mem.Allocator, row: u64, streams: u64) !Residuals {
     return run;
 }
 
-/// One block's checkpoint as numbers: the mixer's answer over stream 0 of `residual`, and that
-/// residual compared with the capture's residual after the block. Null when `mixer` is null, which
-/// is the line that prints `missing`.
+/// One block's checkpoint as numbers: the whole block -- the attention mix, the mixer, its combine,
+/// the FFN mix, the FFN, and its combine -- stepped over the wide residual, and that residual
+/// compared with the capture's residual after the block. Null when the block's mixer is one this
+/// build runs nowhere, which is the line that prints `missing`. `ids` comes back with the experts
+/// this block's FFN kept, which is the row of *this* block: the gate reads the FFN mix's answer
+/// inside the block, the only FFN input this build can produce.
 ///
 /// The state starts at zero for every block: the capture is one token at position 0, and the graph
 /// that captured it built each block's convolution history and state matrices from zeros, so no
-/// block here has a predecessor to carry. `residual` comes back with stream 0 holding this block's
-/// answer, which is the row the next block's mixer reads. `captured` is scratch: it holds the
-/// residual read out of the capture, which is `compare`'s first operand, the side `rel_l2`
-/// divides by.
+/// block here has a predecessor to carry. `residual` comes back holding the block's wide answer,
+/// which is what the next block steps over. `captured` is scratch: it holds the residual read out
+/// of the capture, which is `compare`'s first operand, the side `rel_l2` divides by.
 fn layer_diff(
     io: std.Io,
     gpa: std.mem.Allocator,
     reference: *model_reference.Reference,
     block: u64,
-    mixer: ?*const model_weights.Delta_net,
+    layer: *const model_weights.Layer,
     run: *Mixer_run,
+    block_run: *Block_run,
+    ffn: *Ffn_run,
+    ids: []u32,
     residual: []f32,
     captured: []f32,
     refused: *Writer,
 ) !?ops_compare.Diff {
-    const tensors: *const model_weights.Delta_net = mixer orelse return null;
+    if (!runs_mixer(layer.kind)) return null; // no mixer of ours runs over an attention block
     assert(captured.len == residual.len); // the comparison lines up one element of each operand
-    const row: u64 = run.shape.embd; // the stream the mixer reads, and writes
-    assert(row <= residual.len); // the row sits inside the wide residual the walk steps over
+    assert(@as(u64, residual.len) == block_run.shape.hc_dim); // the wide residual, every stream
+    assert(ids.len == ffn.shape.used); // and one id per expert this block's gating keeps
     model_delta_net.zero_state(&run.buffers);
-    try model_delta_net.step(
+    try model_block.step(
+        &block_run.buffers,
+        &block_run.shape,
+        layer,
         &run.buffers,
         &run.shape,
-        tensors,
-        residual[0..row],
+        &ffn.buffers,
+        &ffn.shape,
+        residual,
+        ids,
         run.epsilon,
     );
-    @memcpy(residual[0..row], run.buffers.out);
     var name_buffer: [model_reference.residual_name_bytes_max]u8 = undefined;
     try read_residual(
         io,
@@ -429,6 +469,7 @@ fn check_model(
         &binder,
         blocks,
         &runs.mixer,
+        &runs.block,
         &runs.ffn,
         runs.residuals.residual,
         runs.residuals.captured,
@@ -463,10 +504,11 @@ const Walk = struct {
     routes: std.ArrayList(u32),
 };
 
-/// The walk of the blocks, in order, each over what the one before it left. Before a block's step
-/// the block's FFN gate runs over the same stream, and the ids it picks go to `ffn.routes`, `used`
-/// of them per block. The diffs go to the returned list, so the report reads the two lists of one
-/// walk side by side.
+/// The walk of the blocks, in order, each over what the one before it left. A block this build
+/// steps routes its FFN inside that step, over the row the FFN mix left; a block it skips routes
+/// over the boundary stream, the only row it has, and its line says `missing`. The ids go to
+/// `ffn.routes`, `used` of them per block, and the diffs to the returned list, so the report reads
+/// the two lists of one walk side by side.
 fn block_diffs(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -474,6 +516,7 @@ fn block_diffs(
     binder: *model_weights.Binder,
     blocks: u64,
     run: *Mixer_run,
+    block_run: *Block_run,
     ffn: *Ffn_run,
     residual: []f32,
     captured: []f32,
@@ -485,30 +528,31 @@ fn block_diffs(
     var block: u64 = 0; // units: blocks of the model, from the first
     while (block < blocks) : (block += 1) {
         const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
-        // The gate runs before the step below, over the residual this block steps over. The
-        // capture holds one residual per block boundary -- `hc_init.bin` before block 0, and
-        // `l_last-N.bin` after block N -- and no residual from inside a block, none between a
-        // block's mixer and its FFN. So the gate reads the boundary stream the walk carried this
-        // far, the only value a gate can be given here until the real FFN input is fed, and the
-        // ids it picked are what this block's line prints.
+        // The capture holds one residual per block boundary -- `hc_init.bin` before block 0, and
+        // `l_last-N.bin` after block N -- and no residual from inside a block. A block this build
+        // steps needs none: its gate reads the mix's answer row inside the step. A block it skips
+        // has no answer row, so its gate reads the boundary stream the walk carried this far.
         const picked: []u32 = ffn.routes[block * ffn.shape.used ..][0..ffn.shape.used];
         assert(picked.ptr == ffn.routes.ptr + block * ffn.shape.used); // block N's ids, at N*used
-        try model_ffn.route(
-            &ffn.buffers,
-            &ffn.shape,
-            &layer.ffn,
-            residual[0..ffn.shape.embd],
-            picked,
-        );
-        const mixer: ?*const model_weights.Delta_net =
-            if (runs_mixer(layer.kind)) &layer.mixer.delta_net else null;
+        if (!runs_mixer(layer.kind)) {
+            try model_ffn.route(
+                &ffn.buffers,
+                &ffn.shape,
+                &layer.ffn,
+                residual[0..ffn.shape.embd],
+                picked,
+            );
+        }
         const diff: ?ops_compare.Diff = try layer_diff(
             io,
             gpa,
             reference,
             block,
-            mixer,
+            &layer,
             run,
+            block_run,
+            ffn,
+            picked,
             residual,
             captured,
             refused,
@@ -1029,6 +1073,10 @@ fn write_report_with_allocator(allocator: std.mem.Allocator, tmp: *std.testing.T
     // allocations a block's line needs, failed one at a time here as well.
     var run: Mixer_run = try mixer_run(allocator, &tiny_derived, fixture_epsilon);
     defer allocator.free(run.memory);
+    var block_run: Block_run = try block_run_new(allocator, &tiny_block_derived);
+    defer allocator.free(block_run.memory);
+    var gate: Ffn_run = try ffn_run(allocator, &tiny_block_config, &tiny_block_derived, 2);
+    defer gate.deinit(allocator);
     var residual: [4]f32 = .{ 1, 2, 3, 4 };
     var layer_captured: [4]f32 = @splat(0);
     var diffs: [2]?ops_compare.Diff = try fixture_layer_diffs(
@@ -1036,6 +1084,8 @@ fn write_report_with_allocator(allocator: std.mem.Allocator, tmp: *std.testing.T
         allocator,
         &reference,
         &run,
+        &block_run,
+        &gate,
         &residual,
         &layer_captured,
         &refused.writer,
@@ -1062,17 +1112,23 @@ fn fixture_layer_diffs(
     allocator: std.mem.Allocator,
     reference: *model_reference.Reference,
     run: *Mixer_run,
+    block_run: *Block_run,
+    ffn: *Ffn_run,
     residual: []f32,
     captured: []f32,
     refused: *Writer,
 ) ![2]?ops_compare.Diff {
+    var ids: [2]u32 = .{ 9, 9 }; // a pair no router of this fixture can answer
     const first: ?ops_compare.Diff = try layer_diff(
         io,
         allocator,
         reference,
         0,
-        &closed_mixer,
+        &closed_layer,
         run,
+        block_run,
+        ffn,
+        &ids,
         residual,
         captured,
         refused,
@@ -1082,14 +1138,18 @@ fn fixture_layer_diffs(
         allocator,
         reference,
         1,
-        &open_mixer,
+        &open_layer,
         run,
+        block_run,
+        ffn,
+        &ids,
         residual,
         captured,
         refused,
     );
-    assert(first != null); // the closed mixer's tensors are known, so its line carries numbers
-    assert(second != null); // and so are the open mixer's
+    assert(first != null); // the closed mixer's block runs, so its line carries numbers
+    assert(second != null); // and so does the open mixer's
+    assert(ids[0] == 0 and ids[1] == 1); // both blocks routed the fixture's tie in index order
     return .{ first, second };
 }
 
@@ -1175,6 +1235,187 @@ fn write_digest_list(io: std.Io, tmp: *std.testing.TmpDir, names: []const []cons
         .data = list_buffer[0..@intCast(end)],
     });
 }
+
+/// Test helper: the counts of one whole block: the mixer's `tiny_derived` widened to two streams of
+/// the same row, a mix bottleneck of one value, and three experts of which the gating keeps two.
+const tiny_block_derived: model_weights.Derived = blk: {
+    var d: model_weights.Derived = std.mem.zeroes(model_weights.Derived);
+    d.n_embd = 2;
+    d.conv_columns = 6;
+    d.value_dim = 2;
+    d.state_size = 2;
+    d.time_step_rank = 1;
+    d.conv_kernel = 2;
+    d.hc = 2;
+    d.hc_dim = 4;
+    d.hc_lr = 1;
+    d.expert_count = 3;
+    d.ff_expert = 2;
+    d.ff_shared = 2;
+    break :blk d;
+};
+
+/// Test helper: the config numbers the FFN of the fixture block is priced with.
+const tiny_block_config: Config = blk: {
+    var c: Config = std.mem.zeroes(Config);
+    c.expert_used_count = 2; // the tie over the fixture's router keeps the first two ids
+    break :blk c;
+};
+
+const tiny_block_shape: model_block.Shape = model_block.shape(&tiny_block_derived);
+
+// The four tables of one fixture mix. `down` weighs every stream element by one, and `up` answers
+// minus 1024 per bottleneck value, so each gate saturates to zero and the mix's answer row is
+// exactly zero for any residual: `sigmoid` of a large negative argument answers zero, and the gate
+// of a mix is `up` times a positive `silu`. `norm` and `inject` hold nothing, which folds to a
+// gamma of one and an injection weight of `2 * sigmoid(0)`, one.
+const mix_norm_weights: [4]f32 = @splat(1);
+const mix_down_weights: [4]f32 = @splat(1);
+const mix_up_weights: [4]f32 = @splat(-1024);
+const mix_inject_weights: [8]f32 = @splat(0);
+
+const mix_norm_bytes = tensor_bytes(&mix_norm_weights);
+const mix_down_bytes = tensor_bytes(&mix_down_weights);
+const mix_up_bytes = tensor_bytes(&mix_up_weights);
+const mix_inject_bytes = tensor_bytes(&mix_inject_weights);
+
+/// Test helper: one fixture mix, over the tables above, at the widths `tiny_block_derived` prices.
+/// The five names are the block's own, spelled out by the caller, and `up` picks the gate.
+fn fixture_hc_mix(
+    norm: []const u8,
+    down: []const u8,
+    up: []const u8,
+    inject: []const u8,
+    up_bytes: []const u8,
+) model_weights.Hc_mix {
+    assert(tiny_block_derived.hc_dim == 4); // the widths the four tensors below are written at
+    assert(tiny_block_derived.hc_lr == 1 and tiny_block_derived.hc == 2);
+    return .{
+        .norm = tensor_of(norm, 4, 1, &mix_norm_bytes),
+        .down = tensor_of(down, 4, 1, &mix_down_bytes),
+        .up = tensor_of(up, 1, 4, up_bytes),
+        .inject = tensor_of(inject, 4, 2, &mix_inject_bytes),
+    };
+}
+
+/// The bytes of `count` zero f32 values, for a fixture tensor that carries nothing.
+fn zero_tensor_bytes(comptime count: u64) [count * 4]u8 {
+    const values: [count]f32 = @splat(0);
+    return tensor_bytes(&values);
+}
+
+/// Test helper: a stacked tensor of `planes` experts, `per_expert` rows of `per_expert[0]` values.
+fn tensor_stack(
+    name: []const u8,
+    columns: u64,
+    rows: u64,
+    planes: u64,
+    bytes: []const u8,
+) gguf_model.Tensor {
+    assert(@as(u64, bytes.len) == columns * rows * planes * 4); // the bytes hold every plane
+    return .{
+        .info = .{
+            .name = name,
+            .dimensions = .{ columns, rows, planes, 1 },
+            .dimension_count = 3,
+            .tensor_type = .f32,
+            .offset = 0,
+        },
+        .data = bytes,
+    };
+}
+
+/// Test helper: the FFN of the fixture block: a router that names nothing, and expert rows that
+/// carry nothing, so the FFN's answer row is zero and only its ids reach the report.
+fn fixture_ffn() model_weights.Ffn {
+    return .{
+        .router = tensor_of("blk.0.ffn_gate_inp.weight", 2, 3, &zero_tensor_bytes(6)),
+        .gate_bias = tensor_of("blk.0.ffn_gate_inp_shexp.weight", 2, 1, &zero_tensor_bytes(2)),
+        .gate_exps = tensor_stack("blk.0.ffn_gate_exps.weight", 2, 2, 3, &zero_tensor_bytes(12)),
+        .up_exps = tensor_stack("blk.0.ffn_up_exps.weight", 2, 2, 3, &zero_tensor_bytes(12)),
+        .down_exps = tensor_stack("blk.0.ffn_down_exps.weight", 2, 2, 3, &zero_tensor_bytes(12)),
+        .gate_shexp = tensor_of("blk.0.ffn_gate_shexp.weight", 2, 2, &zero_tensor_bytes(4)),
+        .up_shexp = tensor_of("blk.0.ffn_up_shexp.weight", 2, 2, &zero_tensor_bytes(4)),
+        .down_shexp = tensor_of("blk.0.ffn_down_shexp.weight", 2, 2, &zero_tensor_bytes(4)),
+    };
+}
+
+/// Test helper: the FFN of the live fixture block: the shared expert passes its input row through
+/// twice, so whatever the FFN mix left reaches the block's second combine.
+fn fixture_ffn_live() model_weights.Ffn {
+    const identity_bytes = tensor_bytes(&[_]f32{ 1, 0, 0, 1 });
+    const ffn: model_weights.Ffn = fixture_ffn();
+    return .{
+        .router = ffn.router,
+        .gate_bias = ffn.gate_bias,
+        .gate_exps = ffn.gate_exps,
+        .up_exps = ffn.up_exps,
+        .down_exps = ffn.down_exps,
+        .gate_shexp = tensor_of("blk.0.ffn_gate_shexp.weight", 2, 2, &identity_bytes),
+        .up_shexp = tensor_of("blk.0.ffn_up_shexp.weight", 2, 2, &identity_bytes),
+        .down_shexp = tensor_of("blk.0.ffn_down_shexp.weight", 2, 2, &identity_bytes),
+    };
+}
+
+/// Test helper: the whole fixture block, with `mixer` as its mixer. Its two mixes gate to nothing,
+/// so the residual reaches the mixer and the FFN as it was handed to the block.
+fn fixture_layer(index: u32, mixer: model_weights.Delta_net) model_weights.Layer {
+    return .{
+        .index = index,
+        .kind = .delta_net,
+        .hc_attn = fixture_hc_mix(
+            "blk.0.hc_attn_norm.weight",
+            "blk.0.hc_attn_down.weight",
+            "blk.0.hc_attn_up.weight",
+            "blk.0.hc_attn_inject.weight",
+            &mix_up_bytes,
+        ),
+        .hc_ffn = fixture_hc_mix(
+            "blk.0.hc_ffn_norm.weight",
+            "blk.0.hc_ffn_down.weight",
+            "blk.0.hc_ffn_up.weight",
+            "blk.0.hc_ffn_inject.weight",
+            &mix_up_bytes,
+        ),
+        .mixer = .{ .delta_net = mixer },
+        .ffn = fixture_ffn(),
+        .ple = null,
+    };
+}
+
+// The same mix tables with an unsaturating up projection: each gate answers the bottleneck value
+// itself, so every stage of the mix reaches the row the stage after it reads.
+const live_up_weights: [4]f32 = @splat(1);
+const live_up_bytes = tensor_bytes(&live_up_weights);
+
+/// Test helper: the fixture block, live on both mixes and passing its FFN's input through the
+/// shared expert, so both mixes and both answers reach the residual.
+fn live_layer(mixer: model_weights.Delta_net) model_weights.Layer {
+    return .{
+        .index = 0,
+        .kind = .delta_net,
+        .hc_attn = fixture_hc_mix(
+            "blk.0.hc_attn_norm.weight",
+            "blk.0.hc_attn_down.weight",
+            "blk.0.hc_attn_up.weight",
+            "blk.0.hc_attn_inject.weight",
+            &live_up_bytes,
+        ),
+        .hc_ffn = fixture_hc_mix(
+            "blk.0.hc_ffn_norm.weight",
+            "blk.0.hc_ffn_down.weight",
+            "blk.0.hc_ffn_up.weight",
+            "blk.0.hc_ffn_inject.weight",
+            &live_up_bytes,
+        ),
+        .mixer = .{ .delta_net = mixer },
+        .ffn = fixture_ffn_live(),
+        .ple = null,
+    };
+}
+
+const closed_layer: model_weights.Layer = fixture_layer(0, closed_mixer);
+const open_layer: model_weights.Layer = fixture_layer(1, open_mixer);
 
 /// Test helper: the counts of the mixer the fixtures below build, as `Binder.derived` would price
 /// them: an embedding of 2, one key vector of 2, one state matrix of 2 by 2, one value head, and a
@@ -1403,21 +1644,21 @@ test "a block whose gating kept no expert prints an empty route and a count of z
     );
 }
 
-test "each block steps over stream 0 of the residual, from a state of zeros" {
-    // The closed mixer leaves a row of zeros, so the residual after block 0 is stream 0 zeroed and
-    // the other stream untouched, which is what its capture file holds: the line says nothing. The
-    // open mixer reads that row of zeros and answers zero too, and its capture holds twice that
-    // residual, so its line carries the 4 and the 5e-1 of a difference the test wrote by hand.
+test "a block that mixes nothing and answers nothing leaves every stream as it was" {
+    // The two mixes of each fixture block saturate their gates to zero, so the row the mixer and
+    // the FFN read is a row of zeros, and both answer zeros: the block adds nothing to any stream.
+    // The residual after block 0 is therefore the row it was handed, repeated over its streams,
+    // which is exactly what its capture file holds, so the line says nothing. The open mixer reads
+    // the same row of zeros and answers zero too, and its capture holds twice that residual: a
+    // widest difference of 4, and a difference norm half the capture's own.
     //
-    // A step that carried block 0's convolution history or state matrices into block 1 would answer
-    // with something other than zeros there, and the second line would stop carrying those numbers:
-    // the capture is one token at position 0, and the graph that captured it started every block
-    // from zeros.
+    // A step that carried block 0's convolution history or state matrices into block 1, or that
+    // wrote one stream from another's row, would leave a residual these two captures do not hold.
     var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try write_capture(std.testing.io, &tmp, &[_]f32{ 1, 2, 3, 4 }, 1, 760);
-    try write_layer_residual(std.testing.io, &tmp, 0, &[_]f32{ 0, 0, 3, 4 });
-    try write_layer_residual(std.testing.io, &tmp, 1, &[_]f32{ 0, 0, 6, 8 });
+    try write_capture(std.testing.io, &tmp, &[_]f32{ 1, 2, 3, 4 }, 2, 760);
+    try write_layer_residual(std.testing.io, &tmp, 0, &[_]f32{ 1, 2, 3, 4 });
+    try write_layer_residual(std.testing.io, &tmp, 1, &[_]f32{ 2, 4, 6, 8 });
     try write_digest_list(std.testing.io, &tmp, &[_][]const u8{
         model_reference.residual_first_name,
         model_reference.token_list_name,
@@ -1433,9 +1674,15 @@ test "each block steps over stream 0 of the residual, from a state of zeros" {
 
     var run: Mixer_run = try mixer_run(alloc, &tiny_derived, fixture_epsilon);
     defer alloc.free(run.memory);
+    var block_run: Block_run = try block_run_new(alloc, &tiny_block_derived);
+    defer alloc.free(block_run.memory);
+    var gate: Ffn_run = try ffn_run(alloc, &tiny_block_config, &tiny_block_derived, 2);
+    defer gate.deinit(alloc);
+    assert(tiny_block_shape.hc_dim == 4); // the four values of the residual below, two streams of 2
 
-    var residual: [4]f32 = .{ 1, 2, 3, 4 }; // stream 0 is the row the mixer reads and writes
+    var residual: [4]f32 = .{ 1, 2, 3, 4 }; // the wide residual the block steps over in place
     var captured: [4]f32 = @splat(0);
+    var ids: [2]u32 = .{ 9, 9 }; // a pair no router of this fixture can answer
     var refusal_buffer: [128]u8 = undefined;
     var refused: Writer = .fixed(&refusal_buffer);
 
@@ -1444,29 +1691,101 @@ test "each block steps over stream 0 of the residual, from a state of zeros" {
         alloc,
         &reference,
         0,
-        &closed_mixer,
+        &closed_layer,
         &run,
+        &block_run,
+        &gate,
+        &ids,
         &residual,
         &captured,
         &refused,
     );
     try std.testing.expectEqual(@as(f64, 0), first.?.max_abs);
     try std.testing.expectEqual(@as(f64, 0), first.?.rel_l2);
-    try std.testing.expectEqualSlices(f32, &[_]f32{ 0, 0, 3, 4 }, &residual);
+    try std.testing.expectEqualSlices(f32, &[_]f32{ 1, 2, 3, 4 }, &residual);
+    try std.testing.expectEqual(@as(u32, 0), ids[0]); // the block's own FFN routed the tie
+    try std.testing.expectEqual(@as(u32, 1), ids[1]);
 
     const second: ?ops_compare.Diff = try layer_diff(
         std.testing.io,
         alloc,
         &reference,
         1,
-        &open_mixer,
+        &open_layer,
         &run,
+        &block_run,
+        &gate,
+        &ids,
         &residual,
         &captured,
         &refused,
     );
     try std.testing.expectEqual(@as(f64, 4), second.?.max_abs);
     try std.testing.expectEqual(@as(f64, 0.5), second.?.rel_l2);
+    try std.testing.expect(refused.end == 0); // every checkpoint file was in the capture
+}
+
+test "every stage of a mix reaches the residual the block leaves" {
+    // Both mixes of this block are live: the down projection weighs every stream element by one,
+    // the up projection answers the bottleneck value itself, and the injection weighs one. So the
+    // row the mixer reads is the mean of the RMS-normed streams, each weighted by the sigmoid of
+    // the down projection's answer, and what the block leaves in the wide residual is that mix's
+    // answer reaching the mixer's own output. The capture below holds those values, written from
+    // the bits this build answers for the row 1 2 3 4: the line says nothing, and every stage the
+    // mix runs -- the norm's gamma, the bottleneck, its activation, the gate, the gated mean and
+    // the injection -- holds one of them. Drop any one and the residual stops matching these bits.
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try write_capture(std.testing.io, &tmp, &[_]f32{ 1, 2, 3, 4 }, 2, 760);
+    const left: [4]f32 = .{
+        @bitCast(@as(u32, 0x3F_C5_10_A8)),
+        @bitCast(@as(u32, 0x40_35_CF_71)),
+        @bitCast(@as(u32, 0x40_62_88_54)),
+        @bitCast(@as(u32, 0x40_9A_E7_B8)),
+    };
+    try write_layer_residual(std.testing.io, &tmp, 0, &left);
+    try write_digest_list(std.testing.io, &tmp, &[_][]const u8{
+        model_reference.residual_first_name,
+        model_reference.token_list_name,
+        "l_last-0.bin",
+    });
+
+    var dir: std.Io.Dir = try tmp.dir.openDir(std.testing.io, ".", .{});
+    defer dir.close(std.testing.io);
+    const alloc = std.testing.allocator;
+    var reference: model_reference.Reference = try model_reference.open(std.testing.io, alloc, dir);
+    defer reference.deinit(alloc);
+
+    var run: Mixer_run = try mixer_run(alloc, &tiny_derived, fixture_epsilon);
+    defer alloc.free(run.memory);
+    var block_run: Block_run = try block_run_new(alloc, &tiny_block_derived);
+    defer alloc.free(block_run.memory);
+    var gate: Ffn_run = try ffn_run(alloc, &tiny_block_config, &tiny_block_derived, 2);
+    defer gate.deinit(alloc);
+
+    var residual: [4]f32 = .{ 1, 2, 3, 4 };
+    var captured: [4]f32 = @splat(0);
+    var ids: [2]u32 = .{ 9, 9 };
+    var refusal_buffer: [128]u8 = undefined;
+    var refused: Writer = .fixed(&refusal_buffer);
+    const live: model_weights.Layer = live_layer(open_mixer);
+
+    const diff: ?ops_compare.Diff = try layer_diff(
+        std.testing.io,
+        alloc,
+        &reference,
+        0,
+        &live,
+        &run,
+        &block_run,
+        &gate,
+        &ids,
+        &residual,
+        &captured,
+        &refused,
+    );
+    try std.testing.expectEqual(@as(f64, 0), diff.?.max_abs);
+    try std.testing.expectEqual(@as(f64, 0), diff.?.rel_l2);
     try std.testing.expect(refused.end == 0); // every checkpoint file was in the capture
 }
 
@@ -1500,6 +1819,22 @@ fn image_name(comptime layer: []const u8, comptime leaf: []const u8) []const u8 
 /// a block this build binds but runs no mixer over are all of these.
 fn image_zeros(comptime values: u64) [values * 4]u8 {
     return @splat(0);
+}
+
+/// Test helper: a row of `columns` by `rows` `f32` values, every one `value`.
+fn filled_row(
+    comptime name: []const u8,
+    comptime columns: u64,
+    comptime rows: u64,
+    value: f32,
+) Image_row {
+    assert(columns >= 1 and rows >= 1); // a stored dimension holds at least one element
+    var values: [columns * rows]f32 = @splat(value);
+    return .{
+        .name = name,
+        .dims = .{ columns, rows, 1, 1 },
+        .bytes = &tensor_bytes(&values),
+    };
 }
 
 /// Test helper: a row of `columns` by `rows` `f32` values, every one zero.
@@ -1540,16 +1875,19 @@ const image_model_rows: [4]Image_row = .{
 };
 
 /// Test helper: the eight tensors of block `layer`'s two hyper-connection mixes: attention and FFN,
-/// each a norm, a low-rank down projection, an up projection and an injection.
+/// each a norm, a low-rank down projection, an up projection and an injection. The down projection
+/// weighs every stream element by one and the up projection answers minus 1024 per bottleneck
+/// value, so each gate of the mix saturates to zero and both mixes answer a row of zeros: the
+/// image's blocks add nothing to any stream, and its residual reaches every checkpoint unchanged.
 fn image_mix_rows(comptime layer: []const u8) [8]Image_row {
     return .{
         zero_row(image_name(layer, "hc_attn_norm.weight"), 8, 1),
-        zero_row(image_name(layer, "hc_attn_down.weight"), 8, 1),
-        zero_row(image_name(layer, "hc_attn_up.weight"), 1, 8),
+        filled_row(image_name(layer, "hc_attn_down.weight"), 8, 1, 1),
+        filled_row(image_name(layer, "hc_attn_up.weight"), 1, 8, -1024),
         zero_row(image_name(layer, "hc_attn_inject.weight"), 8, 4),
         zero_row(image_name(layer, "hc_ffn_norm.weight"), 8, 1),
-        zero_row(image_name(layer, "hc_ffn_down.weight"), 8, 1),
-        zero_row(image_name(layer, "hc_ffn_up.weight"), 1, 8),
+        filled_row(image_name(layer, "hc_ffn_down.weight"), 8, 1, 1),
+        filled_row(image_name(layer, "hc_ffn_up.weight"), 1, 8, -1024),
         zero_row(image_name(layer, "hc_ffn_inject.weight"), 8, 4),
     };
 }
@@ -1795,21 +2133,18 @@ test "the command walks two blocks: the mixer prints numbers, the attention bloc
     const row: [2]f32 = .{ 1, 2 }; // `token_embd.weight`'s row 7, the token the capture names
     try write_capture(io, &captured_dir, &row, streams, 7);
 
-    // Block 0 leaves stream 0 holding its mixer's answer over that row, and the other three streams
-    // holding the row itself: the step writes one stream and reads one. The answer is the model
-    // area's step over the nine tensors this file holds, so the line below carries the zeros of two
-    // equal residuals -- and any block that stepped over a residual it had not loaded from the
-    // embedding, or over what its predecessor left, answers something else and stops carrying them.
-    var run: Mixer_run = try mixer_run(alloc, &tiny_derived, fixture_epsilon);
-    defer alloc.free(run.memory);
-    model_delta_net.zero_state(&run.buffers);
-    try model_delta_net.step(&run.buffers, &run.shape, &open_mixer, &row, fixture_epsilon);
+    // Block 0's two mixes gate to nothing, so its mixer and its FFN each read a row of zeros and
+    // each answer zeros, and its two combines add zeros to every stream: the residual after the
+    // block is the residual before it, `row` repeated over the four streams. The line the report
+    // prints for that block is therefore the zeros of two equal residuals -- and a block that mixed
+    // a stream into its answer, or wrote one stream from another's row, answers something else and
+    // stops carrying them.
     var after: [8]f32 = undefined; // 4 streams of 2 values
-    @memcpy(after[0..2], run.buffers.out);
-    var stream: u64 = 1; // units: streams of the residual the step left untouched
+    var stream: u64 = 0; // units: streams of the residual the step left untouched
     while (stream < streams) : (stream += 1) {
         @memcpy(after[@intCast(stream * 2)..][0..2], &row);
     }
+    assert(stream == streams); // postcondition: every stream was written from the row
     try write_layer_residual(io, &captured_dir, 0, &after);
     try write_digest_list(io, &captured_dir, &[_][]const u8{
         model_reference.residual_first_name,
@@ -1846,7 +2181,7 @@ test "the command walks two blocks: the mixer prints numbers, the attention bloc
     defer printed.deinit(alloc);
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
-            "ffn 0 route 1x0 x 2\n" ++ // expert 1 first, then 0: see the router rows above
+            "ffn 0 route 0x1 x 2\n" ++ // block 0's gate reads its mix's row of zeros: all tie
             "ffn 1 route 0x2 x 2\n" ++ // the two blocks keep different experts, in order
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
             "layer 1 missing\n" ++
