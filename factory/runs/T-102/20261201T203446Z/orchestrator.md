@@ -1,0 +1,8 @@
+- 20:34:52Z started T-102: One whole layer: hyper-connections around the mixer and the FFN (branch factory/T-102-20261201T203446Z, base 426d27fbd037)
+- 21:24:59Z round 1: plan.md fails 1 document check(s): fitness-prediction `doc_lines_deleted` 52 is far from the base tree's 10: paste it from fitness/run.sh on your scratch copy with every appendix applied
+- 21:28:14Z round 1: fitness gates pass
+- 21:48:14Z round 1: evaluator verdict REVISE
+- 22:05:34Z round 2: fitness gates pass
+- 22:19:07Z round 2: evaluator verdict REVISE
+- 22:33:52Z round 3: fitness gates pass
+- 22:46:08Z round 3: evaluator verdict APPROVE
