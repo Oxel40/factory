@@ -27,6 +27,13 @@
 # `app inspect --metadata` must match fitness/holistic/inspect-metadata.expected (T-127).
 # Elsewhere `inspect_real_ok` is null. Tests never read the model; this check is the only reader.
 #
+# Where the M3 capture is on this machine too (fitness/holistic/m3/README.md), `app forward
+# --check --json` runs against it. Its four metrics are tracked, not gated, so history shows the
+# forward pass converging on the reference: `forward_ok` (the command exits 0), `forward_layers`
+# (layer checkpoints it reports, not `missing`), `forward_rel_l2_layer0` and
+# `forward_routes_matched` (routes whose ten ids equal the capture's, in order). Each is null
+# where it cannot run. The report shows every reported checkpoint.
+#
 # When the product has a `zig build fuzz` step, it runs with --fuzz=FITNESS_FUZZ_LIMIT (inputs per
 # fuzz test, default 50K): `fuzz_ok` is 1 when nothing crashed, 0 when something did, null
 # without the step. Zig's exit status does not say whether the fuzzer found a crash, so the log
@@ -67,6 +74,8 @@ fuzz_limit=${FITNESS_FUZZ_LIMIT:-50K}
 ggml_dir=${FITNESS_GGML_DIR:-/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml}
 golden_timeout_s=${FITNESS_GOLDEN_TIMEOUT_S:-300}
 strata_dir=${FITNESS_STRATA_DIR:-/home/erik/Documents/gits/Strata}
+m3_reference=${FITNESS_M3_REFERENCE:-/home/erik/.local/share/factory/reference/m3}
+forward_timeout_s=${FITNESS_FORWARD_TIMEOUT_S:-600}
 
 die() { printf 'fitness: %s\n' "$*" >&2; exit 2; }
 
@@ -125,6 +134,47 @@ inspect_real() {
 		printf '```\n'
 	} >"$work/inspect.md"
 	printf '0'
+}
+
+# forward_check: writes $work/forward.json, the four forward_* metrics (all null where the model,
+# the capture or a build is missing), and the reported checkpoints to $work/forward.md.
+forward_check() {
+	local nulls='{"forward_ok":null,"forward_layers":null,"forward_rel_l2_layer0":null,"forward_routes_matched":null}'
+	printf '%s\n' "$nulls" >"$work/forward.json"
+	if [ ! -f "$model" ] || [ ! -f "$m3_reference/SHA256SUMS" ] || [ "$build_ok" -ne 1 ]; then
+		return 0
+	fi
+	if [ ! -x "$work/zig-out/bin/app" ] &&
+		! (cd "$project" && timeout "$step_timeout_s" zig build --prefix "$work/zig-out") \
+			>"$work/forward.log" 2>&1; then
+		return 0
+	fi
+	local status=0
+	timeout "$forward_timeout_s" "$work/zig-out/bin/app" forward --check "$m3_reference" --json \
+		>"$work/forward.jsonl" 2>>"$work/forward.log" || status=$?
+	# Only the lines that are JSON objects: a crash can leave half a line behind.
+	jq -R -c 'fromjson? | objects' "$work/forward.jsonl" >"$work/forward.records" 2>/dev/null || : \
+		>"$work/forward.records"
+	jq -s -c --argjson status "$status" '{
+		forward_ok: (if $status == 0 then 1 else 0 end),
+		forward_layers: ([.[] | select(.checkpoint == "layer" and (.missing | not))] | length),
+		forward_rel_l2_layer0: ([.[] | select(.checkpoint == "layer" and .layer == 0)
+			| .rel_l2 // empty] | first // null),
+		forward_routes_matched: ([.[] | select(.checkpoint == "ffn"
+			and (.match == true or .match == "match"))] | length)
+	}' "$work/forward.records" >"$work/forward.json"
+	{
+		printf '### Real model: `app forward --check` (advisory)\n\n```\n'
+		[ "$status" -eq 0 ] || printf 'exit status %s\n' "$status"
+		jq -r 'select(.checkpoint != "ffn" and (.missing | not))
+			| "\(.checkpoint)\(if .layer == null then "" else " \(.layer)" end) max_abs \(.max_abs) rel_l2 \(.rel_l2)"' \
+			"$work/forward.records"
+		jq -s -r '[.[] | select(.checkpoint == "ffn")] |
+			"routes: \(length), matching the capture in order: \([.[] |
+			select(.match == true or .match == "match")] | length)"' "$work/forward.records"
+		[ "$status" -eq 0 ] || tail -n 10 "$work/forward.log"
+		printf '```\n'
+	} >"$work/forward.md"
 }
 
 # fuzz_run: 1 when `zig build fuzz --fuzz=$fuzz_limit` finds no crash, 0 when it does or cannot
@@ -405,6 +455,8 @@ main() {
 	: >"$work/inspect.md"
 	local inspect_real_ok
 	inspect_real_ok=$(inspect_real)
+	: >"$work/forward.md"
+	forward_check
 	: >"$work/fuzz.md"
 	local fuzz_ok fuzz_edges_count=null
 	fuzz_ok=$(fuzz_run)
@@ -449,6 +501,7 @@ main() {
 		--slurpfile analysis "$work/analysis.json" \
 		--slurpfile manifest "$manifest" \
 		--slurpfile mutation "$work/mutation.json" \
+		--slurpfile forward "$work/forward.json" \
 		--arg manifest_hash "$manifest_hash" --arg analyzer_hash "$analyzer_hash" \
 		--argjson previous "$previous" \
 		--argjson build_ok "$build_ok" --argjson test_ok "$test_ok" \
@@ -470,7 +523,7 @@ main() {
 		-f "$here/evaluate.jq" >"$out.json"
 
 	{ jq -r -f "$here/markdown.jq" "$out.json" &&
-		cat "$work/inspect.md" "$work/fuzz.md" "$work/golden.md" "$work/citations.md" \
+		cat "$work/inspect.md" "$work/forward.md" "$work/fuzz.md" "$work/golden.md" "$work/citations.md" \
 			"$work/symbols.md" "$work/mutation.md"; } |
 		tee "$out.md"
 	[ "$(jq -r '.pass' "$out.json")" = "true" ]

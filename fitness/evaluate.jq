@@ -10,7 +10,8 @@
 # $line_citations (`path:N` citations in Zig sources), $comment_ratio, $pub_undocumented (one
 # `path:line: text` per public declaration under src/ with no doc comment), $test_releasesafe_ok
 # (1, 0, or null when the Debug tests failed), $doc_lines_deleted (null without a base) with
-# $doc_deleted (one `path: N` per file), and the two hashes.
+# $doc_deleted (one `path: N` per file), $forward[0] (the four forward_* metrics, null where
+# `app forward --check` cannot run), and the two hashes.
 
 def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
 def rel: ltrimstr($root);
@@ -49,7 +50,11 @@ def offenders($metric; $threshold):
     [$analysis[0].files[] | select(.swallowed_errors > 0)
       | "\(.path | rel) swallows \(.swallowed_errors) errors with catch {}"]
   elif $metric == "vacuous_asserts" then
-    [$analysis[0].vacuous[] | "\(.file | rel):\(.line) assert can never fire (\(.shape))"]
+    [$analysis[0].vacuous[] | select(.shape != "guarded")
+      | "\(.file | rel):\(.line) assert can never fire (\(.shape))"]
+  elif $metric == "guarded_asserts" then
+    [$analysis[0].vacuous[] | select(.shape == "guarded")
+      | "\(.file | rel):\(.line) assert restates the guard above it, which already returned"]
   elif $metric == "mutants_survived" then
     [$mutation[0].survivors[]? | "\(.file):\(.line) \(.operator) survives (Mutation section below)"]
   elif $metric == "alloc_untested_files" then
@@ -86,7 +91,7 @@ def offenders($metric; $threshold):
   fuzz_edges: $fuzz_edges, golden_regen_ok: $golden_regen_ok, citations_bad: $citations_bad,
   symbols_bad: $symbols_bad, line_citations: $line_citations, comment_ratio: $comment_ratio,
   pub_undocumented: ($pub_undocumented | split("\n") | map(select(. != "")) | length)
-} + ($mutation[0]
+} + $forward[0] + ($mutation[0]
   | {mutants_generated, mutants_planted, mutants_killed, mutants_survived, mutants_equivalent,
      mutants_invalid, mutation_score}
   | with_entries(select(.value != null)))) as $metrics

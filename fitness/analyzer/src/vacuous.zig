@@ -1,8 +1,9 @@
-//! Vacuous assertions: asserts that can never fire, because they compare a value with itself.
+//! Vacuous assertions: asserts that can never fire, because they compare a value with itself or
+//! restate a guard that already returned.
 //!
-//! TigerStyle asks for assertions that catch a wrong program. These five shapes catch nothing, and
-//! they recur in review (T-004, T-005, T-007, T-008, T-009, T-037), so they are measured here
-//! instead of being found by hand:
+//! TigerStyle asks for assertions that catch a wrong program. These six shapes catch nothing, and
+//! they recur in review (T-004, T-005, T-007, T-008, T-009, T-037, T-100, T-101, T-102), so they
+//! are measured here instead of being found by hand:
 //!
 //! - `constant_only`: both sides are literals and `maxInt`/`minInt` of a primitive type,
 //!   `assert(maxInt(u32) == 4_294_967_295)`.
@@ -14,6 +15,11 @@
 //!   the same file. The compiler already proved it.
 //! - `fixed_length`: the `.len` of a parameter whose type is an array, `[N]T`, `*[N]T` or
 //!   `*const [N]T`, compared with that same `N` inside its function. The type already says so.
+//! - `guarded`: the assert is the exact complement of a guard a few statements above it in the
+//!   same block, `if (count > limit) return error.TooMany;` then `assert(count <= limit);`, with
+//!   no assignment to either side in between. The guard already returned on every other value.
+//!   Only exact complements are matched: `if (n == 0) return` then `assert(n > 0)` is left alone,
+//!   since it holds only for an unsigned `n`, and matching sees no types.
 //!
 //! Matching is by tokens, without types or scopes, so it only flags what is plainly the same text.
 //! An assert that compares with a *measured* literal (`assert(header_bytes == 24)`) is not flagged:
@@ -30,6 +36,7 @@ pub const Shape = enum {
     restated_assignment,
     comptime_twin,
     fixed_length,
+    guarded,
 };
 
 /// One vacuous assert: the token of its `assert` identifier, and why it can never fire.
@@ -40,6 +47,32 @@ pub const Hit = struct {
 
 /// How many statements above an assert are searched for the assignment it restates.
 const statements_back_max = 4;
+
+/// How many statements above an assert are searched for the guard it restates. Guards come in
+/// a run at the top of a function, so this reaches further than an assignment does.
+const guard_statements_back_max = 12;
+
+/// The comparison operators, each with its complement (the comparison that holds exactly when it
+/// does not) and its mirror (the same comparison with the operands swapped).
+const Comparison = struct {
+    tag: Tag,
+    complement: Tag,
+    mirror: Tag,
+};
+
+const less: Tag = .angle_bracket_left;
+const greater: Tag = .angle_bracket_right;
+const less_equal: Tag = .angle_bracket_left_equal;
+const greater_equal: Tag = .angle_bracket_right_equal;
+
+const comparisons = [_]Comparison{
+    .{ .tag = .equal_equal, .complement = .bang_equal, .mirror = .equal_equal },
+    .{ .tag = .bang_equal, .complement = .equal_equal, .mirror = .bang_equal },
+    .{ .tag = less, .complement = greater_equal, .mirror = greater },
+    .{ .tag = greater, .complement = less_equal, .mirror = less },
+    .{ .tag = less_equal, .complement = greater, .mirror = greater_equal },
+    .{ .tag = greater_equal, .complement = less, .mirror = less_equal },
+};
 
 /// Tokens of one bracketed argument list, an expression or a statement: `first` up to, not
 /// including, `end`.
@@ -107,6 +140,7 @@ fn classify(
             }
         }
     }
+    if (try guarded(arena, tree, call)) return .guarded;
     const equal = top_level(tree, call.argument, .equal_equal) orelse return null;
     const left: Range = .{ .first = call.argument.first, .end = equal };
     const right: Range = .{ .first = equal + 1, .end = call.argument.end };
@@ -119,6 +153,191 @@ fn classify(
     if (defines(definitions, call.token, left_text, right_text)) return .own_definition;
     if (defines(definitions, call.token, right_text, left_text)) return .own_definition;
     if (try restates(arena, tree, call.start, left_text, right_text)) return .restated_assignment;
+    return null;
+}
+
+/// Whether the assert of `call` is the complement of an `if (condition) return ...;` guard a few
+/// statements above it in the same block, with no statement in between assigning to the guard's
+/// operands.
+fn guarded(arena: std.mem.Allocator, tree: *const Ast, call: Call) !bool {
+    assert(call.argument.first <= call.argument.end);
+    assert(call.start <= call.token);
+    if (call.argument.first == call.argument.end) return false;
+    var end: Ast.TokenIndex = call.start;
+    var assigned: std.ArrayList([]const u8) = .empty; // Targets of the statements walked over.
+    for (0..guard_statements_back_max) |_| {
+        if (end == 0 or tree.tokenTag(end - 1) != .semicolon) return false;
+        const statement = statement_before(tree, end - 1) orelse return false;
+        end = statement.first;
+        if (try guard_condition(tree, statement)) |condition| {
+            if (try complements(arena, tree, condition, call.argument, assigned.items)) return true;
+            continue;
+        }
+        if (try assignment_target(arena, tree, statement)) |target| {
+            try assigned.append(arena, target);
+        }
+    }
+    return false;
+}
+
+/// The condition of `if (condition) return ...`, or null for any other statement. An `if` with an
+/// `else`, a capture or braces is not a guard.
+fn guard_condition(tree: *const Ast, statement: Range) !?Range {
+    assert(statement.first <= statement.end);
+    if (statement.end - statement.first < 4) return null;
+    if (tree.tokenTag(statement.first) != .keyword_if) return null;
+    if (tree.tokenTag(statement.first + 1) != .l_paren) return null;
+    const close = matching(tree, statement.first + 1) orelse return null;
+    if (close + 1 >= statement.end) return null;
+    if (tree.tokenTag(close + 1) != .keyword_return) return null;
+    if (top_level(tree, .{ .first = close + 1, .end = statement.end }, .keyword_else) != null) {
+        return null;
+    }
+    assert(close > statement.first + 1);
+    return .{ .first = statement.first + 2, .end = close };
+}
+
+/// Whether `argument` holds exactly when `condition` does not: `!x` against `x`, or one
+/// comparison against its complement, either way round. Neither may contain `and` or `or`, and
+/// no operand of `condition` may be among `assigned`.
+fn complements(
+    arena: std.mem.Allocator,
+    tree: *const Ast,
+    condition: Range,
+    argument: Range,
+    assigned: []const []const u8,
+) !bool {
+    assert(condition.first < condition.end);
+    assert(argument.first < argument.end);
+    if (compound(tree, condition) or compound(tree, argument)) return false;
+    if (negates(tree, condition, argument) or negates(tree, argument, condition)) {
+        const plain = if (tree.tokenTag(condition.first) == .bang) Range{
+            .first = condition.first + 1,
+            .end = condition.end,
+        } else condition;
+        return !try mentions(arena, tree, plain, assigned);
+    }
+    const guard = comparison(tree, condition) orelse return false;
+    const claim = comparison(tree, argument) orelse return false;
+    const guard_left = try text(arena, tree, .{ .first = condition.first, .end = guard.at });
+    const guard_right = try text(arena, tree, .{ .first = guard.at + 1, .end = condition.end });
+    const claim_left = try text(arena, tree, .{ .first = argument.first, .end = claim.at });
+    const claim_right = try text(arena, tree, .{ .first = claim.at + 1, .end = argument.end });
+    for (assigned) |target| {
+        if (std.mem.eql(u8, target, guard_left) or std.mem.eql(u8, target, guard_right)) {
+            return false;
+        }
+    }
+    const same_order = claim.kind.tag == guard.kind.complement and
+        std.mem.eql(u8, claim_left, guard_left) and std.mem.eql(u8, claim_right, guard_right);
+    const swapped = claim.kind.mirror == guard.kind.complement and
+        std.mem.eql(u8, claim_left, guard_right) and std.mem.eql(u8, claim_right, guard_left);
+    return same_order or swapped;
+}
+
+/// Whether `range` has `and` or `or` at its top level.
+fn compound(tree: *const Ast, range: Range) bool {
+    assert(range.first <= range.end);
+    assert(range.end <= tree.tokens.len);
+    return top_level(tree, range, .keyword_and) != null or
+        top_level(tree, range, .keyword_or) != null;
+}
+
+/// Whether `negation` is `!` followed by exactly the tokens of `plain`, or `!(` those `)`.
+fn negates(tree: *const Ast, negation: Range, plain: Range) bool {
+    assert(negation.first < negation.end);
+    assert(plain.first < plain.end);
+    if (tree.tokenTag(negation.first) != .bang) return false;
+    var inner: Range = .{ .first = negation.first + 1, .end = negation.end };
+    if (inner.first == inner.end) return false;
+    if (tree.tokenTag(inner.first) == .l_paren and
+        matching(tree, inner.first) == inner.end - 1)
+    {
+        inner = .{ .first = inner.first + 1, .end = inner.end - 1 };
+    }
+    if (inner.end - inner.first != plain.end - plain.first) return false;
+    for (0..inner.end - inner.first) |offset| {
+        const a: Ast.TokenIndex = @intCast(inner.first + offset);
+        const b: Ast.TokenIndex = @intCast(plain.first + offset);
+        if (!std.mem.eql(u8, tree.tokenSlice(a), tree.tokenSlice(b))) return false;
+    }
+    return true;
+}
+
+/// Whether the text of `range` contains one of `targets` as a whole run of tokens.
+fn mentions(
+    arena: std.mem.Allocator,
+    tree: *const Ast,
+    range: Range,
+    targets: []const []const u8,
+) !bool {
+    assert(range.first <= range.end);
+    const whole = try text(arena, tree, range);
+    for (targets) |target| {
+        assert(target.len > 0);
+        if (std.mem.indexOf(u8, whole, target) != null) return true;
+    }
+    return false;
+}
+
+/// One comparison: the token of its operator, and which operator it is.
+const Claim = struct {
+    at: Ast.TokenIndex,
+    kind: Comparison,
+};
+
+/// The one comparison operator at the top level of `range`, with both sides non-empty.
+fn comparison(tree: *const Ast, range: Range) ?Claim {
+    assert(range.first <= range.end);
+    assert(range.end <= tree.tokens.len);
+    var found: ?Ast.TokenIndex = null;
+    var kind: Comparison = undefined;
+    for (comparisons) |candidate| {
+        const at = top_level(tree, range, candidate.tag) orelse continue;
+        if (found != null) return null; // Two comparisons: not one claim.
+        found = at;
+        kind = candidate;
+    }
+    const at = found orelse return null;
+    if (at == range.first or at + 1 == range.end) return null;
+    return .{ .at = at, .kind = kind };
+}
+
+/// The target of an assignment statement (`x = v;`, `x += v;`, `var x = v;`), as normalized
+/// text, or null for a statement that assigns nothing.
+fn assignment_target(arena: std.mem.Allocator, tree: *const Ast, statement: Range) !?[]const u8 {
+    assert(statement.first <= statement.end);
+    const assignments = [_]Tag{
+        .equal,
+        .plus_equal,
+        .minus_equal,
+        .asterisk_equal,
+        .slash_equal,
+        .percent_equal,
+        .ampersand_equal,
+        .pipe_equal,
+        .caret_equal,
+        .plus_percent_equal,
+        .minus_percent_equal,
+        .asterisk_percent_equal,
+        .plus_pipe_equal,
+        .minus_pipe_equal,
+        .asterisk_pipe_equal,
+        .angle_bracket_angle_bracket_left_equal,
+        .angle_bracket_angle_bracket_right_equal,
+    };
+    comptime assert(assignments.len == 17);
+    for (assignments) |tag| {
+        const at = top_level(tree, statement, tag) orelse continue;
+        var target: Range = .{ .first = statement.first, .end = at };
+        const first_tag = tree.tokenTag(target.first);
+        if (first_tag == .keyword_const or first_tag == .keyword_var) {
+            target.first += 1;
+            target.end = top_level(tree, target, .colon) orelse target.end;
+        }
+        if (target.first == target.end) return null;
+        return try text(arena, tree, target);
+    }
     return null;
 }
 
@@ -586,6 +805,72 @@ test "the length of an array parameter compared with its own type is found" {
     try std.testing.expectEqualSlices(Shape, &.{
         .fixed_length, .fixed_length, .fixed_length, .fixed_length,
     }, shapes);
+}
+
+test "an assert that restates a guard above it is found" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn read(count: u32, limit: u32, ok: bool, alignment: u32) !u32 {
+        \\    if (count > limit) return error.TooMany;
+        \\    if (!ok) return error.NotOk;
+        \\    if (alignment == 0) return error.Zero;
+        \\    const half = count / 2;
+        \\    use(half);
+        \\    assert(count <= limit);
+        \\    assert(limit >= count);
+        \\    assert(ok);
+        \\    assert(alignment != 0);
+        \\    return half;
+        \\}
+    ;
+    const shapes = try shapes_of(arena_state.allocator(), source);
+    try std.testing.expectEqualSlices(Shape, &.{ .guarded, .guarded, .guarded, .guarded }, shapes);
+}
+
+test "an assert a guard does not already imply is not flagged" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\fn read(count: u32, limit: u32, other: u32) !u32 {
+        \\    if (count == 0) return error.Zero;
+        \\    assert(count > 0);
+        \\    if (count > limit) return error.TooMany;
+        \\    assert(count < limit);
+        \\    assert(other <= limit);
+        \\    if (count > limit and other > 0) return error.Both;
+        \\    assert(count <= limit and other == 0);
+        \\    if (count > limit) {
+        \\        return error.Braced;
+        \\    }
+        \\    if (count > limit) log() else return error.Other;
+        \\    assert(count <= limit);
+        \\    return count;
+        \\}
+        \\fn moved(count: *u32, limit: u32) !void {
+        \\    if (count.* > limit) return error.TooMany;
+        \\    count.* += 1;
+        \\    assert(count.* <= limit);
+        \\}
+        \\fn far(count: u32, limit: u32) !void {
+        \\    if (count > limit) return error.TooMany;
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    a();
+        \\    assert(count <= limit);
+        \\}
+    ;
+    const shapes = try shapes_of(arena_state.allocator(), source);
+    try std.testing.expectEqual(@as(usize, 0), shapes.len);
 }
 
 test "a restated const and the std.debug.assert spelling are found" {

@@ -78,6 +78,9 @@ const FileStats = struct {
     swallowed_errors: u32,
     allocation_sites: u32,
     vacuous_asserts: u32,
+    /// Asserts that restate a guard just above them (`vacuous.Shape.guarded`), counted apart
+    /// from `vacuous_asserts` while the tree still holds some.
+    guarded_asserts: u32,
     /// Calls of `checkAllAllocationFailures(`: tests that fail every allocation in turn.
     alloc_failure_tests: u32,
     /// Calls of `testing.fuzz(`: fuzz tests, which `zig build fuzz --fuzz=N` runs.
@@ -108,6 +111,7 @@ const Summary = struct {
     swallowed_errors: u32,
     allocation_sites: u32,
     vacuous_asserts: u32,
+    guarded_asserts: u32,
     layer_violations: u32,
     import_cycles: u32,
     unlisted_areas: u32,
@@ -318,7 +322,11 @@ fn analyze_source(
             const line = line_of(line_starts, tree.tokenStart(hit.token)) + 1;
             const found: Vacuous = .{ .file = path, .line = line, .shape = hit.shape };
             try collection.vacuous.append(arena, found);
-            stats.vacuous_asserts += 1;
+            if (hit.shape == .guarded) {
+                stats.guarded_asserts += 1;
+            } else {
+                stats.vacuous_asserts += 1;
+            }
         }
         try collection.imports.appendSlice(arena, try layers.imports(arena, &tree, path));
     }
@@ -901,6 +909,7 @@ fn summarize(files: []const FileStats, functions: []const Function) Summary {
         summary.swallowed_errors += file.swallowed_errors;
         summary.allocation_sites += file.allocation_sites;
         summary.vacuous_asserts += file.vacuous_asserts;
+        summary.guarded_asserts += file.guarded_asserts;
         summary.fuzz_tests += file.fuzz_tests;
         if (file.allocation_sites > 0 and file.alloc_failure_tests == 0) {
             summary.alloc_untested_files += 1;

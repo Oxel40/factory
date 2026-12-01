@@ -108,6 +108,15 @@
       "gate": true
     },
     {
+      "id": "no-guarded-asserts",
+      "description": "Advisory, until T-140 removes the ones the tree holds; then it becomes a gate. An assert that is the exact complement of an `if (condition) return ...;` guard a few statements above it in the same block, with no assignment to the guard's operands in between, can never fire: `if (count > limit) return error.TooMany;` then `assert(count <= limit);` (fitness/analyzer/src/vacuous.zig, shape `guarded`). With `assert_density` at its floor, such asserts are the cheapest way to stay above it, and three retros (T-100, T-101, T-102) asked that they not count as assertions. Only exact complements are matched, since matching sees no types: `if (n == 0) return` then `assert(n > 0)` is not flagged. 4 on main when this was added (2026-12-01).",
+      "kind": ["atomic", "triggered", "static", "automated"],
+      "metric": "guarded_asserts",
+      "op": "<=",
+      "threshold": 0,
+      "gate": false
+    },
+    {
       "id": "zero-dependencies",
       "description": "TigerStyle: no external dependencies in build.zig.zon.",
       "kind": ["atomic", "triggered", "static", "automated"],
@@ -213,6 +222,42 @@
       "op": "==",
       "threshold": 1,
       "gate": true
+    },
+    {
+      "id": "forward-check-runs",
+      "description": "M3's instrument, every round: on the factory host, with the M3 capture present, `app forward --check --json` against fitness/holistic/m3/ exits 0. Tracked, not gated: before this, no fitness function ran the layer-by-layer comparison, so any round could break it unseen (T-100 proposal 2). Null where the model or the capture is absent.",
+      "kind": ["holistic", "triggered", "dynamic", "automated"],
+      "metric": "forward_ok",
+      "op": "track",
+      "threshold": null,
+      "gate": false
+    },
+    {
+      "id": "forward-check-layers",
+      "description": "Layer checkpoints that `app forward --check` reports, rather than `missing`. M3 is done when all 48 are within the tolerance in fitness/holistic/m3/README.md. Tracked.",
+      "kind": ["holistic", "triggered", "dynamic", "automated"],
+      "metric": "forward_layers",
+      "op": "track",
+      "threshold": null,
+      "gate": false
+    },
+    {
+      "id": "forward-check-layer0",
+      "description": "Relative L2 error of layer 0's residual against the capture: 1.02e-2 at T-102, before ggml's matvec arithmetic. The README's tolerance is 2e-2 until T-138, then 1e-3. Tracked, so the trend of the gap is visible.",
+      "kind": ["holistic", "triggered", "dynamic", "automated"],
+      "metric": "forward_rel_l2_layer0",
+      "op": "track",
+      "threshold": null,
+      "gate": false
+    },
+    {
+      "id": "forward-check-routes",
+      "description": "Blocks whose ten routed expert ids equal the capture's `ffn_moe_topk-N.bin`, in order. Tracked.",
+      "kind": ["holistic", "triggered", "dynamic", "automated"],
+      "metric": "forward_routes_matched",
+      "op": "track",
+      "threshold": null,
+      "gate": false
     },
     {
       "id": "todo-markers",
