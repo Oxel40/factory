@@ -2832,7 +2832,7 @@ code to `src/`.
 - The framing test reads the new layout, and the existing `matvec_test.zig` still passes.
 
 ## T-135: Quantize the input vector as ggml does: Q8_K and Q8_0
-status: in-progress
+status: todo
 
 Milestone M3. Port the two quantizers ggml-cpu runs on a matvec's input vector: Q8_K's and
 Q8_0's `from_float`, on the path T-134's goldens pin (no SIMD). Put them in `src/quant/`, next to
