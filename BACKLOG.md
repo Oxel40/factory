@@ -2787,7 +2787,7 @@ T-102 all asked for this split.
 - The test count does not drop, and every gate passes.
 
 ## T-140: Replace the asserts that restate a guard
-status: in-progress
+status: done
 
 The fitness row `no-guarded-asserts` (advisory) lists asserts that are the exact complement of an
 `if (condition) return ...;` guard just above them, such as `if (count > limit) return
