@@ -70,7 +70,10 @@ covers the build. This section is how to *plan* the build you are about to do.
   `not run` there is a document-check failure (T-100, `plan_problems: 1`). So is an *empty* fence:
   paste the base run's JSON when you write §8 and re-paste it from your last `run.sh` before you
   stop editing, or `plan_prediction` is null in the metrics and the plan's own numbers are never
-  checked (T-100 and T-102 each shipped one, `plan_problems: 1` apiece).
+  checked (T-100 and T-102 each shipped one, `plan_problems: 1` apiece). The fence is that run's
+  `.metrics` object **and nothing else**: T-133 piped the whole `run.sh` report (`pass`, `results`,
+  `logs`), the check read no object of numbers, and the run lost its `plan_prediction`/`plan_actual`
+  row (`plan_problems: 1`) though every number in the fence had been measured.
 - Size is the code you have not written: `awk '/^test /{exit}{n++} END{print n}'` on each new file
   plus the non-test hunks of each file you change. T-100 was 433 non-test lines in one new file plus
   edits to a 1 689-line CLI file: its plan landed 47 minutes in and the session died at the 7 200 s
@@ -84,6 +87,12 @@ covers the build. This section is how to *plan* the build you are about to do.
   a failing `no-surviving-mutants` gate, and round 2 spent its whole budget on the ten survivors.
   `mutate.sh` names them all in ~130 s, so run it the moment `zig build test` is green, not when you
   feel finished: T-102 ran it at second 6 240 of 7 200, read its list, and fixed none of it.
+- §Tests comes **before** the before/after capture and the gate table, because the measuring is what
+  eats the session. "They were **not written**: the budget ended after the gate table was green" is
+  not a deviation, it is a round bought back with interest: T-133's new shared writer landed with
+  `grep -c '^test '` 0 in it, the evaluator planted its arithmetic green, and round 2 plus its
+  evaluation cost 5 735 s when that build had used only 3 901 s of its 7 200 s cap, stop-editing line
+  at second 5 400.
 - A reply with no tool call ends your session. Announcing a write is not a write (T-113).
 - When the build teaches you otherwise, do not overwrite the sentence you are departing from: keep
   it in its section with a `Revised during the build:` line. Your `Deviations from the plan` quotes
@@ -103,6 +112,10 @@ covers the build. This section is how to *plan* the build you are about to do.
 - Every number in the plan and the report comes from a command you ran this session: baselines from
   `fitness/run.sh` on the current tree, never from `metrics.jsonl` or `history.jsonl`. Attribute
   every number to the artifact that holds it (T-119: `inspect` prints only `config_print_fields`).
+  A count of one file's test blocks is `grep -c '^test '` on that file at the task base: T-133's §7
+  said "the 26 tests of `forward.zig`" and "its 19 tests" where those files held 24 and 21, and its
+  report spent a Deviation reconciling the plan with itself. And a move adds no blocks: that §7
+  predicted `669 -> about 693` by adding the tests it was also moving, and the round measured 669.
 - A §8 row quotes `fitness/manifest.json` (op, gate) and your run's numbers. The
   `fitness-prediction` keys are analyzer metric names (`jq -r '.metrics | keys[]'` on a
   `fitness.json`), never manifest ids (T-127 typed `size` for `loc`).

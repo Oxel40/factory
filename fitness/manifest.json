@@ -242,6 +242,34 @@
       "gate": false
     },
     {
+      "id": "forward-check-runs-gate",
+      "description": "The same `forward_ok` as `forward-check-runs`, gated: the command runs and exits 0. Accepted as T-099 proposal 2 (\"gate it once a later task merges a clean row\"), and T-133 is the reason to do it now: its whole acceptance clause was that `app forward --check` prints the same bytes before and after, and no gate read the run at all \u2014 the plan's pasted §6 capture and the evaluator's reading of the product diff were the only check. Null (and passing) where the model or the capture is absent; 1 in both rounds of T-133.",
+      "kind": [
+        "holistic",
+        "triggered",
+        "dynamic",
+        "automated"
+      ],
+      "metric": "forward_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true
+    },
+    {
+      "id": "forward-layers-never-shrink",
+      "description": "`forward_layers` may not go below its last merged value: 36 on main after T-133, of the 48 M3 names. `forward-check-runs-gate` only sees the command exit non-zero, so a round that turns a computed layer back into `missing` while the run still exits 0 passes it. Same ratchet shape as `citations-never-grow` over the tracked `citations-bad` row.",
+      "kind": [
+        "holistic",
+        "temporal",
+        "dynamic",
+        "automated"
+      ],
+      "metric": "forward_layers",
+      "op": "no_decrease",
+      "threshold": null,
+      "gate": true
+    },
+    {
       "id": "forward-check-layer0",
       "description": "Relative L2 error of layer 0's residual against the capture: 1.02e-2 at T-102, before ggml's matvec arithmetic. The README's tolerance is 2e-2 until T-138, then 1e-3. Tracked, so the trend of the gap is visible.",
       "kind": ["holistic", "triggered", "dynamic", "automated"],
