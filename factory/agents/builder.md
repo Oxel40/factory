@@ -99,7 +99,10 @@ covers the build. This section is how to *plan* the build you are about to do.
   it and the evaluator greps `plan.md` for the quote: T-102's builder patched its own plan three times
   at 21:09–21:10, after the build, retyping §2 and §4 to the shipped shape, then quoted the pre-patch
   sentences in three deviations — `grep -n` found no hit, and one of round 1's four REVISE items was
-  deviations that were real but had vanished from the plan they judged.
+  deviations that were real but had vanished from the plan they judged. Such a note points back at a
+  numbered item as `§4 item 4`, never `§4.4`: the document check reads every `§N.M` as a heading
+  reference, and T-140's one-round approval with every gate green and no nit still printed
+  `plan_problems: 1` for three `§4.4` citations of that kind.
 - A report assembled by substituting into a template needs a placeholder that cannot sit inside a
   word: T-102's `tpl.replace("MUT", mutation_summary)` also matched inside `FITNESS_MUTATION_BASE`,
   so its round-1 report reads `env FITNESS_### Mutation: 68 of 70 … ATION_BASE=426d27f…` and the
@@ -119,12 +122,21 @@ covers the build. This section is how to *plan* the build you are about to do.
 - A §8 row quotes `fitness/manifest.json` (op, gate) and your run's numbers. The
   `fitness-prediction` keys are analyzer metric names (`jq -r '.metrics | keys[]'` on a
   `fitness.json`), never manifest ids (T-127 typed `size` for `loc`).
-- Never compose a gate's ratio from two other metrics. A patch to your own plan re-pastes from the
+- Never compose a gate's ratio from two other metrics, and never predict one: measure the edited
+  tree. The two terms of a ratio move independently — deleting an assert can take its function under
+  the 5-line density floor, so it leaves the denominator too (`density_functions 454 -> 453` in
+  T-140, where that accident is the only reason `assertion-density` passed: `907/454` would have
+  failed). A patch to your own plan re-pastes from the
   command, it does not retype: T-102's builder replaced a correct paste (`892 asserts over 446
   functions`, exactly 2.0) with typed figures (`919 asserts over 446` in §2, `922 / 447` in §8) — the
   raw `asserts` metric, not `assert_density`'s numerator 895 — so none reproduces 2.0022, and the
   round-1 report repeated them into a false headroom claim (deleting one assert leaves 894/447 =
-  exactly 2.0, which passes). Quote the float the run prints, or say nothing.
+  exactly 2.0, which passes). T-140 repeated the same two errors on an approved round: §8 typed a
+  density (`2.0044117647058822`) that matched neither tree it measured (`2.0044150110375276` with the
+  added assert, `2.0022075055187636` shipped), and its Concerns divided wrongly for the headroom
+  (`906/453` called `1.9999779`, printed `2.0000000000000000`, which passes). Quote the float the run
+  prints, or say nothing; a headroom figure is one `awk 'BEGIN{print 906/453}'` you ran, not mental
+  arithmetic.
 - A task whose deliverable is a **cause** ("find why X fails") is built by experiment: §4 names a
   mechanism only beside the output that separates it from the alternatives, and the fix is one you
   saw turn the failing command green (T-111: 13 dictated `@setFloatMode` lines, all inert).
