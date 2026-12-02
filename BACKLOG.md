@@ -2806,7 +2806,7 @@ see (a guard's condition with its operands reworded is still a restatement).
 - After this task, the humans make `no-guarded-asserts` a gate.
 
 ## T-134: Golden data for ggml's matvec in every format the model uses
-status: in-progress
+status: done
 
 Milestone M3; see "Tolerance" in `fitness/holistic/m3/README.md`. Our `ops.matvec` dots
 dequantized rows in f64. ggml first quantizes the input vector to the format's `vec_dot_type`
