@@ -15,6 +15,8 @@ pub const from_u32 = tensor_type_module.from_u32;
 // one module, so a second module rooted at `src/quant.zig` could not join one.
 const dequantize_module = @import("quant/dequantize.zig");
 const iq_tables_module = @import("quant/iq_tables.zig");
+const q8_0_module = @import("quant/q8_0.zig"); // quantize_q8_0, the input vector of a Q8_0 dot
+const q8_k_module = @import("quant/q8_k.zig"); // quantize_q8_k, the input vector of a K-quant dot
 
 const rms_norm_module = @import("ops/rms_norm.zig");
 const swiglu_module = @import("ops/swiglu.zig");
@@ -58,6 +60,8 @@ pub const ple_gate = ple_gate_module.ple_gate; // the PLE product's sqrt-magnitu
 pub const expf = exp_module.expf; // the reference expf, bit for bit
 
 pub const dequantize = dequantize_module.dequantize;
+pub const quantize_q8_0 = q8_0_module.quantize_q8_0; // the row a Q8_0 dot multiplies
+pub const quantize_q8_k = q8_k_module.quantize_q8_k; // the row a K-quant dot multiplies
 pub const kmask_iq2xs = iq_tables_module.kmask_iq2xs;
 pub const ksigns_iq2xs = iq_tables_module.ksigns_iq2xs;
 pub const iq3xxs_grid = iq_tables_module.iq3xxs_grid;

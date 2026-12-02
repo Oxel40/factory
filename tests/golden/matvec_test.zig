@@ -269,6 +269,59 @@ test "the two output halves of every matvec case differ byte for byte" {
     try std.testing.expectEqual(@as(u64, file.file_bytes), position);
 }
 
+/// Test helper: the scratch row buffer's capacity: one byte past the widest block row the two
+/// quantizers write here, ten Q8_K blocks of 292 bytes, where the Q8_0 row of the same vector is
+/// eighty blocks of 34. The byte past the row is the one a test reads to see that the writer
+/// stopped at the row. Units: bytes.
+const quant_row_bytes_max: u32 = 2921;
+
+test "the two quantizers write each matvec case's vec_dot section byte for byte" {
+    // The operand b of each case, the vector whose bytes the `vec_dot` sections above hold, through
+    // `src/quant/q8_0.zig` and `src/quant/q8_k.zig`. A scale made the other way round, a tie
+    // rounded the other way, or one block sum written at the wrong stride leaves a byte that
+    // differs from the case's own section, and a row the writer cut short leaves the 0xFF this
+    // buffer starts as.
+    const file = files[1];
+    const q8_0_id: u32 = 8; // GGML_TYPE_Q8_0, the vec_dot_type of the iq4_nl, q2_0 and q8_0 cases
+    var values: [sample.case_vector_elements_max]f32 = undefined;
+    var made: [quant_row_bytes_max]u8 = undefined;
+    var q8_k_cases: u32 = 0;
+    var q8_0_cases: u32 = 0;
+    var other_cases: u32 = 0;
+    var widest_row: u64 = 0; // the longest `vec_dot` section this test writes a row for
+
+    var position: u64 = 0;
+    var walk = try sample.Cases.init(file.bytes, file.kind);
+    while (try walk.next()) |one| {
+        const at = matvec_sections(file.bytes, position, one);
+        try std.testing.expectEqual(@as(u64, one.vector_bytes), at.b.len); // b holds the vector
+        f32_values(at.b, values[0..one.vector_elements]);
+        const vector: []const f32 = values[0..one.vector_elements];
+        if (one.vec_dot_type_id == sample.q8_k_type_id or one.vec_dot_type_id == q8_0_id) {
+            if (one.vec_dot_bytes > widest_row) widest_row = one.vec_dot_bytes;
+            const written: []u8 = made[0..one.vec_dot_bytes];
+            @memset(&made, 0xFF); // a byte a writer leaves unwritten says so
+            if (one.vec_dot_type_id == sample.q8_k_type_id) {
+                try quant.quantize_q8_k(vector, written);
+                q8_k_cases += 1;
+            } else {
+                try quant.quantize_q8_0(vector, written);
+                q8_0_cases += 1;
+            }
+            try std.testing.expectEqualSlices(u8, at.vec_dot, written);
+            try std.testing.expectEqual(@as(u8, 0xFF), made[written.len]); // it stopped at the row
+        } else { // operand b reaches the dot in a format neither writer here knows
+            other_cases += 1;
+        }
+        position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
+            one.vec_dot_bytes + one.output_bytes;
+    }
+    try std.testing.expectEqual(@as(u32, 7), q8_k_cases); // the cases that dot with a Q8_K row
+    try std.testing.expectEqual(@as(u32, 3), q8_0_cases); // the cases that dot with a Q8_0 row
+    try std.testing.expectEqual(@as(u32, 3), other_cases); // and the three that dot with neither
+    try std.testing.expectEqual(@as(u64, quant_row_bytes_max), widest_row + 1); // one byte to spare
+}
+
 /// Test helper: the `index`th little-endian `u16` of a case's `vec_dot` section.
 fn u16_at(bytes: []const u8, index: u64) u16 {
     assert(index * 2 + 2 <= bytes.len); // Precondition: the half lies inside the section

@@ -10,6 +10,8 @@
 const tensor_type_module = @import("gguf/tensor_type.zig");
 const dequantize_module = @import("quant/dequantize.zig");
 const iq_tables_module = @import("quant/iq_tables.zig");
+const q8_0_module = @import("quant/q8_0.zig");
+const q8_k_module = @import("quant/q8_k.zig");
 
 pub const TensorType = tensor_type_module.TensorType;
 pub const from_u32 = tensor_type_module.from_u32;
@@ -21,6 +23,8 @@ pub const iq3xxs_grid = iq_tables_module.iq3xxs_grid;
 pub const iq3s_grid = iq_tables_module.iq3s_grid;
 pub const iq2s_grid = iq_tables_module.iq2s_grid;
 pub const first_difference = iq_tables_module.first_difference;
+pub const quantize_q8_0 = q8_0_module.quantize_q8_0;
+pub const quantize_q8_k = q8_k_module.quantize_q8_k;
 
 test {
     _ = @import("quant/dequantize.zig");
@@ -33,5 +37,6 @@ test {
     _ = @import("quant/k_quants.zig");
     _ = @import("quant/q2_0.zig");
     _ = @import("quant/q8_0.zig");
+    _ = @import("quant/q8_k.zig");
     _ = @import("quant/testing.zig");
 }
