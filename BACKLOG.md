@@ -2762,7 +2762,7 @@ Use the M2 hyper-connection ops. `app forward` runs layer 0 for real.
 - A unit test runs the whole layer on a synthetic two-stream, small-width model.
 
 ## T-133: Split `src/cli/forward.zig`, with one synthetic model-image builder
-status: in-progress
+status: done
 
 A refactoring task, with no change in behaviour. `src/cli/forward.zig` is the tree's worst
 hotspot: 1,986 lines on main before T-102 (about 2,800 after it), and 2,188 lines changed over
@@ -3400,7 +3400,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4154,6 +4154,37 @@ comment is right. Leave it as it is.)
 >   already pinned. The same wrong figure is in the round-3 evaluation's `## Notes` and is repeated
 >   in this round's `## Deviations from the plan` (Deviation 4); the retro should not read it as
 >   measured.
+
+### Nits from T-133 (Split `src/cli/forward.zig`, with one synthetic model-image builder)
+
+> - `src/model/testing.zig:868` — `assert(status >> 8 == 0); // and it never reached the exit, which
+>   sets the high byte` is dead and its comment is wrong about the mechanism: the child's only exit
+>   is `exit_group(0)` at `:862`, which leaves the whole status at 0, so the low-bits assert at `:867`
+>   is what rejects reaching it (measured: deleting `:868` leaves `504/504` green, P5). Delete the
+>   line — the density numerator is 911 asserts over 454 density functions
+>   (454 × `2.0066079295154187` = 911.0), so 910/454 = 2.0044 still clears the 2.0 floor — or keep it
+>   and comment it as what it actually guards, a group-stop (`status = (signo << 8) | 0x7f`).
+> - `src/model/testing.zig:855-857` and `:864` — two comment clauses the code does not deliver.
+>   "prints nothing" is false: the child's panic reaches stderr, so a green run of this tree prints
+>   two `thread N panic: reached unreachable code` traces plus a `failed command: …/test` line
+>   before `31/31 steps succeeded; 504/504 tests passed` (measured, `$TMPDIR/ship.txt:4,35,91,93`,
+>   exit 0). And "Precondition: a child id, never a negated errno" describes a check `assert(pid > 0)`
+>   cannot make: `std.os.linux.fork()` returns the raw syscall word (`/usr/lib/zig/std/os/linux.zig:1105`
+>   → `syscall0(.fork)` → `/usr/lib/zig/std/os/linux/x86_64.zig:7-13`, `u64` from `rax`), so a failed
+>   fork is `usize(-errno)` and passes `> 0`. Restate the comment to what is true (the child writes
+>   no test-protocol bytes; its panic trace and a `failed command:` line do appear) and either drop
+>   the errno clause or make the assert check the range, e.g. `assert(pid > 0 and pid < 0x8000_0000)`.
+> - `src/model/testing.zig:625-626` — the two `dims[i] >= 1` guards have no input that reaches them
+>   (deleting both leaves `504/504` green, P6), and the report's reason for not claiming them ("the
+>   pairing assert two lines below already refuses a zero dimension (0 against 24 bytes)") does not
+>   hold for a *self-consistent* zero-dim row: `.{ .name = "zero.weight", .dims = .{0,1,1,1},
+>   .bytes = &.{} }` prices 0 bytes against 0 bytes, passes `:630`, passes the trailing
+>   `used >= tensors.len * image_f32_bytes` at `:641` (148 ≥ 16 for the probe table plus that row),
+>   and `src/gguf/builder.zig:273` guards only `dimensions.len` — so the mutant accepts the row where
+>   the shipped code refuses it. Add one forked probe over a table holding that row (`probe_aborts`
+>   already exists, so it is ~10 lines), or record the survivor in
+>   `tests/equivalent_mutants.jsonl` with the reason that no caller builds a zero dimension, not the
+>   pairing-assert reason.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
