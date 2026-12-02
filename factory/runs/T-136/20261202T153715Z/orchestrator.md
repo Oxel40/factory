@@ -1,1 +1,4 @@
 - 15:37:21Z started T-136: ggml's dot product for the K-quants, Q8_0, Q2_0 and the float formats (branch factory/T-136-20261202T153715Z, base 4f577b66b42e)
+- 17:16:46Z round 1: builder exited without a report (exited on its own: Warning: No models match pattern "github-copilot/gpt-6-sol")
+- 17:16:46Z round 1: plan.md fails 1 document check(s): every number in the fitness-prediction block equals the base tree's (the last row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the change applied, and paste what it prints
+- 17:18:38Z round 1: fitness gates failed
