@@ -1,0 +1,7 @@
+- 03:10:07Z started T-134: Golden data for ggml's matvec in every format the model uses (branch factory/T-134-20261202T031001Z, base fa75bed04b27)
+- 04:02:29Z round 1: plan.md fails 1 document check(s): the fitness-prediction block says it is "not measured": measure it on the scratch copy with every appendix applied, and paste the numbers
+- 04:04:13Z round 1: fitness gates failed
+- 05:05:13Z round 2: fitness gates pass
+- 05:30:58Z round 2: evaluator verdict REVISE
+- 06:14:52Z round 3: fitness gates pass
+- 06:32:53Z round 3: evaluator verdict APPROVE

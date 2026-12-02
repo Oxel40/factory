@@ -220,9 +220,9 @@ loop rather than building a graph.
 
 ## Case framing
 
-Cases back to back, little-endian, no padding. One case is `16 + a_bytes + 4 × vector_elements +
-4 × output_values` bytes, where `a_bytes` is `ggml_row_size(type_id, vector_elements ×
-row_count)`:
+Cases back to back, little-endian, no padding. One case is `20 + a_bytes + 4 × vector_elements +
+vec_dot_bytes + 4 × output_values` bytes, where `a_bytes` is `ggml_row_size(type_id, vector_elements
+× row_count)` and `vec_dot_bytes` is `ggml_row_size(vec_dot_type_id, vector_elements)`:
 
 | field | width | meaning |
 | --- | --- | --- |
@@ -230,12 +230,20 @@ row_count)`:
 | `vector_elements` | `u32` | elements of operand b, and of one row of operand a |
 | `row_count` | `u32` | rows of operand a: 1 for RMSNorm and SwiGLU, 16 for a matvec case |
 | `output_values` | `u32` | f32 values in the output section |
-| operand a | `a_bytes` | the model's own block bytes of `row_count` rows from element 0 of the named tensor; for RMSNorm the norm weight and for SwiGLU the gate vector, both f32 |
+| `vec_dot_type_id` | `u32` | the `vec_dot_type` of `ggml_get_type_traits_cpu(type_id)`, the type ggml quantizes operand b to before it dots a row of operand a with it |
+| operand a | `a_bytes` | the model's own bytes of the `vector_elements × row_count` elements from element 0 of the named tensor, framed as `row_count` rows of `vector_elements`; for RMSNorm the norm weight and for SwiGLU the gate vector, both f32 |
 | operand b | `vector_elements` × 4 bytes | the vector RMSNorm normalizes, the input vector of a matvec case, the up vector of SwiGLU |
+| vec_dot | `vec_dot_bytes` | operand b as `from_float` of that `vec_dot_type` writes it, the bytes ggml dots operand a with; an F32 case's `vec_dot_type` is F32, so its section is operand b again |
 | output | `output_values` × 4 bytes | ggml's result; for a matvec case, ggml's `row_count` values followed by the `row_count` exact dot products |
 
+The `ffn_down_*` weights of the model are 640 elements wide and `ple_conv1d` and `ssm_conv1d` are 4,
+so a matvec case of one of them reads a flat range of elements rather than whole rows of the tensor:
+every block of a quantized format is self-contained, and 2560 is a whole number of blocks of every
+format the model uses, so the range still holds whole model blocks.
+
 `vector_elements` is 2560, `qwen4exp.embedding_length`, for RMSNorm and for every matvec case, and
-640, `qwen4exp.expert_feed_forward_length`, for the SwiGLU case.
+640, `qwen4exp.expert_feed_forward_length`, for the SwiGLU case. The model's tensors use 13 formats,
+and `matvec.bin` holds one case for every one of them, each of 2560 input elements and 16 rows.
 
 ## Rope case framing
 
@@ -263,9 +271,9 @@ README
 } > "$out_ops/README.md"
 # The generators run in the order the README reads: the three case-framing programs write the rows
 # of its Cases table, the matvec program run a second time with `--accuracy` writes the metadata
-# block and the Matvec accuracy table that its own five formats are about, and the seven second- and third-
+# block and the Matvec accuracy table that its own formats are about, and the seven second- and third-
 # framing programs write their own sections, `ple_rows` last. Each program writes its own .bin; the second matvec run
-# recomputes its five cases from the same streams to print its table and writes no .bin at all, so
+# recomputes its cases from the same streams to print its table and writes no .bin at all, so
 # it cannot leave a partial matvec.bin behind the one the first matvec run wrote.
 for op in rms_norm matvec swiglu; do
 	gen=$op

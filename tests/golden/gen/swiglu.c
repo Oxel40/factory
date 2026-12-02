@@ -20,12 +20,12 @@ static struct ggml_tensor * graph_swiglu(struct ggml_context * ctx, struct ggml_
 }
 
 static const struct case_spec cases[] = {
-    { OP_SWIGLU,   "swiglu",   NULL,                          GGML_TYPE_F32,    expert_size,  1u, 6u },
+    { OP_SWIGLU,   "swiglu",   NULL,                          GGML_TYPE_F32,    expert_size,  1u, 6u, swiglu_vector_stream },
 };
 
 /* The cases this program writes, in the order of the README's case table. Each row's
- * `case_index` is its number in the first framing's table of `first_framing_case_count` rows, and
- * so the rng stream each of its operands is drawn from. */
+ * `case_index` and `vector_stream` are the two streams its two operands are drawn from: this is
+ * the one first-framing case that writes its operand a instead of reading one from the model. */
 #define swiglu_case_count ((uint32_t) (sizeof(cases) / sizeof((cases)[0])))
 
 int main(int argc, char ** argv) {

@@ -21,7 +21,7 @@
 #define rope_rot_dimensions        64u  /* qwen4exp.rope.dimension_count */
 #define rope_original_context  262144u  /* qwen4exp.context_length, llama-context.cpp:136-138 */
 #define rope_position_count (rope_token_count * rope_scale_count) /* 16 int32, ggml.c:4289 */
-#define rope_stream_base   (2u * first_framing_case_count) /* the rng streams after the case table's 0..13 */
+#define rope_stream_base   (2u * first_framing_case_count) /* the rng streams after the first framing's case table */
 
 /* The token positions of the case. llama.cpp's own graph builder repeats one position in the first
  * three mRoPE dimensions and writes 0 in the fourth for a text-only batch.

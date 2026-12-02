@@ -1,15 +1,15 @@
-/* Golden matvec output: tests/golden/ops/matvec.bin, its five cases, the five rows of the README's
- * case table, the README's metadata block and its Matvec accuracy table. The op is `ggml_mul_mat`;
- * the exact dot products of each case's second output array are the one thing here that ggml did
+/* Golden matvec output: tests/golden/ops/matvec.bin, its thirteen cases, the thirteen rows of the
+ * README's case table, the README's metadata block and its Matvec accuracy table. The op is
+ * `ggml_mul_mat`; the exact dot products of each case's second output array are the one thing here that ggml did
  * not compute, and the difference between the two arrays is what sets M2's matvec tolerance. The
  * case table, the framing, the model reads and the ggml run live in `ops_common.h`.
  *
  * Usage: matvec [--accuracy] OUT_DIR SHARD...
  *
  * `--accuracy` prints the metadata block and the accuracy table instead of the case rows. That run
- * recomputes the same five cases from the same streams and writes no .bin at all, which is how the
- * differences it reports and the bytes the case framing holds come from one binary without a second
- * write of the file the first run wrote. */
+ * recomputes the same cases from the same streams and writes no .bin at all, which is how the
+ * differences it reports and the bytes the case framing holds come from one binary without a
+ * second write of the file the first run wrote. */
 
 #include "ops_common.h"
 
@@ -22,13 +22,24 @@ static struct ggml_tensor * graph_matvec_case(struct ggml_context * ctx, struct 
     return graph_matvec(ctx, a, b);
 }
 
-/* The five cases of `matvec.bin`, in the order of the README's case table. */
+/* The thirteen cases of `matvec.bin`, one per format of the model's tensors, in the order of the
+ * README's case table. Each reads the first `vector_elements * row_count` elements of the named
+ * tensor, framed as `row_count` rows of `vector_elements`, and every row shares one
+ * `vector_stream`, so the 13 formats are all dotted with the same input vector. */
 static const struct case_spec cases[] = {
-    { OP_MATVEC,   "matvec",   "blk.0.attn_gate.weight",      GGML_TYPE_Q4_K,   hidden_size,  16u, 1u },
-    { OP_MATVEC,   "matvec",   "blk.0.attn_qkv.weight",       GGML_TYPE_Q6_K,   hidden_size,  16u, 2u },
-    { OP_MATVEC,   "matvec",   "blk.17.ffn_gate_exps.weight", GGML_TYPE_IQ3_S,  hidden_size,  16u, 3u },
-    { OP_MATVEC,   "matvec",   "blk.0.ffn_up_shexp.weight",   GGML_TYPE_IQ4_XS, hidden_size,  16u, 4u },
-    { OP_MATVEC,   "matvec",   "blk.0.ffn_gate_inp.weight",   GGML_TYPE_BF16,   hidden_size,  16u, 5u },
+    { OP_MATVEC,   "matvec",   "blk.0.attn_gate.weight",      GGML_TYPE_Q4_K,   hidden_size, 16u,  1u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.0.attn_qkv.weight",       GGML_TYPE_Q6_K,   hidden_size, 16u,  2u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.17.ffn_gate_exps.weight", GGML_TYPE_IQ3_S,  hidden_size, 16u,  3u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.0.ffn_up_shexp.weight",   GGML_TYPE_IQ4_XS, hidden_size, 16u,  4u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.0.ffn_gate_inp.weight",   GGML_TYPE_BF16,   hidden_size, 16u,  5u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.0.ffn_down_shexp.weight", GGML_TYPE_IQ4_NL, hidden_size, 16u,  6u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.0.ffn_gate_exps.weight",  GGML_TYPE_IQ3_XXS, hidden_size, 16u, 7u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.1.ffn_gate_exps.weight",  GGML_TYPE_IQ2_S,  hidden_size, 16u,  8u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.1.ffn_down_exps.weight",  GGML_TYPE_Q2_0,   hidden_size, 16u,  9u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.4.ffn_up_shexp.weight",   GGML_TYPE_Q5_K,   hidden_size, 16u, 10u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.47.ffn_down_shexp.weight", GGML_TYPE_Q8_0,  hidden_size, 16u, 11u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.1.ple_conv1d.weight",     GGML_TYPE_F16,    hidden_size, 16u, 12u, matvec_vector_stream },
+    { OP_MATVEC,   "matvec",   "blk.0.ssm_conv1d.weight",     GGML_TYPE_F32,    hidden_size, 16u, 13u, matvec_vector_stream },
 };
 /* Cases, and the formats the accuracy table reports a difference for: one row per format. */
 #define matvec_case_count ((uint32_t) (sizeof(cases) / sizeof((cases)[0])))

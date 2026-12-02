@@ -1,7 +1,7 @@
 //! The framing of the golden files, the reader every golden test shares. A sample of
 //! `tests/golden/quant/` declares its format, its element count and the width of its block
 //! section, and only the first two are taken at face value: the block section is priced by
-//! `row_bytes` of `src/gguf/tensor_type.zig`. An op case of `tests/golden/ops/` declares four
+//! `row_bytes` of `src/gguf/tensor_type.zig`. An op case of `tests/golden/ops/` declares five
 //! counts and derives every section length from them. Every walk ends only when what it reads
 //! covers the file exactly: a cut tail or trailing junk is a refusal rather than a short read.
 
@@ -115,8 +115,8 @@ fn drain(all: []const u8, expected: TensorType) !void {
     while (try walk.next()) |_| {}
 }
 
-/// Bytes of one op case header: its four `u32` counts, from which the section lengths follow.
-pub const case_header_bytes: u64 = 16;
+/// Bytes of one op case header: its five `u32` counts, from which the section lengths follow.
+pub const case_header_bytes: u64 = 20;
 /// Most elements one case may declare, for operand `b` and one row of operand `a`. Units: elements.
 pub const case_vector_elements_max: u32 = element_count_max;
 /// Most rows of operand `a` one case may declare. Units: rows. The matvec cases were generated
@@ -124,17 +124,48 @@ pub const case_vector_elements_max: u32 = element_count_max;
 pub const case_row_count_max: u32 = 16;
 /// Most f32 values one op case's output section may hold. Units: values.
 pub const case_output_values_max: u32 = case_vector_elements_max;
-/// Most cases one op file may hold: `matvec.bin` holds five. Units: cases.
-pub const case_count_max: u32 = 5;
+/// Most cases one op file may hold: `matvec.bin` holds one per format of the model, 13. Units:
+/// cases.
+pub const case_count_max: u32 = 13;
+/// The ggml id of Q8_K, the `vec_dot_type` of the K and IQ formats. No tensor of the model is
+/// stored that way, so `src/gguf/tensor_type.zig` refuses the id on purpose and `row_bytes` never
+/// sees it; only a case's `vec_dot` section is.
+pub const q8_k_type_id: u32 = 15;
+/// One Q8_K block (`block_q8_K` of `ggml-common.h`): 256 int8 quants, their float delta and 16
+/// int16 quant sums. Units: elements, bytes.
+const q8_k_block_elements: u64 = 256;
+const q8_k_block_bytes: u64 = 4 + 256 + 16 * 2;
 
-/// One op case: what its header declares, and the three section lengths derived from it.
+/// Bytes of the `vec_dot` section of a case: the size table `row_bytes` for the 13 tensor types,
+/// and the Q8_K row for ggml's own id. An id that names neither is refused by `from_u32`, and a
+/// width that is not a whole number of blocks of its type by `NotBlockAligned`. Callers bound the
+/// width against `case_vector_elements_max` first, so no multiply here can wrap.
+pub fn vec_dot_row_bytes(type_id: u32, elements: u64) !u64 {
+    if (type_id != q8_k_type_id) return quant.row_bytes(try quant.from_u32(type_id), elements);
+    if (elements % q8_k_block_elements != 0) return error.NotBlockAligned;
+    return @divExact(elements, q8_k_block_elements) * q8_k_block_bytes;
+}
+
+comptime {
+    // The width every matvec case declares for operand b, priced by the table the reader uses:
+    // 2 560 elements are 10 whole Q8_K blocks and 80 whole Q8_0 ones.
+    assert((vec_dot_row_bytes(q8_k_type_id, 2_560) catch 0) == 2_920);
+    assert((vec_dot_row_bytes(8, 2_560) catch 0) == 2_720);
+    // Q4_0, id 2: a ggml type that is neither a tensor type of the 13 nor a `vec_dot_type` of
+    // one, so it has no price here at all.
+    assert((vec_dot_row_bytes(2, 2_560) catch 0) == 0);
+}
+
+/// One op case: what its header declares, and the four section lengths derived from it.
 pub const Case = struct {
     tensor_type: TensorType,
+    vec_dot_type_id: u32, // the type ggml quantizes operand b to; 15 is Q8_K, no tensor's type
     vector_elements: u32, // elements of operand b, and of one row of operand a
     row_count: u32, // rows of operand a
     output_values: u32, // f32 values ggml wrote
     tensor_bytes: u64, // operand a, the model's own block bytes
     vector_bytes: u64, // operand b, f32
+    vec_dot_bytes: u64, // operand b again, quantized to `vec_dot_type`
     output_bytes: u64, // the op's result, f32
 };
 
@@ -148,6 +179,7 @@ fn read_case(bytes: []const u8, expected: ?TensorType) !CaseProgress {
     const vector_elements = std.mem.readInt(u32, bytes[4..8], .little);
     const row_count = std.mem.readInt(u32, bytes[8..12], .little);
     const output_values = std.mem.readInt(u32, bytes[12..16], .little);
+    const vec_dot_id = std.mem.readInt(u32, bytes[16..20], .little);
     const kind = try quant.from_u32(type_id); // refuses the ids outside the 13
     // A file that names one format refuses a case of any other; one that names none accepts all.
     const named: TensorType = expected orelse kind;
@@ -163,18 +195,25 @@ fn read_case(bytes: []const u8, expected: ?TensorType) !CaseProgress {
     const row_elements: u64 = @as(u64, vector_elements) * row_count;
     const tensor_bytes: u64 = try quant.row_bytes(kind, row_elements);
     const vector_bytes: u64 = @as(u64, vector_elements) * f32_bytes_per_element;
+    // The vec_dot section is priced by the same size table operand a is, plus ggml's Q8_K, so a
+    // `vec_dot_type_id` outside both answers `UnsupportedTensorType` and a width that is not a
+    // whole number of its blocks answers `NotBlockAligned`.
+    const vec_dot_bytes: u64 = try vec_dot_row_bytes(vec_dot_id, vector_elements);
     const output_bytes: u64 = @as(u64, output_values) * f32_bytes_per_element;
     // No term of the sum comes from the file, and each is bounded by the limits above, so it
     // cannot wrap in `u64`. The whole case must be in hand before anything is sliced.
-    const consumed: u64 = case_header_bytes + tensor_bytes + vector_bytes + output_bytes;
+    const consumed: u64 =
+        case_header_bytes + tensor_bytes + vector_bytes + vec_dot_bytes + output_bytes;
     if (consumed > bytes.len) return error.TruncatedCase;
     const case: Case = .{
         .tensor_type = kind,
+        .vec_dot_type_id = vec_dot_id,
         .vector_elements = vector_elements,
         .row_count = row_count,
         .output_values = output_values,
         .tensor_bytes = tensor_bytes,
         .vector_bytes = vector_bytes,
+        .vec_dot_bytes = vec_dot_bytes,
         .output_bytes = output_bytes,
     };
     return .{ .case = case, .rest = bytes[consumed..] };

@@ -60,7 +60,7 @@ test "the RMSNorm op reproduces the output of its golden case bit for bit" {
         // each costs 4 bytes per element.
         const weight_start: u64 = position + sample.case_header_bytes;
         const vector_start: u64 = weight_start + one.tensor_bytes;
-        const output_start: u64 = vector_start + one.vector_bytes;
+        const output_start: u64 = vector_start + one.vector_bytes + one.vec_dot_bytes;
         f32_values(file.bytes[weight_start..][0..one.tensor_bytes], weight[0..one.vector_elements]);
         f32_values(file.bytes[vector_start..][0..one.vector_bytes], vector[0..one.vector_elements]);
         rms_norm(
@@ -74,7 +74,7 @@ test "the RMSNorm op reproduces the output of its golden case bit for bit" {
             file.bytes[output_start..][0..one.output_bytes],
         ));
         const consumed: u64 = sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
-            one.output_bytes;
+            one.vec_dot_bytes + one.output_bytes;
         position += consumed;
         walked += 1;
     }

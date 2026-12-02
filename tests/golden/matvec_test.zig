@@ -1,5 +1,5 @@
-//! The matvec goldens: the five cases of `tests/golden/ops/matvec.bin`, one per quantized
-//! format, each one's operand pair handed to `src/ops/matvec.zig` and its rows compared with the
+//! The matvec goldens: the 13 cases of `tests/golden/ops/matvec.bin`, one per format the model
+//! stores, each one's operand pair handed to `src/ops/matvec.zig` and its rows compared with the
 //! two halves of that case's output section - bit for bit against the exact half, and within the
 //! bound the README records per format against ggml's own half, because ggml quantizes the input
 //! vector to the format's `vec_dot_type` before it multiplies.
@@ -11,7 +11,7 @@ const TensorType = quant.TensorType;
 const sample = @import("sample.zig"); // the case reader, and the limits the buffers are sized by
 const compare = @import("compare.zig"); // the case tables and the shared comparison helpers
 
-const files = compare.files; // this golden is the second file of the table, with five cases
+const files = compare.files; // this golden is the second file of the table, with 13 cases
 const matvec_cases = compare.matvec_cases;
 const f32_at = compare.f32_at; // the helpers another test file also calls
 const f32_values = compare.f32_values;
@@ -20,7 +20,7 @@ const unwritten = compare.unwritten;
 
 const Tensor = @import("ops").Tensor; // the tensor pair `matvec` is handed, from `src/ops.zig`
 const matvec = @import("ops").matvec; // the third op of the area: `src/ops/matvec.zig`
-// The five matvec cases of `matvec.bin` hold ggml's `row_count` values first and C's
+// The 13 matvec cases of `matvec.bin` hold ggml's `row_count` values first and C's
 // `exact_dots` after them, and `src/ops/matvec.zig` runs that second arithmetic, so its output is
 // pinned bit against the second half.
 const MatvecBound = struct {
@@ -30,10 +30,18 @@ const MatvecBound = struct {
 };
 const matvec_bounds = [_]MatvecBound{
     .{ .kind = .q4_k, .relative_max = 0.0426469, .rounding = 5.0e-8 },
-    .{ .kind = .q6_k, .relative_max = 0.0938878, .rounding = 5.0e-8 },
-    .{ .kind = .iq3_s, .relative_max = 0.0325599, .rounding = 5.0e-8 },
-    .{ .kind = .iq4_xs, .relative_max = 0.027051, .rounding = 5.0e-8 },
-    .{ .kind = .bf16, .relative_max = 0.00478936, .rounding = 5.0e-9 },
+    .{ .kind = .q6_k, .relative_max = 0.118054, .rounding = 5.0e-7 },
+    .{ .kind = .iq3_s, .relative_max = 0.0740405, .rounding = 5.0e-8 },
+    .{ .kind = .iq4_xs, .relative_max = 0.121816, .rounding = 5.0e-7 },
+    .{ .kind = .bf16, .relative_max = 0.00682631, .rounding = 5.0e-9 },
+    .{ .kind = .iq4_nl, .relative_max = 0.0387928, .rounding = 5.0e-8 },
+    .{ .kind = .iq3_xxs, .relative_max = 0.0201616, .rounding = 5.0e-8 },
+    .{ .kind = .iq2_s, .relative_max = 2.8083, .rounding = 5.0e-5 },
+    .{ .kind = .q2_0, .relative_max = 0.153269, .rounding = 5.0e-7 },
+    .{ .kind = .q5_k, .relative_max = 0.0271635, .rounding = 5.0e-8 },
+    .{ .kind = .q8_0, .relative_max = 0.161054, .rounding = 5.0e-7 },
+    .{ .kind = .f16, .relative_max = 0.0154996, .rounding = 5.0e-8 },
+    .{ .kind = .f32, .relative_max = 3.85626e-06, .rounding = 5.0e-12 },
 };
 
 comptime {
@@ -72,6 +80,7 @@ fn matvec_operand_a(
 const MatvecSections = struct {
     a: []const u8,
     b: []const u8,
+    vec_dot: []const u8, // operand `b` as the case's `vec_dot_type` stores it
     ggml: []const u8, // ggml's `row_count` values
     exact: []const u8, // `exact_dots`' `row_count` values
 };
@@ -79,11 +88,13 @@ fn matvec_sections(file: []const u8, position: u64, case: sample.Case) MatvecSec
     assert(case.output_values == 2 * case.row_count); // Precondition: two halves of `row_count`
     const a_start: u64 = position + sample.case_header_bytes;
     const b_start: u64 = a_start + case.tensor_bytes;
-    const output_start: u64 = b_start + case.vector_bytes;
+    const vec_dot_start: u64 = b_start + case.vector_bytes;
+    const output_start: u64 = vec_dot_start + case.vec_dot_bytes;
     const half: u64 = case.row_count * sample.f32_bytes_per_element;
     return .{
         .a = file[a_start..][0..case.tensor_bytes],
         .b = file[b_start..][0..case.vector_bytes],
+        .vec_dot = file[vec_dot_start..][0..case.vec_dot_bytes],
         .ggml = file[output_start..][0..half],
         .exact = file[output_start + half ..][0..half],
     };
@@ -126,7 +137,7 @@ test "the matvec op reproduces the exact half of every matvec case bit for bit" 
             try std.testing.expect(@as(u32, @bitCast(value)) != 0xFFFF_FFFF);
         }
         const consumed: u64 = sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
-            one.output_bytes;
+            one.vec_dot_bytes + one.output_bytes;
         position += consumed;
         walked += 1;
     }
@@ -166,7 +177,7 @@ test "the matvec op matches ggml's own rows within the bound its README records"
         try std.testing.expectApproxEqAbs(bound.relative_max, difference, bound.rounding);
         try std.testing.expectEqual(one.row_count, measured[1]);
         const consumed: u64 = sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
-            one.output_bytes;
+            one.vec_dot_bytes + one.output_bytes;
         position += consumed;
         walked += 1;
     }
@@ -224,13 +235,13 @@ test "matvec refuses a short vector, a short scratch and a row past a golden cas
             try std.testing.expect(@as(u32, @bitCast(value)) == 0xFFFF_FFFF);
         }
         position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
-            one.output_bytes;
+            one.vec_dot_bytes + one.output_bytes;
     }
 }
 
 // The two halves of a case's output section, told apart here because the generator wrote both: the
 // first is ggml's `row_count` rows of `ggml_mul_mat`, the second is C's `exact_dots` over the same
-// operands. They are equal nowhere in this file, which is why the op test above pins ggml's half to
+// operands. The two halves differ in every case, which is why the op test above pins ggml's half to
 // a per-format bound and the exact half bit for bit.
 test "the two output halves of every matvec case differ byte for byte" {
     const file = files[1]; // `matvec.bin`, the second of the three case-framing files
@@ -245,12 +256,202 @@ test "the two output halves of every matvec case differ byte for byte" {
             const offset: u64 = row * sample.f32_bytes_per_element;
             if (f32_at(at.ggml, offset) != f32_at(at.exact, offset)) differs += 1;
         }
-        try std.testing.expectEqual(one.row_count, differs);
+        // Every format but F32 dots with an operand its `vec_dot_type` has rewritten, and all 16 of
+        // its rows move; the F32 case dots with operand b itself, and 5 of its 16 rows move.
+        const rows_that_move: u32 = if (one.tensor_type == .f32) 5 else one.row_count;
+        try std.testing.expectEqual(rows_that_move, differs);
         try std.testing.expect(sample.checksum(at.ggml) != sample.checksum(at.exact));
         position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
-            one.output_bytes;
+            one.vec_dot_bytes + one.output_bytes;
         walked += 1;
     }
     try std.testing.expectEqual(@as(u32, matvec_cases.len), walked);
     try std.testing.expectEqual(@as(u64, file.file_bytes), position);
+}
+
+/// Test helper: the `index`th little-endian `u16` of a case's `vec_dot` section.
+fn u16_at(bytes: []const u8, index: u64) u16 {
+    assert(index * 2 + 2 <= bytes.len); // Precondition: the half lies inside the section
+    return std.mem.readInt(u16, bytes[index * 2 ..][0..2], .little);
+}
+
+/// Test helper: the two `vec_dot_type` block layouts the matvec cases hold, `block_q8_K` and
+/// `block_q8_0` of `ggml-common.h`: bytes and elements per block, whether the block's delta is an
+/// `f32` or an `f16`, the byte its 127-capped int8 quants start at, and the byte the sums of the
+/// 16-quants groups start at. `block_q8_0` holds no such sums, and so has no byte for them.
+const Q8Blocks = struct {
+    block_bytes: u64,
+    block_elements: u64,
+    delta_is_f32: bool,
+    quants_at: u64,
+    bsums_at: ?u64,
+};
+const q8_k_blocks = Q8Blocks{
+    .block_bytes = 292,
+    .block_elements = 256,
+    .delta_is_f32 = true,
+    .quants_at = 4,
+    .bsums_at = 260,
+};
+const q8_0_blocks = Q8Blocks{
+    .block_bytes = 34,
+    .block_elements = 32,
+    .delta_is_f32 = false,
+    .quants_at = 2,
+    .bsums_at = null,
+};
+
+/// Test helper: what one Q8 `vec_dot` section claims about operand `b`, block by block: its delta
+/// is its block's largest operand magnitude over 127, its quants reach 127 and never pass it,
+/// each quant stands for its operand value within half a delta plus the delta's own rounding, and
+/// where the block has them its sums hold each 16 quants added up. The two answers are the widest
+/// relative miss of a delta and the widest miss of a quant, in deltas.
+fn check_q8_section(section: []const u8, x: []const f32, blocks: Q8Blocks) struct { f64, f64 } {
+    assert(section.len % blocks.block_bytes == 0); // Precondition: whole blocks
+    assert(section.len * blocks.block_elements == x.len * blocks.block_bytes); // one per element
+    var worst_scale: f64 = 0.0;
+    var worst_quant: f64 = 0.0;
+    var block: u64 = 0;
+    while (block * blocks.block_bytes < section.len) : (block += 1) {
+        const base: u64 = block * blocks.block_bytes;
+        const delta: f64 = if (blocks.delta_is_f32)
+            @floatCast(@as(f32, @bitCast(std.mem.readInt(u32, section[base..][0..4], .little))))
+        else
+            @floatCast(@as(f16, @bitCast(std.mem.readInt(u16, section[base..][0..2], .little))));
+        const step: f64 = @abs(delta); // the width of one quant step
+        assert(step > 0.0); // no block of these operands is all zero
+        var largest_quant: i64 = 0;
+        var absmax: f64 = 0.0;
+        var index: u64 = 0;
+        while (index < blocks.block_elements) : (index += 1) {
+            const quantized: i8 = @bitCast(section[base + blocks.quants_at + index]);
+            const value: f64 = @floatCast(x[block * blocks.block_elements + index]);
+            const signed: i64 = quantized; // the int8 quant, widened for the compare
+            const abs_quant: i64 = if (signed < 0) -signed else signed;
+            const magnitude: f64 = @floatFromInt(signed); // signed, as the dot multiplies it
+            assert(abs_quant <= 127); // a Q8 quant is capped at 127
+            if (abs_quant > largest_quant) largest_quant = abs_quant;
+            if (@abs(value) > absmax) absmax = @abs(value);
+            const miss: f64 = @abs(magnitude * delta - value) / step;
+            assert(miss <= 0.53); // half a step, plus the rounding of the step itself
+            if (miss > worst_quant) worst_quant = miss;
+        }
+        assert(largest_quant == 127); // the block's largest element became a 127
+        const scale: f64 = absmax / 127.0;
+        const scale_miss: f64 = @abs(scale - step) / scale;
+        assert(scale_miss <= 0.001); // an `f16` delta is the looser of the two layouts
+        if (scale_miss > worst_scale) worst_scale = scale_miss;
+        if (blocks.bsums_at) |bsums_at| {
+            var group: u64 = 0;
+            while (group < blocks.block_elements / 16) : (group += 1) {
+                var sum: i64 = 0;
+                var part: u64 = 0;
+                while (part < 16) : (part += 1) {
+                    sum += @as(i8, @bitCast(section[base + blocks.quants_at + group * 16 + part]));
+                }
+                const stored: i16 = @bitCast(std.mem.readInt(
+                    u16,
+                    section[base + bsums_at + group * 2 ..][0..2],
+                    .little,
+                ));
+                assert(stored == sum); // the sums the Q8_K dot folds each 16 quants with
+            }
+        }
+    }
+    return .{ worst_scale, worst_quant };
+}
+
+test "the vec_dot section of every matvec case is operand b in the type its header names" {
+    const file = files[1];
+    var x: [sample.case_vector_elements_max]f32 = undefined;
+    var position: u64 = 0;
+    var widened: u32 = 0; // seven cases dot with Q8_K, three with Q8_0
+    var narrowed: u32 = 0; // f32, f16 and bf16 dot with their own format
+    var worst_scale: f64 = 0.0;
+    var worst_quant: f64 = 0.0;
+    var walk = try sample.Cases.init(file.bytes, file.kind);
+    while (try walk.next()) |one| {
+        const at = matvec_sections(file.bytes, position, one);
+        f32_values(at.b, x[0..one.vector_elements]);
+        switch (one.vec_dot_type_id) {
+            sample.q8_k_type_id, 8 => {
+                widened += 1;
+                const measured = check_q8_section(
+                    at.vec_dot,
+                    x[0..one.vector_elements],
+                    if (one.vec_dot_type_id == sample.q8_k_type_id) q8_k_blocks else q8_0_blocks,
+                );
+                if (measured[0] > worst_scale) worst_scale = measured[0];
+                if (measured[1] > worst_quant) worst_quant = measured[1];
+            },
+            0 => { // F32 is its own `vec_dot_type`, so this section repeats operand b
+                narrowed += 1;
+                try std.testing.expectEqualSlices(u8, at.b, at.vec_dot);
+            },
+            1, 30 => { // F16 and BF16 hold the same operand narrowed to a half
+                narrowed += 1;
+                assert(at.vec_dot.len == one.vector_elements * 2); // one half per element
+                for (x[0..one.vector_elements], 0..) |value, index| {
+                    const bits: u32 = @bitCast(value);
+                    const stored: u16 = if (one.vec_dot_type_id == 1)
+                        @bitCast(@as(f16, @floatCast(value)))
+                    else
+                        @truncate((@as(u64, bits) + 0x7FFF + ((bits >> 16) & 1)) >> 16);
+                    try std.testing.expectEqual(stored, u16_at(at.vec_dot, index));
+                }
+            },
+            else => return error.TestUnexpectedResult, // the file holds no other `vec_dot_type`
+        }
+        const consumed: u64 = sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
+            one.vec_dot_bytes + one.output_bytes;
+        position += consumed;
+    }
+    try std.testing.expectEqual(@as(u32, 10), widened);
+    try std.testing.expectEqual(@as(u32, 3), narrowed);
+    // The two tolerances `check_q8_section` guards with are this data's measured worst, pinned to
+    // the measurement and not left slack.
+    try std.testing.expectApproxEqRel(@as(f64, 3.77459e-4), worst_scale, 1.0e-5);
+    try std.testing.expectApproxEqRel(@as(f64, 0.524447), worst_quant, 1.0e-5);
+}
+
+/// Test helper: the operand `b` section of one case of a first-framing file, priced by the pinned
+/// case table of `compare.zig` rather than by the walk that reads the file.
+fn vector_section(file: compare.File, case: compare.Case) []const u8 {
+    assert(case.range.last_byte <= file.bytes.len); // Precondition: the case lies in these bytes
+    const start: u64 = case.range.first_byte + sample.case_header_bytes + case.tensor_bytes;
+    const width: u64 = @as(u64, case.vector_elements) * sample.f32_bytes_per_element;
+    return file.bytes[start..][0..width];
+}
+
+test "the quantized input vector is not the vector itself, except where ggml keeps it" {
+    const file = files[1];
+    var position: u64 = 0;
+    var kept: u32 = 0; // the case whose `vec_dot_type` is its own type
+    var rewritten: u32 = 0; // the cases whose operand `from_float` rewrites
+    var walk = try sample.Cases.init(file.bytes, file.kind);
+    while (try walk.next()) |one| {
+        const at = matvec_sections(file.bytes, position, one);
+        if (std.mem.eql(u8, at.b, at.vec_dot)) {
+            kept += 1;
+            try std.testing.expectEqual(@as(u32, 0), one.vec_dot_type_id); // F32 dots with F32
+        } else rewritten += 1;
+        position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
+            one.vec_dot_bytes + one.output_bytes;
+    }
+    try std.testing.expectEqual(@as(u32, 1), kept);
+    try std.testing.expectEqual(@as(u32, 12), rewritten);
+    // One input vector for all 13 formats: every operand `b` section of the file holds the same
+    // bytes as the first case's. The RMSNorm case's vector is the same width and other values, and
+    // the SwiGLU case's is drawn at another width at all.
+    const shared = vector_section(files[1], matvec_cases[0]);
+    const rms_norm_vector = vector_section(files[0], compare.rms_norm_cases[0]);
+    const swiglu_vector = vector_section(files[2], compare.swiglu_cases[0]);
+    var cases_of_one_vector: u32 = 0;
+    for (matvec_cases) |one| {
+        if (std.mem.eql(u8, shared, vector_section(files[1], one))) cases_of_one_vector += 1;
+    }
+    try std.testing.expectEqual(@as(u32, 13), cases_of_one_vector);
+    try std.testing.expectEqual(shared.len, rms_norm_vector.len); // the same width, other values
+    try std.testing.expect(!std.mem.eql(u8, shared, rms_norm_vector));
+    try std.testing.expect(!std.mem.eql(u8, shared, swiglu_vector));
 }

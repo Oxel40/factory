@@ -35,12 +35,19 @@
  *   u32 vector_elements  elements of operand b, and of one row of operand a
  *   u32 row_count        rows of operand a (1 for RMSNorm and SwiGLU, 16 for a matvec case)
  *   u32 output_values    f32 values in the output section
+ *   u32 vec_dot_type_id  the `vec_dot_type` of `ggml_get_type_traits_cpu(type_id)`, the type ggml
+ *                        quantizes operand b to before it dots it with a row of operand a
  *   operand a             `ggml_row_size(type_id, vector_elements * row_count)` bytes: for a
- *                         matvec case the model's own block bytes of `row_count` rows starting at
- *                         element 0 of the named tensor; for RMSNorm the norm weight, for SwiGLU
- *                         the gate vector, both f32
+ *                         matvec case the model's own block bytes of the `vector_elements *
+ *                         row_count` elements starting at element 0 of the named tensor, framed as
+ *                         `row_count` rows of `vector_elements`; for RMSNorm the norm weight, for
+ *                         SwiGLU the gate vector, both f32
  *   operand b             `vector_elements` f32: the vector RMSNorm normalizes, the input vector
  *                         of a matvec case, and the up vector of the SwiGLU case, all f32
+ *   vec_dot              `ggml_row_size(vec_dot_type_id, vector_elements)` bytes: operand b as
+ *                        `from_float` of that type writes it, the bytes ggml dots operand a with.
+ *                        F32 is its own `vec_dot_type`, so for an F32 case this section is operand
+ *                        b again
  *   output               `output_values` f32: ggml's result, and for a matvec case a second
  *                         array of `row_count` exact dot products after ggml's `row_count`
  *
@@ -72,7 +79,7 @@
 #define hidden_size        2560u /* embedding_length of the model: RMSNorm and matvec rows */
 #define expert_size         640u /* expert_feed_forward_length: the SwiGLU vectors */
 #define matvec_rows          16u /* rows of one tensor per matvec case */
-#define matvec_format_count   5u /* the formats of the matvec cases */
+#define matvec_format_count  13u /* the formats the model's tensors use, one matvec case each */
 #define shard_count_max       4u /* shards one run may read */
 #define context_bytes   (4u << 20) /* bytes of the ggml context: tensors, data and the graph */
 #define work_bytes      (1u << 20) /* bytes of the graph compute work buffer */
@@ -114,26 +121,48 @@ struct case_spec {
     enum ggml_type type;
     uint32_t vector_elements;
     uint32_t row_count;
-    /* The row's number in the first framing's table of `first_framing_case_count` rows, the
-     * number the README's case table and the rng streams are both keyed by. It is a byte-level
-     * fact: operand a of a case is drawn from `rng_seed + case_index` and operand b from
-     * `rng_seed + case_index + first_framing_case_count`, so a row given another number here
-     * writes other operands, and other outputs, to its file. */
+    /* The row's number in the first framing's table of `first_framing_row_count` rows. It is a
+     * byte-level fact: operand a of a case is drawn from `rng_seed + case_index` - only the
+     * SwiGLU row draws operand a, every other row reads the model's own bytes - and operand b from
+     * `rng_seed + vector_stream`, so a row given another number here writes other operands, and
+     * other outputs, to its file. */
     uint32_t case_index;
+    /* The stream operand b is drawn from: `matvec_vector_stream` for the 13 matvec rows, and one
+     * stream each for the RMSNorm and the SwiGLU row, every one inside the range that
+     * `run_first_framing` checks below. */
+    uint32_t vector_stream;
 };
 
-/* Rows of the first framing's case table, held now by three programs: one RMSNorm case, five
- * matvec cases and one SwiGLU case. Units: cases. The seed offsets of every drawn operand under
- * `tests/golden/ops/` are numbered from this total: a first-framing case draws operand a from
- * `rng_seed + case_index` and operand b from `rng_seed + case_index + first_framing_case_count`,
- * and the second framing's streams start after both (`rope_stream_base`, `router_stream` and
- * `conv_stream_base` below). A row renumbered here moves an op's operands to another draw. */
+/* The seed layout of the drawn operands under `tests/golden/ops/`: a first-framing case draws its
+ * operand a from `rng_seed + case_index` and its operand b from the `vector_stream` of its row, and
+ * the second framing's streams start after the first framing's (`rope_stream_base`, `router_stream`
+ * and `conv_stream_base` below are `2u * first_framing_case_count + k`). The 7 is frozen at the rows
+ * generated first: raising it moves every one of those second-framing streams and regenerates the
+ * seven files that read them, which is why the 13 matvec cases share one `vector_stream` rather than
+ * each taking one. A row renumbered here moves an op's operands to another draw. */
 #define first_framing_case_count 7u
+/* Rows of the first framing's case table, held now by three programs: one RMSNorm case, one matvec
+ * case per format of `matvec_format_count`, and one SwiGLU case. Units: cases. */
+#define first_framing_row_count (1u + matvec_format_count + 1u)
 
-/* The largest operand a of any case: 16 rows of 2560 BF16 elements is 81 920 bytes, and a whole
- * BF16 tensor row of 2560 elements dequantizes to 10 240 bytes. The bounds are here so the reads
- * and the dequantization below have somewhere to go before they are asked for. */
-#define operand_a_bytes_max (128u << 10)  /* bytes */
+/* The three `vector_stream` values those tables hold, named here so that the README's seed
+ * paragraph prints the numbers the case tables write and the two cannot drift apart. The RMSNorm
+ * row takes the base stream, every matvec row shares the next one - the 13 formats are all dotted
+ * with the same input vector - and the SwiGLU row takes the last stream before the second framing
+ * begins. A row given another stream draws another operand b, and another file. */
+#define rms_norm_vector_stream first_framing_case_count             /* 7u */
+#define matvec_vector_stream   (first_framing_case_count + 1u)      /* 8u */
+#define swiglu_vector_stream   (2u * first_framing_case_count - 1u) /* 13u */
+
+/* operand b at its widest after quantization: F32 is its own `vec_dot_type` at four bytes an
+ * element, and the other `vec_dot_type`s of the 13 formats cost less per element (F16 and BF16 two bytes an
+ * element, Q8_0 and Q8_K under 1.2). Units: bytes. */
+#define vec_dot_bytes_max (4u * hidden_size)
+/* The largest operand a of any case: 16 rows of 2560 F32 elements, 163 840 bytes, F32 being the
+ * widest of the 13 formats. A row of 2560 elements dequantizes to 10 240 bytes of f32 at most. The
+ * bounds are here so the reads and the dequantization below have somewhere to go before they are
+ * asked for. */
+#define operand_a_bytes_max (4u * hidden_size * matvec_rows) /* bytes */
 #define operand_elements_max (hidden_size * matvec_rows) /* elements of operand a of one case */
 
 /* splitmix64: the generator every input of this file comes from. It is written here rather than
@@ -492,6 +521,7 @@ static float weight[operand_elements_max];    // operand a of a case that writes
 static float input[hidden_size];              // operand b of one case
 static float got[operand_elements_max];       // ggml's output values
 static float exact[matvec_rows];              // the exact dots of one matvec case
+static uint8_t vec_blocks[vec_dot_bytes_max]; // operand b, quantized to the case's vec_dot_type
 static uint8_t context_buffer[context_bytes]; // the ggml context of one case
 static uint8_t work_buffer[work_bytes];       // the work buffer of one graph compute
 
@@ -525,12 +555,17 @@ static void exact_dots(const uint8_t * blocks, enum ggml_type type, uint32_t row
     assert(rows >= 1);
     assert(vector_elements >= 1);
     const struct ggml_type_traits * traits = ggml_get_type_traits(type);
-    /* Every matvec format in the case table has a `to_float`; F32, the format with none, is not a
-     * matvec case, so there is no byte-copy fallback to take here. */
-    assert(traits->to_float != NULL);
+    /* F32 is the one format ggml gives no `to_float` for -- an F32 to f32 conversion is a byte
+     * copy, as in the samples of `dequant.c` -- so its row is the block bytes themselves. */
+    assert((traits->to_float != NULL) || type == GGML_TYPE_F32);
     const size_t row_bytes = ggml_row_size(type, (int64_t) vector_elements);
     for (uint32_t row = 0; row < rows; ++row) {
-        traits->to_float(blocks + (size_t) row * row_bytes, scratch, (int64_t) vector_elements);
+        const uint8_t * row_start = blocks + (size_t) row * row_bytes;
+        if (traits->to_float != NULL) {
+            traits->to_float(row_start, scratch, (int64_t) vector_elements);
+        } else {
+            memcpy(scratch, row_start, (size_t) vector_elements * sizeof(float));
+        }
         double sum = 0.0;
         for (uint32_t element = 0; element < vector_elements; ++element) {
             sum += (double) scratch[element] * (double) x[element];
@@ -566,6 +601,18 @@ static int same_values(const float * left, const float * right, uint32_t count) 
     return memcmp(left, right, (size_t) count * sizeof(float)) == 0;
 }
 
+/* operand b as ggml holds it before the dot: `from_float` of the `vec_dot_type`, the same
+ * `type_traits_cpu[vec_dot_type].from_float` call that `ggml_mul_mat` of `ggml-cpu.c` makes of
+ * operand b. The bytes it writes are a section of the case, so the dot ggml made is reproducible
+ * from the file. */
+static void quantize_input(const float * x, enum ggml_type vec_dot_type, uint32_t vector_elements,
+                           uint8_t * out) {
+    const struct ggml_type_traits_cpu * cpu = ggml_get_type_traits_cpu(vec_dot_type);
+    assert(cpu->from_float != NULL); // a type ggml cannot dot has no bytes to write
+    assert(ggml_row_size(vec_dot_type, (int64_t) vector_elements) <= vec_dot_bytes_max);
+    cpu->from_float(x, out, (int64_t) vector_elements);
+}
+
 
 /* The op's node, built on the two operand tensors the framing driver made. `epsilon` is the
  * model's RMSNorm epsilon, the third parameter of `ggml_rms_norm`; an op that takes no epsilon
@@ -577,13 +624,13 @@ typedef struct ggml_tensor * (*graph_fn)(struct ggml_context * ctx, struct ggml_
  * framing of the three case-framing files.
  *
  *   cases, case_total  the program's own case table. Its rows share one `stem`, so one program
- *                      writes one file, and each row carries the `case_index` that fixes the rng
- *                      streams its operands are drawn from.
+ *                      writes one file, and each row carries the `case_index` and `vector_stream`
+ *                      that number the rng streams its two operands are drawn from.
  *   rows               non-zero writes the `.bin` of the program's `stem` and prints the README's
  *                      case-table row for every case; zero writes neither. run.sh runs the three
  *                      first-framing programs in the order the README's table reads, and it runs
  *                      the matvec program a second time with `--accuracy`, which is the run with
- *                      rows 0: it computes the same five cases from the same streams for their
+ *                      rows 0: it computes the same cases from the same streams for their
  *                      differences and leaves the matvec.bin the first matvec run wrote alone.
  *   difference         NULL for an op that reports no accuracy, else a caller-owned array of
  *                      `case_total` doubles: the largest relative difference between ggml's output
@@ -595,13 +642,15 @@ typedef struct ggml_tensor * (*graph_fn)(struct ggml_context * ctx, struct ggml_
  * goes to stderr. */
 static int run_first_framing(struct model * model, const struct case_spec * cases,
                              uint32_t case_total, int rows, double * difference, graph_fn graph) {
-    assert(case_total >= 1u && case_total <= first_framing_case_count);
+    assert(case_total >= 1u && case_total <= first_framing_row_count);
     assert((difference != NULL) == (cases[0].op == OP_MATVEC)); // only matvec reports differences
     for (uint32_t slot = 1; slot < case_total; ++slot) {
         assert(strcmp(cases[slot].stem, cases[0].stem) == 0); // one program writes one file
     }
     for (uint32_t slot = 0; slot < case_total; ++slot) {
-        assert(cases[slot].case_index < first_framing_case_count); // the seed streams below
+        assert(cases[slot].case_index < first_framing_row_count); // a row of that table
+        assert(cases[slot].vector_stream >= first_framing_case_count &&
+               cases[slot].vector_stream < 2u * first_framing_case_count); // operand b's own stream
     }
     if (difference != NULL) {
         for (uint32_t slot = 0; slot < case_total; ++slot) {
@@ -615,7 +664,7 @@ static int run_first_framing(struct model * model, const struct case_spec * case
     FILE * out = NULL;
 
     int failed = 0;
-    struct tensor_ref refs[first_framing_case_count];
+    struct tensor_ref refs[first_framing_row_count];
     memset(refs, 0, sizeof refs);
     for (uint32_t slot = 0; slot < case_total; ++slot) {
         if (cases[slot].tensor == NULL) {
@@ -665,6 +714,14 @@ static int run_first_framing(struct model * model, const struct case_spec * case
         if (spec->tensor != NULL) {
             const struct tensor_ref * ref = &refs[slot];
             const struct gguf_context * ctx = model->gguf[ref->shard_index];
+            /* The read below takes `a_bytes` from the tensor's data offset: a tensor shorter than
+             * the case would keep reading the bytes of the tensor that follows it. */
+            if (gguf_get_tensor_size(ctx, ref->tensor_id) < (int64_t) a_bytes) {
+                fprintf(stderr, "tensor '%s' holds %" PRId64 " bytes, the case reads %zu\n",
+                        spec->tensor, gguf_get_tensor_size(ctx, ref->tensor_id), a_bytes);
+                failed = 1;
+                break;
+            }
             const off_t file_offset = (off_t)(gguf_get_data_offset(ctx) +
                                               gguf_get_tensor_offset(ctx, ref->tensor_id));
             if (fseeko(model->file[ref->shard_index], file_offset, SEEK_SET) != 0 ||
@@ -685,7 +742,7 @@ static int run_first_framing(struct model * model, const struct case_spec * case
          * a matvec case, and the up vector of the SwiGLU case. RMSNorm's vector is drawn around
          * 1e3 so that its sum of squares in f32 loses precision, which is what makes the op's own
          * accumulation the thing being measured. */
-        rng_seed_stream(rng_seed + spec->case_index + first_framing_case_count);
+        rng_seed_stream(rng_seed + spec->vector_stream); // operand b, from the stream its row names
         rng_fill(input, spec->vector_elements,
                  spec->op == OP_MATVEC ? scale_unit : scale_large);
 
@@ -756,10 +813,16 @@ static int run_first_framing(struct model * model, const struct case_spec * case
         /* The case reaches the file and the README together: a run that opened no file writes
          * neither, and its case's only output is the difference stored below. */
         if (rows) {
+            const enum ggml_type vec_dot_type = ggml_get_type_traits_cpu(spec->type)->vec_dot_type;
+            const size_t vec_dot_bytes =
+                ggml_row_size(vec_dot_type, (int64_t) spec->vector_elements);
+            quantize_input(input, vec_dot_type, spec->vector_elements, vec_blocks);
             if (write_u32(out, (uint32_t) spec->type) || write_u32(out, spec->vector_elements) ||
                 write_u32(out, spec->row_count) || write_u32(out, output_values) ||
+                write_u32(out, (uint32_t) vec_dot_type) ||
                 fwrite(blocks, a_bytes, 1, out) != 1 ||
                 fwrite(input, sizeof(float), spec->vector_elements, out) != spec->vector_elements ||
+                fwrite(vec_blocks, vec_dot_bytes, 1, out) != 1 ||
                 fwrite(got, sizeof(float), ggml_values, out) != ggml_values ||
                 fwrite(exact, sizeof(float), exact_count, out) != exact_count) {
                 fprintf(stderr, "writing the case of %s failed\n", spec->stem);
@@ -799,14 +862,17 @@ static void print_model_metadata(const struct model * model) {
                "`general.architecture` names (`%s`),\nfor the model `general.name` names (`%s`). A "
                "shard whose metadata gives other widths is refused.\n\n"
                "Seed: `0x%016" PRIX64 "` (the `rng_seed` constant of `tests/golden/gen/ops.c`).\n\n"
-               "Every vector this file writes is drawn from a splitmix64 stream seeded with\n"
-               "`rng_seed + case_index` for operand a of the SwiGLU case and `rng_seed +\n"
-               "case_index + case_count` for operand b, where `case_index` is the 0-based row of\n"
-               "the case table above; each value is uniform in `(-scale, scale)`. The scale is %g\n"
-               "for the vector RMSNorm normalizes and for the two SwiGLU vectors, and %g for a\n"
-               "matvec input vector. The vector RMSNorm normalizes is drawn around 1e3 so that its\n"
-               "sum of squares in f32 loses precision, which is what makes the op's own\n"
-               "accumulation the thing the golden measures.\n\n"
+               "Every operand the case table above writes is drawn from a splitmix64 stream\n"
+               "seeded from `rng_seed`. Operand a comes from `rng_seed + case_index`, the\n"
+               "`case_index` of its row of that table, and only the SwiGLU row draws operand a:\n"
+               "every other row's operand a is the model's own bytes. Operand b comes from the\n"
+               "`vector_stream` of its row: `%u` for the RMSNorm row, `%u` for each of the %u\n"
+               "matvec rows - all of them dotted with the same input vector - and `%u` for the\n"
+               "SwiGLU row. Each value is\n"
+               "uniform in `(-scale, scale)`. The scale is %g for the vector RMSNorm normalizes and\n"
+               "for the two SwiGLU vectors, and %g for a matvec input vector. The vector RMSNorm\n"
+               "normalizes is drawn around 1e3 so that its sum of squares in f32 loses precision,\n"
+               "which is what makes the op's own accumulation the thing the golden measures.\n\n"
                "## Matvec accuracy\n\n"
                "ggml's matvec quantizes the input vector to the format's `vec_dot_type` (the field\n"
                "of `ggml_get_type_traits_cpu`) before it dots, so its row is not the exact dot of\n"
@@ -816,8 +882,9 @@ static void print_model_metadata(const struct model * model) {
                "largest relative difference |\n"
                "| --- | --- | --- | --- | --- | --- |\n",
                (double) model->epsilon, epsilon_key, model->architecture, model->embedding_length, model->architecture,
-               model->expert_length, model->architecture, model->model_name, (uint64_t) rng_seed, scale_large,
-               scale_unit, (int) matvec_rows);
+               model->expert_length, model->architecture, model->model_name, (uint64_t) rng_seed,
+               rms_norm_vector_stream, matvec_vector_stream, matvec_format_count,
+               swiglu_vector_stream, scale_large, scale_unit, (int) matvec_rows);
 }
 
 #endif /* OPS_COMMON_H */

@@ -20,12 +20,12 @@ static struct ggml_tensor * graph_rms_norm(struct ggml_context * ctx, struct ggm
 
 
 static const struct case_spec cases[] = {
-    { OP_RMS_NORM, "rms_norm", "blk.0.hc_attn_norm.weight",   GGML_TYPE_F32,    hidden_size,  1u, 0u },
+    { OP_RMS_NORM, "rms_norm", "blk.0.hc_attn_norm.weight",   GGML_TYPE_F32,    hidden_size,  1u, 0u, rms_norm_vector_stream },
 };
 
 /* The cases this program writes, in the order of the README's case table. Each row's
- * `case_index` is its number in the first framing's table of `first_framing_case_count` rows, and
- * so the rng stream each of its operands is drawn from. */
+ * `vector_stream` is the stream its operand b - the vector RMSNorm normalizes - is drawn from;
+ * its operand a is read from the model. */
 #define rms_norm_case_count ((uint32_t) (sizeof(cases) / sizeof((cases)[0])))
 
 int main(int argc, char ** argv) {

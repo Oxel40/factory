@@ -28,9 +28,9 @@ fn embed(comptime name: []const u8) []const u8 {
 /// The set, in the order `tests/golden/gen/run.sh`'s `ops_gen` list builds the generators.
 pub const entries = blk: {
     const spec = [_]struct { file: []const u8, op_id: ?u32, file_bytes: u64 }{
-        .{ .file = "rms_norm.bin", .op_id = null, .file_bytes = 30_736 },
-        .{ .file = "matvec.bin", .op_id = null, .file_bytes = 229_840 },
-        .{ .file = "swiglu.bin", .op_id = null, .file_bytes = 7_696 },
+        .{ .file = "rms_norm.bin", .op_id = null, .file_bytes = 40_980 },
+        .{ .file = "matvec.bin", .op_id = null, .file_bytes = 742_844 },
+        .{ .file = "swiglu.bin", .op_id = null, .file_bytes = 10_260 },
         .{ .file = "mrope.bin", .op_id = 0, .file_bytes = 213_152 },
         .{ .file = "router.bin", .op_id = 1, .file_bytes = 4_288 },
         .{ .file = "conv1d.bin", .op_id = 2, .file_bytes = 9_248 },
@@ -98,7 +98,7 @@ test "the table holds each file once, at its own length and case kind, and sums 
     try expectEqual(@as(u32, 5), op_id_of("hc_mix.bin"));
     try expectEqual(@as(u32, 6), op_id_of("ple_rows.bin"));
     try expectEqual(@as(u32, op_id_absent), op_id_of("rms_norm.bin"));
-    try expectEqual(@as(u64, 30_736), bytes_of("rms_norm.bin").len);
+    try expectEqual(@as(u64, 40_980), bytes_of("rms_norm.bin").len);
     try expectEqual(@as(u64, 445_528), bytes_of("hc_mix.bin").len);
     try expectEqual(@as(u64, 2_440), bytes_of("ple_rows.bin").len);
     // What a name outside the set gives: the empty row, and a case kind no header can hold.
@@ -108,9 +108,9 @@ test "the table holds each file once, at its own length and case kind, and sums 
     try expectEqual(@as(u64, no_row.bytes.len), no_row.file_bytes);
     // The table is the whole set: the byte total is the sum of the rows, and the sentence the
     // generated document carries states that sum for that count of files.
-    try expectEqual(@as(u64, 2_839_684), total_bytes);
+    try expectEqual(@as(u64, 3_365_496), total_bytes);
     try expectStringEqual(
-        "The 10 .bin files this run writes cost 2839684 bytes in all.",
+        "The 10 .bin files this run writes cost 3365496 bytes in all.",
         total_sentence,
     );
     for (entries, 0..) |one, index| {

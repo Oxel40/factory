@@ -43,9 +43,9 @@ loop rather than building a graph.
 
 ## Case framing
 
-Cases back to back, little-endian, no padding. One case is `16 + a_bytes + 4 × vector_elements +
-4 × output_values` bytes, where `a_bytes` is `ggml_row_size(type_id, vector_elements ×
-row_count)`:
+Cases back to back, little-endian, no padding. One case is `20 + a_bytes + 4 × vector_elements +
+vec_dot_bytes + 4 × output_values` bytes, where `a_bytes` is `ggml_row_size(type_id, vector_elements
+× row_count)` and `vec_dot_bytes` is `ggml_row_size(vec_dot_type_id, vector_elements)`:
 
 | field | width | meaning |
 | --- | --- | --- |
@@ -53,12 +53,20 @@ row_count)`:
 | `vector_elements` | `u32` | elements of operand b, and of one row of operand a |
 | `row_count` | `u32` | rows of operand a: 1 for RMSNorm and SwiGLU, 16 for a matvec case |
 | `output_values` | `u32` | f32 values in the output section |
-| operand a | `a_bytes` | the model's own block bytes of `row_count` rows from element 0 of the named tensor; for RMSNorm the norm weight and for SwiGLU the gate vector, both f32 |
+| `vec_dot_type_id` | `u32` | the `vec_dot_type` of `ggml_get_type_traits_cpu(type_id)`, the type ggml quantizes operand b to before it dots a row of operand a with it |
+| operand a | `a_bytes` | the model's own bytes of the `vector_elements × row_count` elements from element 0 of the named tensor, framed as `row_count` rows of `vector_elements`; for RMSNorm the norm weight and for SwiGLU the gate vector, both f32 |
 | operand b | `vector_elements` × 4 bytes | the vector RMSNorm normalizes, the input vector of a matvec case, the up vector of SwiGLU |
+| vec_dot | `vec_dot_bytes` | operand b as `from_float` of that `vec_dot_type` writes it, the bytes ggml dots operand a with; an F32 case's `vec_dot_type` is F32, so its section is operand b again |
 | output | `output_values` × 4 bytes | ggml's result; for a matvec case, ggml's `row_count` values followed by the `row_count` exact dot products |
 
+The `ffn_down_*` weights of the model are 640 elements wide and `ple_conv1d` and `ssm_conv1d` are 4,
+so a matvec case of one of them reads a flat range of elements rather than whole rows of the tensor:
+every block of a quantized format is self-contained, and 2560 is a whole number of blocks of every
+format the model uses, so the range still holds whole model blocks.
+
 `vector_elements` is 2560, `qwen4exp.embedding_length`, for RMSNorm and for every matvec case, and
-640, `qwen4exp.expert_feed_forward_length`, for the SwiGLU case.
+640, `qwen4exp.expert_feed_forward_length`, for the SwiGLU case. The model's tensors use 13 formats,
+and `matvec.bin` holds one case for every one of them, each of 2560 input elements and 16 rows.
 
 ## Rope case framing
 
@@ -88,6 +96,14 @@ always `f32` and its shape is a triple, not the pair the framing above declares.
 | matvec.bin | matvec | `blk.17.ffn_gate_exps.weight` | [0, 40960) | `2560` | `16` | `iq3_s` | `ggml_mul_mat` |
 | matvec.bin | matvec | `blk.0.ffn_up_shexp.weight` | [0, 40960) | `2560` | `16` | `iq4_xs` | `ggml_mul_mat` |
 | matvec.bin | matvec | `blk.0.ffn_gate_inp.weight` | [0, 40960) | `2560` | `16` | `bf16` | `ggml_mul_mat` |
+| matvec.bin | matvec | `blk.0.ffn_down_shexp.weight` | [0, 40960) | `2560` | `16` | `iq4_nl` | `ggml_mul_mat` |
+| matvec.bin | matvec | `blk.0.ffn_gate_exps.weight` | [0, 40960) | `2560` | `16` | `iq3_xxs` | `ggml_mul_mat` |
+| matvec.bin | matvec | `blk.1.ffn_gate_exps.weight` | [0, 40960) | `2560` | `16` | `iq2_s` | `ggml_mul_mat` |
+| matvec.bin | matvec | `blk.1.ffn_down_exps.weight` | [0, 40960) | `2560` | `16` | `q2_0` | `ggml_mul_mat` |
+| matvec.bin | matvec | `blk.4.ffn_up_shexp.weight` | [0, 40960) | `2560` | `16` | `q5_K` | `ggml_mul_mat` |
+| matvec.bin | matvec | `blk.47.ffn_down_shexp.weight` | [0, 40960) | `2560` | `16` | `q8_0` | `ggml_mul_mat` |
+| matvec.bin | matvec | `blk.1.ple_conv1d.weight` | [0, 40960) | `2560` | `16` | `f16` | `ggml_mul_mat` |
+| matvec.bin | matvec | `blk.0.ssm_conv1d.weight` | [0, 40960) | `2560` | `16` | `f32` | `ggml_mul_mat` |
 | swiglu.bin | swiglu | `written here, not read from the model` | [0, 640) | `640` | `1` | `f32` | `ggml_swiglu_split` |
 
 ## Model metadata and inputs
@@ -100,14 +116,17 @@ for the model `general.name` names (`Qwen3.8-Flash-Next GSQ-RCO`). A shard whose
 
 Seed: `0x4C6165644F664C65` (the `rng_seed` constant of `tests/golden/gen/ops.c`).
 
-Every vector this file writes is drawn from a splitmix64 stream seeded with
-`rng_seed + case_index` for operand a of the SwiGLU case and `rng_seed +
-case_index + case_count` for operand b, where `case_index` is the 0-based row of
-the case table above; each value is uniform in `(-scale, scale)`. The scale is 1000
-for the vector RMSNorm normalizes and for the two SwiGLU vectors, and 1 for a
-matvec input vector. The vector RMSNorm normalizes is drawn around 1e3 so that its
-sum of squares in f32 loses precision, which is what makes the op's own
-accumulation the thing the golden measures.
+Every operand the case table above writes is drawn from a splitmix64 stream
+seeded from `rng_seed`. Operand a comes from `rng_seed + case_index`, the
+`case_index` of its row of that table, and only the SwiGLU row draws operand a:
+every other row's operand a is the model's own bytes. Operand b comes from the
+`vector_stream` of its row: `7` for the RMSNorm row, `8` for each of the 13
+matvec rows - all of them dotted with the same input vector - and `13` for the
+SwiGLU row. Each value is
+uniform in `(-scale, scale)`. The scale is 1000 for the vector RMSNorm normalizes and
+for the two SwiGLU vectors, and 1 for a matvec input vector. The vector RMSNorm
+normalizes is drawn around 1e3 so that its sum of squares in f32 loses precision,
+which is what makes the op's own accumulation the thing the golden measures.
 
 ## Matvec accuracy
 
@@ -119,10 +138,18 @@ it is the size of the error M2's matvec tolerance has to cover.
 | file | format | rows | input elements | `vec_dot_type` | largest relative difference |
 | --- | --- | --- | --- | --- | --- |
 | matvec.bin | q4_K | `16` | `2560` | q8_K | `0.0426469` |
-| matvec.bin | q6_K | `16` | `2560` | q8_K | `0.0938878` |
-| matvec.bin | iq3_s | `16` | `2560` | q8_K | `0.0325599` |
-| matvec.bin | iq4_xs | `16` | `2560` | q8_K | `0.027051` |
-| matvec.bin | bf16 | `16` | `2560` | bf16 | `0.00478936` |
+| matvec.bin | q6_K | `16` | `2560` | q8_K | `0.118054` |
+| matvec.bin | iq3_s | `16` | `2560` | q8_K | `0.0740405` |
+| matvec.bin | iq4_xs | `16` | `2560` | q8_K | `0.121816` |
+| matvec.bin | bf16 | `16` | `2560` | bf16 | `0.00682631` |
+| matvec.bin | iq4_nl | `16` | `2560` | q8_0 | `0.0387928` |
+| matvec.bin | iq3_xxs | `16` | `2560` | q8_K | `0.0201616` |
+| matvec.bin | iq2_s | `16` | `2560` | q8_K | `2.8083` |
+| matvec.bin | q2_0 | `16` | `2560` | q8_0 | `0.153269` |
+| matvec.bin | q5_K | `16` | `2560` | q8_K | `0.0271635` |
+| matvec.bin | q8_0 | `16` | `2560` | q8_0 | `0.161054` |
+| matvec.bin | f16 | `16` | `2560` | f16 | `0.0154996` |
+| matvec.bin | f32 | `16` | `2560` | f32 | `3.85626e-06` |
 
 ## mRoPE (the second op framing)
 
@@ -672,6 +699,6 @@ One case costs 16 + 8 x (1 + ngram_size + 2 x head_count) + 4 x token_count x
 (1 + head_count) bytes, so the file costs the four cases together and holds no f32.
 
 
-The 10 .bin files this run writes cost 2839684 bytes in all.
+The 10 .bin files this run writes cost 3365496 bytes in all.
 
 Strata commit: `c77572806996349b49995e4f98d41b5294d36a21`

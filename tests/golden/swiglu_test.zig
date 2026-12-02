@@ -51,7 +51,7 @@ test "the SwiGLU op reproduces the output of its golden case within the pinned u
         // the two halves in, and both are `one.vector_elements` long.
         const gate_start: u64 = position + sample.case_header_bytes;
         const up_start: u64 = gate_start + one.tensor_bytes;
-        const output_start: u64 = up_start + one.vector_bytes;
+        const output_start: u64 = up_start + one.vector_bytes + one.vec_dot_bytes;
         f32_values(file.bytes[gate_start..][0..one.tensor_bytes], gate[0..one.vector_elements]);
         f32_values(file.bytes[up_start..][0..one.vector_bytes], up[0..one.vector_elements]);
         swiglu(
@@ -68,7 +68,7 @@ test "the SwiGLU op reproduces the output of its golden case within the pinned u
         try std.testing.expectEqual(@as(u32, 12), report.differing_elements);
         try std.testing.expectEqual(@as(u32, 585), report.worst_index);
         const consumed: u64 = sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
-            one.output_bytes;
+            one.vec_dot_bytes + one.output_bytes;
         position += consumed;
         walked += 1;
     }

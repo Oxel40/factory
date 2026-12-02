@@ -440,7 +440,7 @@ test "the generated README states this file's framing, counts and rows" {
     const heading = "## PLE n-gram row lookup (the third framing)";
     try expect(std.mem.indexOf(u8, ops_readme, heading) != null);
     try expectStringEqual(
-        "The 10 .bin files this run writes cost 2839684 bytes in all.",
+        "The 10 .bin files this run writes cost 3365496 bytes in all.",
         ops_table.total_sentence,
     );
     try expect(std.mem.indexOf(u8, ops_readme, ops_table.total_sentence) != null);

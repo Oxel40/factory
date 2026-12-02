@@ -60,13 +60,17 @@ comptime {
     assert(cover_of(&swiglu_cases, swiglu_bin.len) == .ok);
 }
 
-/// One case of an op file: its four header fields, the operand width, its byte range, its checksum.
+/// One case of an op file: its five header fields, the section lengths they price, its byte
+/// range, and the checksum of each of its two f32-and-block sections of interest.
 pub const Case = struct {
     kind: TensorType,
+    vec_dot_type_id: u32, // the ggml id of the type holding operand b as ggml dots it
     vector_elements: u32,
     row_count: u32,
     output_values: u32,
     tensor_bytes: u64,
+    vec_dot_bytes: u64, // units: bytes, of that type's row of `vector_elements` elements
+    vec_dot_checksum: u64, // over those `vec_dot_bytes` bytes
     range: CaseRange,
     output_checksum: u64, // over the `output_values` f32 values, in order
 };
@@ -83,11 +87,14 @@ pub const File = struct {
 pub const rms_norm_cases = [_]Case{
     .{
         .kind = .f32,
+        .vec_dot_type_id = 0, // f32
         .vector_elements = 2_560,
         .row_count = 1,
         .output_values = 2_560,
         .tensor_bytes = 10_240,
-        .range = .{ .first_byte = 0, .last_byte = 30_736 },
+        .vec_dot_bytes = 10_240,
+        .vec_dot_checksum = 0x6649_407a_d5a0_5a4c,
+        .range = .{ .first_byte = 0, .last_byte = 40_980 },
         .output_checksum = 0x69d3_cda7_f73a_effc,
     },
 };
@@ -95,59 +102,173 @@ pub const rms_norm_cases = [_]Case{
 pub const matvec_cases = [_]Case{
     .{
         .kind = .q4_k,
+        .vec_dot_type_id = 15, // q8_K
         .vector_elements = 2_560,
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 23_040,
-        .range = .{ .first_byte = 0, .last_byte = 33_424 },
+        .vec_dot_bytes = 2_920,
+        .vec_dot_checksum = 0xda8a_c2d9_231d_e851,
+        .range = .{ .first_byte = 0, .last_byte = 36_348 },
         .output_checksum = 0x58fd_81d9_6a1a_91b8,
     },
     .{
         .kind = .q6_k,
+        .vec_dot_type_id = 15, // q8_K
         .vector_elements = 2_560,
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 33_600,
-        .range = .{ .first_byte = 33_424, .last_byte = 77_408 },
-        .output_checksum = 0x29be_53ae_1bec_ae10,
+        .vec_dot_bytes = 2_920,
+        .vec_dot_checksum = 0xda8a_c2d9_231d_e851,
+        .range = .{ .first_byte = 36_348, .last_byte = 83_256 },
+        .output_checksum = 0xe338_84ec_f0e2_36a3,
     },
     .{
         .kind = .iq3_s,
+        .vec_dot_type_id = 15, // q8_K
         .vector_elements = 2_560,
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 17_600,
-        .range = .{ .first_byte = 77_408, .last_byte = 105_392 },
-        .output_checksum = 0xcde4_d728_6ae4_7d68,
+        .vec_dot_bytes = 2_920,
+        .vec_dot_checksum = 0xda8a_c2d9_231d_e851,
+        .range = .{ .first_byte = 83_256, .last_byte = 114_164 },
+        .output_checksum = 0x02a6_c352_b497_8aeb,
     },
     .{
         .kind = .iq4_xs,
+        .vec_dot_type_id = 15, // q8_K
         .vector_elements = 2_560,
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 21_760,
-        .range = .{ .first_byte = 105_392, .last_byte = 137_536 },
-        .output_checksum = 0xaec1_30be_7ae4_5f83,
+        .vec_dot_bytes = 2_920,
+        .vec_dot_checksum = 0xda8a_c2d9_231d_e851,
+        .range = .{ .first_byte = 114_164, .last_byte = 149_232 },
+        .output_checksum = 0x880d_a667_b565_c4c1,
     },
     .{
         .kind = .bf16,
+        .vec_dot_type_id = 30, // bf16
         .vector_elements = 2_560,
         .row_count = 16,
         .output_values = 32,
         .tensor_bytes = 81_920,
-        .range = .{ .first_byte = 137_536, .last_byte = 229_840 },
-        .output_checksum = 0xe0a1_f86a_3edf_0391,
+        .vec_dot_bytes = 5_120,
+        .vec_dot_checksum = 0x3394_6cce_6ccd_344c,
+        .range = .{ .first_byte = 149_232, .last_byte = 246_660 },
+        .output_checksum = 0xdf87_8db5_7c06_bb7e,
+    },
+    .{
+        .kind = .iq4_nl,
+        .vec_dot_type_id = 8, // q8_0
+        .vector_elements = 2_560,
+        .row_count = 16,
+        .output_values = 32,
+        .tensor_bytes = 23_040,
+        .vec_dot_bytes = 2_720,
+        .vec_dot_checksum = 0xa210_6408_7757_7ca8,
+        .range = .{ .first_byte = 246_660, .last_byte = 282_808 },
+        .output_checksum = 0x8aeb_6b6f_aa01_2e35,
+    },
+    .{
+        .kind = .iq3_xxs,
+        .vec_dot_type_id = 15, // q8_K
+        .vector_elements = 2_560,
+        .row_count = 16,
+        .output_values = 32,
+        .tensor_bytes = 15_680,
+        .vec_dot_bytes = 2_920,
+        .vec_dot_checksum = 0xda8a_c2d9_231d_e851,
+        .range = .{ .first_byte = 282_808, .last_byte = 311_796 },
+        .output_checksum = 0x2d68_9045_7b72_1b14,
+    },
+    .{
+        .kind = .iq2_s,
+        .vec_dot_type_id = 15, // q8_K
+        .vector_elements = 2_560,
+        .row_count = 16,
+        .output_values = 32,
+        .tensor_bytes = 13_120,
+        .vec_dot_bytes = 2_920,
+        .vec_dot_checksum = 0xda8a_c2d9_231d_e851,
+        .range = .{ .first_byte = 311_796, .last_byte = 338_224 },
+        .output_checksum = 0xa85c_8c19_6e76_835a,
+    },
+    .{
+        .kind = .q2_0,
+        .vec_dot_type_id = 8, // q8_0
+        .vector_elements = 2_560,
+        .row_count = 16,
+        .output_values = 32,
+        .tensor_bytes = 11_520,
+        .vec_dot_bytes = 2_720,
+        .vec_dot_checksum = 0xa210_6408_7757_7ca8,
+        .range = .{ .first_byte = 338_224, .last_byte = 362_852 },
+        .output_checksum = 0xae0b_b671_a554_ef6c,
+    },
+    .{
+        .kind = .q5_k,
+        .vec_dot_type_id = 15, // q8_K
+        .vector_elements = 2_560,
+        .row_count = 16,
+        .output_values = 32,
+        .tensor_bytes = 28_160,
+        .vec_dot_bytes = 2_920,
+        .vec_dot_checksum = 0xda8a_c2d9_231d_e851,
+        .range = .{ .first_byte = 362_852, .last_byte = 404_320 },
+        .output_checksum = 0xc6c4_b6d4_ae60_a4ce,
+    },
+    .{
+        .kind = .q8_0,
+        .vec_dot_type_id = 8, // q8_0
+        .vector_elements = 2_560,
+        .row_count = 16,
+        .output_values = 32,
+        .tensor_bytes = 43_520,
+        .vec_dot_bytes = 2_720,
+        .vec_dot_checksum = 0xa210_6408_7757_7ca8,
+        .range = .{ .first_byte = 404_320, .last_byte = 460_948 },
+        .output_checksum = 0x5aca_7b7b_dd5a_3450,
+    },
+    .{
+        .kind = .f16,
+        .vec_dot_type_id = 1, // f16
+        .vector_elements = 2_560,
+        .row_count = 16,
+        .output_values = 32,
+        .tensor_bytes = 81_920,
+        .vec_dot_bytes = 5_120,
+        .vec_dot_checksum = 0x65e4_722d_1aaa_c3cb,
+        .range = .{ .first_byte = 460_948, .last_byte = 558_376 },
+        .output_checksum = 0xff51_facf_bfb0_ea70,
+    },
+    .{
+        .kind = .f32,
+        .vec_dot_type_id = 0, // f32
+        .vector_elements = 2_560,
+        .row_count = 16,
+        .output_values = 32,
+        .tensor_bytes = 163_840,
+        .vec_dot_bytes = 10_240,
+        .vec_dot_checksum = 0xd98d_54e7_b8ed_f29d,
+        .range = .{ .first_byte = 558_376, .last_byte = 742_844 },
+        .output_checksum = 0x2b56_25bc_f1cc_a2d1,
     },
 };
 
 pub const swiglu_cases = [_]Case{
     .{
         .kind = .f32,
+        .vec_dot_type_id = 0, // f32
         .vector_elements = 640,
         .row_count = 1,
         .output_values = 640,
         .tensor_bytes = 2_560,
-        .range = .{ .first_byte = 0, .last_byte = 7_696 },
+        .vec_dot_bytes = 2_560,
+        .vec_dot_checksum = 0xbc02_13d1_a567_e12c,
+        .range = .{ .first_byte = 0, .last_byte = 10_260 },
         .output_checksum = 0x5be0_ca43_6a50_86a5,
     },
 };
@@ -157,22 +278,22 @@ pub const files = [_]File{
         .bytes = rms_norm_bin,
         .kind = .f32,
         .cases = &rms_norm_cases,
-        .file_bytes = 30_736,
-        .checksum = 0xd40f_567c_6c36_f3cc,
+        .file_bytes = 40_980,
+        .checksum = 0x7fd6_3f7f_ff73_9259,
     },
     .{
         .bytes = matvec_bin,
-        .kind = null, // one case per quantized format, so the file names no single one
+        .kind = null, // one case per format of the model, so the file names no single one
         .cases = &matvec_cases,
-        .file_bytes = 229_840,
-        .checksum = 0x3afb_c8ac_5820_e07c,
+        .file_bytes = 742_844,
+        .checksum = 0xcc3d_4807_95f4_f222,
     },
     .{
         .bytes = swiglu_bin,
         .kind = .f32,
         .cases = &swiglu_cases,
-        .file_bytes = 7_696,
-        .checksum = 0x7604_e53f_b22b_2f79,
+        .file_bytes = 10_260,
+        .checksum = 0x82f5_bd28_467e_4cc8,
     },
 };
 
