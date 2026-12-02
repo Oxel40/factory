@@ -1,1 +1,4 @@
 - 21:08:00Z started T-136: ggml's dot product for the K-quants, Q8_0, Q2_0 and the float formats (branch factory/T-136-20261202T210753Z, base ca7183170006)
+- 21:52:39Z round 1: builder exited without a report (exited on its own: Now the K-quant dots — the core file:)
+- 21:52:40Z round 1: plan.md fails 1 document check(s): every number in the fitness-prediction block equals the base tree's (the last row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the change applied, and paste what it prints
+- 21:55:38Z round 1: fitness gates failed
