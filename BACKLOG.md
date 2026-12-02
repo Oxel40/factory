@@ -2832,7 +2832,7 @@ code to `src/`.
 - The framing test reads the new layout, and the existing `matvec_test.zig` still passes.
 
 ## T-135: Quantize the input vector as ggml does: Q8_K and Q8_0
-status: in-progress
+status: done
 
 Milestone M3. Port the two quantizers ggml-cpu runs on a matvec's input vector: Q8_K's and
 Q8_0's `from_float`, on the path T-134's goldens pin (no SIMD). Put them in `src/quant/`, next to
@@ -3465,7 +3465,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4250,6 +4250,32 @@ comment is right. Leave it as it is.)
 >   already exists, so it is ~10 lines), or record the survivor in
 >   `tests/equivalent_mutants.jsonl` with the reason that no caller builds a zero dimension, not the
 >   pairing-assert reason.
+
+### Nits from T-135 (Quantize the input vector as ggml does: Q8_K and Q8_0)
+
+> - `src/quant/q8_0.zig:70-71` — the public doc comment carries a duplicated dangling fragment: "…do
+>   not share a rounding step. A block of no" then "A block of no magnitude needs no branch of its
+>   own…". Delete the first "A block of no" so the sentence reads "…rounding step. A block of no
+>   magnitude needs no branch of its own: its scale and quants are all 0."
+> - `src/quant/q8_0.zig:270-271` — "Q8_K signs its scale by the element and would answer the other
+>   byte here" is false, and it is the same confusion the plan's §7 line 187 has. Measured:
+>   `quantize_q8_k` on this fixture (`largest = -5.0`) stores `0x3D21_4285`, whose sign bit is clear,
+>   because the stored scale is `1/(-127/largest)` = `-largest/127` — the element's sign *negated*, as
+>   `src/quant/q8_k.zig:231-232` correctly says. Replace the sentence with the real contrast (Q8_K
+>   stores an f32 signed `1/iscale` at the block's front, not the f16 of `amax/127`), or delete it.
+> - `src/quant/q8_0.zig:329-331` — the stated mechanism is measured false for the code as written:
+>   the reciprocal is taken from the **f32** scale (`0x3F808102`), giving `id = 0x3F7EFEFF`, equal to
+>   `fl(127/127.5)` and not "a little over" it, and the largest product is exactly `127.0`
+>   (`0x42FE0000`), not "a little over 127". Only a variant that inverted the *stored f16* answers
+>   127.00389. Reword to what the code does — the f16 `0x3C04` (1.00390625) is below `amax/127`, and
+>   the block's largest product is exactly 127 — keeping the true conclusion that no quant needs a
+>   clamp.
+> - `src/quant/q8_k.zig:3-4` — "16 signed sums, each one group of 16 quants added up, which is what a
+>   dot that sums 256 products in one `i32` keeps its partial results in" misstates what the sums are
+>   for: in the reference's Q8_K dots they are multiplied by the *other* operand's per-sub-block
+>   scale/min (`ggml-quants.c`: `sumi += y[i].bsums[j] * mins[j/2]`, `summs += y[i].bsums[j] *
+>   (sc[j] >> 4)`), not accumulators the dot keeps its partial results in. Drop that clause (or state
+>   the min/scale compensation) — the T-136 dot implementer is this sentence's reader.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
