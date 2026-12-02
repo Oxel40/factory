@@ -128,9 +128,10 @@ collect() {
 		fi
 		"$analyzer" --mutants "$tree/$file" "${lines[@]+"${lines[@]}"}" |
 			jq -c --arg file "$file" --rawfile source "$tree/$file" '
+				if has("skipped") then . + {file: $file} else
 				. as $mutant | . + {file: $file,
 					original: ($source | split("\n") | .[($mutant.line - 1):($mutant.line - 1 + $mutant.lines)]
-						| join("\n"))}' ||
+						| join("\n"))} end' ||
 			die "could not generate mutants for $file"
 	done < <(changed_files)
 }
@@ -246,7 +247,9 @@ main() {
 	find "$cache/o" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort >"$work/cache-baseline"
 	mutant_timeout_s=$((baseline_s * 3 > mutant_timeout_min_s ? baseline_s * 3 : mutant_timeout_min_s))
 
-	{ collect && golden_mutants; } >"$work/mutants.jsonl"
+	{ collect && golden_mutants; } >"$work/generated.jsonl"
+	jq -c 'select(has("skipped"))' "$work/generated.jsonl" >"$work/skipped.jsonl"
+	jq -c 'select(has("skipped") | not)' "$work/generated.jsonl" >"$work/mutants.jsonl"
 	local total
 	total=$(wc -l <"$work/mutants.jsonl")
 	head -n "$mutants_max" "$work/mutants.jsonl" >"$work/selected.jsonl"
@@ -261,7 +264,8 @@ main() {
 
 	jq -s --arg base "$base" --argjson total "$total" --argjson named "$(named_json)" \
 		--argjson zig_changed "$(changed_files | wc -l)" \
-		--argjson seconds "$((SECONDS - started))" --slurpfile claims "$work/equivalents.json" '
+		--argjson seconds "$((SECONDS - started))" --slurpfile claims "$work/equivalents.json" \
+		--slurpfile skipped "$work/skipped.jsonl" '
 		def norm: gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ");
 		def claim($m): first($claims[0][] | select(.file == $m.file and .operator == $m.operator
 			and (.original | norm) == ($m.original | norm)
@@ -280,6 +284,8 @@ main() {
 			mutants_survived: ($valid | map(select(.result == "survived")) | length),
 			mutants_equivalent: ($valid | map(select(.result == "equivalent")) | length),
 			mutants_invalid: (map(select(.result == "invalid")) | length),
+			mutants_skipped_lines: ($skipped | map(.skipped) | add // 0),
+			skipped: $skipped,
 			seconds: $seconds,
 			survivors: [.[] | select(.result == "survived")
 				| {file, line, operator, original, mutated: .text}],
@@ -292,6 +298,10 @@ main() {
 		"$work/results.jsonl" >"$out.json"
 
 	jq -r 'def flat: gsub("^\\s+"; "") | gsub("\n\\s*"; " ⏎ ");
+		def skipped_note: if .mutants_skipped_lines == 0 then "" else
+			" \(.mutants_skipped_lines) of the lines are in `/// Test helper` functions, which are " +
+			"never mutated (\(.skipped | map("`\(.file)` \(.skipped)") | join(", "))): only a " +
+			"hand plant tests them." end;
 		if .mutants_generated == 0 then
 			"### Mutation: not applicable" +
 				(if .files then " (no mutable line in \(.files | map("`\(.)`") | join(", ")))"
@@ -300,7 +310,8 @@ main() {
 				elif .base then " (no src/ or tests/ line changed since `\(.base[0:12])` is " +
 					"mutable: only test blocks, `comptime` blocks, `/// Test helper` bodies, " +
 					"declarations and asserts changed)"
-				else " (no mutable line in src/ or tests/)" end)
+				else " (no mutable line in src/ or tests/)" end) +
+				(skipped_note | if . == "" then "" else "\n\n" + ltrimstr(" ") end)
 		else
 		"### Mutation: \(.mutants_killed) of \(.mutants_planted) mutants killed" +
 			(if .files then " (all of \(.files | map("`\(.)`") | join(", ")))"
@@ -309,6 +320,7 @@ main() {
 		(if .mutants_planted == 0 then
 			"None of the \(.mutants_invalid) mutants compiled, so no test was checked; \(.seconds) s."
 		else "\(.mutants_invalid) did not compile and count for nothing; \(.seconds) s." end) +
+			skipped_note +
 			(if .mutants_truncated then
 				" Only the first \(.mutants_planted + .mutants_invalid) of \(.mutants_generated) ran."
 			else "" end),

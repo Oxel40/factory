@@ -15,8 +15,9 @@
 //! - `logic`: `and` and `or` swapped.                       - `boolean`: `true` and `false`.
 //! - `arithmetic`: binary `+` and `-` swapped, and `*` and `/`.
 //! - `operand`: the right operand of a binary `+`, `-`, `*` or `/` dropped, `16 * block` to `16`.
-//! - `guard-delete`: an `if (...) return error.X;` guard that no longer returns, `if (...) {}`.
-//!   The condition stays, so the values it reads stay used and the mutant still compiles.
+//! - `guard-delete`: a one-line guard `if (...) return ...;` that no longer returns,
+//!   `if (...) {}`, whatever it returned: `error.X`, `false`, a value or nothing. The condition
+//!   stays, so the values it reads stay used and the mutant still compiles.
 //! - `guard-swap`: two adjacent guard lines in the other order.
 //! - `limit`: `const name: T = N;` or `const name = N;`, `pub` or not, becomes N + 1.
 //!
@@ -32,7 +33,7 @@
 //! - `statement-delete`: one whole statement gone, a `flush()`, a counter's `+= 1`, or a `defer`
 //!   or `errdefer` that frees. Only calls, `try`, assignments and `defer`/`errdefer` are deleted,
 //!   and only when the statement is alone on its lines: a declaration's uses would stop compiling,
-//!   and `return`, `break` and `continue` are control flow the guard operators already reach.
+//!   and a guard's `return` is the guard operators'. `break` and `continue` are not deleted.
 //!
 //! And the bug of a switch or a port, which T-131's evaluator planted by hand: `expf(x)` back to
 //! `@exp(x)` left 564 tests green at three of six sites.
@@ -91,6 +92,24 @@ pub fn generate(
     try statement_mutants(arena, source, &mutants);
     if (mutants.items.len > mutants_max) return error.TooManyMutants;
     return mutants.items;
+}
+
+/// How many of the lines marked in `wanted` lie inside the body of a `/// Test helper` function,
+/// where no mutant is planted. T-133's pass printed "7 of 7 killed" while ~140 new lines of
+/// fixture arithmetic got none, so `fitness/mutate.sh` reports this count beside the kills.
+pub fn helper_lines(tree: *const Ast, line_starts: []const u32, wanted: []const bool) u32 {
+    assert(wanted.len == line_starts.len);
+    var count: u32 = 0;
+    for (0..tree.nodes.len) |index| {
+        const node: Ast.Node.Index = @fromBackingInt(@intCast(@as(u32, @intCast(index))));
+        if (tree.nodeTag(node) != .fn_decl) continue;
+        if (!test_helper(tree, tree.firstToken(node))) continue;
+        const first = line_of(line_starts, tree.tokenStart(tree.firstToken(node)));
+        const last = line_of(line_starts, tree.tokenStart(tree.lastToken(node)));
+        for (first + 1..last) |line| count += @intFromBool(wanted[line]);
+    }
+    assert(count <= wanted.len);
+    return count;
 }
 
 /// What one token becomes, and the name of the operator that does it.
@@ -323,7 +342,7 @@ fn boolean_flip(name: []const u8) ?[]const u8 {
     return flipped;
 }
 
-/// `if (...) return error.X;` lines: each one deleted, and each adjacent pair swapped.
+/// `if (...) return ...;` lines: each one deleted, and each adjacent pair swapped.
 fn guard_mutants(arena: std.mem.Allocator, source: Source, mutants: *std.ArrayList(Mutant)) !void {
     assert(source.eligible.len == source.line_starts.len);
     var previous_guard = false;
@@ -354,23 +373,33 @@ fn guard_mutants(arena: std.mem.Allocator, source: Source, mutants: *std.ArrayLi
     assert(mutants.items.len <= mutants_max + 2 * source.line_starts.len);
 }
 
-/// The guard `if (condition) return error.X;` as `if (condition) {}`: it still evaluates the
-/// condition, so every value it reads stays used, but it no longer refuses anything.
+/// The guard `if (condition) return ...;` as `if (condition) {}`: it still evaluates the
+/// condition, so every value it reads stays used, but it no longer returns early. T-102's one
+/// product item was a length guard returning `false` that the error-only form never planted.
 fn guard_disarmed(arena: std.mem.Allocator, text: []const u8) ![]const u8 {
     assert(is_guard(text));
-    const at = std.mem.find(u8, text, ") return error.").?;
+    const at = guard_close(text).?;
     const end = std.mem.findScalarPos(u8, text, at, ';').?;
     assert(at < end);
     return std.mem.concat(arena, u8, &.{ text[0 .. at + 1], " {}", text[end + 1 ..] });
 }
 
 fn is_guard(text: []const u8) bool {
+    return guard_close(text) != null;
+}
+
+/// The offset of the `)` that closes a one-line guard's condition, `if (...) return ...;`, or
+/// null when `text` is no such guard. `) return_count = ...` is an assignment, not a guard.
+fn guard_close(text: []const u8) ?usize {
     const trimmed = std.mem.trim(u8, text, " \t");
     assert(trimmed.len <= text.len);
-    if (!std.mem.startsWith(u8, trimmed, "if (")) return false;
-    const end = std.mem.find(u8, trimmed, ";") orelse return false;
-    assert(end < trimmed.len);
-    return std.mem.find(u8, trimmed[0..end], ") return error.") != null;
+    if (!std.mem.startsWith(u8, trimmed, "if (")) return null;
+    const end = std.mem.findScalar(u8, text, ';') orelse return null;
+    const at = std.mem.find(u8, text[0..end], ") return") orelse return null;
+    const after = at + ") return".len;
+    assert(after <= end);
+    if (text[after] != ' ' and text[after] != ';') return null;
+    return at;
 }
 
 /// `const name: T = N;` and `const name = N;`, `pub` or not, on a wanted line outside test and
@@ -638,6 +667,11 @@ test "operators, operands, guards and limits each produce their mutant" {
         \\    assert(count >= 1);
         \\    return self.length - self.start;
         \\}
+        \\fn fits(count: u32) bool {
+        \\    if (count == 7) return false;
+        \\    if (count == 9) return;
+        \\    if (count == 8) return_count = count;
+        \\}
     ;
     const mutants = try mutants_of(arena_state.allocator(), source);
     const expected = [_]struct { u32, []const u8, []const u8 }{
@@ -645,10 +679,17 @@ test "operators, operands, guards and limits each produce their mutant" {
         .{ 4, "negate", "    if (count != 0) return error.Empty;" },
         .{ 6, "arithmetic", "    return self.length + self.start;" },
         .{ 6, "operand", "    return self.length;" },
+        .{ 9, "negate", "    if (count != 7) return false;" },
+        .{ 9, "boolean", "    if (count == 7) return true;" },
+        .{ 10, "negate", "    if (count != 9) return;" },
+        .{ 11, "negate", "    if (count != 8) return_count = count;" },
         .{ 3, "guard-delete", "    if (count > count_max) {}" },
         .{ 4, "guard-delete", "    if (count == 0) {}" },
         .{ 3, "guard-swap", "    if (count == 0) return error.Empty;\n" ++
             "    if (count > count_max) return error.TooMany;" },
+        .{ 9, "guard-delete", "    if (count == 7) {}" },
+        .{ 10, "guard-delete", "    if (count == 9) {}" },
+        .{ 9, "guard-swap", "    if (count == 9) return;\n    if (count == 7) return false;" },
         .{ 1, "limit", "pub const count_max: u32 = 4097;" },
     };
     try std.testing.expectEqual(expected.len, mutants.len);
@@ -712,8 +753,22 @@ test "tests, comptime blocks, test helpers and unary minus are not mutated" {
         \\    return items[0][0..1];
         \\}
     ;
-    const mutants = try mutants_of(arena_state.allocator(), source);
+    const arena = arena_state.allocator();
+    const mutants = try mutants_of(arena, source);
     try std.testing.expectEqual(@as(usize, 0), mutants.len);
+
+    // The helper's one body line is counted as skipped, and only while it is wanted.
+    const tree = try Ast.parse(arena, source, .{});
+    var starts: std.ArrayList(u32) = .empty;
+    try starts.append(arena, 0);
+    for (source, 0..) |byte, offset| {
+        if (byte == '\n') try starts.append(arena, @intCast(offset + 1));
+    }
+    const wanted = try arena.alloc(bool, starts.items.len);
+    @memset(wanted, true);
+    try std.testing.expectEqual(@as(u32, 1), helper_lines(&tree, starts.items, wanted));
+    wanted[5] = false; // `return a < 2;`, the helper's body
+    try std.testing.expectEqual(@as(u32, 0), helper_lines(&tree, starts.items, wanted));
 }
 
 test "a float wrapper becomes its builtin, and min, max, floor and ceil swap" {

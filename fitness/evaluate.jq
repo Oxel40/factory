@@ -93,7 +93,7 @@ def offenders($metric; $threshold):
   pub_undocumented: ($pub_undocumented | split("\n") | map(select(. != "")) | length)
 } + $forward[0] + ($mutation[0]
   | {mutants_generated, mutants_planted, mutants_killed, mutants_survived, mutants_equivalent,
-     mutants_invalid, mutation_score}
+     mutants_invalid, mutants_skipped_lines, mutation_score}
   | with_entries(select(.value != null)))) as $metrics
 | [$manifest[0].functions[] | . as $f
     | ($metrics[$f.metric]) as $value

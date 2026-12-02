@@ -101,6 +101,8 @@ const Summary = struct {
     line_length_max: u32,
     asserts: u32,
     assert_density: ?f64,
+    /// `assert_density`'s numerator: the asserts of the functions `density_functions` counts.
+    density_asserts: u32,
     density_functions: u32,
     recursive_fns: u32,
     usize_count: u32,
@@ -258,7 +260,8 @@ fn read_build_roots(
 }
 
 /// Prints the mutants of `path` on `lines` (1-based; every line when none are given), one JSON
-/// object per line, for fitness/mutate.sh.
+/// object per line, for fitness/mutate.sh, and last `{"skipped":N,"rule":"test-helper"}` when N
+/// of those lines are in `/// Test helper` bodies, which are never mutated.
 fn print_mutants(
     arena: std.mem.Allocator,
     io: std.Io,
@@ -293,6 +296,9 @@ fn print_mutants(
         try std.json.Stringify.value(mutant, .{}, writer);
         try writer.writeByte('\n');
     }
+    const skipped = mutants.helper_lines(&tree, line_starts, wanted);
+    assert(skipped <= wanted.len);
+    if (skipped > 0) try writer.print("{{\"skipped\":{d},\"rule\":\"test-helper\"}}\n", .{skipped});
     try writer.flush();
     assert(found.len <= tree.tokens.len + 2 * line_starts.len);
 }
@@ -915,23 +921,23 @@ fn summarize(files: []const FileStats, functions: []const Function) Summary {
             summary.alloc_untested_files += 1;
         }
     }
-    var density_asserts: u32 = 0;
     for (functions) |function| {
         summary.fn_lines_max = @max(summary.fn_lines_max, function.lines);
         summary.asserts += function.asserts;
         if (function.recursive) summary.recursive_fns += 1;
         if (function.lines >= density_lines_min) {
             summary.density_functions += 1;
-            density_asserts += function.asserts;
+            summary.density_asserts += function.asserts;
         }
     }
     if (summary.density_functions > 0) {
-        const numerator: f64 = @floatFromInt(density_asserts);
+        const numerator: f64 = @floatFromInt(summary.density_asserts);
         const denominator: f64 = @floatFromInt(summary.density_functions);
         summary.assert_density = numerator / denominator;
     }
     assert(summary.recursive_fns <= summary.functions);
     assert(summary.density_functions <= summary.functions);
+    assert(summary.density_asserts <= summary.asserts);
     return summary;
 }
 

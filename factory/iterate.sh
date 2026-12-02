@@ -350,12 +350,24 @@ plan_problems() {
 # task moves a count by far less than a quarter of it. T-098's block predicted `loc` 7199 for a
 # 27,735-line base, remembered from another task; T-111's predicted `functions` 690 and `asserts`
 # 143 against 406 and 684, and the plan-vs-actual signal for both tasks became noise. The slack
-# of 20 leaves small counts and the 0/1 and ratio metrics alone.
+# of 20 leaves small counts and the 0/1 and ratio metrics alone. A metric of the task's diff
+# (`doc_lines_deleted`, the mutation counts) is the previous task's number in the history, not a
+# state of the tree, so it is left out (T-102's one plan problem was such a false alarm).
+#
+# A block whose every number equals the base tree's predicts no change at all: T-134's builder
+# answered a hedge warning by pasting the base row, and no single number was far enough off to show.
 prediction_problems() {
 	local plan=$1 prediction=$2 base metric predicted actual
 	base=$(tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics' 2>/dev/null || true)
 	if [ -n "$base" ] && [ "$base" != null ]; then
+		if jq -e --argjson base "$base" '[to_entries[] | select(($base[.key] | type) == "number")]
+			| length >= 5 and all(.value == $base[.key])' <<<"$prediction" >/dev/null; then
+			printf 'every number in the fitness-prediction block equals the base tree'"'"'s (the last '
+			printf 'row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the '
+			printf 'change applied, and paste what it prints\n'
+		fi
 		jq -r --argjson base "$base" 'to_entries[] | .key as $k | .value as $p
+			| select($k | test("^(doc_lines_deleted|mutants_|mutation_)") | not)
 			| ($base[$k]) as $a | select(($a | type) == "number")
 			| select(($p - $a | fabs) > ([$a / 4, 20] | max))
 			| "\($k)\t\($p)\t\($a)"' <<<"$prediction" |
@@ -366,12 +378,13 @@ prediction_problems() {
 			done
 	fi
 	# The hedge sits on the block's own lines or the three above it; elsewhere in §8 a line may
-	# fairly say a metric such as `fuzz_edges` is not measured.
+	# fairly say a metric such as `fuzz_edges` is not measured, and so may a table row above the
+	# block (T-134's §8 risk column: "the C generator is not measured").
 	if awk '/^```fitness-prediction/ { if (recent ~ /not measured/) found = 1; inside = 1; next }
 		inside && /^```/ { inside = 0 }
 		inside && tolower($0) ~ /not measured/ { found = 1 }
-		{ recent = previous2 " " previous1 " " tolower($0); previous2 = previous1
-		  previous1 = tolower($0) }
+		{ line = ($0 ~ /^[[:space:]]*\|/) ? "" : tolower($0)
+		  recent = previous2 " " previous1 " " line; previous2 = previous1; previous1 = line }
 		END { exit !found }' "$plan"; then
 		printf 'the fitness-prediction block says it is "not measured": measure it on the scratch copy '
 		printf 'with every appendix applied, and paste the numbers\n'
@@ -1395,9 +1408,10 @@ plan_actual() {
 	jq -c --argjson p "$1" '.metrics as $m | $p | with_entries(.value = $m[.key])' "$fitness"
 }
 
-# last_mutation: the last round's mutation counts ({planted, killed, survived}), or null where
-# mutation did not apply: no mutable src/ line changed. T-048's `planted: 0, survived: 0` read as
-# a clean sweep while its evaluator found three survivors by hand.
+# last_mutation: the last round's mutation counts ({planted, killed, survived, skipped_lines}), or
+# null where mutation did not apply: no mutable src/ line changed. T-048's `planted: 0,
+# survived: 0` read as a clean sweep while its evaluator found three survivors by hand.
+# `skipped_lines` counts changed lines in `/// Test helper` bodies, which are never mutated.
 last_mutation() {
 	local fitness
 	fitness=$(ls "$WT/$RUN_REL"/round-*/fitness.json 2>/dev/null | sort -V | tail -n 1 || true)
@@ -1405,8 +1419,10 @@ last_mutation() {
 		echo null
 		return 0
 	fi
-	jq -c '.mutation // null | if . == null or .mutants_generated == 0 then null else
-		{planted: .mutants_planted, killed: .mutants_killed, survived: .mutants_survived} end' \
+	jq -c '.mutation // null
+		| if . == null or (.mutants_generated == 0 and (.mutants_skipped_lines // 0) == 0) then null
+		else {planted: .mutants_planted, killed: .mutants_killed, survived: .mutants_survived,
+			skipped_lines: (.mutants_skipped_lines // 0)} end' \
 		"$fitness" 2>/dev/null || echo null
 }
 
