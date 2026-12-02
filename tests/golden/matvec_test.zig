@@ -414,6 +414,57 @@ test "the vec_dot section of every matvec case is operand b in the type its head
     try std.testing.expectApproxEqRel(@as(f64, 0.524447), worst_quant, 1.0e-5);
 }
 
+/// Test helper: the widest `vec_dot` section a matvec case can hold: the Q8_K blocks of the widest
+/// vector the case header allows. Units: bytes.
+const vec_dot_blocks_max: u64 = sample.case_vector_elements_max / q8_k_blocks.block_elements;
+const vec_dot_bytes_max: u64 = vec_dot_blocks_max * q8_k_blocks.block_bytes; // 16 blocks, 4_672
+
+comptime {
+    assert(vec_dot_bytes_max == 4_672); // 4_096 elements at 292 bytes per 256 of them
+    assert(vec_dot_bytes_max % q8_k_blocks.block_bytes == 0); // whole Q8_K blocks
+    // The widest Q8_0 row of the same vector is smaller still, so one buffer holds either.
+    const widest_q8_0_row: u64 =
+        q8_0_blocks.block_bytes * sample.case_vector_elements_max / q8_0_blocks.block_elements;
+    assert(widest_q8_0_row == 4_352 and widest_q8_0_row < vec_dot_bytes_max);
+}
+
+test "the vec_dot section of every matvec case is what these quantizers write, byte for byte" {
+    const file = files[1];
+    var x: [sample.case_vector_elements_max]f32 = undefined;
+    var made: [vec_dot_bytes_max]u8 = undefined;
+    var position: u64 = 0;
+    var of_q8_k: u32 = 0; // the cases whose `vec_dot_type` is Q8_K
+    var of_q8_0: u32 = 0; // the cases whose `vec_dot_type` is Q8_0
+    var not_q8: u32 = 0; // f32, f16 and bf16 hold operand b in a format neither quantizer writes
+    var walk = try sample.Cases.init(file.bytes, file.kind);
+    while (try walk.next()) |one| {
+        const at = matvec_sections(file.bytes, position, one);
+        f32_values(at.b, x[0..one.vector_elements]);
+        switch (one.vec_dot_type_id) {
+            sample.q8_k_type_id, 8 => {
+                // No refusal: this operand is the same vector the build itself feeds `matvec`, and
+                // no block of it is all zero. The row the header prices fits the buffer either way.
+                assert(one.vec_dot_bytes <= vec_dot_bytes_max); // Precondition: the row fits
+                const row: []u8 = made[0..one.vec_dot_bytes];
+                if (one.vec_dot_type_id == sample.q8_k_type_id) {
+                    of_q8_k += 1;
+                    try quant.quantize_q8_k(x[0..one.vector_elements], row);
+                } else {
+                    of_q8_0 += 1;
+                    try quant.quantize_q8_0(x[0..one.vector_elements], row);
+                }
+                try std.testing.expectEqualSlices(u8, at.vec_dot, row);
+            },
+            else => not_q8 += 1, // f32, f16 and bf16 hold operand b as it came, in other widths
+        }
+        position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
+            one.vec_dot_bytes + one.output_bytes;
+    }
+    try std.testing.expectEqual(@as(u32, 7), of_q8_k);
+    try std.testing.expectEqual(@as(u32, 3), of_q8_0);
+    try std.testing.expectEqual(@as(u32, 3), not_q8);
+}
+
 /// Test helper: the operand `b` section of one case of a first-framing file, priced by the pinned
 /// case table of `compare.zig` rather than by the walk that reads the file.
 fn vector_section(file: compare.File, case: compare.Case) []const u8 {
