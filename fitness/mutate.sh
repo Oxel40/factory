@@ -158,6 +158,18 @@ apply_mutant() {
 		{ print }' "$work/replacement" "$project/$file" >"$tree/$file"
 }
 
+# prune_cache: deletes the build outputs the last mutant added to the copy's Zig cache, keeping
+# the baseline's. Each mutant's binaries are new cache entries that no later mutant reuses, and
+# kept they grew one pass to 26 GB (T-135, 2026-12-02), which filled the factory host's disk.
+prune_cache() {
+	local entry
+	[ -d "$cache/o" ] || return 0
+	find "$cache/o" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort |
+		comm -13 "$work/cache-baseline" - |
+		while IFS= read -r entry; do rm -rf "${cache:?}/o/$entry"; done
+	rm -rf "${cache:?}"/tmp/*
+}
+
 # run_mutant JSON: prints killed, survived or invalid.
 run_mutant() {
 	local mutant=$1 file status=0
@@ -166,6 +178,7 @@ run_mutant() {
 	(cd "$tree" && timeout "$mutant_timeout_s" zig build test ${mutation_jobs:+-j"$mutation_jobs"}) \
 		>"$work/mutant.log" 2>&1 || status=$?
 	cp "$project/$file" "$tree/$file"
+	prune_cache
 	if [ "$status" -eq 0 ]; then
 		printf 'survived'
 	elif [ "$status" -eq 124 ]; then
@@ -207,9 +220,10 @@ main() {
 	done
 	mkdir -p "$(dirname "$out")"
 	analyzer=$(build_analyzer)
-	# On disk, never in /tmp: /tmp is a tmpfs on the factory host, and the copy's zig cache grows
-	# by every mutant's build (14 GB for 51 mutants of src/ops/hyper.zig). That, beside Strata's
-	# 47 GB, was the global OOM of 2026-11-29 that took the loop down.
+	# On disk, never in /tmp: /tmp is a tmpfs on the factory host, and the copy's zig cache holds
+	# the baseline's build and one mutant's (about 650 MB for src/ops/hyper.zig; before
+	# prune_cache, 14 GB for 51 mutants). That, beside Strata's 47 GB, was the global OOM of
+	# 2026-11-29 that took the loop down.
 	local parent=${TMPDIR:-/tmp}
 	case $parent in /tmp | /tmp/*) parent=$state/tmp ;; esac
 	mkdir -p "$parent"
@@ -217,6 +231,8 @@ main() {
 	trap 'rm -rf "$work"' EXIT
 	tree=$work/tree
 	mkdir -p "$tree"
+	cache=$work/cache # Global, like $tree: prune_cache reads it. Removed with $work.
+	export ZIG_LOCAL_CACHE_DIR=$cache
 	equivalents >"$work/equivalents.json" # Checked first: a bad claim costs no mutant runs.
 	local entry
 	for entry in src tests bench build.zig build.zig.zon; do
@@ -227,6 +243,7 @@ main() {
 	(cd "$tree" && zig build test ${mutation_jobs:+-j"$mutation_jobs"}) >"$work/baseline.log" 2>&1 ||
 		die "the tests fail without any mutant; mutation needs a green suite"
 	local baseline_s=$((SECONDS - started))
+	find "$cache/o" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort >"$work/cache-baseline"
 	mutant_timeout_s=$((baseline_s * 3 > mutant_timeout_min_s ? baseline_s * 3 : mutant_timeout_min_s))
 
 	{ collect && golden_mutants; } >"$work/mutants.jsonl"

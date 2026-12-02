@@ -40,10 +40,10 @@ online() { [ "$FACTORY_OFFLINE" != 1 ]; }
 # disk_check: stop with a clear reason before a full disk shows up as empty prompt files, failed
 # pulls and an analyzer that "does not build".
 #
-# Between two agent runs the task's own Zig cache is the first thing to go: mutation testing grows
-# it by a rebuild per mutant (T-068's reached 28 GB in one round, and it died before its evaluator
-# with 22 GB free). It is only a cache, and no build runs between agents, so it is dropped and the
-# disk measured again before the check fails.
+# It runs before every agent and every fitness run. The task's own Zig cache is the first thing to
+# go: an agent's builds grow it (T-068's reached 28 GB in one round, before fitness/mutate.sh kept
+# its mutants' builds in a cache of its own). It is only a cache, and no build runs between these
+# steps, so it is dropped and the disk measured again before the check fails.
 disk_check() {
 	local free_gb mount
 	read -r free_gb mount < <(df -P -BG "$FACTORY_STATE" | awk 'NR == 2 { print $4 + 0, $6 }')
@@ -559,6 +559,7 @@ build_analyzer() {
 # (tests). With MUTATION_BASE, the src/ lines changed since that revision are mutation-tested.
 run_fitness() {
 	local worktree=$1 out=$2 mutation_base=${3:-}
+	disk_check # Its mutation pass builds once per mutant: a full disk fails it as "no result".
 	mkdir -p "$(dirname "$out")"
 	(cd "$worktree" && env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 TMPDIR="$FACTORY_STATE/tmp" \
 		FACTORY_STATE="$FACTORY_STATE" ZIG_GLOBAL_CACHE_DIR="$FACTORY_STATE/zig/global" \
