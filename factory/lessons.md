@@ -24,8 +24,8 @@ paragraph.
     still prints. Across a move compare X with the base: `tests` counts blocks statically (T-132).
 - Zig compiles only what is referenced: a declaration nothing calls is never compiled or tested
   (T-018), and every mutant planted on its lines survives (T-101: 18 of round 1's 27). Anchor code
-  whose caller comes later with `_ = &f;` in the file's `comptime` block (never
-  `test { _ = &f; }`), and delete it when the caller lands.
+  whose caller comes later with `_ = &f;` in the file's `comptime` block, and delete it when the
+  caller lands.
 
 ### Comments
 - Fewer comments, each one true: a doc comment per public declaration says what it is for, a line
@@ -38,11 +38,12 @@ paragraph.
   `ggml_sgn`).
 - A number, count, bit pattern, quantifier (`every`, `both`, `only`), order or comparison in a
   comment is pasted from a command that measured it, or left out. What a *variant* of the code would answer
-  is measured by planting the variant and running it, never by arithmetic (T-098; T-128 shipped
-  `validate refuses that first`, true of the two PLE counts alone). A rewritten comment is a new
-  claim, whether it keeps a base sentence (T-114: `the blk.N.ple_* tensors are hc_dim wide`, false
-  for `ple_value.weight`) or paraphrases a sentence already checked (T-100: `the capture holds
-  nothing from after a block`, false where its plan §2 was true).
+  is measured by planting the variant and running it, never by arithmetic (T-098, T-128, T-135). A
+  rewritten comment is a new claim, whether it keeps a base sentence true of only some inputs (T-114)
+  or paraphrases a checked one (T-100: `the capture holds nothing from after a block`). A claim about
+  a *distant* function — what sign a producer stores, what a consumer uses a field for — is read from
+  that function's code; if it is not in the tree, the clause goes (T-135: `what a dot keeps its
+  partial results in`).
 - A `path:N` inside a **string literal** is data, not a comment: the needle tables of
   `tests/golden/*_test.zig` pin the generated `ops/README.md` sentence by sentence, so deleting one
   is invisible to every gate (T-115, T-116), and a citation a generator stops
@@ -91,7 +92,7 @@ paragraph.
 ### Facts
 - A fact is measured in this session, never recalled: about this repo from `git ls-files` and the
   file at the task base; about the reference by grepping it; about the real model from
-  `app inspect`; about a tool by running it and pasting output. Write `not run` rather than report
+  `app inspect`; about a tool by running it. Write `not run` rather than report
   an unmeasured number. What a compiler *does* at an optimize level is a tool fact
   too: plant the alternative and run it (T-111: LLVM constant-folds `@exp` of an `@embedFile`d load).
   A float's narrowed bits come from the cast run, not decimal arithmetic (T-100 shipped
@@ -110,8 +111,8 @@ paragraph.
   it (`zig ast-check` parses, never compiles: T-101's fence held a fixture builder no test called —
   18 of round 1's 27 survivors).
 - A §8 row that orders an existing test extended names the fixture that extension needs, grepped
-  for at the base: T-101's `allocation-failure-tests` row needed a tensor-bearing model image that
-  did not exist, and `forward.zig` grew 1 028 unfenced lines over two capped sessions.
+  for at the base: T-101's `checkAllAllocationFailures` row needed a tensor-bearing model image the
+  tree did not have.
 - Never dictate text a gate's grep rejects (`fitness/manifest.json` patterns and §7's greps).
 - After the orchestrator applies the appendices, `HEAD` is the changed tree: every "before"
   command names the task base hash (T-067).

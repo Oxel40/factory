@@ -350,10 +350,11 @@
     },
     {
       "id": "symbols-never-grow",
-      "description": "No new cited name that exists nowhere: `symbols_bad` (`fitness/symbols.sh`) counts the backticked names with an underscore in src/ and tests/ comments (`ggml_sgn`, `build_layer_attn_linear`) that no code of the project or of Strata's checkout holds, and may not exceed the last merged task's count. Ported code cites its source by file and function, so the function name is the claim to check (T-098 shipped `ggml_sign`; the function is `ggml_sgn`). Null without Strata's checkout, where it passes.",
+      "description": "Zero cited names that exist nowhere, always: `symbols_bad` (`fitness/symbols.sh`) counts the backticked names with an underscore in src/ and tests/ comments (`ggml_sgn`, `build_layer_attn_linear`) that no code of the project or of Strata's checkout holds. It has read 0 for every merged task since T-099 (eight through T-135), so the ratchet is a hard zero and not a comparison with the last merged count, the way `citations-never-grow` became after T-110. Ported code cites its source by file and function, so the function name is the claim to check (T-098 shipped `ggml_sign`; the function is `ggml_sgn`). Null without Strata's checkout, where it passes.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "symbols_bad",
-      "op": "no_increase",
+      "op": "<=",
+      "threshold": 0,
       "gate": true
     },
     {

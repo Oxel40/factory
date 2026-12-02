@@ -107,7 +107,10 @@ covers the build. This section is how to *plan* the build you are about to do.
   deviations that were real but had vanished from the plan they judged. Such a note points back at a
   numbered item as `§4 item 4`, never `§4.4`: the document check reads every `§N.M` as a heading
   reference, and T-140's one-round approval with every gate green and no nit still printed
-  `plan_problems: 1` for three `§4.4` citations of that kind.
+  `plan_problems: 1` for three `§4.4` citations of that kind. And `grep -nF '<the words you quote>'
+  plan.md` before you quote them: T-135's D1 paraphrased a §4 sentence §4 does not hold and D5 cited
+  "§3's row for the test helpers", a row §3 never had — the evaluator called D5 not a deviation at
+  all, a false line in the record of an approved round.
 - A report assembled by substituting into a template needs a placeholder that cannot sit inside a
   word: T-102's `tpl.replace("MUT", mutation_summary)` also matched inside `FITNESS_MUTATION_BASE`,
   so its round-1 report reads `env FITNESS_### Mutation: 68 of 70 … ATION_BASE=426d27f…` and the
@@ -182,6 +185,16 @@ covers the build. This section is how to *plan* the build you are about to do.
   reference's expf, not the compiler's`) pins nothing until its fixture answers *different bits* for
   each, and the assert goes on the value that differs: T-100 asserted `out`, which stayed
   `0x4350_0022` under both exponentials, and an inline `@exp` plant survived a whole round.
+- A §7 expectation is §4's arithmetic evaluated with that fixture's numbers, never intuition: T-135's
+  §7 drafted `a Q8_K block whose largest magnitude is negative stores a negative scale … the scale's
+  sign bit is set` while its own §4 dictated `reciprocal = -127.0 / largest` and `scale = 1.0 /
+  reciprocal`, which signs the scale by the element *negated*. The shipped test asserts the right
+  thing; the plan's wrong half became a comment in another file, and T-136 reads that plan as a
+  description of the reference.
+- When the build reverses a drafted §7 bullet, its `Revised during the build:` line is what keeps the
+  plan true of the reference, not just of the code: T-135 revised two bullets and silently renamed the
+  third (the negative scale) and changed another's fixture, so neither appeared under `Deviations`
+  either and the false sentence stayed in the plan the next task reads.
 
 ### Golden data (`tests/golden/`)
 - The cost is the **re-pin**, not the generator. Before you pick a layout, grep every file that
@@ -223,4 +236,9 @@ covers the build. This section is how to *plan* the build you are about to do.
   Before writing one, grep the file for the sentence that already states it.
 - A float's narrowed bits are the cast run: `@bitCast(@as(f32, @floatCast(@as(f64, 1073741902.0))))`
   is `0x4E80_0001`. T-100 wrote `0x4E80_0080` from decimal arithmetic and three sessions repeated it;
-  it is the one false line that run merged.
+  it is the one false line that run merged. What a *variant* of your code would answer is the variant
+  built and run: T-135's `a little over 127` described a reciprocal taken from the stored f16 while
+  the code inverts the f32, and the run answers exactly `127.0`.
+- A comment you patch in place is re-read as the finished file shows it: T-135 merged `… do not share
+  a rounding step. A block of no` followed two lines later by the same sentence complete — the front
+  half of the sentence its own edit replaced.
