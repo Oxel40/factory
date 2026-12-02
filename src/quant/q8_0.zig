@@ -204,7 +204,7 @@ test "every block of a Q8_0 row uses its own scale and its own 34 bytes" {
     }
 }
 
-test "a Q8_0 block prices itself by its widest magnitude and writes an f16 scale and 32 quants" {
+test "a Q8_0 block is an f16 scale and 32 quants priced by the block's own maximum" {
     // 127.0 is the widest value, so the scale is 127.0 / 127.0 = 1.0 and its f16 is exact; every
     // quant below is one rounding of the value itself. 126.6 and -126.6 round to 127 and -127.
     const values = [_]f32{ 127.0, -127.0, 126.6, -126.6, 0.4, 0.6, -0.6, 63.5, -63.5 };
@@ -234,7 +234,7 @@ test "a Q8_0 block prices itself by its widest magnitude and writes an f16 scale
     try std.testing.expectEqual(@as(i32, 127), widest);
 }
 
-test "an all-zero Q8_0 block gets a zero scale and 32 zero quants" {
+test "a Q8_0 block that is all zero gets scale 0 and 32 zero quants" {
     const x: [block_elements]f32 = @splat(0.0);
     var blocks: [block_bytes]u8 = @splat(0xFF);
     try quantize_q8_0(&x, &blocks);
@@ -245,9 +245,9 @@ test "an all-zero Q8_0 block gets a zero scale and 32 zero quants" {
     try std.testing.expectEqual(@as(u16, 0x0000), stored_scale);
 }
 
-test "Q8_0 breaks a half away from zero, where Q8_K breaks it to even" {
+test "Q8_0 rounds a half away from zero" {
     // The scale is 1.0 again, so each quant is `roundf` of the value itself. nearest_int would
-    // answer 0 for the two halves of 1 and 2 for the halves of 2.5.
+    // answer 0 for the two of ±0.5 and 2 for the two of ±2.5, and agree at ±1.5.
     const values = [_]f32{ 127.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5 };
     var x: [block_elements]f32 = @splat(0.0);
     for (values, 0..) |value, position| x[position] = value;
@@ -264,7 +264,7 @@ test "Q8_0 breaks a half away from zero, where Q8_K breaks it to even" {
     }
 }
 
-test "Q8_0 refuses an input that is not a whole block, and a row of another width" {
+test "Q8_0 refuses an input that is not a whole block, and a row of the wrong width" {
     const x: [block_elements + 1]f32 = @splat(1.0);
     var blocks: [block_bytes + 2]u8 = @splat(0xFF);
     // One element short of a block and one past it: both refused, and 32 elements not.
@@ -273,7 +273,7 @@ test "Q8_0 refuses an input that is not a whole block, and a row of another widt
         quantize_q8_0(x[0 .. block_elements - 1], &blocks),
     );
     try std.testing.expectError(error.NotBlockAligned, quantize_q8_0(&x, &blocks));
-    // A row one quant short of the block the input prices and one longer: both refused, and the
+    // A row two bytes short of the block the input prices and two longer: both refused, and the
     // width the input prices not.
     try std.testing.expectError(
         error.SizeMismatch,
@@ -288,7 +288,7 @@ test "Q8_0 refuses an input that is not a whole block, and a row of another widt
     try std.testing.expectEqual(@as(u8, 0x7F), blocks[scale_bytes]); // 1.0 priced by itself
 }
 
-test "Q8_0 refuses a value that is not finite and a block too small for a scale" {
+test "Q8_0 refuses a value that is not finite, and a block too small to price" {
     var x: [block_elements]f32 = @splat(1.0);
     var blocks: [block_bytes]u8 = @splat(0xFF);
     const nan: f32 = @bitCast(@as(u32, 0x7FC0_0000));
@@ -315,7 +315,7 @@ test "Q8_0 refuses a value that is not finite and a block too small for a scale"
     }
 }
 
-test "the Q8_0 quantizer and the Q8_0 dequantizer agree on one block" {
+test "the Q8_0 quantizer and dequantizer round-trip the same block" {
     // 254.0 is the widest value, so the scale is 2.0, an exact f16, and each quant is the value
     // rounded to halves of 2.0. Reading the block back with this file's own row function puts
     // every element within half a scale of the value it came from.

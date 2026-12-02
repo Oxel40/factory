@@ -5,13 +5,15 @@
 //!
 //! The scale is priced by the block's largest magnitude with its sign: `iscale` is -127 over that
 //! signed value and the stored scale is `1.0 / iscale`, not 127 over the unsigned magnitude. So a
-//! block whose widest value is negative stores a negative scale, and the sign of a quant is that
-//! of its value times the sign of that scale. Each quant is `nearest_int` of the scaled value,
-//! the magic-number rounding of the same C file, which breaks a half to even. The rounding Q8_0
-//! uses, `roundf`, breaks a half away from zero, and the two differ at exactly those halves.
+//! block whose widest value is negative stores a scale of the opposite sign, and the sign of a
+//! quant is that of its value times the sign of that scale. Each quant is `nearest_int` of the
+//! scaled value, the magic-number rounding of the same C file, which breaks a half to even. The
+//! rounding Q8_0 uses, `roundf`, breaks a half away from zero: at 0.5 and 2.5 the two answers
+//! differ, at 1.5 they agree.
 //!
-//! Q8_K is deliberately absent from `gguf/tensor_type.zig`, the table of tensor row types: no
-//! here reads a Q8_K tensor, and the sizes below are pinned to the ggml struct instead.
+//! Q8_K is deliberately absent from `gguf/tensor_type.zig`, the table of tensor row types: nothing
+//! in the runtime reads a Q8_K tensor row yet, and the sizes below are pinned to the ggml struct
+//! instead.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -30,7 +32,7 @@ const sum_count: u32 = 16;
 const sum_elements: u32 = 16;
 /// The largest magnitude a quant holds. Units: none. The `127` of the reference's `MIN(127, v)`.
 const quant_limit: i32 = 127;
-/// The same limit in the type the block's scale is divided by it in. Units: none.
+/// The same limit in the f32 the block's multiplier is priced in. Units: none.
 const scale_limit: f32 = 127.0;
 
 comptime {
@@ -62,9 +64,10 @@ fn nearest_int(value: f32) i32 {
 /// elements and `blocks.len` is exactly `x.len / block_elements × block_bytes` bytes, of which
 /// every one is written. Nothing is allocated: the caller owns `blocks`.
 ///
-/// A value that is not finite has no quant, and no finite value of a block has a scale ggml could
-/// multiply by: once the reciprocal of `scale_limit / signed_max` overflows f32 there is none,
-/// so that block answers with an error instead of the reference's conversion to `int`.
+/// A value that is not finite has no quant, and a block whose widest value is so small that
+/// `-scale_limit / signed_max` does not fit f32 has no multiplier to scale its values by, so both
+/// answer with an error instead of the reference's conversion of an unrepresentable product to
+/// `int`.
 pub fn quantize_q8_k(x: []const f32, blocks: []u8) !void {
     if (x.len % block_elements != 0) return error.NotBlockAligned;
     const block_count = @divExact(x.len, block_elements);
@@ -119,10 +122,10 @@ fn write_scale(at: []u8, scale: f32) void {
     std.mem.writeInt(u32, at[0..scale_bytes], @bitCast(scale), .little);
 }
 
-test "a Q8_K block writes its scale, its 256 quants and its 16 sums" {
-    // 256 values in 16 groups of 16: element 0 is the widest at 127.0, so `iscale` is -1.0;
-    // the other 15 of group 0 are 1.0, and every value of group g (g from 1) is +(g+1) for odd g
-    // and -(g+1) for an even one.
+test "a Q8_K block prices its own largest magnitude and writes d, 256 quants and 16 sums" {
+    // 256 values in 16 groups of 16: every value of group g is +(g+1) for odd g and -(g+1) for an
+    // even one, and element 0 replaces the first of group 0 with 127.0, the widest value, so
+    // `iscale` is -1.0.
     var x: [block_elements]f32 = undefined;
     for (0..block_elements) |position| {
         const group = position / sum_elements;
@@ -173,7 +176,7 @@ test "a Q8_K block writes its scale, its 256 quants and its 16 sums" {
     }
 }
 
-test "a Q8_K block whose largest magnitude is negative prices it with the signed maximum" {
+test "a Q8_K block whose largest magnitude is negative prices it with a signed max" {
     // Two blocks holding the same pair in the other order. The reference keeps the first of two
     // values of equal magnitude, so the first block is priced by -8.0 and the second by 8.0, and
     // the two scales differ in the sign bit alone.
@@ -214,7 +217,7 @@ test "a Q8_K block whose largest magnitude is negative prices it with the signed
         try std.testing.expectEqual(first, second);
         try std.testing.expectEqual(@as(i16, 0), first);
     }
-    // The 510 zero values of both blocks became zero quants, so each sum above adds up only the
+    // The 508 zero values of both blocks became zero quants, so each sum above adds up only the
     // two named values.
     for (2..block_elements) |position| {
         try std.testing.expectEqual(@as(u8, 0), blocks[scale_bytes + position]);
@@ -240,7 +243,7 @@ fn first_scale_of(blocks: []const u8) u32 {
     return std.mem.readInt(u32, blocks[0..scale_bytes], .little);
 }
 
-test "Q8_K breaks a half to even, where Q8_0 breaks it away from zero" {
+test "nearest_int breaks a half to even, where roundf breaks it away from zero" {
     // 127.0 is the widest value, so iscale is exactly -1.0 and each quant is `nearest_int` of the
     // value with its sign flipped, which sends a half to the even neighbour. roundf does not: it
     // sends 0.5 and 2.5 away from zero.
@@ -266,7 +269,7 @@ test "Q8_K breaks a half to even, where Q8_0 breaks it away from zero" {
     try std.testing.expectEqual(@as(i16, -127), stored);
 }
 
-test "Q8_K refuses an input that is not a whole block, and a row of another width" {
+test "Q8_K refuses an input that is not a whole block, and a row of the wrong width" {
     const x: [block_elements + 1]f32 = @splat(1.0);
     var blocks: [block_bytes + sum_bytes]u8 = @splat(0xFF);
     // One element short of a block and one past it: both refused, and 256 elements not.
@@ -295,7 +298,7 @@ test "Q8_K refuses an input that is not a whole block, and a row of another widt
     try std.testing.expectEqual(@as(u8, 0x81), blocks[scale_bytes]);
 }
 
-test "Q8_K refuses a value that is not finite and a block too small for a scale" {
+test "Q8_K refuses a value that is not finite, and a block too small to price" {
     var x: [block_elements]f32 = @splat(1.0);
     var blocks: [block_bytes]u8 = @splat(0xFF);
     const nan: f32 = @bitCast(@as(u32, 0x7FC0_0000));

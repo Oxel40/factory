@@ -442,8 +442,10 @@ test "the vec_dot section of every matvec case is what these quantizers write, b
         f32_values(at.b, x[0..one.vector_elements]);
         switch (one.vec_dot_type_id) {
             sample.q8_k_type_id, 8 => {
-                // No refusal: this operand is the same vector the build itself feeds `matvec`, and
-                // no block of it is all zero. The row the header prices fits the buffer either way.
+                // The width the case header prices is the width the quantizer requires of a row,
+                // and it fits this buffer: the pinned case table of `compare.zig` prices these
+                // rows at 2 920 and 2 720 bytes, and any other `vec_dot_bytes` answers
+                // `SizeMismatch` at the call below.
                 assert(one.vec_dot_bytes <= vec_dot_bytes_max); // Precondition: the row fits
                 const row: []u8 = made[0..one.vec_dot_bytes];
                 if (one.vec_dot_type_id == sample.q8_k_type_id) {
