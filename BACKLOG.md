@@ -2891,6 +2891,68 @@ Drop the dequantize scratch if nothing needs it any more.
   line says `match`. Paste the whole output. If this is not reached, answer `NEEDS_GUIDANCE`
   with the numbers (see "Tolerance" in `fitness/holistic/m3/README.md`).
 
+## T-141: Split `src/model/testing.zig`: the config fixture apart from the model-image writer
+status: todo
+
+A refactoring task, with no change in behaviour. `src/model/testing.zig` is the tree's top
+refactor hotspot (874 lines, 3 tasks, complexity 127). T-133 put a second, unrelated family in
+it: next to the config-metadata fixture (`Spec`, `Fixture`, `build_fixture`, `parse_fixture`,
+`config_of`, `expect_config_error`) it now holds the synthetic model-image writer (`Image_row`,
+`Image`, `image_*`, `zero_row`), its `fork`-based abort probes and its tests. T-103, T-104 and
+T-139 each add fixtures here next. T-133's retro asked for this split.
+
+1. Move the image writer, its probes and its tests into a file of its own in `src/model/` (the
+   plan picks the name), registered in `src/model.zig`.
+2. `testing.zig` keeps the config fixture. Each caller imports the file that holds what it uses.
+3. Put `tiny_mixer` with whichever family uses it, or say in the plan why it stays.
+
+### Acceptance
+- No behaviour change: on the real model, `app forward --check` prints the same bytes before and
+  after. The plan pastes both outputs.
+- Neither file holds the other's family, and each is under 600 lines.
+- The test count does not drop, and every gate passes.
+
+## T-142: Split `src/cli/forward_test.zig` by concern
+status: todo
+
+A refactoring task, with no change in behaviour. `src/cli/forward_test.zig` is 1,911 lines with
+three concerns (T-133's round-2 Concerns named them): the report and capture-file tests with
+their capture writers (`write_capture`, `write_routing`, `write_digest_list`, ...), the tables of
+the two-block model image (`image_*_rows`, `image_specs`, `image_file`, `image_paths`), and the
+tests that walk that image end to end through `check_model`. T-103 and T-139 add walk tests here
+next.
+
+1. Split the file along those three concerns. The plan picks the file names and says which
+   helpers two files share and where they live.
+2. Every new file is reachable from `src/cli.zig`'s test roots (the `registered-files` and
+   `referenced-files` gates).
+
+### Acceptance
+- The same tests run, and the test count does not drop. The plan lists each test's new file.
+- Each file is under 1,000 lines and holds one concern.
+- Every gate passes.
+
+## T-143: One owner for the golden framing walk
+status: todo
+
+A refactoring task, with no change in behaviour. T-134 added one 4-byte field to the golden
+header, and eight Zig files changed for it: four of them (`rms_norm_test.zig`,
+`swiglu_test.zig`, `ple_rows_test.zig`, `ops_table.zig`) only to carry `vec_dot_bytes` in a walk
+over the sections or to move a byte total. Each test module walks the framing itself, while
+`tests/golden/compare.zig` already holds the per-case ranges and checksums. T-134's retro asked
+for one owner.
+
+Fold the section walk and the per-file byte totals into `compare.zig` (or `sample.zig`, the plan
+decides), so that an op's test asks for its sections by name and never sums their sizes.
+
+### Acceptance
+- A change to the framing touches `sample.zig`, `compare.zig` and the test of the op whose
+  sections changed, and no other test module. The plan shows this by naming the files a new
+  header field would change.
+- Running `tests/golden/gen/run.sh` reproduces every golden file byte for byte; no `.bin`
+  changes.
+- The test count does not drop, and every gate passes.
+
 ## T-103: PLE injection
 status: todo
 
@@ -2937,6 +2999,9 @@ struct T-104 gives the caller.
 - **`app forward --check` reports all 48 layers within the tolerance in
   `fitness/holistic/m3/README.md`, and every route `match`es.** Paste the whole output.
 - A unit test runs an attention layer on the synthetic model image (T-133).
+- `write_report`'s `assert(checkpoints.len <= 48)` (`src/cli/forward.zig`) panics on a number
+  read from the model file. When the walk reads every block, a model with more blocks than the
+  capture records is refused with an error that names both counts, and a test covers it.
 
 ## T-105: The output head: logits for the first token
 status: todo
