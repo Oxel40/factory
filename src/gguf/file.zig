@@ -135,7 +135,6 @@ fn read_alignment(entries: []const Entry) Error!u32 {
     if (!std.math.isPowerOfTwo(alignment)) return error.InvalidAlignment; // 3, 6, 48, 4095 ...
     if (alignment > alignment_max) return error.InvalidAlignment; // 4097, 8192, maxInt(u32) ...
     assert(alignment >= 1); // Postcondition: safe to divide an offset by it.
-    assert(alignment <= alignment_max); // Paired: inside the range callers may assume.
     return alignment;
 }
 

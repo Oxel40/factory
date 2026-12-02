@@ -176,9 +176,7 @@ pub fn validate(config: *const Config) Error!void {
     if (derived != @as(u64, ple.head_count)) return error.PleHeadCountMismatch;
     if (ple.layers >= config.block_count) return error.PleLayerOutOfRange; // a layer of this model
     try check_ple_head_ranges(ple);
-    assert(ple.head_count <= ple.head_offsets.len);
-    assert(ple.layers < config.block_count); // Paired with the guard, in the field's own width.
-    assert(ple.ngram_size <= ple.layer_multipliers.len); // the other array these counts price
+    assert(ple.ngram_size <= ple.layer_multipliers.len); // the array this count indexes
     assert(ple.head_count == derived); // Paired with the guard that compared the product.
 }
 
@@ -197,7 +195,6 @@ fn divides(count: u32, group: u32) bool {
 /// interval of 0 is refused, not answered `.delta_net`, because `validate` rules it out.
 pub fn layer_kind(config: *const Config, layer: u32) Error!Layer_kind {
     if (config.full_attention_interval == 0) return error.FullAttentionIntervalZero;
-    assert(config.full_attention_interval != 0); // Paired with the guard: 0 is never answered.
     return if (is_full_attention(config, layer)) .attention else .delta_net;
 }
 
