@@ -9,8 +9,7 @@ const std = @import("std");
 const assert = std.debug.assert;
 
 const model_config = @import("config.zig");
-// test-only: the writer the fixtures build with
-const gguf_model_files = @import("../gguf/model_files.zig");
+const gguf_model_files = @import("../gguf/model_files.zig"); // the shards a name is read from
 const gguf_tensor_info = @import("../gguf/tensor_info.zig"); // the width of a stored dimension
 
 const Config = model_config.Config;

@@ -1,16 +1,16 @@
-//! The tests of `weights.zig`: each builds a small model as the bytes `gguf/builder.zig` writes,
-//! parses them back with `gguf/file.zig`, and asks the binder the question under test, so the
-//! tensor table every shape is priced against is one this repository's own writer wrote.
+//! The tests of `weights.zig`: each builds a small model as the bytes `model/testing.zig`'s image
+//! writer writes, parses them back with `gguf/file.zig`, and asks the binder the question under
+//! test, so the tensor table every shape is priced against is one this repository's own writer
+//! wrote.
 
 const std = @import("std");
 const assert = std.debug.assert;
 
 const model_config = @import("config.zig");
-// test-only: the writer the fixtures build with
-const gguf_builder = @import("../gguf/builder.zig");
 const gguf_file = @import("../gguf/file.zig"); // test-only: the fixtures parse a whole file
 const gguf_model_files = @import("../gguf/model_files.zig"); // the tensors the fixtures name
 const gguf_tensor_info = @import("../gguf/tensor_info.zig");
+const model_testing = @import("testing.zig"); // test-only: the writer the fixtures build with
 const weights_module = @import("weights.zig");
 
 const Attention = weights_module.Attention;
@@ -45,10 +45,6 @@ fn fix_row_bytes(dims: Dims) u64 {
 }
 
 const fix_alignment: u64 = 32;
-
-fn fix_align_up(bytes: u64) u64 {
-    return (bytes + fix_alignment - 1) / fix_alignment * fix_alignment;
-}
 
 /// Test helper: the four hyper-connection tensors of one mix, in `Hc_mix`'s field order. The leaf
 /// opens with the underscore that joins it to the prefix: `blk.0.hc_attn` plus `_norm.weight`.
@@ -205,27 +201,32 @@ const fix_buffer_bytes: u64 = 24 + 8192 + fix_data_bytes;
 const fix_data_bytes: u64 = 16_384;
 
 /// Test helper: one fixture model as the bytes `gguf/file.zig`'s `parse` takes. `rows` is the
-/// tensor table; the offsets walk the data section in table order, each one a multiple of
-/// `fix_alignment`.
-fn fix_file(
+/// tensor table and each row's bytes are taken in turn out of `values`, which no bind ever reads.
+/// The image declares no metadata: these fixtures hand the binder their own `Config` rather than
+/// parsing one.
+fn fix_write(
     buffer: *[fix_buffer_bytes]u8,
-    data: *[fix_data_bytes]u8,
+    values: *[fix_data_bytes]u8,
     comptime rows: []const Fix_row,
-) gguf_builder.Error![]const u8 {
-    var builder: gguf_builder.Builder = try gguf_builder.Builder.init(buffer, rows.len, 0);
-    var cursor: u64 = 0;
-    for (rows) |row| {
-        try builder.add_tensor(row.name, &row.dims, .f32, cursor);
-        // the next tensor starts on an aligned byte
-        cursor += fix_align_up(fix_row_bytes(row.dims));
+) ![]const u8 {
+    var table: [fix_rows.len]model_testing.Image_row = undefined;
+    var section: [fix_data_bytes]u8 = undefined; // the data section, assembled before it is written
+    assert(rows.len > 0); // a fixture of no tensors binds nothing
+    var used: u64 = 0; // units: bytes of `values` the table has taken
+    for (rows, 0..) |row, index| {
+        const width: u64 = fix_row_bytes(row.dims);
+        assert(used + width <= @as(u64, values.len)); // Paired: the bytes are there to take
+        table[index] = .{ .name = row.name, .dims = row.dims, .bytes = values[used..][0..width] };
+        used += width;
     }
-    assert(cursor <= fix_data_bytes); // Precondition: the data section holds the whole table
-    // Precondition: the fixture's own arithmetic, checked before any of it is trusted below.
-    assert(fix_row_bytes(.{ 8, 12, 1, 1 }) == 384); // the embedding table, 96 `f32`
-    assert(fix_align_up(1) == fix_alignment); // one byte is a whole alignment unit
-    assert(fix_align_up(33) == 64); // and 33 bytes are two units
-    assert(fix_align_up(fix_row_bytes(.{ 2, 14, 1, 1 })) == 128); // the conv cube is padded up
-    return builder.finish(fix_alignment, data);
+    assert(model_testing.image_data_bytes(table[0..rows.len], @intCast(fix_alignment)) <=
+        fix_data_bytes); // the section the table prices fits the scratch the writer is handed
+    return model_testing.image_file(buffer, &section, .{
+        .entries = &.{},
+        .arrays = &.{},
+        .tensors = table[0..rows.len],
+        .alignment_bytes = @intCast(fix_alignment),
+    });
 }
 
 fn fix_config() Config {
@@ -298,7 +299,7 @@ fn fix_parse(
     files: *ModelFiles,
     comptime subset: Fix_subset,
 ) !void {
-    const bytes: []const u8 = try fix_file(buffer, data, subset.rows[0..subset.count]);
+    const bytes: []const u8 = try fix_write(buffer, data, subset.rows[0..subset.count]);
     file.* = try gguf_file.parse(std.testing.allocator, bytes);
     assert(file.*.tensors.len == subset.count);
     assert(std.mem.eql(u8, file.*.tensors[0].name, subset.rows[0].name));
@@ -381,7 +382,7 @@ test "the model's own tensors bind, and the views are priced rather than read" {
     var data: [fix_data_bytes]u8 = @splat(0xff); // no binding below reads a byte of this
     var files_array: ModelFiles = .{};
     const config: Config = fix_config();
-    const bytes: []const u8 = try fix_file(&buffer, &data, fix_rows[0..]);
+    const bytes: []const u8 = try fix_write(&buffer, &data, fix_rows[0..]);
     var file: gguf_file.File = try gguf_file.parse(std.testing.allocator, bytes);
     defer gguf_file.deinit(&file, std.testing.allocator);
     fix_files(&files_array, &file);
