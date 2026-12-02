@@ -1,0 +1,1 @@
+- 21:08:00Z started T-136: ggml's dot product for the K-quants, Q8_0, Q2_0 and the float formats (branch factory/T-136-20261202T210753Z, base ca7183170006)
