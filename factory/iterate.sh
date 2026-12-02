@@ -32,40 +32,47 @@ preflight() {
 
 # A crash can leave a task in-progress. run.sh holds the only lock, so nothing else owns it.
 reset_stale() {
-	local id guidance note
+	local id
 	for id in $(backlog_ids_with_status in-progress); do
 		log "resetting stale in-progress task $id to todo"
 		backlog_set_status "$id" todo
-		note=$(resume_note "$id" || true)
-		[ -n "$note" ] || continue
-		guidance=factory/runs/$id/guidance.md
-		mkdir -p "$FACTORY_HOME/factory/runs/$id"
-		printf '%s\n\n' "$note" >>"$FACTORY_HOME/$guidance"
-		g -C "$FACTORY_HOME" add -- "$guidance"
-		log "$id: its last attempt's product changes are on a branch; the next one starts from them"
+		resume_guidance "$id" "an orchestrator failure"
 	done
 	main_commit "factory: reset stale in-progress tasks" BACKLOG.md
 }
 
-# resume_note ID: guidance pointing the next attempt at the product changes of the crashed one,
-# or nothing when its branch holds none. A crash is the orchestrator's failure, not the work's:
-# T-135 lost two attempts (5 rounds, then an 80-minute build) to a full disk, and each restart
-# began from an empty worktree.
+# resume_guidance ID CAUSE: stage a note in the task's guidance that points its next attempt at
+# the product changes of the stopped one, when its newest branch holds any. The caller commits.
+resume_guidance() {
+	local id=$1 note guidance=factory/runs/$1/guidance.md
+	note=$(resume_note "$id" "$2" || true)
+	[ -n "$note" ] || return 0
+	mkdir -p "$FACTORY_HOME/factory/runs/$id"
+	printf '%s\n\n' "$note" >>"$FACTORY_HOME/$guidance"
+	g -C "$FACTORY_HOME" add -- "$guidance"
+	log "$id: its last attempt's product changes are on a branch; the next one starts from them"
+}
+
+# resume_note ID CAUSE: guidance pointing the next attempt at the product changes of the stopped
+# one, or nothing when its newest branch holds none. A stop that is not the work's failure must
+# not cost the work: T-135 lost two attempts to a full disk and T-136 lost three rounds (1203
+# lines, gates passing) to a Strata abort, and each restart began from an empty worktree. The
+# branch is local after a crash, and only on origin after an engine fault deletes the local one.
 resume_note() {
-	local id=$1 branch base files
-	branch=$(g -C "$FACTORY_HOME" for-each-ref --format='%(refname:short)' "refs/heads/factory/$id-*" |
-		sort | tail -n 1)
+	local id=$1 cause=$2 branch base files
+	branch=$(g -C "$FACTORY_HOME" for-each-ref --format='%(refname:short)' \
+		"refs/heads/factory/$id-*" "refs/remotes/origin/factory/$id-*" |
+		awk -F/ '{ print $NF "\t" $0 }' | sort -k1,1 -k2,2r | tail -n 1 | cut -f 2)
 	[ -n "$branch" ] || return 0
 	base=$(g -C "$FACTORY_HOME" merge-base HEAD "$branch") || return 0
 	files=$(g -C "$FACTORY_HOME" diff --name-only "$base" "$branch" -- \
 		src tests bench build.zig build.zig.zon | wc -l)
 	[ "$files" -gt 0 ] || return 0
-	printf '## Resumed after an orchestrator failure (%s)\n\n' "$(date -u +%F)"
-	printf 'The attempt on branch `%s` stopped on a failure of the factory, not of its work. ' \
-		"$branch"
+	printf '## Resumed after %s (%s)\n\n' "$cause" "$(date -u +%F)"
+	printf 'The attempt on branch `%s` stopped on %s, not on its work. ' "$branch" "$cause"
 	printf 'Its product changes (%s files) are still there. Start from them, then check them as ' \
 		"$files"
-	printf 'your own: main may have moved.\n\n```sh\n'
+	printf 'your own: main may have moved, and the last round may be unfinished.\n\n```sh\n'
 	printf 'git diff %s %s -- src tests bench build.zig build.zig.zon | git apply\n' \
 		"${base:0:12}" "$branch"
 	printf 'git show %s:factory/runs/%s/  # its plan, reports and feedback\n```\n\n' "$branch" "$id"
@@ -872,8 +879,8 @@ task_agent() {
 }
 
 # engine_abort ROLE: Strata failed under ROLE. Requeue the task with no journal, metrics row,
-# question or retro, and exit 76 so run.sh waits ENGINE_SLEEP_S. The work so far stays on the
-# pushed branch, as for any unmerged attempt.
+# question or retro, and exit 76 so run.sh waits ENGINE_SLEEP_S. The work so far is pushed to the
+# branch, and the task's guidance tells its next attempt to start from it.
 engine_abort() {
 	local marker=$FACTORY_STATE/engine-down task='' count=0 cause
 	cause=$(agent_last_line)
@@ -882,11 +889,14 @@ engine_abort() {
 	count=$((count + 1))
 	printf '%s %s\n' "$ID" "$count" >"$marker"
 	log "$1: Strata engine fault ($cause); requeueing $ID (fault $count in a row)"
+	worktree_commit "$WT" "$ID: work so far (Strata engine fault under the $1)"
+	branch_push
 	worktree_remove "$WT"
 	if online; then
 		g -C "$FACTORY_HOME" branch -D "$BRANCH" >/dev/null 2>&1 || true
 	fi
 	backlog_set_status "$ID" todo
+	resume_guidance "$ID" "a Strata engine fault"
 	main_commit "factory: $ID requeued (Strata engine fault under the $1)" BACKLOG.md
 	status_update "Waiting for Strata: engine fault $count in a row under the $1 of $ID ($cause)."
 	[ "$count" -lt "$ENGINE_ABORTS_MAX" ] ||
