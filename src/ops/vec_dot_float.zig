@@ -3,10 +3,10 @@
 //! the scalar branch of each, which is what `ggml-cpu/ggml-cpu.c` reaches on the SSE2-only path the
 //! matvec goldens were built with.
 //!
-//! These three are the dots that carry no quantization of their own: F32, F16 and BF16 are their own
+//! These three are the dots that carry no quantization of their own: F32, F16 and BF16 are their
 //! `vec_dot_type`, so the input row is a row of the format rather than a Q8 row. Each product is
 //! taken in `f32` - an F16 or BF16 operand is converted first - and then widened, and the running
-//! sum is a `double`, which is `ggml_float` of `ggml-cpu/vec.h`; the value is narrowed to `f32` only
+//! sum is a `double`, which is `ggml_float` of `ggml-cpu/vec.h`; the value is narrowed to `f32`
 //! when it is stored. A row of any length is allowed, so the sum of a 40-element row is not the sum
 //! of two 20-element rows.
 
@@ -20,6 +20,8 @@ const float = @import("../quant/float.zig");
 /// `sizeof(ggml_bf16_t)`, which are also the block sizes `tensor_type.zig` gives them.
 const f32_element_bytes = 4;
 const half_element_bytes = 2;
+/// Elements in a fixture row, wide enough that its last element is a tail of its own.
+const row_elements = 20;
 
 comptime {
     assert(f32_element_bytes == tensor_type_module.block_bytes(.f32));
@@ -75,9 +77,9 @@ pub fn dot_bf16(row: []const u8, input: []const u8) f32 {
     return @floatCast(sum);
 }
 
-/// The stored bits of element `index` of an F32 fixture row: exponent 128, an alternating sign and a
+/// The stored bits of element `index` of an F32 fixture row: exponent 128, an alternating sign and
 /// mantissa from the rule, so every value in every fixture is finite.
-fn f32_bits(index: usize) u32 {
+fn f32_bits(index: u32) u32 {
     const mantissa: u32 = @as(u32, @truncate(index * 0x0035_0AB3)) & 0x007F_FFFF;
     const sign: u32 = if (index & 1 == 1) 0x8000_0000 else 0;
     return 0x4000_0000 + mantissa + sign;
@@ -87,35 +89,41 @@ fn f32_bits(index: usize) u32 {
 const Half = enum { f16, bf16 };
 
 /// The stored bits of element `index` of an F16 or BF16 fixture row, finite for the same reason.
-fn half_bits(format: Half, index: usize) u16 {
+fn half_bits(format: Half, index: u32) u16 {
     const scaled: u16 = @truncate(index * 0x0A31);
-    const base: u16 = if (format == .f16) 0x3000 + (scaled & 0x0FFF) else 0x3D00 + (scaled & 0x00FF);
+    const base: u16 = if (format == .f16) 0x3000 + (scaled & 0x0FFF) else 0x3D00 + (scaled & 0xFF);
     const sign: u16 = if (index & 1 == 1) 0x8000 else 0;
     return base + sign;
 }
 
 /// A fixture row of 20 F32 values, starting at element `first` of the rule.
-fn f32_row(first: usize) [20 * f32_element_bytes]u8 {
-    var row: [20 * f32_element_bytes]u8 = undefined;
-    for (0..20) |index| {
-        std.mem.writeInt(u32, row[index * f32_element_bytes ..][0..4], f32_bits(first + index), .little);
+fn f32_row(first: u32) [row_elements * f32_element_bytes]u8 {
+    var row: [row_elements * f32_element_bytes]u8 = undefined;
+    for (0..row_elements) |index| {
+        const bits = f32_bits(first + @as(u32, @intCast(index)));
+        std.mem.writeInt(u32, row[index * f32_element_bytes ..][0..4], bits, .little);
     }
     return row;
 }
 
 /// A fixture row of 20 F16 or BF16 halves, starting at element `first` of the rule.
-fn half_row(format: Half, first: usize) [20 * half_element_bytes]u8 {
-    var row: [20 * half_element_bytes]u8 = undefined;
-    for (0..20) |index| {
+fn half_row(format: Half, first: u32) [row_elements * half_element_bytes]u8 {
+    var row: [row_elements * half_element_bytes]u8 = undefined;
+    for (0..row_elements) |index| {
         const at = index * half_element_bytes;
-        std.mem.writeInt(u16, row[at..][0..2], half_bits(format, first + index), .little);
+        const bits = half_bits(format, first + @as(u32, @intCast(index)));
+        std.mem.writeInt(u16, row[at..][0..2], bits, .little);
     }
     return row;
 }
 
 /// A copy of `row`, held in `out`, whose only non-zero element is the last one.
-fn last_only(row: []const u8, element_bytes: usize, out: *[20 * f32_element_bytes]u8) []const u8 {
-    assert(row.len == 20 * element_bytes); // one row of the fixture's 20 elements
+fn last_only(
+    row: []const u8,
+    comptime element_bytes: comptime_int,
+    out: *[row_elements * f32_element_bytes]u8,
+) []const u8 {
+    assert(row.len == row_elements * element_bytes); // one row of the fixture's 20 elements
     @memset(out, 0);
     const at = row.len - element_bytes;
     @memcpy(out[at..][0..element_bytes], row[at..]);
@@ -123,52 +131,86 @@ fn last_only(row: []const u8, element_bytes: usize, out: *[20 * f32_element_byte
 }
 
 /// A row of 20 zeros of the given element width, held in `out`.
-fn zero_row(element_bytes: usize, out: *[20 * f32_element_bytes]u8) []const u8 {
+fn zero_row(
+    comptime element_bytes: comptime_int,
+    out: *[row_elements * f32_element_bytes]u8,
+) []const u8 {
     @memset(out, 0);
-    return out[0 .. 20 * element_bytes];
+    return out[0 .. row_elements * element_bytes];
 }
 
-test "the F32 dot of one block of 16, of a row of 19, of a row of 20, and of a row whose last element alone is non-zero" {
+/// The sum of a fixture's bytes, which pins the fixture itself before any answer is read from it.
+fn checksum(row: []const u8) u32 {
+    var sum: u32 = 0;
+    for (row) |byte| sum +%= byte;
+    return sum;
+}
+
+test "the F32 dot of rows of 16 to 20 elements, and of a row whose last element alone is live" {
     const row = f32_row(0);
     const input = f32_row(7);
-    const elements_16 = 16 * f32_element_bytes;
-    assert(@as(u32, @bitCast(dot_f32(row[0..elements_16], input[0..elements_16]))) == 0xC311_4942);
-    assert(@as(u32, @bitCast(dot_f32(row[0..19 * 4], input[0..19 * 4]))) == 0xC32B_554C);
-    assert(@as(u32, @bitCast(dot_f32(&row, &input))) == 0xC338_A0AC);
-    var row_scratch: [20 * f32_element_bytes]u8 = undefined;
-    var input_scratch: [20 * f32_element_bytes]u8 = undefined;
+    assert(checksum(&row) == 0x2097);
+    assert(checksum(&input) == 0x24D3);
+    // Every value in the fixture is finite, and the row holds both signs: element 1 is negative.
+    assert(@as(u32, @bitCast(dot_f32(row[0..4], input[0..4]))) == 0xC0F3_4AE5);
+
+    var row_scratch: [row_elements * f32_element_bytes]u8 = undefined;
+    var input_scratch: [row_elements * f32_element_bytes]u8 = undefined;
     const last_row = last_only(&row, f32_element_bytes, &row_scratch);
     const last_input = last_only(&input, f32_element_bytes, &input_scratch);
     assert(@as(u32, @bitCast(dot_f32(last_row, last_input))) == 0xC154_B608);
+    // The last element of x with every element of y zero: nothing to multiply.
     assert(dot_f32(last_row, zero_row(f32_element_bytes, &input_scratch)) == 0.0);
+    // Every length the reference was run at; each answers a different value, so a dot that stopped
+    // short of the tail cannot pass.
+    assert(@as(u32, @bitCast(dot_f32(row[0 .. 16 * 4], input[0 .. 16 * 4]))) == 0xC311_4942);
+    assert(@as(u32, @bitCast(dot_f32(row[0 .. 17 * 4], input[0 .. 17 * 4]))) == 0xC31B_44F2);
+    assert(@as(u32, @bitCast(dot_f32(row[0 .. 18 * 4], input[0 .. 18 * 4]))) == 0xC323_65D7);
+    assert(@as(u32, @bitCast(dot_f32(row[0 .. 19 * 4], input[0 .. 19 * 4]))) == 0xC32B_554C);
+    assert(@as(u32, @bitCast(dot_f32(&row, &input))) == 0xC338_A0AC);
+    // The reference adds the f32 products in a `double`. On this row, taking every product in f32
+    // and adding in f32 answers the same bits (0xC338_A0AC), so this row cannot pin the accumulator
+    // width; the matvec goldens pin the dot against ggml on 128 more rows.
 }
 
-test "the F16 dot of one block of 16, of a row of 19, of a row of 20, and of a row whose last half alone is non-zero" {
+test "the F16 dot of rows of 16 to 20 halves, and of a row whose last half alone is live" {
     const row = half_row(.f16, 0);
     const input = half_row(.f16, 7);
-    const elements_16 = 16 * half_element_bytes;
-    assert(@as(u32, @bitCast(dot_f16(row[0..elements_16], input[0..elements_16]))) == 0xC08D_8712);
-    assert(@as(u32, @bitCast(dot_f16(row[0..19 * 2], input[0..19 * 2]))) == 0xC0B8_818D);
-    assert(@as(u32, @bitCast(dot_f16(&row, &input))) == 0xC0BC_0332);
-    var row_scratch: [20 * f32_element_bytes]u8 = undefined;
-    var input_scratch: [20 * f32_element_bytes]u8 = undefined;
+    assert(checksum(&row) == 0x12A5);
+    assert(checksum(&input) == 0x1373);
+    assert(@as(u32, @bitCast(dot_f16(row[0..2], input[0..2]))) == 0xBD6A_E000);
+
+    var row_scratch: [row_elements * f32_element_bytes]u8 = undefined;
+    var input_scratch: [row_elements * f32_element_bytes]u8 = undefined;
     const last_row = last_only(&row, half_element_bytes, &row_scratch);
     const last_input = last_only(&input, half_element_bytes, &input_scratch);
     assert(@as(u32, @bitCast(dot_f16(last_row, last_input))) == 0xBDE0_6970);
     assert(dot_f16(last_row, zero_row(half_element_bytes, &input_scratch)) == 0.0);
+
+    assert(@as(u32, @bitCast(dot_f16(row[0 .. 16 * 2], input[0 .. 16 * 2]))) == 0xC08D_8712);
+    assert(@as(u32, @bitCast(dot_f16(row[0 .. 17 * 2], input[0 .. 17 * 2]))) == 0xC093_2E00);
+    assert(@as(u32, @bitCast(dot_f16(row[0 .. 18 * 2], input[0 .. 18 * 2]))) == 0xC09F_3F4C);
+    assert(@as(u32, @bitCast(dot_f16(row[0 .. 19 * 2], input[0 .. 19 * 2]))) == 0xC0B8_818D);
+    assert(@as(u32, @bitCast(dot_f16(&row, &input))) == 0xC0BC_0332);
 }
 
-test "the BF16 dot of one block of 16, of a row of 19, of a row of 20, and of a row whose last half alone is non-zero" {
+test "the BF16 dot of rows of 16 to 20 halves, and of a row whose last half alone is live" {
     const row = half_row(.bf16, 0);
     const input = half_row(.bf16, 7);
-    const elements_16 = 16 * half_element_bytes;
-    assert(@as(u32, @bitCast(dot_bf16(row[0..elements_16], input[0..elements_16]))) == 0xBD8F_CEC0);
-    assert(@as(u32, @bitCast(dot_bf16(row[0..19 * 2], input[0..19 * 2]))) == 0xBDA6_E7E0);
-    assert(@as(u32, @bitCast(dot_bf16(&row, &input))) == 0xBDBA_CDA0);
-    var row_scratch: [20 * f32_element_bytes]u8 = undefined;
-    var input_scratch: [20 * f32_element_bytes]u8 = undefined;
+    assert(checksum(&row) == 0x1322);
+    assert(checksum(&input) == 0x13EE);
+    assert(@as(u32, @bitCast(dot_bf16(row[0..2], input[0..2]))) == 0xBA_D70000);
+
+    var row_scratch: [row_elements * f32_element_bytes]u8 = undefined;
+    var input_scratch: [row_elements * f32_element_bytes]u8 = undefined;
     const last_row = last_only(&row, half_element_bytes, &row_scratch);
     const last_input = last_only(&input, half_element_bytes, &input_scratch);
     assert(@as(u32, @bitCast(dot_bf16(last_row, last_input))) == 0xBC1F_2E00);
     assert(dot_bf16(last_row, zero_row(half_element_bytes, &input_scratch)) == 0.0);
+
+    assert(@as(u32, @bitCast(dot_bf16(row[0 .. 16 * 2], input[0 .. 16 * 2]))) == 0xBD8F_CEC0);
+    assert(@as(u32, @bitCast(dot_bf16(row[0 .. 17 * 2], input[0 .. 17 * 2]))) == 0xBD93_DE40);
+    assert(@as(u32, @bitCast(dot_bf16(row[0 .. 18 * 2], input[0 .. 18 * 2]))) == 0xBD9B_07C0);
+    assert(@as(u32, @bitCast(dot_bf16(row[0 .. 19 * 2], input[0 .. 19 * 2]))) == 0xBDA6_E7E0);
+    assert(@as(u32, @bitCast(dot_bf16(&row, &input))) == 0xBDBA_CDA0);
 }

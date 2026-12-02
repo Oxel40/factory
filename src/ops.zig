@@ -33,9 +33,9 @@ const norm_gated_module = @import("ops/norm_gated.zig");
 const delta_net_gates_module = @import("ops/delta_net_gates.zig");
 const ple_gate_module = @import("ops/ple_gate.zig");
 const exp_module = @import("ops/exp.zig");
-const vec_dot_q8_k_module = @import("ops/vec_dot_q8_k.zig"); // the dot a K-quant row answers with
-const vec_dot_q8_0_module = @import("ops/vec_dot_q8_0.zig"); // the dot a Q8_0 or Q2_0 row answers with
-const vec_dot_float_module = @import("ops/vec_dot_float.zig"); // the dot an F32, F16 or BF16 row answers with
+const q8_k_dot_module = @import("ops/vec_dot_q8_k.zig"); // the K-quants against a Q8_K row
+const q8_0_dot_module = @import("ops/vec_dot_q8_0.zig"); // Q8_0 and Q2_0 against a Q8_0 row
+const float_dot_module = @import("ops/vec_dot_float.zig"); // F32, F16 and BF16 against themselves
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
@@ -62,14 +62,14 @@ pub const decay_gate = delta_net_gates_module.decay_gate; // the step's decay ga
 pub const ple_gate = ple_gate_module.ple_gate; // the PLE product's sqrt-magnitude gate
 pub const expf = exp_module.expf; // the reference expf, bit for bit
 // ggml's own dot product, per format, over one row of weights and one row of the vec_dot type.
-pub const dot_q4_k = vec_dot_q8_k_module.dot_q4_k;
-pub const dot_q5_k = vec_dot_q8_k_module.dot_q5_k;
-pub const dot_q6_k = vec_dot_q8_k_module.dot_q6_k;
-pub const dot_q8_0 = vec_dot_q8_0_module.dot_q8_0;
-pub const dot_q2_0 = vec_dot_q8_0_module.dot_q2_0;
-pub const dot_f32 = vec_dot_float_module.dot_f32;
-pub const dot_f16 = vec_dot_float_module.dot_f16;
-pub const dot_bf16 = vec_dot_float_module.dot_bf16;
+pub const dot_q4_k = q8_k_dot_module.dot_q4_k;
+pub const dot_q5_k = q8_k_dot_module.dot_q5_k;
+pub const dot_q6_k = q8_k_dot_module.dot_q6_k;
+pub const dot_q8_0 = q8_0_dot_module.dot_q8_0;
+pub const dot_q2_0 = q8_0_dot_module.dot_q2_0;
+pub const dot_f32 = float_dot_module.dot_f32;
+pub const dot_f16 = float_dot_module.dot_f16;
+pub const dot_bf16 = float_dot_module.dot_bf16;
 
 pub const dequantize = dequantize_module.dequantize;
 pub const quantize_q8_0 = q8_0_module.quantize_q8_0; // the row a Q8_0 dot multiplies

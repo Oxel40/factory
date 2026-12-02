@@ -47,7 +47,8 @@ pub fn dot_q8_0(row: []const u8, input: []const u8) f32 {
         // A block's 32 products are exact in `i32`: 32 * 127 * 127 is 516,098.
         var sumi: i32 = 0;
         for (0..qk_8_0) |element| {
-            sumi += quant(x, qs_at + element) * quant(y, qs_at + element);
+            sumi += quant(x, qs_at + @as(u32, @intCast(element))) *
+                quant(y, qs_at + @as(u32, @intCast(element)));
         }
         sumf += @as(f32, @floatFromInt(sumi)) *
             (float.f16_to_f32(delta(x)) * float.f16_to_f32(delta(y)));
@@ -67,8 +68,7 @@ pub fn dot_q2_0(row: []const u8, input: []const u8) f32 {
         const x = row[index * q2_0_block_bytes ..][0..q2_0_block_bytes];
         var sumi: f32 = 0.0;
         for (0..q2_0_parts) |part| {
-            const y = input[(index * q2_0_parts + part) * q8_0_block_bytes ..]
-            [0..q8_0_block_bytes];
+            const y = input[(index * q2_0_parts + part) * q8_0_block_bytes ..][0..q8_0_block_bytes];
             // One half-block's 32 products, exact in `i32`: each code is -1..2 and each input
             // quant -128..127, so the sum cannot pass 16,256.
             var sumi_block: i32 = 0;
@@ -76,7 +76,8 @@ pub fn dot_q2_0(row: []const u8, input: []const u8) f32 {
                 const pair: u8 = x[qs_at + part * (qk_8_0 / 4) + byte];
                 for (0..4) |shift_index| {
                     const code: i32 = @as(i32, (pair >> @intCast(2 * shift_index)) & 3) - 1;
-                    sumi_block += code * quant(y, qs_at + byte * 4 + shift_index);
+                    const element: u32 = @intCast(byte * 4 + shift_index);
+                    sumi_block += code * quant(y, qs_at + element);
                 }
             }
             sumi += float.f16_to_f32(delta(y)) * @as(f32, @floatFromInt(sumi_block));
@@ -87,7 +88,7 @@ pub fn dot_q2_0(row: []const u8, input: []const u8) f32 {
 }
 
 /// One stored quant of a block, read as the signed byte the format holds it in.
-fn quant(block: []const u8, at: usize) i32 {
+fn quant(block: []const u8, at: u32) i32 {
     assert(at < block.len); // Precondition: the quant lies in the block
     return @as(i32, @as(i8, @bitCast(block[at])));
 }
@@ -99,39 +100,45 @@ fn delta(block: []const u8) u16 {
 }
 
 /// Fixture byte, the rule the C probe that measured the expected values below generated with.
-fn stored(index: usize, seed: usize) u8 {
+fn stored(index: u32, seed: u32) u8 {
     return @as(u8, @truncate(31 * index + seed));
 }
 
 /// A block's stored delta bits: the seed for that block plus 0x0100 per block index, the rule the
 /// probe generated the expected values with.
-fn delta_bits(seed: usize, index: usize) u16 {
+fn delta_bits(seed: u32, index: u32) u16 {
     return @as(u16, @truncate(seed + 0x0100 * index)) & 0x7FFF;
 }
 
 /// One Q8_0 block of the fixture: a delta and 32 quants, or nothing at all when the block is dead.
-fn q8_0_block(seed: usize, index: usize, live: bool) [q8_0_block_bytes]u8 {
+fn q8_0_block(seed: u32, index: u32, live: bool) [q8_0_block_bytes]u8 {
     var block: [q8_0_block_bytes]u8 = @splat(0); // a block of zero bytes scales every term to zero
     if (!live) return block;
     std.mem.writeInt(u16, block[d_at..][0..2], delta_bits(seed, index), .little);
-    for (0..qk_8_0) |element| block[qs_at + element] = stored(element, seed);
+    for (0..qk_8_0) |element| block[qs_at + element] = stored(@intCast(element), seed);
     return block;
 }
 
 /// One Q2_0 block of the fixture: a delta and 16 bytes holding 64 two-bit codes.
-fn q2_0_block(index: usize, live: bool) [q2_0_block_bytes]u8 {
+fn q2_0_block(index: u32, live: bool) [q2_0_block_bytes]u8 {
     var block: [q2_0_block_bytes]u8 = @splat(0);
     if (!live) return block;
     std.mem.writeInt(u16, block[d_at..][0..2], delta_bits(0x3A00, index), .little);
-    for (0..qk_2_0 / 4) |element| block[qs_at + element] = stored(element, 11 + 37 * index);
+    for (0..qk_2_0 / 4) |element| {
+        block[qs_at + element] = stored(@intCast(element), 11 + 37 * index);
+    }
     return block;
 }
 
 /// A row of Q8_0 blocks, each one live or all zero, seeded by `seeds`.
-fn q8_0_row(comptime count: usize, live: [count]bool, seeds: [count]usize) [count * q8_0_block_bytes]u8 {
+fn q8_0_row(
+    comptime count: comptime_int,
+    live: [count]bool,
+    seeds: [count]u32,
+) [count * q8_0_block_bytes]u8 {
     var row: [count * q8_0_block_bytes]u8 = undefined;
     for (0..count) |index| {
-        const block = q8_0_block(seeds[index], index, live[index]);
+        const block = q8_0_block(seeds[index], @intCast(index), live[index]);
         @memcpy(row[index * q8_0_block_bytes ..][0..q8_0_block_bytes], &block);
     }
     return row;
@@ -141,7 +148,7 @@ fn q8_0_row(comptime count: usize, live: [count]bool, seeds: [count]usize) [coun
 fn q2_0_row(live: [3]bool) [3 * q2_0_block_bytes]u8 {
     var row: [3 * q2_0_block_bytes]u8 = undefined;
     for (0..3) |index| {
-        const block = q2_0_block(index, live[index]);
+        const block = q2_0_block(@intCast(index), live[index]);
         @memcpy(row[index * q2_0_block_bytes ..][0..q2_0_block_bytes], &block);
     }
     return row;
@@ -157,61 +164,76 @@ fn checksum(row: []const u8) u32 {
 const all_live = [_]bool{ true, true, true };
 const no_live = [_]bool{ false, false, false };
 const last_live = [_]bool{ false, false, true };
+const first_live = [_]bool{ true, false, false };
+const two_first_live = [_]bool{ true, true, false };
+const six_live = [_]bool{ true, true, true, true, true, true };
+const two_last_live = [_]bool{ false, false, false, false, true, true };
+const no_live_six = [_]bool{ false, false, false, false, false, false };
+
+/// A dot's value as the bits it is stored in, so an expected value is written as a hex literal.
+fn bits(value: f32) u32 {
+    return @bitCast(value);
+}
 
 // The seeds the probe seeded the fixture blocks with: three weight blocks and six input blocks, the
 // last of which cover two Q2_0 blocks each.
-const weight_seeds = [_]usize{ 0x3C00 + 11, 0x3C00 + 48, 0x3C00 + 85 };
-const input_seeds = [_]usize{ 0x3800 + 5, 0x3800 + 18, 0x3800 + 31 };
-const wide_input_seeds = [_]usize{ 0x3800 + 5, 0x3800 + 18, 0x3800 + 31, 0x3800 + 44, 0x3800 + 57, 0x3800 + 70 };
+const weight_seeds = [_]u32{ 0x3C0B, 0x3C30, 0x3C55 };
+const input_seeds = [_]u32{ 0x3805, 0x3812, 0x381F };
+const wide_input_seeds = [_]u32{ 0x3805, 0x3812, 0x381F, 0x382C, 0x3839, 0x3846 };
 
-test "one Q8_0 block, a row of two, a row of three and a row whose last block alone is live each answer ggml's dot" {
+test "one Q8_0 block, a row of two, a row of three, and a row whose last block alone is live" {
     const weights = q8_0_row(3, all_live, weight_seeds);
     const input = q8_0_row(3, all_live, input_seeds);
     assert(checksum(&weights) == 0x3177);
     assert(checksum(&input) == 0x2FD1);
+    // A Q8_0 quant that reads negative, so the dot's signed multiply is reached.
+    assert(quant(&input, qs_at + 4) == -127);
 
-    const one_w = q8_0_row(3, .{ true, false, false }, weight_seeds);
-    const one_i = q8_0_row(3, .{ true, false, false }, input_seeds);
-    assert(@as(u32, @bitCast(dot_q8_0(one_w[0..q8_0_block_bytes], one_i[0..q8_0_block_bytes]))) ==
-        0x47B1_E2EA);
-    const two_w = q8_0_row(3, .{ true, true, false }, weight_seeds);
-    const two_i = q8_0_row(3, .{ true, true, false }, input_seeds);
-    assert(@as(u32, @bitCast(dot_q8_0(two_w[0 .. 2 * q8_0_block_bytes],
-        two_i[0 .. 2 * q8_0_block_bytes]))) == 0x480D_4DBD);
-    assert(@as(u32, @bitCast(dot_q8_0(&weights, &input))) == 0x480C_CAED);
+    const one_w = q8_0_row(3, first_live, weight_seeds);
+    const one_i = q8_0_row(3, first_live, input_seeds);
+    assert(bits(dot_q8_0(one_w[0..q8_0_block_bytes], one_i[0..q8_0_block_bytes])) == 0x47B1_E2EA);
+    const two_w = q8_0_row(3, two_first_live, weight_seeds);
+    const two_i = q8_0_row(3, two_first_live, input_seeds);
+    assert(bits(dot_q8_0(two_w[0 .. 2 * q8_0_block_bytes], two_i[0 .. 2 * q8_0_block_bytes])) ==
+        0x480D_4DBD);
+    assert(bits(dot_q8_0(&weights, &input)) == 0x480C_CAED);
 
     // The last block of the row alone: the two blocks before it hold nothing.
     const last_w = q8_0_row(3, last_live, weight_seeds);
     const last_i = q8_0_row(3, last_live, input_seeds);
-    assert(@as(u32, @bitCast(dot_q8_0(&last_w, &last_i))) == 0xC402_CFBD);
+    assert(bits(dot_q8_0(&last_w, &last_i)) == 0xC402_CFBD);
     assert(dot_q8_0(&weights, &q8_0_row(3, no_live, input_seeds)) == 0.0);
     // A row of three blocks *is* the sum of its three one-block rows: a Q8_0 block scales its own
     // integer sum and adds it on, so no state travels from one block to the next. The K-quants of
     // `ops/vec_dot_q8_k.zig` carry eight integer lanes across blocks, and there the two differ.
-    assert(dot_q8_0(&weights, &input) ==
-        dot_q8_0(weights[0..q8_0_block_bytes], input[0..q8_0_block_bytes]) +
-        dot_q8_0(weights[q8_0_block_bytes .. 2 * q8_0_block_bytes],
-            input[q8_0_block_bytes .. 2 * q8_0_block_bytes]) +
-        dot_q8_0(weights[2 * q8_0_block_bytes ..], input[2 * q8_0_block_bytes ..]));
+    const middle_w = weights[q8_0_block_bytes .. 2 * q8_0_block_bytes]; // the middle block
+    const middle_i = input[q8_0_block_bytes .. 2 * q8_0_block_bytes]; // its own input block
+    const parts = dot_q8_0(weights[0..q8_0_block_bytes], input[0..q8_0_block_bytes]) +
+        dot_q8_0(middle_w, middle_i) +
+        dot_q8_0(weights[2 * q8_0_block_bytes ..], input[2 * q8_0_block_bytes ..]);
+    assert(bits(dot_q8_0(&weights, &input)) == bits(parts));
 }
 
-test "one Q2_0 block, a row of two, a row of three and a row whose last block alone is live each answer ggml's dot" {
+test "one Q2_0 block, a row of two, a row of three, and a row whose last block alone is live" {
     const weights = q2_0_row(all_live);
-    const input = q8_0_row(6, .{ true, true, true, true, true, true }, wide_input_seeds);
+    const input = q8_0_row(6, six_live, wide_input_seeds);
     assert(checksum(&weights) == 0x1749);
     assert(checksum(&input) == 0x61C0);
+    // One Q2_0 byte whose four 2-bit codes are all different (3, 1, 0, 2), so the packing of four
+    // codes to a byte and the -1 the format puts on each of them are both reached.
+    assert(weights[qs_at + 4] == 0x87);
+    assert(quant(&input, qs_at + 4) == -127);
 
-    const one_w = q2_0_row(.{ true, false, false });
-    assert(@as(u32, @bitCast(dot_q2_0(one_w[0..q2_0_block_bytes],
-        input[0 .. 2 * q8_0_block_bytes]))) == 0xC3F6_4440);
-    const two_w = q2_0_row(.{ true, true, false });
-    assert(@as(u32, @bitCast(dot_q2_0(two_w[0 .. 2 * q2_0_block_bytes],
-        input[0 .. 4 * q8_0_block_bytes]))) == 0x42F4_CA28);
-    assert(@as(u32, @bitCast(dot_q2_0(&weights, &input))) == 0xC404_3D1B);
+    const one_w = q2_0_row(first_live);
+    assert(bits(dot_q2_0(one_w[0..q2_0_block_bytes], input[0 .. 2 * q8_0_block_bytes])) ==
+        0xC3F6_4440);
+    const two_w = q2_0_row(two_first_live);
+    assert(bits(dot_q2_0(two_w[0 .. 2 * q2_0_block_bytes], input[0 .. 4 * q8_0_block_bytes])) ==
+        0x42F4_CA28);
+    assert(bits(dot_q2_0(&weights, &input)) == 0xC404_3D1B);
 
     const last_w = q2_0_row(last_live);
-    const last_i = q8_0_row(6, .{ false, false, false, false, true, true }, wide_input_seeds);
-    assert(@as(u32, @bitCast(dot_q2_0(&last_w, &last_i))) == 0xC422_D660);
-    assert(dot_q2_0(&weights, &q8_0_row(6, .{ false, false, false, false, false, false },
-        wide_input_seeds)) == 0.0);
+    const last_i = q8_0_row(6, two_last_live, wide_input_seeds);
+    assert(bits(dot_q2_0(&last_w, &last_i)) == 0xC422_D660);
+    assert(dot_q2_0(&weights, &q8_0_row(6, no_live_six, wide_input_seeds)) == 0.0);
 }

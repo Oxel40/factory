@@ -20,6 +20,16 @@ const unwritten = compare.unwritten;
 
 const Tensor = @import("ops").Tensor; // the tensor pair `matvec` is handed, from `src/ops.zig`
 const matvec = @import("ops").matvec; // the third op of the area: `src/ops/matvec.zig`
+// The eight `vec_dot` ports: `src/ops/vec_dot_q8_k.zig`, `src/ops/vec_dot_q8_0.zig` and
+// `src/ops/vec_dot_float.zig`.
+const dot_q4_k = @import("ops").dot_q4_k;
+const dot_q5_k = @import("ops").dot_q5_k;
+const dot_q6_k = @import("ops").dot_q6_k;
+const dot_q8_0 = @import("ops").dot_q8_0;
+const dot_q2_0 = @import("ops").dot_q2_0;
+const dot_f32 = @import("ops").dot_f32;
+const dot_f16 = @import("ops").dot_f16;
+const dot_bf16 = @import("ops").dot_bf16;
 // The 13 matvec cases of `matvec.bin` hold ggml's `row_count` values first and C's
 // `exact_dots` after them, and `src/ops/matvec.zig` runs that second arithmetic, so its output is
 // pinned bit against the second half.
@@ -507,4 +517,110 @@ test "the quantized input vector is not the vector itself, except where ggml kee
     try std.testing.expectEqual(shared.len, rms_norm_vector.len); // the same width, other values
     try std.testing.expect(!std.mem.eql(u8, shared, rms_norm_vector));
     try std.testing.expect(!std.mem.eql(u8, shared, swiglu_vector));
+}
+
+/// Test helper: the dot of one weight format, applied to one row of operand `a` and the case's
+/// `vec_dot` row. `null` for the five formats of the file whose dot is elsewhere.
+fn case_dot(kind: TensorType, row: []const u8, input: []const u8) ?f32 {
+    return switch (kind) {
+        .q4_k => dot_q4_k(row, input),
+        .q5_k => dot_q5_k(row, input),
+        .q6_k => dot_q6_k(row, input),
+        .q8_0 => dot_q8_0(row, input),
+        .q2_0 => dot_q2_0(row, input),
+        .f32 => dot_f32(row, input),
+        .f16 => dot_f16(row, input),
+        .bf16 => dot_bf16(row, input),
+        else => null, // iq3_s, iq4_xs, iq4_nl, iq3_xxs and iq2_s wait for their own dot
+    };
+}
+
+/// Test helper: the index of a dotted format in `case_dot`'s switch order, or `null` for a format
+/// the task does not dot. Units: positions in `vec_dot_ids`.
+fn dotted_index(kind: TensorType) ?u32 {
+    return switch (kind) {
+        .q4_k => 0,
+        .q5_k => 1,
+        .q6_k => 2,
+        .q8_0 => 3,
+        .q2_0 => 4,
+        .f32 => 5,
+        .f16 => 6,
+        .bf16 => 7,
+        else => null,
+    };
+}
+
+/// Test helper: the `vec_dot_type` id the case of each dotted format must hold, in `dotted_index`'s
+/// order: a Q8_K row under the three K-quants, a Q8_0 row under Q8_0 and Q2_0, and operand b itself
+/// under the three float formats.
+const vec_dot_ids = [_]u32{
+    sample.q8_k_type_id, sample.q8_k_type_id, sample.q8_k_type_id, 8, 8, 0, 1, 30,
+};
+
+/// Test helper: the bytes one `vec_dot` row of `elements` elements holds in the type `id` names.
+/// Q8_K is a `vec_dot_type` and never a tensor type, so its block sizes come from `q8_k_blocks`.
+fn vec_dot_row_bytes(id: u32, elements: u32) !u64 {
+    if (id == sample.q8_k_type_id) {
+        const blocks: u64 = @divExact(@as(u64, elements), q8_k_blocks.block_elements);
+        return blocks * q8_k_blocks.block_bytes;
+    }
+    return quant.row_bytes(try quant.from_u32(id), elements);
+}
+
+comptime {
+    assert(vec_dot_ids.len == 8); // one entry per arm of `case_dot`
+    assert(q8_k_blocks.block_bytes == 4 + 256 + 32); // sizeof(block_q8_K) of `ggml-common.h`
+}
+
+test "each new dot answers the ggml half of its matvec case bit for bit, row by row" {
+    const file = files[1];
+    var position: u64 = 0;
+    var dotted_cases: u32 = 0;
+    var other_cases: u32 = 0; // the formats whose dot is later work
+    var dotted_rows: u32 = 0;
+    var rows_of_format: [vec_dot_ids.len]u32 = @splat(0);
+    var walk = try sample.Cases.init(file.bytes, file.kind);
+    while (try walk.next()) |one| {
+        const at = matvec_sections(file.bytes, position, one);
+        const which = dotted_index(one.tensor_type);
+        if (which == null) {
+            other_cases += 1;
+        } else {
+            dotted_cases += 1;
+            const format: u32 = which.?;
+            assert(one.vec_dot_type_id == vec_dot_ids[format]); // the row its dot reads
+            // The preconditions the dots assert for: operand `a` is a whole number of rows of whole
+            // blocks of the case's type, and the `vec_dot` section is one row of the input type.
+            const row_bytes: u64 = @divExact(one.tensor_bytes, one.row_count);
+            try std.testing.expectEqual(
+                try quant.row_bytes(one.tensor_type, one.vector_elements),
+                row_bytes,
+            );
+            try std.testing.expectEqual(
+                try vec_dot_row_bytes(one.vec_dot_type_id, one.vector_elements),
+                at.vec_dot.len,
+            );
+            for (0..one.row_count) |row| {
+                const made = case_dot(
+                    one.tensor_type,
+                    at.a[row * row_bytes ..][0..row_bytes],
+                    at.vec_dot,
+                ).?;
+                const want = f32_at(at.ggml, row * sample.f32_bytes_per_element);
+                // ggml quantized operand b to this very section before it multiplied, so its row is
+                // this dot's value, not an approximation of it.
+                try std.testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(made)));
+                try std.testing.expect(@as(u32, @bitCast(made)) != 0xFFFF_FFFF);
+                rows_of_format[format] += 1;
+                dotted_rows += 1;
+            }
+        }
+        position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
+            one.vec_dot_bytes + one.output_bytes;
+    }
+    try std.testing.expectEqual(@as(u32, 8), dotted_cases); // eight of the thirteen formats
+    try std.testing.expectEqual(@as(u32, 5), other_cases); // the five that wait for their dot
+    try std.testing.expectEqual(@as(u32, 128), dotted_rows); // 8 formats, 16 rows each
+    for (rows_of_format) |rows| try std.testing.expectEqual(@as(u32, 16), rows);
 }
