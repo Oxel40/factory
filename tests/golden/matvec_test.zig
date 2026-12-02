@@ -519,36 +519,27 @@ test "the quantized input vector is not the vector itself, except where ggml kee
     try std.testing.expect(!std.mem.eql(u8, shared, swiglu_vector));
 }
 
-/// Test helper: the dot of one weight format, applied to one row of operand `a` and the case's
-/// `vec_dot` row. `null` for the five formats of the file whose dot is elsewhere.
-fn case_dot(kind: TensorType, row: []const u8, input: []const u8) ?f32 {
-    return switch (kind) {
-        .q4_k => dot_q4_k(row, input),
-        .q5_k => dot_q5_k(row, input),
-        .q6_k => dot_q6_k(row, input),
-        .q8_0 => dot_q8_0(row, input),
-        .q2_0 => dot_q2_0(row, input),
-        .f32 => dot_f32(row, input),
-        .f16 => dot_f16(row, input),
-        .bf16 => dot_bf16(row, input),
-        else => null, // iq3_s, iq4_xs, iq4_nl, iq3_xxs and iq2_s wait for their own dot
-    };
-}
+/// Test helper: the eight formats with a dot here, in `vec_dot_ids`' order, each with the
+/// dot that reads a `vec_dot` row of the type that order's `vec_dot_type` names.
+const dotted_formats = [_]struct {
+    format: TensorType,
+    dot: *const fn (row: []const u8, input: []const u8) f32,
+}{
+    .{ .format = .q4_k, .dot = dot_q4_k },
+    .{ .format = .q5_k, .dot = dot_q5_k },
+    .{ .format = .q6_k, .dot = dot_q6_k },
+    .{ .format = .q8_0, .dot = dot_q8_0 },
+    .{ .format = .q2_0, .dot = dot_q2_0 },
+    .{ .format = .f32, .dot = dot_f32 },
+    .{ .format = .f16, .dot = dot_f16 },
+    .{ .format = .bf16, .dot = dot_bf16 },
+};
 
-/// Test helper: the index of a dotted format in `case_dot`'s switch order, or `null` for a format
-/// the task does not dot. Units: positions in `vec_dot_ids`.
+/// Test helper: the entry of `dotted_formats` for a format with a dot here, or null for one
+/// whose dot is later work. Units: positions in `vec_dot_ids`.
 fn dotted_index(kind: TensorType) ?u32 {
-    return switch (kind) {
-        .q4_k => 0,
-        .q5_k => 1,
-        .q6_k => 2,
-        .q8_0 => 3,
-        .q2_0 => 4,
-        .f32 => 5,
-        .f16 => 6,
-        .bf16 => 7,
-        else => null,
-    };
+    for (dotted_formats, 0..) |entry, index| if (entry.format == kind) return @intCast(index);
+    return null;
 }
 
 /// Test helper: the `vec_dot_type` id the case of each dotted format must hold, in `dotted_index`'s
@@ -561,15 +552,17 @@ const vec_dot_ids = [_]u32{
 /// Test helper: the bytes one `vec_dot` row of `elements` elements holds in the type `id` names.
 /// Q8_K is a `vec_dot_type` and never a tensor type, so its block sizes come from `q8_k_blocks`.
 fn vec_dot_row_bytes(id: u32, elements: u32) !u64 {
-    if (id == sample.q8_k_type_id) {
-        const blocks: u64 = @divExact(@as(u64, elements), q8_k_blocks.block_elements);
-        return blocks * q8_k_blocks.block_bytes;
-    }
+    if (id == sample.q8_k_type_id) return q8_k_row_bytes(elements);
     return quant.row_bytes(try quant.from_u32(id), elements);
 }
 
+/// Bytes of a Q8_K row of `elements` elements: whole super-blocks, 292 bytes each.
+fn q8_k_row_bytes(elements: u32) u64 {
+    return @divExact(elements, q8_k_blocks.block_elements) * q8_k_blocks.block_bytes;
+}
+
 comptime {
-    assert(vec_dot_ids.len == 8); // one entry per arm of `case_dot`
+    assert(vec_dot_ids.len == dotted_formats.len); // one id per format with a dot here
     assert(q8_k_blocks.block_bytes == 4 + 256 + 32); // sizeof(block_q8_K) of `ggml-common.h`
 }
 
@@ -589,7 +582,7 @@ test "each new dot answers the ggml half of its matvec case bit for bit, row by 
         } else {
             dotted_cases += 1;
             const format: u32 = which.?;
-            assert(one.vec_dot_type_id == vec_dot_ids[format]); // the row its dot reads
+            assert(one.vec_dot_type_id == vec_dot_ids[@intCast(format)]); // the row its dot reads
             // The preconditions the dots assert for: operand `a` is a whole number of rows of whole
             // blocks of the case's type, and the `vec_dot` section is one row of the input type.
             const row_bytes: u64 = @divExact(one.tensor_bytes, one.row_count);
@@ -602,17 +595,16 @@ test "each new dot answers the ggml half of its matvec case bit for bit, row by 
                 at.vec_dot.len,
             );
             for (0..one.row_count) |row| {
-                const made = case_dot(
-                    one.tensor_type,
+                const made = dotted_formats[@intCast(format)].dot(
                     at.a[row * row_bytes ..][0..row_bytes],
                     at.vec_dot,
-                ).?;
+                );
                 const want = f32_at(at.ggml, row * sample.f32_bytes_per_element);
                 // ggml quantized operand b to this very section before it multiplied, so its row is
                 // this dot's value, not an approximation of it.
                 try std.testing.expectEqual(@as(u32, @bitCast(want)), @as(u32, @bitCast(made)));
                 try std.testing.expect(@as(u32, @bitCast(made)) != 0xFFFF_FFFF);
-                rows_of_format[format] += 1;
+                rows_of_format[@intCast(format)] += 1;
                 dotted_rows += 1;
             }
         }

@@ -40,6 +40,7 @@ pub fn dot_f32(row: []const u8, input: []const u8) f32 {
         const at = index * f32_element_bytes;
         const x: f32 = @bitCast(std.mem.readInt(u32, row[at..][0..4], .little));
         const y: f32 = @bitCast(std.mem.readInt(u32, input[at..][0..4], .little));
+        assert(std.math.isFinite(x) and std.math.isFinite(y)); // the fixture holds no inf or NaN
         sum += @as(f64, x * y);
     }
     return @floatCast(sum);
@@ -56,6 +57,7 @@ pub fn dot_f16(row: []const u8, input: []const u8) f32 {
         const at = index * half_element_bytes;
         const x: f32 = float.f16_to_f32(std.mem.readInt(u16, row[at..][0..2], .little));
         const y: f32 = float.f16_to_f32(std.mem.readInt(u16, input[at..][0..2], .little));
+        assert(std.math.isFinite(x) and std.math.isFinite(y)); // the fixture holds no inf or NaN
         sum += @as(f64, x * y);
     }
     return @floatCast(sum);
@@ -72,6 +74,7 @@ pub fn dot_bf16(row: []const u8, input: []const u8) f32 {
         const at = index * half_element_bytes;
         const x: f32 = float.bf16_to_f32(std.mem.readInt(u16, row[at..][0..2], .little));
         const y: f32 = float.bf16_to_f32(std.mem.readInt(u16, input[at..][0..2], .little));
+        assert(std.math.isFinite(x) and std.math.isFinite(y)); // the fixture holds no inf or NaN
         sum += @as(f64, x * y);
     }
     return @floatCast(sum);
@@ -103,6 +106,11 @@ fn f32_row(first: u32) [row_elements * f32_element_bytes]u8 {
         const bits = f32_bits(first + @as(u32, @intCast(index)));
         std.mem.writeInt(u32, row[index * f32_element_bytes ..][0..4], bits, .little);
     }
+    // The rule's sign alternates with the element index: the first element stored here carries the
+    // sign of `first`, and its neighbour carries the other one.
+    const odd = first & 1 == 1;
+    assert(row[f32_element_bytes - 1] & 0x80 == (if (odd) @as(u8, 0x80) else 0));
+    assert(row[2 * f32_element_bytes - 1] & 0x80 == (if (odd) @as(u8, 0) else 0x80));
     return row;
 }
 
@@ -114,6 +122,11 @@ fn half_row(format: Half, first: u32) [row_elements * half_element_bytes]u8 {
         const bits = half_bits(format, first + @as(u32, @intCast(index)));
         std.mem.writeInt(u16, row[at..][0..2], bits, .little);
     }
+    // The rule's sign alternates with the element index: the first element stored here carries the
+    // sign of `first`, and its neighbour carries the other one.
+    const odd = first & 1 == 1;
+    assert(row[half_element_bytes - 1] & 0x80 == (if (odd) @as(u8, 0x80) else 0));
+    assert(row[2 * half_element_bytes - 1] & 0x80 == (if (odd) @as(u8, 0) else 0x80));
     return row;
 }
 
@@ -127,6 +140,10 @@ fn last_only(
     @memset(out, 0);
     const at = row.len - element_bytes;
     @memcpy(out[at..][0..element_bytes], row[at..]);
+    // Only the last element is left standing: everything before it in the row is zero, and the tail
+    // is the row's own bytes.
+    assert(checksum(out[0..at]) == 0);
+    assert(std.mem.eql(u8, out[at..][0..element_bytes], row[at..]));
     return out[0..row.len];
 }
 
@@ -136,6 +153,9 @@ fn zero_row(
     out: *[row_elements * f32_element_bytes]u8,
 ) []const u8 {
     @memset(out, 0);
+    // The row is all zeros, and the scratch is wide enough for the widest format that asks for it.
+    assert(checksum(out[0 .. row_elements * element_bytes]) == 0);
+    assert(row_elements * element_bytes <= out.len);
     return out[0 .. row_elements * element_bytes];
 }
 

@@ -44,12 +44,14 @@ pub fn dot_q8_0(row: []const u8, input: []const u8) f32 {
     for (0..blocks) |index| {
         const x = row[index * q8_0_block_bytes ..][0..q8_0_block_bytes];
         const y = input[index * q8_0_block_bytes ..][0..q8_0_block_bytes];
+        assert(x.len == q8_0_block_bytes and y.len == q8_0_block_bytes); // one block of each
         // A block's 32 products are exact in `i32`: 32 * 127 * 127 is 516,098.
         var sumi: i32 = 0;
         for (0..qk_8_0) |element| {
             sumi += quant(x, qs_at + @as(u32, @intCast(element))) *
                 quant(y, qs_at + @as(u32, @intCast(element)));
         }
+        assert(sumi >= -516_098 and sumi <= 516_098); // 32 products of two signed bytes
         sumf += @as(f32, @floatFromInt(sumi)) *
             (float.f16_to_f32(delta(x)) * float.f16_to_f32(delta(y)));
     }
@@ -66,6 +68,7 @@ pub fn dot_q2_0(row: []const u8, input: []const u8) f32 {
     var sumf: f32 = 0.0;
     for (0..blocks) |index| {
         const x = row[index * q2_0_block_bytes ..][0..q2_0_block_bytes];
+        assert(x.len == q2_0_block_bytes); // one block of weights
         var sumi: f32 = 0.0;
         for (0..q2_0_parts) |part| {
             const y = input[(index * q2_0_parts + part) * q8_0_block_bytes ..][0..q8_0_block_bytes];
@@ -76,10 +79,12 @@ pub fn dot_q2_0(row: []const u8, input: []const u8) f32 {
                 const pair: u8 = x[qs_at + part * (qk_8_0 / 4) + byte];
                 for (0..4) |shift_index| {
                     const code: i32 = @as(i32, (pair >> @intCast(2 * shift_index)) & 3) - 1;
+                    assert(code >= -1 and code <= 2); // the four values a 2-bit code stands for
                     const element: u32 = @intCast(byte * 4 + shift_index);
                     sumi_block += code * quant(y, qs_at + element);
                 }
             }
+            assert(sumi_block >= -16_256 and sumi_block <= 16_256); // the bound of the comment
             sumi += float.f16_to_f32(delta(y)) * @as(f32, @floatFromInt(sumi_block));
         }
         sumf += float.f16_to_f32(delta(x)) * sumi;
@@ -116,6 +121,9 @@ fn q8_0_block(seed: u32, index: u32, live: bool) [q8_0_block_bytes]u8 {
     if (!live) return block;
     std.mem.writeInt(u16, block[d_at..][0..2], delta_bits(seed, index), .little);
     for (0..qk_8_0) |element| block[qs_at + element] = stored(@intCast(element), seed);
+    // The two fields of a live block: a normal, positive f16 delta, and quants that step by 31.
+    assert(delta_bits(seed, index) & 0x7C00 != 0);
+    assert(block[qs_at + 1] -% block[qs_at] == 31);
     return block;
 }
 
@@ -127,6 +135,9 @@ fn q2_0_block(index: u32, live: bool) [q2_0_block_bytes]u8 {
     for (0..qk_2_0 / 4) |element| {
         block[qs_at + element] = stored(@intCast(element), 11 + 37 * index);
     }
+    // The two fields of a live block: a normal, positive f16 delta, and code bytes that step by 31.
+    assert(delta_bits(0x3A00, index) & 0x7C00 != 0);
+    assert(block[qs_at + 1] -% block[qs_at] == 31);
     return block;
 }
 
@@ -141,6 +152,12 @@ fn q8_0_row(
         const block = q8_0_block(seeds[index], @intCast(index), live[index]);
         @memcpy(row[index * q8_0_block_bytes ..][0..q8_0_block_bytes], &block);
     }
+    // The row is its blocks end to end, which is the layout the dots slice by slice.
+    const first_block = q8_0_block(seeds[0], 0, live[0]);
+    assert(std.mem.eql(u8, row[0..q8_0_block_bytes], &first_block));
+    const last = (count - 1) * q8_0_block_bytes;
+    const last_block = q8_0_block(seeds[count - 1], @intCast(count - 1), live[count - 1]);
+    assert(std.mem.eql(u8, row[last..], &last_block));
     return row;
 }
 
@@ -151,6 +168,11 @@ fn q2_0_row(live: [3]bool) [3 * q2_0_block_bytes]u8 {
         const block = q2_0_block(@intCast(index), live[index]);
         @memcpy(row[index * q2_0_block_bytes ..][0..q2_0_block_bytes], &block);
     }
+    // The row is its blocks end to end, which is the layout the dots slice by slice.
+    const first_block = q2_0_block(0, live[0]);
+    assert(std.mem.eql(u8, row[0..q2_0_block_bytes], &first_block));
+    const last_block = q2_0_block(2, live[2]);
+    assert(std.mem.eql(u8, row[2 * q2_0_block_bytes ..], &last_block));
     return row;
 }
 
@@ -188,6 +210,9 @@ test "one Q8_0 block, a row of two, a row of three, and a row whose last block a
     assert(checksum(&input) == 0x2FD1);
     // A Q8_0 quant that reads negative, so the dot's signed multiply is reached.
     assert(quant(&input, qs_at + 4) == -127);
+    // The stored delta keeps every bit but the f16 sign bit: 0x4000 is a magnitude bit, and a mask
+    // that cut the field to 14 bits would answer 0x3C0B here.
+    assert(delta_bits(0x7C0B, 0) == 0x7C0B);
 
     const one_w = q8_0_row(3, first_live, weight_seeds);
     const one_i = q8_0_row(3, first_live, input_seeds);
@@ -203,6 +228,8 @@ test "one Q8_0 block, a row of two, a row of three, and a row whose last block a
     const last_i = q8_0_row(3, last_live, input_seeds);
     assert(bits(dot_q8_0(&last_w, &last_i)) == 0xC402_CFBD);
     assert(dot_q8_0(&weights, &q8_0_row(3, no_live, input_seeds)) == 0.0);
+    // The mirror: a weight row with no live block answers zero against a row of live input blocks.
+    assert(dot_q8_0(&q8_0_row(3, no_live, weight_seeds), &input) == 0.0);
     // A row of three blocks *is* the sum of its three one-block rows: a Q8_0 block scales its own
     // integer sum and adds it on, so no state travels from one block to the next. The K-quants of
     // `ops/vec_dot_q8_k.zig` carry eight integer lanes across blocks, and there the two differ.
@@ -236,4 +263,7 @@ test "one Q2_0 block, a row of two, a row of three, and a row whose last block a
     const last_i = q8_0_row(6, two_last_live, wide_input_seeds);
     assert(bits(dot_q2_0(&last_w, &last_i)) == 0xC422_D660);
     assert(dot_q2_0(&weights, &q8_0_row(6, no_live_six, wide_input_seeds)) == 0.0);
+    // The mirror: a weight row whose blocks are all dead answers zero against a row of live input
+    // blocks, where the two halves of every dead block are multiplied by live quants.
+    assert(dot_q2_0(&q2_0_row(no_live), &input) == 0.0);
 }

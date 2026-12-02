@@ -94,6 +94,7 @@ pub fn dot_q4_k(row: []const u8, input: []const u8) f32 {
     for (0..blocks) |index| {
         const x = row[index * q4_k_block_bytes ..][0..q4_k_block_bytes];
         const y = input[index * q8_k_block_bytes ..][0..q8_k_block_bytes];
+        assert(x.len == q4_k_block_bytes and y.len == q8_k_block_bytes); // one block of each
         const pair = scale_min(x[q4_k_scales_at..][0..scale_min_bytes]);
         const aux = accumulate(nibbles(x[q4_k_qs_at..][0 .. qk_k / 2]), quants(y), pair[0]);
         const delta = f32_at(y, q8_k_d_at);
@@ -118,6 +119,7 @@ pub fn dot_q5_k(row: []const u8, input: []const u8) f32 {
     for (0..blocks) |index| {
         const x = row[index * q5_k_block_bytes ..][0..q5_k_block_bytes];
         const y = input[index * q8_k_block_bytes ..][0..q8_k_block_bytes];
+        assert(x.len == q5_k_block_bytes and y.len == q8_k_block_bytes); // one block of each
         const pair = scale_min(x[q5_k_scales_at..][0..scale_min_bytes]);
         const aux = accumulate(
             nibbles_with_fifth_bit(x[q5_k_qs_at..][0 .. qk_k / 2], x[q5_k_qh_at..][0 .. qk_k / 8]),
@@ -146,6 +148,7 @@ pub fn dot_q6_k(row: []const u8, input: []const u8) f32 {
     for (0..blocks) |index| {
         const x = row[index * q6_k_block_bytes ..][0..q6_k_block_bytes];
         const y = input[index * q8_k_block_bytes ..][0..q8_k_block_bytes];
+        assert(x.len == q6_k_block_bytes and y.len == q8_k_block_bytes); // one block of each
         const aux = accumulate_signed(
             six_bit_codes(x[q6_k_ql_at..][0 .. qk_k / 2], x[q6_k_qh_at..][0 .. qk_k / 4]),
             quants(y),
@@ -166,6 +169,9 @@ fn nibbles(qs: *const [qk_k / 2]u8) [qk_k]i8 {
         for (0..32) |index| {
             codes[part * 64 + index] = @bitCast(qs[part * 32 + index] & 0x0F);
             codes[part * 64 + 32 + index] = @bitCast(qs[part * 32 + index] >> 4);
+            // Each unpacked code is one nibble of the block, so it lands in the format's range.
+            assert(codes[part * 64 + index] >= 0 and codes[part * 64 + index] <= 15);
+            assert(codes[part * 64 + 32 + index] >= 0 and codes[part * 64 + 32 + index] <= 15);
         }
     }
     return codes;
@@ -178,7 +184,7 @@ fn nibbles_with_fifth_bit(qs: *const [qk_k / 2]u8, qh: *const [qk_k / 8]u8) [qk_
     var codes: [qk_k]i8 = undefined;
     for (0..qk_k / 64) |part| {
         for (0..32) |index| {
-            const low_bit: u8 = if ((qh[index] & (@as(u8, 1) << @intCast(part * 2 + 0))) != 0)
+            const low_bit: u8 = if ((qh[index] & (@as(u8, 1) << @intCast(part * 2))) != 0)
                 16
             else
                 0;
@@ -186,8 +192,13 @@ fn nibbles_with_fifth_bit(qs: *const [qk_k / 2]u8, qh: *const [qk_k / 8]u8) [qk_
                 16
             else
                 0;
+            assert(low_bit == 0 or low_bit == 16); // one 5th bit, at the bit the format puts it
             codes[part * 64 + index] = @bitCast((qs[part * 32 + index] & 0x0F) | low_bit);
             codes[part * 64 + 32 + index] = @bitCast((qs[part * 32 + index] >> 4) | high_bit);
+            // A nibble plus one bit from `qh` is a 5-bit code: a fifth bit read from another
+            // position, or a nibble read without its mask, leaves that range.
+            assert(codes[part * 64 + index] >= 0 and codes[part * 64 + index] <= 31);
+            assert(codes[part * 64 + 32 + index] >= 0 and codes[part * 64 + 32 + index] <= 31);
         }
     }
     return codes;
@@ -202,8 +213,8 @@ fn six_bit_codes(ql: *const [qk_k / 2]u8, qh: *const [qk_k / 4]u8) [qk_k]i8 {
             const low = ql[part * 64 + index];
             const high = ql[part * 64 + 32 + index];
             const flags = qh[part * 32 + index];
-            codes[part * 128 + index + 0] = @as(i8, @bitCast(
-                (low & 0x0F) | (@as(u8, (flags >> 0) & 3) << 4),
+            codes[part * 128 + index] = @as(i8, @bitCast(
+                (low & 0x0F) | (@as(u8, flags & 3) << 4),
             )) -% 32;
             codes[part * 128 + index + 32] = @as(i8, @bitCast(
                 (high & 0x0F) | (@as(u8, (flags >> 2) & 3) << 4),
@@ -214,6 +225,10 @@ fn six_bit_codes(ql: *const [qk_k / 2]u8, qh: *const [qk_k / 4]u8) [qk_k]i8 {
             codes[part * 128 + index + 96] = @as(i8, @bitCast(
                 (high >> 4) | (@as(u8, (flags >> 6) & 3) << 4),
             )) -% 32;
+            // Two packed 6-bit codes minus 32, so every code of the block is in the range the
+            // reference's `int8_t` array holds.
+            assert(codes[part * 128 + index] >= -32 and codes[part * 128 + index] <= 31);
+            assert(codes[part * 128 + index + 96] >= -32 and codes[part * 128 + index + 96] <= 31);
         }
     }
     return codes;
@@ -263,11 +278,13 @@ fn accumulate(codes: [qk_k]i8, q8: [qk_k]i8, scales: [sub_blocks]u8) [lanes]i64 
     var aux: [lanes]i64 = @splat(0);
     for (0..sub_blocks) |sub| {
         const scale: i64 = scales[sub];
+        assert(scale <= 63); // a sub-block scale, unpacked by `scale_min` from a 6-bit field
         for (0..32) |index| {
             const at = sub * 32 + index;
             aux[index % lanes] += scale * (@as(i64, q8[at]) * @as(i64, codes[at]));
         }
     }
+    for (aux) |lane| assert(lane <= 16_078_752 and lane >= -16_078_752); // one super-block's total
     return aux;
 }
 
@@ -277,11 +294,14 @@ fn accumulate_signed(codes: [qk_k]i8, q8: [qk_k]i8, scales: [groups]i8) [lanes]i
     var aux: [lanes]i64 = @splat(0);
     for (0..groups) |group| {
         const scale: i64 = scales[group];
+        assert(scale >= -128 and scale <= 127); // a Q6_K scale, stored as a signed byte
+        assert(codes[group * 16] >= -32 and codes[group * 16] <= 31); // a 6-bit code, minus 32
         for (0..16) |index| {
             const at = group * 16 + index;
             aux[index % lanes] += scale * (@as(i64, q8[at]) * @as(i64, codes[at]));
         }
     }
+    for (aux) |lane| assert(lane <= 32_503_808 and lane >= -32_503_808); // one super-block's total
     return aux;
 }
 
@@ -296,8 +316,11 @@ fn min_sum(block: *const [q8_k_block_bytes]u8, mins: [sub_blocks]u8) i32 {
             block[q8_k_bsums_at + group * 2 ..][0..2],
             .little,
         );
+        assert(mins[group / 2] <= 63); // a 6-bit min of `scale_min`
+        assert(stored >= -2032 and stored <= 2032); // a stored sum of 16 quants of +/-127
         sumi += @as(i32, stored) * @as(i32, mins[group / 2]);
     }
+    assert(sumi >= -2_048_256 and sumi <= 2_048_256); // the bound the reference's `int` holds
     return sumi;
 }
 
@@ -345,6 +368,9 @@ fn q8_k_block(index: u32, live: bool) [q8_k_block_bytes]u8 {
         }
         std.mem.writeInt(i16, block[q8_k_bsums_at + group * 2 ..][0..2], sum, .little);
     }
+    // The fields the dot reads: a positive f32 delta, and quants that step by 31 through the block.
+    assert(f32_at(&block, q8_k_d_at) > 0.0);
+    assert(block[q8_k_qs_at + 1] -% block[q8_k_qs_at] == 31);
     return block;
 }
 
@@ -359,6 +385,9 @@ fn q4_k_block(index: u32, live: bool) [q4_k_block_bytes]u8 {
     }
     std.mem.writeInt(u16, block[q4_k_d_at..][0..2], delta_bits(0x2C00, index), .little);
     std.mem.writeInt(u16, block[q4_k_dmin_at..][0..2], delta_bits(0x1A00, index), .little);
+    // Both stored halves are normal, positive f16s, and the codes step by 31 through the block.
+    assert(half_at(&block, q4_k_d_at) & 0x7C00 != 0);
+    assert(block[q4_k_qs_at + 1] -% block[q4_k_qs_at] == 31);
     return block;
 }
 
@@ -376,6 +405,9 @@ fn q5_k_block(index: u32, live: bool) [q5_k_block_bytes]u8 {
     }
     std.mem.writeInt(u16, block[q5_k_d_at..][0..2], delta_bits(0x3400, index), .little);
     std.mem.writeInt(u16, block[q5_k_dmin_at..][0..2], delta_bits(0x1600, index), .little);
+    // Both stored halves are normal, positive f16s, and the codes step by 31 through the block.
+    assert(half_at(&block, q5_k_d_at) & 0x7C00 != 0);
+    assert(block[q5_k_qs_at + 1] -% block[q5_k_qs_at] == 31);
     return block;
 }
 
@@ -392,6 +424,9 @@ fn q6_k_block(index: u32, live: bool) [q6_k_block_bytes]u8 {
         block[q6_k_scales_at + element] = fixture_byte(@intCast(element), seed + 200);
     }
     std.mem.writeInt(u16, block[q6_k_d_at..][0..2], delta_bits(0x3900, index), .little);
+    // The stored half is a normal, positive f16, and the low codes step by 31 through the block.
+    assert(half_at(&block, q6_k_d_at) & 0x7C00 != 0);
+    assert(block[q6_k_ql_at + 1] -% block[q6_k_ql_at] == 31);
     return block;
 }
 
@@ -423,6 +458,10 @@ fn row_of_live(
         const block = make(@intCast(index), live[index]);
         @memcpy(row[index * bytes ..][0..bytes], &block);
     }
+    // The row is its blocks end to end, which is the layout the dots slice by slice.
+    assert(std.mem.eql(u8, row[0..bytes], &make(0, live[0])));
+    const last = (blocks - 1) * bytes;
+    assert(std.mem.eql(u8, row[last..], &make(@intCast(blocks - 1), live[blocks - 1])));
     return row;
 }
 
@@ -453,6 +492,9 @@ test "one Q4_K block, a row of two, a row of three, and a row whose last block a
     // dot's signed multiply is reached, and a sub-block min that is not zero, so the min term is.
     assert(@as(i8, @bitCast(input[q8_k_qs_at + 4])) == -127);
     assert(scale_min(weights[q4_k_scales_at..][0..scale_min_bytes])[1][0] == 14);
+    // The stored delta of a K-quant block keeps every bit but the f16 sign bit: 0x4000 is a
+    // magnitude bit, and a mask of 14 bits would answer 0x3C00 for a seed of 0x7C00.
+    assert(delta_bits(0x7C00, 0) == 0x7C00);
 
     const one_w = row_of_live(q4_k_block_bytes, 3, q4_k_block, one_live);
     const one_i = row_of_live(q8_k_block_bytes, 3, q8_k_block, one_live);

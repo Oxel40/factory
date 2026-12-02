@@ -3,3 +3,5 @@
 - 17:16:46Z round 1: plan.md fails 1 document check(s): every number in the fitness-prediction block equals the base tree's (the last row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the change applied, and paste what it prints
 - 17:18:38Z round 1: fitness gates failed
 - 18:49:41Z round 2: fitness gates failed
+- 20:17:30Z round 3: fitness gates pass
+- 20:44:47Z round 3: evaluator verdict REVISE
