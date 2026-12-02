@@ -102,13 +102,16 @@ spent without being measured or evaluated.
   guard is pinned anyway is a second claim, and it goes false when no fixture makes that guard *false* —
   T-079's arm-2 claim named a fixture where the conjunct was true, and the evaluator's plant dropping that
   conjunct outright survived (`boundary` `<` → `<=` is all the tool plants there).
-- When the task moves a case from refused to supported — a new switch arm, a new table entry — the
-  *prose* that used its refusal as an example goes false too, wherever it sits: grep the case's name
-  through `src/ tests/` and re-read every comment that calls it unsupported, not just the code beside
-  it. T-032 added the `.q4_k` and `.q5_k` arms and updated the refusal table, the empty-row list and
-  the case count, but left `dequantize.zig:151` saying a dispatch above the size check "would answer
-  `UnsupportedTensorType` here" about `.q4_k` — which now has an arm and would assert — and that one
-  line queued a whole nits-follow-up task.
+- When your change alters a **rule** — a case moves from refused to supported, a new switch arm, a
+  table entry, a seed stream, a count — the *prose* that states the old rule goes false wherever it
+  sits, including the document your generator prints: grep the rule's words through `src/ tests/`,
+  re-read every comment and every heredoc sentence that states it, regenerate, and needle the new
+  sentence. T-032 added the `.q4_k` and `.q5_k` arms and left `dequantize.zig:151` saying a dispatch
+  above the size check "would answer `UnsupportedTensorType` here" about `.q4_k` — which now has an
+  arm and would assert — and that one line queued a whole nits-follow-up task. T-134 moved operand b to a per-row
+  `vector_stream` and left `tests/golden/ops/README.md` printing `rng_seed + case_index + case_count`
+  for 11 of its 15 rows: a deviation is not finished until the sentence the generator prints matches
+  it.
 - A plan appendix applied by `git apply` still puts your name on every comment in it: re-derive each claim about a
   boundary, a count or a set the change grows exactly as you re-derive your own. T-051's implementer caught two
   plan-dictated false facts with greps and copied a third verbatim —

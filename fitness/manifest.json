@@ -109,12 +109,12 @@
     },
     {
       "id": "no-guarded-asserts",
-      "description": "Advisory, until T-140 removes the ones the tree holds; then it becomes a gate. An assert that is the exact complement of an `if (condition) return ...;` guard a few statements above it in the same block, with no assignment to the guard's operands in between, can never fire: `if (count > limit) return error.TooMany;` then `assert(count <= limit);` (fitness/analyzer/src/vacuous.zig, shape `guarded`). With `assert_density` at its floor, such asserts are the cheapest way to stay above it, and three retros (T-100, T-101, T-102) asked that they not count as assertions. Only exact complements are matched, since matching sees no types: `if (n == 0) return` then `assert(n > 0)` is not flagged. 4 on main when this was added (2026-12-01).",
+      "description": "A gate since T-134: T-140 removed the 4 the tree held (2026-12-02) and `guarded_asserts` measures 0, so it may not grow. An assert that is the exact complement of an `if (condition) return ...;` guard a few statements above it in the same block, with no assignment to the guard's operands in between, can never fire: `if (count > limit) return error.TooMany;` then `assert(count <= limit);` (fitness/analyzer/src/vacuous.zig, shape `guarded`). With `assert_density` at its floor, such asserts are the cheapest way to stay above it, and three retros (T-100, T-101, T-102) asked that they not count as assertions. Only exact complements are matched, since matching sees no types: `if (n == 0) return` then `assert(n > 0)` is not flagged. 4 on main when this was added (2026-12-01).",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "guarded_asserts",
       "op": "<=",
       "threshold": 0,
-      "gate": false
+      "gate": true
     },
     {
       "id": "zero-dependencies",

@@ -73,7 +73,12 @@ covers the build. This section is how to *plan* the build you are about to do.
   checked (T-100 and T-102 each shipped one, `plan_problems: 1` apiece). The fence is that run's
   `.metrics` object **and nothing else**: T-133 piped the whole `run.sh` report (`pass`, `results`,
   `logs`), the check read no object of numbers, and the run lost its `plan_prediction`/`plan_actual`
-  row (`plan_problems: 1`) though every number in the fence had been measured.
+  row (`plan_problems: 1`) though every number in the fence had been measured. A fence still equal
+  to the last row of `fitness/history.jsonl` was not re-pasted either: T-134's got 7 keys wrong
+  (`plan_prediction_off: 7`) because its own build moved `loc`, `tests`, `asserts` and
+  `assert_density`. And the hedge check reads the three lines above the fence: a §8 risk column
+  saying the C generator "is not measured" trips it (T-134, `plan_problems: 1`); write `not run`
+  in those rows.
 - Size is the code you have not written: `awk '/^test /{exit}{n++} END{print n}'` on each new file
   plus the non-test hunks of each file you change. T-100 was 433 non-test lines in one new file plus
   edits to a 1 689-line CLI file: its plan landed 47 minutes in and the session died at the 7 200 s
@@ -177,6 +182,25 @@ covers the build. This section is how to *plan* the build you are about to do.
   reference's expf, not the compiler's`) pins nothing until its fixture answers *different bits* for
   each, and the assert goes on the value that differs: T-100 asserted `out`, which stayed
   `0x4350_0022` under both exponentials, and an inline `@exp` plant survived a whole round.
+
+### Golden data (`tests/golden/`)
+- The cost is the **re-pin**, not the generator. Before you pick a layout, grep every file that
+  pins a byte length, checksum or stream number of the files you regenerate
+  (`grep -rln 'matvec\.bin' tests/golden/`) and give each a §3 row. T-134's §2 wrote "all ten
+  `.bin` files and the stream numbers the README prints change" while §3 named 7 test files: the
+  seed constant it raised also rewrites the seven other `tests/golden/ops/` files and re-pins six
+  more test modules (its implementer measured that), and round 1 ended mid-re-pin with 11 test steps
+  not compiling and `test_ok` 0.
+- Prefer the design that leaves the unrelated goldens byte-identical. T-134's implementer froze the
+  stream base, gave each case row its own stream field, and kept 7 `.bin` files and their test
+  modules untouched. That design belongs in the plan, not in a round-1 deviation.
+- Plan no window where the tree does not build: a case-header change goes in one step with the Zig
+  reader that parses it. T-134's §6 put the reader at step 5 and its step-1 check reads "`zig build
+  test` still fails", so all of round 1 bought a failing gate.
+- §7 pins the generated document row by row: for each row or number a generator prints into
+  `tests/golden/*/README.md`, name the needle that quotes it, and give §6 the `grep -c` that counts
+  them. No gate reads that document (`golden_regen_ok` only compares bytes to bytes), and the
+  mutation tool plants no C.
 
 ### Comments
 - As few as the code needs: a doc comment per public declaration and a *why* on non-obvious lines.
