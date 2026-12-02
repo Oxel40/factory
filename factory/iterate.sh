@@ -32,12 +32,43 @@ preflight() {
 
 # A crash can leave a task in-progress. run.sh holds the only lock, so nothing else owns it.
 reset_stale() {
-	local id
+	local id guidance note
 	for id in $(backlog_ids_with_status in-progress); do
 		log "resetting stale in-progress task $id to todo"
 		backlog_set_status "$id" todo
+		note=$(resume_note "$id" || true)
+		[ -n "$note" ] || continue
+		guidance=factory/runs/$id/guidance.md
+		mkdir -p "$FACTORY_HOME/factory/runs/$id"
+		printf '%s\n\n' "$note" >>"$FACTORY_HOME/$guidance"
+		g -C "$FACTORY_HOME" add -- "$guidance"
+		log "$id: its last attempt's product changes are on a branch; the next one starts from them"
 	done
 	main_commit "factory: reset stale in-progress tasks" BACKLOG.md
+}
+
+# resume_note ID: guidance pointing the next attempt at the product changes of the crashed one,
+# or nothing when its branch holds none. A crash is the orchestrator's failure, not the work's:
+# T-135 lost two attempts (5 rounds, then an 80-minute build) to a full disk, and each restart
+# began from an empty worktree.
+resume_note() {
+	local id=$1 branch base files
+	branch=$(g -C "$FACTORY_HOME" for-each-ref --format='%(refname:short)' "refs/heads/factory/$id-*" |
+		sort | tail -n 1)
+	[ -n "$branch" ] || return 0
+	base=$(g -C "$FACTORY_HOME" merge-base HEAD "$branch") || return 0
+	files=$(g -C "$FACTORY_HOME" diff --name-only "$base" "$branch" -- \
+		src tests bench build.zig build.zig.zon | wc -l)
+	[ "$files" -gt 0 ] || return 0
+	printf '## Resumed after an orchestrator failure (%s)\n\n' "$(date -u +%F)"
+	printf 'The attempt on branch `%s` stopped on a failure of the factory, not of its work. ' \
+		"$branch"
+	printf 'Its product changes (%s files) are still there. Start from them, then check them as ' \
+		"$files"
+	printf 'your own: main may have moved.\n\n```sh\n'
+	printf 'git diff %s %s -- src tests bench build.zig build.zig.zon | git apply\n' \
+		"${base:0:12}" "$branch"
+	printf 'git show %s:factory/runs/%s/  # its plan, reports and feedback\n```\n\n' "$branch" "$id"
 }
 
 # Questions live in factory/questions/<task>.md. A human writes the answer under "## Answer" and
@@ -1137,8 +1168,17 @@ last_evaluation_items() {
 fitness_step() {
 	local round=$1 dir=$WT/$RUN_REL/round-$1
 	local pass=0
+	# Pushed before anything that can stop the loop, so resume_note finds the round's work.
+	worktree_commit "$WT" "$ID: round $round (implemented)"
+	branch_push
 	run_fitness "$WT" "$dir/fitness" "$BASE" || pass=1
-	[ -f "$dir/fitness.json" ] || die "fitness produced no result for round $round"
+	if [ ! -f "$dir/fitness.json" ]; then
+		# A tool failure, not a verdict on the work: a full disk did this twice to T-135.
+		log "round $round: fitness produced no result; running it once more"
+		pass=0
+		run_fitness "$WT" "$dir/fitness" "$BASE" || pass=1
+	fi
+	[ -f "$dir/fitness.json" ] || die "fitness produced no result for round $round, twice"
 	if [ "$pass" -ne 0 ]; then
 		FITNESS_FAIL_ROUNDS=$((FITNESS_FAIL_ROUNDS + 1))
 		{
