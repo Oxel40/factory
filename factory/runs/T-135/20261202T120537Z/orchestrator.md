@@ -1,0 +1,1 @@
+- 12:05:42Z started T-135: Quantize the input vector as ggml does: Q8_K and Q8_0 (branch factory/T-135-20261202T120537Z, base 3bbe8a280754)
