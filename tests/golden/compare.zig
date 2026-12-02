@@ -510,3 +510,29 @@ test "the shared walk refuses a case that claims no byte, at the head of the lis
     };
     try expectEqual(Cover.empty_case, cover_of(&middle, 180));
 }
+
+/// Test helper: the four byte sections of the case that starts at `position` in the file. The
+/// offsets come from the header the reader has already checked, which is what keeps these slices
+/// inside the embedded bytes.
+pub const MatvecSections = struct {
+    a: []const u8,
+    b: []const u8,
+    vec_dot: []const u8, // operand `b` as the case's `vec_dot_type` stores it
+    ggml: []const u8, // ggml's `row_count` values
+    exact: []const u8, // `exact_dots`' `row_count` values
+};
+pub fn matvec_sections(file: []const u8, position: u64, case: sample.Case) MatvecSections {
+    assert(case.output_values == 2 * case.row_count); // Precondition: two halves of `row_count`
+    const a_start: u64 = position + sample.case_header_bytes;
+    const b_start: u64 = a_start + case.tensor_bytes;
+    const vec_dot_start: u64 = b_start + case.vector_bytes;
+    const output_start: u64 = vec_dot_start + case.vec_dot_bytes;
+    const half: u64 = case.row_count * sample.f32_bytes_per_element;
+    return .{
+        .a = file[a_start..][0..case.tensor_bytes],
+        .b = file[b_start..][0..case.vector_bytes],
+        .vec_dot = file[vec_dot_start..][0..case.vec_dot_bytes],
+        .ggml = file[output_start..][0..half],
+        .exact = file[output_start + half ..][0..half],
+    };
+}

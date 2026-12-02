@@ -74,32 +74,6 @@ fn matvec_operand_a(
     };
 }
 
-/// Test helper: the four byte sections of the case that starts at `position` in the file. The
-/// offsets come from the header the reader has already checked, which is what keeps these slices
-/// inside the embedded bytes.
-const MatvecSections = struct {
-    a: []const u8,
-    b: []const u8,
-    vec_dot: []const u8, // operand `b` as the case's `vec_dot_type` stores it
-    ggml: []const u8, // ggml's `row_count` values
-    exact: []const u8, // `exact_dots`' `row_count` values
-};
-fn matvec_sections(file: []const u8, position: u64, case: sample.Case) MatvecSections {
-    assert(case.output_values == 2 * case.row_count); // Precondition: two halves of `row_count`
-    const a_start: u64 = position + sample.case_header_bytes;
-    const b_start: u64 = a_start + case.tensor_bytes;
-    const vec_dot_start: u64 = b_start + case.vector_bytes;
-    const output_start: u64 = vec_dot_start + case.vec_dot_bytes;
-    const half: u64 = case.row_count * sample.f32_bytes_per_element;
-    return .{
-        .a = file[a_start..][0..case.tensor_bytes],
-        .b = file[b_start..][0..case.vector_bytes],
-        .vec_dot = file[vec_dot_start..][0..case.vec_dot_bytes],
-        .ggml = file[output_start..][0..half],
-        .exact = file[output_start + half ..][0..half],
-    };
-}
-
 /// Test helper: the largest relative difference between `got` and `exact` over the values whose
 /// exact value is not zero - the quantity `largest_relative_difference` of `ops_common.h` measures.
 fn largest_relative_difference(got: []const f32, exact: []const f32) struct { f64, u32 } {
@@ -125,7 +99,7 @@ test "the matvec op reproduces the exact half of every matvec case bit for bit" 
     var walked: u32 = 0;
     var walk = try sample.Cases.init(file.bytes, file.kind);
     while (try walk.next()) |one| {
-        const at = matvec_sections(file.bytes, position, one);
+        const at = compare.matvec_sections(file.bytes, position, one);
         f32_values(at.b, x[0..one.vector_elements]);
         const operand = matvec_operand_a(one, at.a);
         const vector: []const f32 = x[0..one.vector_elements];
@@ -155,7 +129,7 @@ test "the matvec op matches ggml's own rows within the bound its README records"
     var walked: u32 = 0;
     var walk = try sample.Cases.init(file.bytes, file.kind);
     while (try walk.next()) |one| {
-        const at = matvec_sections(file.bytes, position, one);
+        const at = compare.matvec_sections(file.bytes, position, one);
         f32_values(at.b, x[0..one.vector_elements]);
         const operand = matvec_operand_a(one, at.a);
         const vector: []const f32 = x[0..one.vector_elements];
@@ -192,7 +166,7 @@ test "matvec refuses a short vector, a short scratch and a row past a golden cas
     var position: u64 = 0;
     var walk = try sample.Cases.init(file.bytes, file.kind);
     while (try walk.next()) |one| {
-        const at = matvec_sections(file.bytes, position, one);
+        const at = compare.matvec_sections(file.bytes, position, one);
         const operand = matvec_operand_a(one, at.a);
         f32_values(at.b, x[0..one.vector_elements]);
         const vector: []const f32 = x[0..one.vector_elements];
@@ -249,7 +223,7 @@ test "the two output halves of every matvec case differ byte for byte" {
     var walked: u32 = 0;
     var walk = try sample.Cases.init(file.bytes, file.kind);
     while (try walk.next()) |one| {
-        const at = matvec_sections(file.bytes, position, one);
+        const at = compare.matvec_sections(file.bytes, position, one);
         var differs: u32 = 0;
         var row: u32 = 0;
         while (row < one.row_count) : (row += 1) {
@@ -293,7 +267,7 @@ test "the two quantizers write each matvec case's vec_dot section byte for byte"
     var position: u64 = 0;
     var walk = try sample.Cases.init(file.bytes, file.kind);
     while (try walk.next()) |one| {
-        const at = matvec_sections(file.bytes, position, one);
+        const at = compare.matvec_sections(file.bytes, position, one);
         try std.testing.expectEqual(@as(u64, one.vector_bytes), at.b.len); // b holds the vector
         f32_values(at.b, values[0..one.vector_elements]);
         const vector: []const f32 = values[0..one.vector_elements];
@@ -424,7 +398,7 @@ test "the vec_dot section of every matvec case is operand b in the type its head
     var worst_quant: f64 = 0.0;
     var walk = try sample.Cases.init(file.bytes, file.kind);
     while (try walk.next()) |one| {
-        const at = matvec_sections(file.bytes, position, one);
+        const at = compare.matvec_sections(file.bytes, position, one);
         f32_values(at.b, x[0..one.vector_elements]);
         switch (one.vec_dot_type_id) {
             sample.q8_k_type_id, 8 => {
@@ -483,7 +457,7 @@ test "the quantized input vector is not the vector itself, except where ggml kee
     var rewritten: u32 = 0; // the cases whose operand `from_float` rewrites
     var walk = try sample.Cases.init(file.bytes, file.kind);
     while (try walk.next()) |one| {
-        const at = matvec_sections(file.bytes, position, one);
+        const at = compare.matvec_sections(file.bytes, position, one);
         if (std.mem.eql(u8, at.b, at.vec_dot)) {
             kept += 1;
             try std.testing.expectEqual(@as(u32, 0), one.vec_dot_type_id); // F32 dots with F32

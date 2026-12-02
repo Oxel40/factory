@@ -83,7 +83,7 @@ fn u16_at(bytes: []const u8, at: u64) u16 {
     return std.mem.readInt(u16, bytes[at * f16_bytes ..][0..f16_bytes], .little);
 }
 
-/// Test helper: one F32 row of `count` copies of `value`. Units: elements.
+// Test helper: one F32 row of `count` copies of `value`. Units: elements.
 fn f32_row(count: u64, value: f32, row: []u8) void {
     assert(row.len == count * f32_bytes); // Precondition: room for exactly `count` elements
     assert(count > 0);
@@ -91,8 +91,8 @@ fn f32_row(count: u64, value: f32, row: []u8) void {
     for (0..count) |at| std.mem.writeInt(u32, row[at * f32_bytes ..][0..f32_bytes], bits, .little);
 }
 
-/// Test helper: the value `dot_f32` answers for `count` elements of `1.0 * 2.0` each, and for the
-/// same row cut to one element and to its last element alone.
+// What dot_f32 answers for `count` elements of `1.0 * 2.0` each, and for the same row
+// cut to one element and to its last element alone.
 test "dot_f32 reads one element, the last element of a row, and a row of several" {
     var weights: [4 * f32_bytes]u8 = undefined;
     var input: [4 * f32_bytes]u8 = undefined;

@@ -9,6 +9,8 @@ const tensor_type_module = @import("gguf/tensor_type.zig"); // row_bytes prices 
 pub const Tensor = gguf_model.Tensor;
 pub const TensorType = tensor_type_module.TensorType;
 pub const row_bytes = tensor_type_module.row_bytes;
+pub const block_bytes = tensor_type_module.block_bytes; // one block of one format
+pub const block_elements = tensor_type_module.block_elements; // and how many elements it holds
 pub const from_u32 = tensor_type_module.from_u32;
 
 // The golden tests import this one module under both the names `ops` and `quant`: a file lives in
@@ -33,6 +35,9 @@ const norm_gated_module = @import("ops/norm_gated.zig");
 const delta_net_gates_module = @import("ops/delta_net_gates.zig");
 const ple_gate_module = @import("ops/ple_gate.zig");
 const exp_module = @import("ops/exp.zig");
+const dot_floats_module = @import("ops/dot_floats.zig");
+const dot_k_quants_module = @import("ops/dot_k_quants.zig");
+const dot_q8_0_module = @import("ops/dot_q8_0.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
@@ -68,6 +73,18 @@ pub const iq3xxs_grid = iq_tables_module.iq3xxs_grid;
 pub const iq3s_grid = iq_tables_module.iq3s_grid;
 pub const iq2s_grid = iq_tables_module.iq2s_grid;
 pub const first_difference = iq_tables_module.first_difference;
+
+// The one-row dot product of each format pair that has one: five weight formats dotted with their
+// `vec_dot_type`, and the three float formats dotted with themselves.
+pub const dot_f32 = dot_floats_module.dot_f32;
+pub const dot_f16 = dot_floats_module.dot_f16;
+pub const dot_bf16 = dot_floats_module.dot_bf16;
+pub const dot_q8_0 = dot_q8_0_module.dot_q8_0;
+pub const dot_q2_0 = dot_q8_0_module.dot_q2_0;
+pub const dot_q4_k = dot_k_quants_module.dot_q4_k;
+pub const dot_q5_k = dot_k_quants_module.dot_q5_k;
+pub const dot_q6_k = dot_k_quants_module.dot_q6_k;
+
 test {
     _ = @import("ops/rms_norm.zig");
     _ = @import("ops/swiglu.zig");
@@ -85,4 +102,7 @@ test {
     _ = @import("ops/ple_gate.zig");
     _ = @import("ops/exp.zig");
     _ = @import("ops/compare.zig");
+    _ = @import("ops/dot_floats.zig");
+    _ = @import("ops/dot_k_quants.zig");
+    _ = @import("ops/dot_q8_0.zig");
 }

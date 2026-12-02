@@ -92,7 +92,7 @@ pub fn f16_to_f32(stored: u16) f32 {
 /// The f32 ggml makes of one stored BF16 pattern: `ggml_compute_bf16_to_fp32`
 /// (`ggml/src/ggml-impl.h:606`) is the one shift at `ggml-impl.h:611` and nothing else, so the
 /// stored bits land in the high half of the result and its low 16 bits are always zero.
-fn bf16_to_f32(stored: u16) f32 {
+pub fn bf16_to_f32(stored: u16) f32 {
     return @bitCast(@as(u32, stored) << 16);
 }
 

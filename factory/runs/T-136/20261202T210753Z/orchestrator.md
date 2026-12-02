@@ -2,3 +2,4 @@
 - 21:52:39Z round 1: builder exited without a report (exited on its own: Now the K-quant dots — the core file:)
 - 21:52:40Z round 1: plan.md fails 1 document check(s): every number in the fitness-prediction block equals the base tree's (the last row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the change applied, and paste what it prints
 - 21:55:38Z round 1: fitness gates failed
+- 22:37:56Z round 2: fitness gates failed
