@@ -59,6 +59,15 @@ covers the build. This section is how to *plan* the build you are about to do.
 ### Plan on disk, then build
 - `task.md` is the whole task. Open it first. A question about words not in `task.md` is about a
   task you invented (T-026).
+- When `factory/runs/<task>/guidance.md` hands you the product diff of a stopped attempt, that code
+  has never been through a finished evaluation: its last round's feedback names the *known* defects,
+  it is not an audit of its claims. Apply the diff, then check every claim in the inherited hunks
+  against the reference and the code beside it, and give §6 a step for that sweep. T-137 fixed the
+  three comments its prior round-3 feedback named and shipped the inherited
+  `vec_dot_iq.zig:37` sentence "every IQ4 and IQ3 format keeps two indices per quant byte, IQ2_S one
+  per element", contradicted by its own strides (`sub * (2 * iq3_pair_count)` = 8 code bytes per IQ3
+  sub-block, `sub * iq2s_index_count` = 4 for IQ2_S) and by ggml's `qs += 8` / `qs += 4`: a false
+  line a human now ships.
 - Size the task before the first edit. If `task.md` reads as more than ~300 changed product lines,
   answer `NEEDS_GUIDANCE` with a proposed split: 15 minutes instead of hours. A comment sweep is
   priced by its files' base lines, not its diff: split above roughly 2 000 base lines, and give the
@@ -91,7 +100,11 @@ covers the build. This section is how to *plan* the build you are about to do.
   with no report, the second builder run in a row to do it: its round bought a 1 146-line diff plus
   a failing `no-surviving-mutants` gate, and round 2 spent its whole budget on the ten survivors.
   `mutate.sh` names them all in ~130 s, so run it the moment `zig build test` is green, not when you
-  feel finished: T-102 ran it at second 6 240 of 7 200, read its list, and fixed none of it.
+  feel finished: T-102 ran it at second 6 240 of 7 200, read its list, and fixed none of it. One call
+  reaches ~80 mutants (about 11 s each, and the idle ceiling cuts the call at 900 s): when it prints
+  `Only the first N of M ran`, report that line and hand-plant in the classes it did not reach — a
+  second cold pass buys nothing new (T-137: 54 of 300 at 600 s/2 jobs, then 72 of 300 at 800 s/6
+  jobs, ~1 400 s, no survivors either time, and the round's own pass still ran only 108).
 - §Tests comes **before** the before/after capture and the gate table, because the measuring is what
   eats the session. "They were **not written**: the budget ended after the gate table was green" is
   not a deviation, it is a round bought back with interest: T-133's new shared writer landed with
@@ -194,7 +207,11 @@ covers the build. This section is how to *plan* the build you are about to do.
 - When the build reverses a drafted §7 bullet, its `Revised during the build:` line is what keeps the
   plan true of the reference, not just of the code: T-135 revised two bullets and silently renamed the
   third (the negative scale) and changed another's fixture, so neither appeared under `Deviations`
-  either and the false sentence stayed in the plan the next task reads.
+  either and the false sentence stayed in the plan the next task reads. A note that *adds* coverage
+  instead of reversing a bullet is measured the same way, off the test you wrote: T-137's §7 note says
+  its IQ3_XXS sign test "also covers the code read from the wrong window: sub-block 1's aux word holds
+  code 1 and the row of all-zero codes answers 4.0", and no such assert ships (that test has 252.0 and
+  308.0) and no such fixture answers 4.0.
 
 ### Golden data (`tests/golden/`)
 - The cost is the **re-pin**, not the generator. Before you pick a layout, grep every file that
@@ -218,7 +235,9 @@ covers the build. This section is how to *plan* the build you are about to do.
 ### Comments
 - As few as the code needs: a doc comment per public declaration and a *why* on non-obvious lines.
   Ported code names the reference file and function once, never a line number; grep the symbol in
-  the checkout first.
+  the checkout first, and a *count* of them is the number of definitions that grep prints: T-137
+  shipped "as its two `*_generic` kernels do" over the trailing factor, and ggml defines exactly one
+  `ggml_vec_dot_iq3_s_q8_K_generic`.
 - Every number, count, quantifier, order or position in a comment is checked against the code
   beside it or measured. If you cannot check it, leave it out.
 - In a comment sweep, a comment you keep is the base's words or a claim you measured, and you
