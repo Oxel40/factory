@@ -2865,7 +2865,7 @@ Cite each ported function once.
 - Unit tests cover one block, the last block of a row, and a row of several blocks.
 
 ## T-137: ggml's dot product for the IQ formats
-status: in-progress
+status: todo
 
 Milestone M3. As T-136, for IQ4_NL (input Q8_0) and IQ4_XS, IQ3_XXS, IQ3_S and IQ2_S (input
 Q8_K). Use the grids and sign tables in `src/quant/iq_tables.zig`. Do not add second copies.
