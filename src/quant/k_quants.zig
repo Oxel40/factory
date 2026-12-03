@@ -39,7 +39,7 @@ const q5_k_block_bytes: u32 = 176;
 /// Bytes of one stored f16, which is what `d` and `dmin` each are. Units: bytes.
 const half_bytes: u32 = 2;
 /// Bytes holding the 8 six-bit scales and the 8 six-bit mins. Units: bytes. `K_SCALE_SIZE`.
-const scale_min_bytes: u32 = 12;
+pub const scale_min_bytes: u32 = 12;
 /// Bytes of Q5_K's extra 5th bit of every element. Units: bytes. `QK_K/8`.
 const qh_bytes: u32 = 32;
 /// Elements of one sub-block, each sub-block with its own scale and min. Units: elements.
@@ -143,7 +143,7 @@ const ScaleMin = struct {
 /// `sub_block + 4` -- the low nibble is the scale, the high nibble the min -- and the top 2 bits
 /// of byte `sub_block - 4` for the scale and of byte `sub_block` for the min, shifted up to bits
 /// 5..4 of the six.
-fn scale_min(sub_block: u3, scales: *const [scale_min_bytes]u8) ScaleMin {
+pub fn scale_min(sub_block: u3, scales: *const [scale_min_bytes]u8) ScaleMin {
     // The index is widened before the offsets below: `sub_block + 4` must not wrap the 3-bit
     // sub-block number, and the offsets are byte offsets into the 12 scale bytes.
     const index: u32 = sub_block;

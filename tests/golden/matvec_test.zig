@@ -20,6 +20,16 @@ const unwritten = compare.unwritten;
 
 const Tensor = @import("ops").Tensor; // the tensor pair `matvec` is handed, from `src/ops.zig`
 const matvec = @import("ops").matvec; // the third op of the area: `src/ops/matvec.zig`
+// The `vec_dot_type` dots of `src/ops/vec_dot_float.zig`, `vec_dot_q8_0.zig` and
+// `vec_dot_k_quants.zig`, the arithmetic ggml itself runs over the `vec_dot` sections below.
+const dot_f32 = @import("ops").dot_f32;
+const dot_f16 = @import("ops").dot_f16;
+const dot_bf16 = @import("ops").dot_bf16;
+const dot_q8_0 = @import("ops").dot_q8_0;
+const dot_q2_0 = @import("ops").dot_q2_0;
+const dot_q4_k = @import("ops").dot_q4_k;
+const dot_q5_k = @import("ops").dot_q5_k;
+const dot_q6_k = @import("ops").dot_q6_k;
 // The 13 matvec cases of `matvec.bin` hold ggml's `row_count` values first and C's
 // `exact_dots` after them, and `src/ops/matvec.zig` runs that second arithmetic, so its output is
 // pinned bit against the second half.
@@ -507,4 +517,109 @@ test "the quantized input vector is not the vector itself, except where ggml kee
     try std.testing.expectEqual(shared.len, rms_norm_vector.len); // the same width, other values
     try std.testing.expect(!std.mem.eql(u8, shared, rms_norm_vector));
     try std.testing.expect(!std.mem.eql(u8, shared, swiglu_vector));
+}
+
+/// A weight format whose `vec_dot_type` dot `src/ops/` ports, the dot itself, and the bytes one
+/// matvec case's operand `b` holds in that `vec_dot_type` -- 2560 elements of Q8_K (292 bytes per
+/// 256), of Q8_0 (34 per 32), or of the float type itself. Units: bytes.
+const VecDotPort = struct {
+    kind: TensorType,
+    dot: *const fn (row: []const u8, input: []const u8) f32,
+    input_bytes: u64,
+};
+
+const vec_dot_ports = [_]VecDotPort{
+    .{ .kind = .q4_k, .dot = dot_q4_k, .input_bytes = 2920 },
+    .{ .kind = .q5_k, .dot = dot_q5_k, .input_bytes = 2920 },
+    .{ .kind = .q6_k, .dot = dot_q6_k, .input_bytes = 2920 },
+    .{ .kind = .q8_0, .dot = dot_q8_0, .input_bytes = 2720 },
+    .{ .kind = .q2_0, .dot = dot_q2_0, .input_bytes = 2720 },
+    .{ .kind = .f32, .dot = dot_f32, .input_bytes = 10240 },
+    .{ .kind = .f16, .dot = dot_f16, .input_bytes = 5120 },
+    .{ .kind = .bf16, .dot = dot_bf16, .input_bytes = 5120 },
+};
+
+comptime {
+    assert(vec_dot_ports.len == 8); // Q8_K for the three K-quants, Q8_0 for Q8_0 and Q2_0, self
+    for (vec_dot_ports) |port| {
+        var ported_case = false; // every ported format has a matvec case that pins it
+        for (matvec_cases) |one| ported_case = ported_case or (one.kind == port.kind);
+        assert(ported_case);
+    }
+}
+
+test "the eight vec_dot ports write ggml's half of their matvec cases bit for bit" {
+    const file = files[1];
+    var position: u64 = 0;
+    var walked: u32 = 0;
+    var pinned_rows: u32 = 0;
+    var walk = try sample.Cases.init(file.bytes, file.kind);
+    while (try walk.next()) |one| {
+        const at = matvec_sections(file.bytes, position, one);
+        for (vec_dot_ports) |port| {
+            if (port.kind != one.tensor_type) continue;
+            const row: u64 = quant.row_bytes(one.tensor_type, one.vector_elements) catch 0;
+            try std.testing.expectEqual(@as(u64, one.tensor_bytes), row * one.row_count);
+            try std.testing.expectEqual(port.input_bytes, at.vec_dot.len);
+            try std.testing.expectEqual(one.vector_bytes, at.b.len);
+            for (0..one.row_count) |index| {
+                const start: u64 = index * row;
+                const got = port.dot(at.a[start..][0..row], at.vec_dot);
+                const at_byte: u64 = index * sample.f32_bytes_per_element;
+                const want: u32 = @bitCast(f32_at(at.ggml, at_byte));
+                // ggml's own half, bit for bit: a port that fell back to this op's exact
+                // arithmetic lands on `at.exact` and fails here.
+                try std.testing.expectEqual(want, @as(u32, @bitCast(got)));
+                pinned_rows += 1;
+            }
+        }
+        const consumed: u64 = sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
+            one.vec_dot_bytes + one.output_bytes;
+        position += consumed;
+        walked += 1;
+    }
+    try std.testing.expectEqual(@as(u32, matvec_cases.len), walked);
+    try std.testing.expectEqual(@as(u64, file.file_bytes), position);
+    // One row per case per ported format: a port whose format the walk never reaches, or a row the
+    // loop skipped, leaves this short.
+    const want_rows: u32 = vec_dot_ports.len * sample.case_row_count_max;
+    try std.testing.expectEqual(want_rows, pinned_rows);
+}
+
+test "no matvec vec_dot row answers the exact dot of the same row" {
+    // The ports reproduce ggml's half of the output, not the generator's exact reference: every row
+    // of every ported format lands on bits that differ from `exact_dots`, which is what keeps the
+    // bit-for-bit comparison above from being a comparison of the op with itself.
+    const file = files[1];
+    var position: u64 = 0;
+    var differs: [vec_dot_ports.len]u32 = @splat(0);
+    var walked_rows: [vec_dot_ports.len]u32 = @splat(0);
+    var walk = try sample.Cases.init(file.bytes, file.kind);
+    while (try walk.next()) |one| {
+        const at = matvec_sections(file.bytes, position, one);
+        for (vec_dot_ports, 0..) |port, port_index| {
+            if (port.kind != one.tensor_type) continue;
+            const row: u64 = quant.row_bytes(one.tensor_type, one.vector_elements) catch 0;
+            for (0..one.row_count) |index| {
+                const start: u64 = index * row;
+                const got = port.dot(at.a[start..][0..row], at.vec_dot);
+                const at_byte: u64 = index * sample.f32_bytes_per_element;
+                walked_rows[port_index] += 1;
+                if (@as(u32, @bitCast(got)) != @as(u32, @bitCast(f32_at(at.exact, at_byte)))) {
+                    differs[port_index] += 1;
+                }
+            }
+        }
+        position += sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
+            one.vec_dot_bytes + one.output_bytes;
+    }
+    // Rows of each port whose bits differ from the reference half, in the order `vec_dot_ports`
+    // holds them. The F32 port dots the case's own input, so 11 of its 16 rows land on the same
+    // bits as the reference, which sums the dequantized row's products in double; the other seven
+    // ports answer different bits on every row of their case.
+    const want_differs = [_]u32{ 16, 16, 16, 16, 16, 5, 16, 16 };
+    for (differs, walked_rows, want_differs) |count, total, want| {
+        try std.testing.expectEqual(@as(u32, 16), total); // one row per port per case row
+        try std.testing.expectEqual(want, count);
+    }
 }
