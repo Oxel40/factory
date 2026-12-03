@@ -2,3 +2,4 @@
 - 09:42:12Z round 1: builder exited without a report (exited on its own: Warning: No models match pattern "github-copilot/gpt-6-sol")
 - 09:42:12Z round 1: plan.md fails 2 document check(s): sections that have no heading: §9;every number in the fitness-prediction block equals the base tree's (the last row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the change applied, and paste what it prints
 - 10:04:52Z round 1: fitness gates failed
+- 11:13:28Z round 2: fitness gates failed
