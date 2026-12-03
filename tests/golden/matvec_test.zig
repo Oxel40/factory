@@ -30,6 +30,11 @@ const dot_q2_0 = @import("ops").dot_q2_0;
 const dot_q4_k = @import("ops").dot_q4_k;
 const dot_q5_k = @import("ops").dot_q5_k;
 const dot_q6_k = @import("ops").dot_q6_k;
+const dot_iq4_nl_q8_0 = @import("ops").dot_iq4_nl_q8_0;
+const dot_iq4_xs_q8_K = @import("ops").dot_iq4_xs_q8_K;
+const dot_iq3_xxs_q8_K = @import("ops").dot_iq3_xxs_q8_K;
+const dot_iq3_s_q8_K = @import("ops").dot_iq3_s_q8_K;
+const dot_iq2_s_q8_K = @import("ops").dot_iq2_s_q8_K;
 // The 13 matvec cases of `matvec.bin` hold ggml's `row_count` values first and C's
 // `exact_dots` after them, and `src/ops/matvec.zig` runs that second arithmetic, so its output is
 // pinned bit against the second half.
@@ -521,7 +526,9 @@ test "the quantized input vector is not the vector itself, except where ggml kee
 
 /// A weight format whose `vec_dot_type` dot `src/ops/` ports, the dot itself, and the bytes one
 /// matvec case's operand `b` holds in that `vec_dot_type` -- 2560 elements of Q8_K (292 bytes per
-/// 256), of Q8_0 (34 per 32), or of the float type itself. Units: bytes.
+/// 256), of Q8_0 (34 per 32), or of the float type itself. The five IQ formats of
+/// `src/ops/vec_dot_iq.zig` take Q8_K but IQ4_NL, which is the one whose `vec_dot_type` is Q8_0.
+/// Units: bytes.
 const VecDotPort = struct {
     kind: TensorType,
     dot: *const fn (row: []const u8, input: []const u8) f32,
@@ -532,15 +539,20 @@ const vec_dot_ports = [_]VecDotPort{
     .{ .kind = .q4_k, .dot = dot_q4_k, .input_bytes = 2920 },
     .{ .kind = .q5_k, .dot = dot_q5_k, .input_bytes = 2920 },
     .{ .kind = .q6_k, .dot = dot_q6_k, .input_bytes = 2920 },
+    .{ .kind = .iq4_xs, .dot = dot_iq4_xs_q8_K, .input_bytes = 2920 },
+    .{ .kind = .iq3_xxs, .dot = dot_iq3_xxs_q8_K, .input_bytes = 2920 },
+    .{ .kind = .iq3_s, .dot = dot_iq3_s_q8_K, .input_bytes = 2920 },
+    .{ .kind = .iq2_s, .dot = dot_iq2_s_q8_K, .input_bytes = 2920 },
     .{ .kind = .q8_0, .dot = dot_q8_0, .input_bytes = 2720 },
     .{ .kind = .q2_0, .dot = dot_q2_0, .input_bytes = 2720 },
+    .{ .kind = .iq4_nl, .dot = dot_iq4_nl_q8_0, .input_bytes = 2720 },
     .{ .kind = .f32, .dot = dot_f32, .input_bytes = 10240 },
     .{ .kind = .f16, .dot = dot_f16, .input_bytes = 5120 },
     .{ .kind = .bf16, .dot = dot_bf16, .input_bytes = 5120 },
 };
 
 comptime {
-    assert(vec_dot_ports.len == 8); // Q8_K for the three K-quants, Q8_0 for Q8_0 and Q2_0, self
+    assert(vec_dot_ports.len == 13); // Q8_K for the K-quants and IQ4_XS/IQ3/IQ2, Q8_0, self
     for (vec_dot_ports) |port| {
         var ported_case = false; // every ported format has a matvec case that pins it
         for (matvec_cases) |one| ported_case = ported_case or (one.kind == port.kind);
@@ -548,7 +560,7 @@ comptime {
     }
 }
 
-test "the eight vec_dot ports write ggml's half of their matvec cases bit for bit" {
+test "the thirteen vec_dot ports write ggml's half of their matvec cases bit for bit" {
     const file = files[1];
     var position: u64 = 0;
     var walked: u32 = 0;
@@ -615,9 +627,9 @@ test "no matvec vec_dot row answers the exact dot of the same row" {
     }
     // Rows of each port whose bits differ from the reference half, in the order `vec_dot_ports`
     // holds them. The F32 port dots the case's own input, so 11 of its 16 rows land on the same
-    // bits as the reference, which sums the dequantized row's products in double; the other seven
+    // bits as the reference, which sums the dequantized row's products in double; the other twelve
     // ports answer different bits on every row of their case.
-    const want_differs = [_]u32{ 16, 16, 16, 16, 16, 5, 16, 16 };
+    const want_differs = [_]u32{ 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 5, 16, 16 };
     for (differs, walked_rows, want_differs) |count, total, want| {
         try std.testing.expectEqual(@as(u32, 16), total); // one row per port per case row
         try std.testing.expectEqual(want, count);
