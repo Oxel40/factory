@@ -16,7 +16,7 @@ const tensor_type_module = @import("../gguf/tensor_type.zig");
 const float = @import("../quant/float.zig");
 
 /// One Q8_0 block: one f16 scale then 32 signed-byte quants. Units: bytes and elements.
-const q8_block_bytes: u32 = 34; // sizeof(block_q8_0)
+pub const q8_block_bytes: u32 = 34; // sizeof(block_q8_0)
 const q8_quants_at: u32 = 2; // the byte the quants start at, after the half float
 const q8_block_elements: u32 = 32; // QK8_0
 /// One Q2_0 block: one f16 scale then 16 bytes of four 2-bit codes each. Units: bytes and elements.
@@ -53,13 +53,13 @@ comptime {
 }
 
 /// The f16 scale of the Q8_0 or Q2_0 block that starts at `at`. Test-visible units: f32.
-fn block_scale(blocks: []const u8, at: u64) f32 {
+pub fn block_scale(blocks: []const u8, at: u64) f32 {
     const half = std.mem.readInt(u16, blocks[at..][0..scale_bytes], .little);
     return float.f16_to_f32(half);
 }
 
 /// The signed quant `index` of the Q8_0 block that starts at `at`.
-fn block_quant(blocks: []const u8, at: u64, index: u64) i32 {
+pub fn block_quant(blocks: []const u8, at: u64, index: u64) i32 {
     assert(index < q8_block_elements); // a quant is read inside one block
     return @as(i8, @bitCast(blocks[at + q8_quants_at + index]));
 }

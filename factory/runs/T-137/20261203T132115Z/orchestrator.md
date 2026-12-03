@@ -1,0 +1,3 @@
+- 13:21:21Z started T-137: ggml's dot product for the IQ formats (branch factory/T-137-20261203T132115Z, base 7de7e4055cba)
+- 14:48:36Z round 1: fitness gates pass
+- 15:18:38Z round 1: evaluator verdict APPROVE

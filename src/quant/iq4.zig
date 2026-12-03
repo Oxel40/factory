@@ -29,7 +29,7 @@ const float = @import("float.zig");
 /// The 16 values an IQ4 code stands for, `kvalues_iq4nl` of `ggml/src/ggml-common.h:1120` copied
 /// entry for entry. An IQ4_NL code is the index into this table and an IQ4_XS code is too, with
 /// its own sub-block scale on top. Units: quant steps, on the same scale as a block's `d`.
-const kvalues_iq4nl = [16]i8{
+pub const kvalues_iq4nl = [16]i8{
     -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113,
 };
 
@@ -56,10 +56,10 @@ const subblock_elements: u32 = 32;
 const quant_bytes: u32 = 16;
 /// Bits of an IQ4_XS sub-block scale that come from `scales_l`; the other 2 come from `scales_h`.
 /// Units: bits.
-const scale_low_bits: u3 = 4;
+pub const scale_low_bits: u3 = 4;
 /// Offset of an IQ4_XS sub-block scale. Units: quant steps. The `- 32` of
 /// `dequantize_row_iq4_xs`: code 0 is -32 and code 63 is +31, so the scale is signed.
-const scale_bias: i32 = 32;
+pub const scale_bias: i32 = 32;
 
 comptime {
     assert(kvalues_iq4nl.len == @as(u32, 1) << scale_low_bits); // one entry per 4-bit code
@@ -119,7 +119,7 @@ fn decode_subblock(scale: f32, quants: *const [quant_bytes]u8, values: []f32) vo
 /// The 6-bit scale code of sub-block `sub_block` (0..7) of an IQ4_XS block, before the offset:
 /// the `ls` of `dequantize_row_iq4_xs` at `ggml-quants.c:2754`. Its low 4 bits are a nibble of
 /// `scales_l` and its top 2 bits a pair of `scales_h`; the caller owns the `- 32` of `:2755`.
-fn scale_code(sub_block: u3, scales_l: *const [scales_l_bytes]u8, scales_h: u16) u8 {
+pub fn scale_code(sub_block: u3, scales_l: *const [scales_l_bytes]u8, scales_h: u16) u8 {
     // The sub-block number is widened before the offsets: `2 * sub_block` would overflow a `u3`
     // at 7, and `2 * index` reaches 14 while `index / 2` reaches 3.
     const index: u32 = sub_block;

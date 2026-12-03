@@ -36,6 +36,7 @@ const exp_module = @import("ops/exp.zig");
 const vec_dot_float_module = @import("ops/vec_dot_float.zig");
 const vec_dot_q8_0_module = @import("ops/vec_dot_q8_0.zig");
 const vec_dot_k_quants_module = @import("ops/vec_dot_k_quants.zig");
+const vec_dot_iq_module = @import("ops/vec_dot_iq.zig");
 
 pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
@@ -70,6 +71,11 @@ pub const dot_q2_0 = vec_dot_q8_0_module.dot_q2_0;
 pub const dot_q4_k = vec_dot_k_quants_module.dot_q4_k;
 pub const dot_q5_k = vec_dot_k_quants_module.dot_q5_k;
 pub const dot_q6_k = vec_dot_k_quants_module.dot_q6_k;
+pub const dot_iq4_nl_q8_0 = vec_dot_iq_module.dot_iq4_nl_q8_0;
+pub const dot_iq4_xs_q8_K = vec_dot_iq_module.dot_iq4_xs_q8_K;
+pub const dot_iq3_xxs_q8_K = vec_dot_iq_module.dot_iq3_xxs_q8_K;
+pub const dot_iq3_s_q8_K = vec_dot_iq_module.dot_iq3_s_q8_K;
+pub const dot_iq2_s_q8_K = vec_dot_iq_module.dot_iq2_s_q8_K;
 
 pub const dequantize = dequantize_module.dequantize;
 pub const quantize_q8_0 = q8_0_module.quantize_q8_0; // the row a Q8_0 dot multiplies
@@ -99,5 +105,6 @@ test {
     _ = @import("ops/vec_dot_float.zig");
     _ = @import("ops/vec_dot_q8_0.zig");
     _ = @import("ops/vec_dot_k_quants.zig");
+    _ = @import("ops/vec_dot_iq.zig");
     _ = @import("ops/compare.zig");
 }
