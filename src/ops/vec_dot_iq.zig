@@ -314,9 +314,9 @@ fn weight_scale(row: []const u8, at: u64) f32 {
     return float.f16_to_f32(std.mem.readInt(u16, row[at + d_at ..][0..half_bytes], .little));
 }
 
-/// The dot of one row of IQ4_NL weight blocks with the Q8_0 input row that covers it: 32 elements at
-/// a time, the two nibble halves of each code byte summed as integers, then multiplied once by the
-/// product of the two block scales.
+/// The dot of one row of IQ4_NL weight blocks with the Q8_0 input row that covers it: 32
+/// elements at a time, the two nibble halves of each code byte summed as integers, then
+/// multiplied once by the product of the two block scales.
 pub fn dot_iq4_nl_q8_0(row: []const u8, input: []const u8) f32 {
     assert(row.len % iq4_nl_block_bytes == 0); // a cut block is not a row
     assert(input.len == @divExact(row.len, iq4_nl_block_bytes) * q8_0_block_bytes); // one Q8_0 each
@@ -337,9 +337,9 @@ pub fn dot_iq4_nl_q8_0(row: []const u8, input: []const u8) f32 {
 }
 
 /// The dot of one row of IQ4_XS weight blocks with the Q8_K input row that covers it: eight
-/// sub-blocks of 32 elements, each priced by the 6-bit code its nibble of `scales_l` and its pair of
-/// `scales_h` give, offset by 32 so the code can be negative, times the block's `d` and the input's
-/// f32 scale.
+/// sub-blocks of 32 elements, each priced by the 6-bit code its nibble of `scales_l` and the
+/// pair of `scales_h` give, offset by 32 so the code can be negative, times the block's `d`
+/// and the input's f32 scale.
 pub fn dot_iq4_xs_q8_K(row: []const u8, input: []const u8) f32 {
     assert(row.len % iq4_xs_block_bytes == 0); // a cut block is not a row
     assert(input.len == @divExact(row.len, iq4_xs_block_bytes) * q8_k_block_bytes); // one Q8_K each
@@ -382,7 +382,8 @@ pub fn dot_iq4_xs_q8_K(row: []const u8, input: []const u8) f32 {
 /// row scaled by 1/4 at the end.
 pub fn dot_iq3_xxs_q8_K(row: []const u8, input: []const u8) f32 {
     assert(row.len % iq3_xxs_block_bytes == 0); // a cut block is not a row
-    assert(input.len == @divExact(row.len, iq3_xxs_block_bytes) * q8_k_block_bytes); // one Q8_K each
+    assert(input.len ==
+        @divExact(row.len, iq3_xxs_block_bytes) * q8_k_block_bytes); // one Q8_K each
 
     var sumf: f32 = 0.0;
     for (0..@divExact(row.len, iq3_xxs_block_bytes)) |block| {
@@ -420,9 +421,9 @@ pub fn dot_iq3_xxs_q8_K(row: []const u8, input: []const u8) f32 {
 }
 
 /// The dot of one row of IQ3_S weight blocks with the Q8_K input row that covers it: two sub-blocks
-/// share one scales byte, each index carries one bit of the `qh` byte as the grid's 9th bit, and the
-/// signs are stored bytes rather than a table lookup. No factor follows: the scales already carry
-/// the 1/2 that IQ3_XXS takes out of them.
+/// share one scales byte, each index carries one bit of the `qh` byte as the grid's 9th bit,
+/// and the signs are stored bytes rather than a table lookup. No factor follows: the scales
+/// already carry the 1/2 that IQ3_XXS takes out of them.
 pub fn dot_iq3_s_q8_K(row: []const u8, input: []const u8) f32 {
     assert(row.len % iq3_s_block_bytes == 0); // a cut block is not a row
     assert(input.len == @divExact(row.len, iq3_s_block_bytes) * q8_k_block_bytes); // one Q8_K each
@@ -474,9 +475,10 @@ pub fn dot_iq3_s_q8_K(row: []const u8, input: []const u8) f32 {
 }
 
 /// The dot of one row of IQ2_S weight blocks with the Q8_K input row that covers it: four grid
-/// indices per sub-block, each selected by two bits of the `qh` byte, its eight magnitudes unsigned
-/// and its signs the stored bytes that follow the codes, the two halves of a sub-block priced by the
-/// two nibbles of its scales byte, and the whole row scaled by 1/8 at the end.
+/// indices per sub-block, each selected by two bits of the `qh` byte, its eight magnitudes
+/// unsigned and its signs the stored bytes that follow the codes, the two halves of a
+/// sub-block priced by the two nibbles of its scales byte, and the whole row scaled by 1/8
+/// at the end.
 pub fn dot_iq2_s_q8_K(row: []const u8, input: []const u8) f32 {
     assert(row.len % iq2_s_block_bytes == 0); // a cut block is not a row
     assert(input.len == @divExact(row.len, iq2_s_block_bytes) * q8_k_block_bytes); // one Q8_K each
@@ -653,8 +655,8 @@ test "the last block of a row of two is dotted with its own input, and so is the
     assert(dot_iq2_s_q8_K(&s2 ++ &s2_zero, &k_a ++ &k_b) == 256.0);
 }
 
-// A row of four blocks per format, their `d`s different and the last block's scale fields set: every
-// block prices its own sub-blocks with its own `d` and its own scale bytes.
+// A row of four blocks per format, their `d`s different and the last block's scale fields
+// set: every block prices its own sub-blocks with its own `d` and its own scale bytes.
 test "a row of four blocks scales each block by its own d and its own sub-block scales" {
     var nl_input: [4 * q8_0_block_bytes]u8 = undefined;
     var k_input: [4 * q8_k_block_bytes]u8 = undefined;
@@ -735,16 +737,16 @@ test "an IQ4 code byte's low nibble is the first element of its pair and its hig
     assert(dot_iq4_xs_q8_K(&xs, &q8_k_row(f32_one_bits, k_quants)) == 15_296.0);
 }
 
-// The four 7-bit sign codes of an IQ3_XXS aux word each stand for one index pair, and its top 4 bits
-// price only their own sub-block: sign code 1 flips the pair's elements 0 and 7, and scale field 1
-// prices sub-block 0 alone.
+// The four 7-bit sign codes of an IQ3_XXS aux word each stand for one index pair, and its
+// top 4 bits price only their own sub-block: sign code 1 flips the pair's elements 0 and 7,
+// and scale field 1 prices sub-block 0 alone.
 test "an IQ3_XXS sign code flips its own pair's elements and its scale field prices one sub-block" {
     assert(tables.ksigns_iq2xs[1] == 0x81); // the entry that flips bits 0 and 7
     const k_input = q8_k_row(f32_one_bits, ones_k);
     var aux: [subblock_count * aux_bytes]u8 = zero_aux;
     aux[0] = 0x01; // sign code of pair 0 of sub-block 0
-    // Pair 0 of sub-block 0 drops to (-4+4+4+4) and (4+4+4-4) for 16 instead of 32; its 3 other pairs
-    // and the 7 other sub-blocks keep their 32 and their 128.
+    // Pair 0 of sub-block 0 drops to (-4+4+4+4) and (4+4+4-4) for 16 instead of 32; its 3
+    // other pairs and the 7 other sub-blocks keep their 32 and their 128.
     const signs_row = iq3_xxs_block(f16_one, zero_iq3_codes, aux);
     assert(dot_iq3_xxs_q8_K(&signs_row, &k_input) == 252.0); // 0.25 * (112 + 7*128)
     aux[3] = 0x10; // the scale field of that same sub-block: 2*1+1
@@ -752,9 +754,9 @@ test "an IQ3_XXS sign code flips its own pair's elements and its scale field pri
     assert(dot_iq3_xxs_q8_K(&field_row, &k_input) == 308.0); // 0.25 * (3*112 + 7*128)
 }
 
-// The `qh` bytes select one grid entry per index: IQ3_S one bit per index, IQ2_S two bits per index,
-// and one byte per sub-block, so a fixture that sets sub-block 0's byte alone changes that sub-block
-// alone. Each entry's bytes differ from code 0's.
+// The `qh` bytes select one grid entry per index: IQ3_S one bit per index, IQ2_S two bits
+// per index, and one byte per sub-block, so a fixture that sets sub-block 0's byte alone
+// changes that sub-block alone. Each entry's bytes differ from code 0's.
 test "the qh byte adds one bit per IQ3_S index to the grid entry" {
     assert(tables.iq3s_grid[256] == 0x0509_0507); // code 0 with index 0's extra bit set
     const k_input = q8_k_row(f32_one_bits, ones_k);
@@ -775,8 +777,8 @@ test "the qh byte adds two bits per IQ2_S index to the grid entry" {
     // 8+43+8+25+8+8+43+25 of entry 768, 3 more indices of 64, and 7 more sub-blocks of 256.
 }
 
-// The sign bytes sit where each format stores them and flip only the elements of their own index, and
-// one scales byte prices only its own half of the sub-block.
+// The sign bytes sit where each format stores them and flip only the elements of their own
+// index, and one scales byte prices only its own half of the sub-block.
 test "the stored sign bytes flip their own index's elements and one scales byte prices one half" {
     assert(tables.kmask_iq2xs[0] == 0x01); // sign bit 0 of a stored sign byte
     var s3_signs: [subblock_count * iq3_pair_count]u8 = zero_iq3_signs;
@@ -801,20 +803,24 @@ test "the stored sign bytes flip their own index's elements and one scales byte 
     assert(dot_iq2_s_q8_K(&s2, &q8_k_row(f32_one_bits, s2_quants)) == -3.0); // 8 magnitudes by -3
 }
 
-// The bytes of sub-block 3 are read for sub-block 3: its code bytes, its scale fields, its `qh` byte
-// and its sign bytes each move the row's price, which a dot that priced every sub-block from
-// sub-block 0's bytes answers differently. Every other sub-block stays at code 0 and field 0.
+// The bytes of sub-block 3 are read for sub-block 3: its code bytes, its scale fields, its
+// `qh` byte and its sign bytes each move the row's price, which a dot that priced every
+// sub-block from sub-block 0's bytes answers differently. Every other sub-block stays at
+// code 0 and field 0.
 test "sub-block 3 is priced by its own code bytes, scale fields, qh byte and sign bytes" {
     const k_input = q8_k_row(f32_one_bits, ones_k);
 
     // IQ4_XS keeps 16 code bytes per sub-block, so this byte moves elements 101 and 117 from
-    // kvalues 0 to kvalues 2 and 1: 67 more. Its scale code 63 prices that sub-block by 31 and every
-    // other sub-block by -32, so the byte cannot be read at sub-block 0 for the same answer.
+    // kvalues 0 to kvalues 2 and 1: 67 more. Its scale code 63 prices that sub-block by 31
+    // and every other sub-block by -32, so the byte cannot be read at sub-block 0 for the
+    // same answer. `scales_l` holds two 4-bit low halves per byte and `scales_h` two bits
+    // per sub-block, so sub-block 3 is the high nibble of the 2nd byte and bits 6 and 7.
     var xs_codes: [128]u8 = zero_xs_codes;
     xs_codes[16 * 3 + 5] = 0x12;
     var xs_l: [scales_l_bytes]u8 = zero_scales_l;
-    xs_l[3] = 63;
-    const xs_at_3 = iq4_xs_block(f16_one, 0, xs_l, xs_codes);
+    xs_l[1] = 0xF0;
+    const xs_h: u16 = 0x00C0;
+    const xs_at_3 = iq4_xs_block(f16_one, xs_h, xs_l, xs_codes);
     assert(dot_iq4_xs_q8_K(&xs_at_3, &k_input) == 786_429.0); // 31 * -3997 + 7 * -32 * -4064
 
     // IQ3_XXS keeps one aux word per sub-block: the scale field of the 4th word prices only

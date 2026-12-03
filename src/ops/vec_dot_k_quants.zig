@@ -541,6 +541,8 @@ test "a Q6_K code is six signed bits read from ql and qh, biased by 32" {
     );
 }
 
+/// One dot entry point: a weight row and the quantized input row that covers it, both as bytes. The
+/// area's refusal checks take a `Dot` so they drive every entry point the same way.
 pub const Dot = *const fn (row: []const u8, input: []const u8) f32;
 
 /// Test helper: whether `dot(row, input)` dies on one of its size asserts instead of answering a
