@@ -37,7 +37,9 @@ const code_bias: i8 = 1;
 /// Largest magnitude one quant of either format carries, and one Q2_0 code. Units: quants, codes.
 const quant_max: u32 = 127;
 const q2_code_max: u32 = 2;
-/// Most the int32 partial of one block (Q8_0) or one scale group (Q2_0) holds. Units: products.
+/// Most the int32 partial of one block (Q8_0) or one scale group (Q2_0) holds. A partial past it
+/// answers `error.RangeExceeded`: the fold turns it into an f32, and an f32 holds an int32 exactly
+/// only up to 2^24. Units: products.
 const q8_0_term_bound: u32 = q8_0_elements * quant_max * quant_max;
 const q2_0_term_bound: u32 = q8_0_elements * q2_code_max * quant_max;
 
@@ -71,7 +73,8 @@ fn stored_scale(row: []const u8, at: u64) f32 {
 }
 
 /// The dot of one row of Q8_0 weights with the same row as Q8_0: ggml's int32 sum of the quant
-/// products per block, scaled by the two stored f16 scales and added to an f32 running total.
+/// products per block, scaled by the two stored f16 scales and added to an f32 running total. A
+/// block whose products pass the bound that keeps that fold exact answers `error.RangeExceeded`.
 pub fn dot_q8_0(weights: []const u8, input: []const u8) !f32 {
     const blocks = try blocks_of(weights, input, .q8_0);
     // The loop steps both rows by one Q8_0 block per iteration without a bounds check, so these
@@ -87,7 +90,7 @@ pub fn dot_q8_0(weights: []const u8, input: []const u8) !f32 {
             const v: i8 = @bitCast(input[at + q8_0_quants_at + element]);
             sumi += @as(i32, w) * @as(i32, v);
         }
-        assert(@abs(sumi) <= q8_0_term_bound); // int32 room, and exact as the f32 it folds into
+        if (@abs(@as(i64, sumi)) > q8_0_term_bound) return error.RangeExceeded; // exact as its f32
         sumf += stored_scale(weights, at) * stored_scale(input, at) *
             @as(f32, @floatFromInt(sumi));
     }
@@ -96,7 +99,8 @@ pub fn dot_q8_0(weights: []const u8, input: []const u8) !f32 {
 
 /// The dot of one row of Q2_0 weights with the same row as Q8_0: two Q8_0 blocks of products per
 /// Q2_0 block, each kept as its own int32 partial against its own stored scale, and the pair
-/// scaled once by the Q2_0 block's scale at the end.
+/// scaled once by the Q2_0 block's scale at the end. A group whose products pass that same bound
+/// answers `error.RangeExceeded`.
 pub fn dot_q2_0(weights: []const u8, input: []const u8) !f32 {
     const blocks = try blocks_of(weights, input, .q2_0);
     // One Q2_0 block of weights meets `scale_groups` Q8_0 blocks of input, and the reads below
@@ -125,7 +129,7 @@ pub fn dot_q2_0(weights: []const u8, input: []const u8) !f32 {
                         ]))));
                 }
             }
-            assert(@abs(sumi_block) <= q2_0_term_bound); // int32 room for one group's products
+            if (@abs(@as(i64, sumi_block)) > q2_0_term_bound) return error.RangeExceeded;
             sumi += stored_scale(input, aux) * @as(f32, @floatFromInt(sumi_block));
         }
         sumf += stored_scale(weights, at) * sumi;
@@ -210,4 +214,31 @@ test "dot_q2_0 reads two Q8_0 blocks per Q2_0 block and biases each code by one"
         weights[0..],
         input[0..],
     ));
+}
+
+test "a Q8_0 dot folds the largest block partial, and refuses the one past it" {
+    var weights: [q8_0_block_bytes]u8 = undefined;
+    var input: [q8_0_block_bytes]u8 = undefined;
+    // Every quant at the 127 the bound is priced from: 32 x 127 x 127 = 516_128 to the block, the
+    // bound itself, and an integer an f32 carries exactly.
+    fill_q8_0(weights[0..], 0x3C00, 0x7F); // stored f16 1.0
+    fill_q8_0(input[0..], 0x3C00, 0x7F);
+    try std.testing.expectEqual(@as(f32, 516_128.0), try dot_q8_0(weights[0..], input[0..]));
+    // A quant byte past that magnitude: 32 x 128 x 128 = 524_288 is above it.
+    fill_q8_0(weights[0..], 0x3C00, -128); // every quant past the 127 the bound prices
+    fill_q8_0(input[0..], 0x3C00, -128);
+    try std.testing.expectError(error.RangeExceeded, dot_q8_0(weights[0..], input[0..]));
+}
+
+test "a Q2_0 dot folds the largest group partial, and refuses the one past it" {
+    var weights: [q2_0_block_bytes]u8 = undefined;
+    var input: [scale_groups * q8_0_block_bytes]u8 = undefined;
+    // Every code the raw 3 that stands for +2, and every quant at 127: 32 x 2 x 127 = 8_128 to a
+    // group of 32 elements, the bound, and 16_256 for the block's two groups.
+    fill_q2_0(weights[0..], 0x3C00, 3); // stored f16 1.0
+    fill_q8_0(input[0..], 0x3C00, 0x7F);
+    try std.testing.expectEqual(@as(f32, 16_256.0), try dot_q2_0(weights[0..], input[0..]));
+    // A quant past that magnitude: 32 x 2 x 128 = 8_192 to the group, above the bound.
+    fill_q8_0(input[0..], 0x3C00, -128);
+    try std.testing.expectError(error.RangeExceeded, dot_q2_0(weights[0..], input[0..]));
 }

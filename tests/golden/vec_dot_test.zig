@@ -23,8 +23,10 @@ const unwritten = compare.unwritten;
 
 const TensorType = quant.TensorType;
 
-/// What every dot refuses: a row cut inside a block, and two rows of different element counts.
-const DotError = error{ NotBlockAligned, SizeMismatch };
+/// What every dot refuses: a row cut inside a block, two rows of different element counts, and a
+/// block whose products pass the bound its fold is exact over. The rows of these goldens are all
+/// inside that bound, so no `error.RangeExceeded` answers them.
+const DotError = error{ NotBlockAligned, SizeMismatch, RangeExceeded };
 
 /// One format's dot: one row of weights, and that same row stored as the format's `vec_dot_type`.
 const Dot = *const fn (weights: []const u8, input: []const u8) DotError!f32;
