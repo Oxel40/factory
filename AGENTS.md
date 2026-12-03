@@ -91,10 +91,11 @@ covers the model's architecture, the milestones, and how testing works under res
   its doc comment, and never a line number (`docs/TIGER_STYLE.md`).
 - **Tests never read the real model.** They build small synthetic inputs in memory, or use
   golden files under `tests/golden/`. Only CLI commands and holistic runs touch the real files.
-- Layout: one directory per area under `src/` (`gguf/`, `quant/`, `ops/`, `model/`), one
-  concern per file. Areas are layered, lowest first: `gguf`, `quant`, `ops`, `model`, `cli`,
-  `main`. A file imports only its own area and the areas below it, and never `tests/` (the
-  `layering` gate). A new area is placed by the humans; ask instead of guessing.
+- Layout: one directory per area under `src/` (`gguf/`, `tokenizer/`, `quant/`, `ops/`,
+  `model/`), one concern per file. Areas are layered, lowest first: `gguf`, `tokenizer`,
+  `quant`, `ops`, `model`, `cli`, `main`. A file imports only its own area and the areas
+  below it, and never `tests/` (the `layering` gate). A new area is placed by the humans; ask
+  instead of guessing.
 
 ## Rules for every agent
 

@@ -2891,68 +2891,6 @@ Drop the dequantize scratch if nothing needs it any more.
   line says `match`. Paste the whole output. If this is not reached, answer `NEEDS_GUIDANCE`
   with the numbers (see "Tolerance" in `fitness/holistic/m3/README.md`).
 
-## T-141: Split `src/model/testing.zig`: the config fixture apart from the model-image writer
-status: todo
-
-A refactoring task, with no change in behaviour. `src/model/testing.zig` is the tree's top
-refactor hotspot (874 lines, 3 tasks, complexity 127). T-133 put a second, unrelated family in
-it: next to the config-metadata fixture (`Spec`, `Fixture`, `build_fixture`, `parse_fixture`,
-`config_of`, `expect_config_error`) it now holds the synthetic model-image writer (`Image_row`,
-`Image`, `image_*`, `zero_row`), its `fork`-based abort probes and its tests. T-103, T-104 and
-T-139 each add fixtures here next. T-133's retro asked for this split.
-
-1. Move the image writer, its probes and its tests into a file of its own in `src/model/` (the
-   plan picks the name), registered in `src/model.zig`.
-2. `testing.zig` keeps the config fixture. Each caller imports the file that holds what it uses.
-3. Put `tiny_mixer` with whichever family uses it, or say in the plan why it stays.
-
-### Acceptance
-- No behaviour change: on the real model, `app forward --check` prints the same bytes before and
-  after. The plan pastes both outputs.
-- Neither file holds the other's family, and each is under 600 lines.
-- The test count does not drop, and every gate passes.
-
-## T-142: Split `src/cli/forward_test.zig` by concern
-status: todo
-
-A refactoring task, with no change in behaviour. `src/cli/forward_test.zig` is 1,911 lines with
-three concerns (T-133's round-2 Concerns named them): the report and capture-file tests with
-their capture writers (`write_capture`, `write_routing`, `write_digest_list`, ...), the tables of
-the two-block model image (`image_*_rows`, `image_specs`, `image_file`, `image_paths`), and the
-tests that walk that image end to end through `check_model`. T-103 and T-139 add walk tests here
-next.
-
-1. Split the file along those three concerns. The plan picks the file names and says which
-   helpers two files share and where they live.
-2. Every new file is reachable from `src/cli.zig`'s test roots (the `registered-files` and
-   `referenced-files` gates).
-
-### Acceptance
-- The same tests run, and the test count does not drop. The plan lists each test's new file.
-- Each file is under 1,000 lines and holds one concern.
-- Every gate passes.
-
-## T-143: One owner for the golden framing walk
-status: todo
-
-A refactoring task, with no change in behaviour. T-134 added one 4-byte field to the golden
-header, and eight Zig files changed for it: four of them (`rms_norm_test.zig`,
-`swiglu_test.zig`, `ple_rows_test.zig`, `ops_table.zig`) only to carry `vec_dot_bytes` in a walk
-over the sections or to move a byte total. Each test module walks the framing itself, while
-`tests/golden/compare.zig` already holds the per-case ranges and checksums. T-134's retro asked
-for one owner.
-
-Fold the section walk and the per-file byte totals into `compare.zig` (or `sample.zig`, the plan
-decides), so that an op's test asks for its sections by name and never sums their sizes.
-
-### Acceptance
-- A change to the framing touches `sample.zig`, `compare.zig` and the test of the op whose
-  sections changed, and no other test module. The plan shows this by naming the files a new
-  header field would change.
-- Running `tests/golden/gen/run.sh` reproduces every golden file byte for byte; no `.bin`
-  changes.
-- The test count does not drop, and every gate passes.
-
 ## T-103: PLE injection
 status: todo
 
@@ -3018,6 +2956,320 @@ Milestone M3. Port the head (`qwen4exp.cpp:445-455`):
   divergence of the softmaxes).
 - `app forward` without `--check` prints the top 10 tokens and their logits.
 - The plan states the wall time and peak memory of one forward pass, cold and warm.
+
+## T-141: Split `src/model/testing.zig`: the config fixture apart from the model-image writer
+status: todo
+
+A refactoring task, with no change in behaviour. `src/model/testing.zig` is the tree's top
+refactor hotspot (874 lines, 3 tasks, complexity 127). T-133 put a second, unrelated family in
+it: next to the config-metadata fixture (`Spec`, `Fixture`, `build_fixture`, `parse_fixture`,
+`config_of`, `expect_config_error`) it now holds the synthetic model-image writer (`Image_row`,
+`Image`, `image_*`, `zero_row`), its `fork`-based abort probes and its tests, and T-103, T-104
+and T-139 add fixtures to it before this runs. M4's session tasks add more. T-133's retro asked
+for this split.
+
+1. Move the image writer, its probes and its tests into a file of its own in `src/model/` (the
+   plan picks the name), registered in `src/model.zig`.
+2. `testing.zig` keeps the config fixture. Each caller imports the file that holds what it uses.
+3. Put `tiny_mixer` with whichever family uses it, or say in the plan why it stays.
+
+### Acceptance
+- No behaviour change: on the real model, `app forward --check` prints the same bytes before and
+  after. The plan pastes both outputs.
+- Neither file holds the other's family, and each is under 600 lines.
+- The test count does not drop, and every gate passes.
+
+## T-142: Split `src/cli/forward_test.zig` by concern
+status: todo
+
+A refactoring task, with no change in behaviour. `src/cli/forward_test.zig` is 1,911 lines with
+three concerns (T-133's round-2 Concerns named them): the report and capture-file tests with
+their capture writers (`write_capture`, `write_routing`, `write_digest_list`, ...), the tables of
+the two-block model image (`image_*_rows`, `image_specs`, `image_file`, `image_paths`), and the
+tests that walk that image end to end through `check_model`. T-103 and T-139 add walk tests here
+before this runs, and T-147 adds more after it.
+
+1. Split the file along those three concerns. The plan picks the file names and says which
+   helpers two files share and where they live.
+2. Every new file is reachable from `src/cli.zig`'s test roots (the `registered-files` and
+   `referenced-files` gates).
+
+### Acceptance
+- The same tests run, and the test count does not drop. The plan lists each test's new file.
+- Each file is under 1,000 lines and holds one concern.
+- Every gate passes.
+
+## T-143: One owner for the golden framing walk
+status: todo
+
+A refactoring task, with no change in behaviour. T-134 added one 4-byte field to the golden
+header, and eight Zig files changed for it: four of them (`rms_norm_test.zig`,
+`swiglu_test.zig`, `ple_rows_test.zig`, `ops_table.zig`) only to carry `vec_dot_bytes` in a walk
+over the sections or to move a byte total. Each test module walks the framing itself, while
+`tests/golden/compare.zig` already holds the per-case ranges and checksums. T-134's retro asked
+for one owner.
+
+Fold the section walk and the per-file byte totals into `compare.zig` (or `sample.zig`, the plan
+decides), so that an op's test asks for its sections by name and never sums their sizes.
+
+### Acceptance
+- A change to the framing touches `sample.zig`, `compare.zig` and the test of the op whose
+  sections changed, and no other test module. The plan shows this by naming the files a new
+  header field would change.
+- Running `tests/golden/gen/run.sh` reproduces every golden file byte for byte; no `.bin`
+  changes.
+- The test count does not drop, and every gate passes.
+
+## T-144: The attention mixer at any position: a KV cache that grows
+status: todo
+
+Milestone M4. T-104 runs the attention mixer at position 0 over one cached token. Generation runs
+it at every position `p`, so the mixer must:
+1. Rotate q and k with partial mRoPE at position `p` (for text, every mRoPE section takes the
+   same position `p`).
+2. Write the token's k and v into row `p` of the layer's KV cache, in the precision the
+   reference's cache keeps them (`fitness/holistic/m4/README.md` states it; llama.cpp's default
+   context stores F16).
+3. Attend over rows `0..p` (`ops.attention`, causal: row `p` is the newest key).
+
+The cache lives in the caller-owned struct T-104 gave, allocated once for a fixed capacity
+(`max_positions`, chosen at init). QSA selects every token below
+`top_k + compress_ratio - 1` = 2051 (`docs/ROADMAP.md`), so dense attention is exact there: refuse a
+capacity above 2051 with an error that names M7, and refuse a position at or past the capacity.
+
+### Acceptance
+- Unit tests on synthetic weights of one query head and one KV head, run over at least 3
+  positions: position `p`'s output equals attention recomputed by hand over the `p + 1` cached
+  rows, and row `p` of the cache holds the rotated k of token `p`.
+- Tests cover: the last position the capacity allows, the position past it (error), and a
+  capacity of 2052 (error).
+- Position 0 still gives T-104's bytes: `app forward --check` prints the same output before and
+  after. Paste both.
+
+## T-145: PLE across tokens: the n-gram predecessors and the conv history
+status: todo
+
+Milestone M4. T-103 injects PLE for one token at position 0, with no predecessors and a zero conv
+history. From position 1 on, both come from the tokens before it. Port the rules of
+`build_inp_ple` (`qwen4exp.cpp`) and `llama_kv_cache::get_prev_tokens` (`llama-kv-cache.cpp`):
+
+1. **Predecessors.** The n-gram of token `t` is `t` and the `ple_ngram_size - 1` tokens before it,
+   newest first. A predecessor before the start of the sequence reads as `ple_eos_token_id`.
+   An EOS among the predecessors cuts the window: it and everything older read as EOS. The
+   token's own EOS does not cut its own n-gram.
+2. **Conv history.** The PLE conv is depthwise, causal and dilated by `ple_ngram_size`: tap `k`
+   reads `(kernel - 1 - k) * ngram_size` positions back. Keep the last
+   `(kernel - 1) * ngram_size` inputs of every PLE layer in a caller-owned ring, zero at the
+   start of a sequence.
+
+Both are state the caller owns and resets, next to the DeltaNet and KV state.
+
+### Acceptance
+- Unit tests with a synthetic table: the n-gram rows looked up at positions 0, 1, 2 and 5; an EOS
+  as the token itself, as its first predecessor and as its second; the conv history after more
+  tokens than it holds (the oldest input drops out at the right position).
+- Position 0 still gives T-103's bytes: `app forward --check` prints the same output before and
+  after. Paste both.
+
+## T-146: A session: the whole model for one token at the next position
+status: todo
+
+Milestone M4. Gather every piece of per-sequence state into one struct the caller owns: the
+DeltaNet conv and recurrent state of the 36 DeltaNet layers, the KV cache of the 12 attention
+layers (T-144), the PLE predecessors and conv history (T-145), and the next position. Its
+memory is allocated once, at init, for a capacity of positions (TigerStyle: no allocation after
+init).
+
+`Session.forward(token)` runs the embedding, every layer and the head (T-105) for that token at
+the session's next position, returns the logits and advances the position. `Session.reset()`
+starts a new sequence. `app forward` runs through it.
+
+### Acceptance
+- The plan states the bytes of state per layer kind and the total for the capacity it picks.
+- A unit test on the synthetic model image (T-133): feeding tokens `a, b` to one session gives,
+  for `b`, logits different from `b` at position 0 of a fresh session, and after `reset()`
+  feeding `a` gives the same logits as the first time, bit for bit.
+- A test that a session at full capacity refuses the next token with an error, and keeps its
+  state.
+- `app forward --check` on the real model prints the same output as before. Paste it.
+
+## T-147: `app forward --check` over a whole prompt, position by position
+status: todo
+
+Milestone M4. **Needs the M4 reference** (`fitness/holistic/m4/README.md`, written by the humans):
+llama.cpp's CPU graph, as M3's, run over a short prompt and its greedy continuation one token per
+decode call, with the wide residual after every layer, the routes and the logits at every
+position.
+
+Extend `app forward --check DIR` to read the reference's token list and feed every token to one
+session (T-146), comparing each position's checkpoints as it does position 0 today. Print the
+position on each line, and in the JSON (`"position": p`). `--positions N` checks the first `N`
+only, so that a run fits a command's time limit.
+
+### Acceptance
+- On the real model, every layer of every position is within the tolerance in the M4 README, every
+  route `match`es, and the top-1 token of every position's logits equals the reference's. Paste
+  the whole output and its wall time. If the tolerance is not reached, answer `NEEDS_GUIDANCE`
+  with the numbers.
+- The reader refuses a reference whose token list and checkpoint files disagree, naming the file.
+- Tests on synthetic captures of two and three positions.
+
+## T-148: The tokenizer's vocabulary, and ids back to text
+status: todo
+
+Milestone M4. The first file of the new `tokenizer` area (`src/tokenizer/`, root
+`src/tokenizer.zig`; it sits just above `gguf` in the layer order and may import only `gguf`).
+
+Read the vocabulary from the GGUF metadata, once, into tables the caller owns:
+`tokenizer.ggml.tokens` (248,320 strings), `tokenizer.ggml.token_type`, `tokenizer.ggml.merges`
+(247,587 pairs, each pair's rank is its index), and the BOS, EOS and padding ids. Refuse a
+`tokenizer.ggml.model` other than `gpt2` or a `tokenizer.ggml.pre` other than `qwen35`, naming the
+value.
+
+Detokenize: map each id to its token string, and each character of it back to its byte through
+GPT-2's byte-to-unicode table (`unicode_byte_to_utf8_map` in llama.cpp's `src/unicode.cpp`).
+Control tokens (`token_type` 3) print as their text. Add `app detokenize ID...`.
+
+### Acceptance
+- Unit tests on a synthetic vocabulary of a few tokens built with the GGUF test builder: the
+  byte table's 256 entries round-trip, a token holding `Ġ` gives a space, a multi-byte UTF-8
+  character split over two tokens is rebuilt, a control token prints as its text, and an id past
+  the vocabulary is an error.
+- On the real model, `app detokenize 760` prints `The`. The plan states the bytes the tables take
+  and the time to load them.
+- The `listed-areas` metric stays 0.
+
+## T-149: Golden tokenizations from llama.cpp
+status: todo
+
+Milestone M4. Add a generator, `tests/golden/gen/tokenize.cpp`, run by `tests/golden/gen/run.sh`
+like the others: it loads only the vocabulary of the real model (`vocab_only`) with llama.cpp's
+tokenizer from Strata's `third_party/llama.cpp`, tokenizes a fixed list of texts with
+`parse_special = true` and without BOS (`add_bos_token` is false), and writes
+`tests/golden/tokenizer/cases.jsonl`, one `{"text": ..., "ids": [...]}` per line, plus a README.
+
+The texts cover, each in at least one case: plain English; `'s`, `'T`, `'re`, `'LL`, `'d` in both
+cases; numbers (digits split one per token); runs of spaces, tabs, `\n`, `\r\n` and trailing
+whitespace; punctuation runs; Swedish `åäö`, a CJK sentence, an emoji, a combining mark; the
+special tokens of the chat template (`<|im_start|>`, `<|im_end|>`, `<think>`) between text; the
+empty string; and one chat-formatted conversation of a few hundred bytes.
+
+### Acceptance
+- `tests/golden/gen/run.sh --out` reproduces `cases.jsonl` byte for byte (the
+  `goldens-reproduce` gate).
+- The README lists the Strata commit and what each case covers.
+
+## T-150: Unicode categories for the pre-tokenizer
+status: todo
+
+Milestone M4. The qwen35 pre-tokenizer splits on Unicode letters (`\p{L}`), marks (`\p{M}`),
+numbers (`\p{N}`) and whitespace (`\s`). Zig's standard library has no such tables. Port
+`unicode_ranges_flags` and `unicode_set_whitespace` from llama.cpp's `src/unicode-data.cpp` into a
+sorted range table in `src/tokenizer/`, with a lookup by binary search, and a UTF-8 decoder that
+treats an invalid sequence the way llama.cpp's `unicode_cpts_from_utf8` does (the plan states
+how).
+
+### Acceptance
+- A test checks the table is sorted with no overlaps, and samples one code point of each category
+  at both ends of a few ranges (ASCII, Latin-1, CJK, an emoji, a combining mark), against values
+  the plan takes from `unicode-data.cpp`.
+- Tests of the decoder: 1- to 4-byte sequences, a truncated sequence, an overlong encoding and a
+  lone continuation byte.
+
+## T-151: The qwen35 pre-tokenizer
+status: todo
+
+Milestone M4. Split text the way the `qwen35` pre-tokenizer regex in llama.cpp's
+`src/llama-vocab.cpp` does, by hand, with no regex engine:
+
+```
+(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
+```
+
+llama.cpp has a hand-written splitter for exactly this regex,
+`unicode_regex_split_custom_qwen35` in `src/unicode.cpp`: port it, citing it. Special tokens are
+matched first and never split (T-152 needs this): the splitter works on the text between them.
+
+### Acceptance
+- Unit tests, one per alternative of the regex, with its edge cases: a contraction at the start
+  and in a word; a letter run with a leading punctuation char; `\s+(?!\S)` leaving the last space
+  for the next word; `\r\n` runs; digits one per piece.
+- A test splits the text of every case of `tests/golden/tokenizer/cases.jsonl` into pieces whose
+  concatenation is the text (no byte lost or doubled).
+
+## T-152: BPE: text to ids, and `app tokenize`
+status: todo
+
+Milestone M4. Encode each pre-token piece (T-151): map its bytes through the GPT-2 byte table
+(T-148), then merge the adjacent pair of lowest rank until no pair is in the merges, as
+`llm_tokenizer_bpe_session::tokenize` does in llama.cpp's `src/llama-vocab.cpp`. Pieces that are
+a whole token skip the merges. Special tokens (`token_type` 3 and 4) in the text become their id
+without passing through BPE. Add `app tokenize TEXT`, printing the ids, and `app tokenize --check
+FILE`, which tokenizes every case of a `cases.jsonl` and prints `match` or the first differing
+index per case.
+
+### Acceptance
+- On the real model, `app tokenize --check tests/golden/tokenizer/cases.jsonl` reports every case
+  `match`. Paste the output.
+- Unit tests on a synthetic vocabulary: merges applied by rank, not by position; a piece that
+  is a whole token; a special token between text; the empty string.
+- `detokenize(tokenize(text)) == text` for every golden case (a test on the real model's CLI
+  output in the plan, and on the synthetic vocabulary in a unit test).
+
+## T-153: The chat template, for text conversations
+status: todo
+
+Milestone M4. Render a conversation the way the model's `tokenizer.chat_template` does, for the
+cases a text chat needs: system, user and assistant messages, `add_generation_prompt`, and
+`enable_thinking` true or false. No tools, images or videos: refuse them. Write it in Zig as
+fixed rules, not a Jinja interpreter; the plan quotes the parts of the template it follows.
+
+Goldens: a generator `tests/golden/gen/chat_template.py` reads the template from the real model
+with llama.cpp's `gguf-py` and renders a fixed list of conversations with `jinja2` (installed on
+the host), writing `tests/golden/tokenizer/chat.jsonl`. Cover: one user turn; system + user; a
+multi-turn conversation with earlier assistant turns that held thinking; generation prompt with
+`enable_thinking` true and false; a message with newlines and special-token-like text.
+
+### Acceptance
+- Every golden conversation renders byte for byte, in a unit test that reads
+  `chat.jsonl` (it holds no model data).
+- `tests/golden/gen/run.sh --out` reproduces `chat.jsonl` byte for byte.
+
+## T-154: `app generate`: greedy generation from a prompt
+status: todo
+
+Milestone M4. `app generate [--max-tokens N] TEXT`: tokenize the text (T-152), feed every token
+to one session (T-146), then repeat: take the argmax of the logits (ties go to the lowest id, as
+llama.cpp's greedy sampler), print its text as soon as it is a whole UTF-8 sequence, feed it back,
+until `tokenizer.ggml.eos_token_id`, `N` tokens or the session's capacity. With `--chat`, wrap
+the text in the chat template (T-153) as one user turn with `enable_thinking` false. At the end,
+print the prompt and generated token counts, the wall time of each phase and tokens per second,
+to stderr.
+
+### Acceptance
+- **M4 is done:** on the real model, `app generate` of the M4 reference's prompt prints the
+  reference's greedy continuation, token for token. Paste the output with its timings.
+- The plan also runs one `--chat` prompt and pastes it with Strata's greedy answer to the same
+  prompt (`temperature 0`), and states where they diverge, if they do. Reported, not judged:
+  Strata's GPU arithmetic is not ours.
+- Unit tests: argmax ties, a token that ends in the middle of a UTF-8 sequence, stop on EOS, stop
+  at capacity.
+
+## T-155: `app chat`: a conversation on stdin
+status: todo
+
+Milestone M4. `app chat`: read a user message per line from stdin, answer each with greedy
+generation (T-154) in the chat template, and keep one session across turns. Feed only the tokens
+the session has not seen: the rendered conversation of the next turn starts with everything the
+session holds, so only the new suffix runs. Strip the thinking block from earlier assistant turns
+exactly as the template does, and when that changes the prefix, reset and re-feed (the plan
+states when that happens). Ends at EOF.
+
+### Acceptance
+- On the real model, a piped two-turn conversation (`printf 'Name a colour.\nAnother one.\n' |
+  app chat`) answers both turns, and the second turn feeds fewer tokens than the whole
+  conversation. Paste the output with each turn's fed and generated token counts.
+- Unit tests on the synthetic model image: the fed suffix of a second turn, and the reset path.
 
 ## T-117: Comments in `src/quant/`, part 1: fewer, and cite functions, not lines
 status: todo

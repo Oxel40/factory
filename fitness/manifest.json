@@ -162,7 +162,7 @@
     },
     {
       "id": "layering",
-      "description": "Product code depends downward only: a file may import its own area and the areas below it in fitness/analyzer/src/layers.zig (gguf, quant, ops, model, cli, main), and never a file under tests/. Building Evolutionary Architectures' dependency fitness function: the format reader knows nothing of the model, an op nothing of the CLI. The layer order is a human decision.",
+      "description": "Product code depends downward only: a file may import its own area and the areas below it in fitness/analyzer/src/layers.zig (gguf, tokenizer, quant, ops, model, cli, main), and never a file under tests/. Building Evolutionary Architectures' dependency fitness function: the format reader knows nothing of the model, an op nothing of the CLI. The layer order is a human decision.",
       "kind": ["atomic", "triggered", "static", "automated"],
       "metric": "layer_violations",
       "op": "<=",

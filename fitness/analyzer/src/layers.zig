@@ -24,7 +24,7 @@ const assert = std.debug.assert;
 const Ast = std.zig.Ast;
 
 /// The product's areas, lowest first. Humans own this list: a new area is placed here.
-pub const layers = [_][]const u8{ "gguf", "quant", "ops", "model", "cli", "main" };
+pub const layers = [_][]const u8{ "gguf", "tokenizer", "quant", "ops", "model", "cli", "main" };
 
 /// How many imports one run may hold. Inputs beyond it are rejected, not processed slowly.
 const imports_max = 1 << 16;
@@ -331,7 +331,7 @@ test "files on an import cycle are found, and an unlisted area is reported once"
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const paths = [_][]const u8{
-        "src/gguf/a.zig", "src/gguf/b.zig", "src/gguf/c.zig", "src/tokenizer/bpe.zig",
+        "src/gguf/a.zig", "src/gguf/b.zig", "src/gguf/c.zig", "src/server/http.zig",
     };
     const sources = [_][:0]const u8{
         \\const b = @import("b.zig");
@@ -341,7 +341,7 @@ test "files on an import cycle are found, and an unlisted area is reported once"
         \\const a = @import("a.zig");
         ,
         \\const cursor = @import("../gguf/cursor.zig");
-        \\const vocab = @import("vocab.zig");
+        \\const routes = @import("routes.zig");
         ,
     };
     const result = try check(arena, try imports_of(arena, &paths, &sources));
@@ -350,7 +350,7 @@ test "files on an import cycle are found, and an unlisted area is reported once"
     try std.testing.expect(std.mem.endsWith(u8, result.cycle_files[0], "src/gguf/a.zig"));
     try std.testing.expect(std.mem.endsWith(u8, result.cycle_files[1], "src/gguf/b.zig"));
     try std.testing.expectEqual(@as(usize, 1), result.unlisted_areas.len);
-    try std.testing.expectEqualStrings("tokenizer", result.unlisted_areas[0]);
+    try std.testing.expectEqualStrings("server", result.unlisted_areas[0]);
 }
 
 test "area names a directory under src, its module root, or a top directory" {
