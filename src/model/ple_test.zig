@@ -136,9 +136,12 @@ const value_bytes: [4 * 4 * 4]u8 = tensor_bytes(&[_]f32{
     0, 0, 0, 1,
 });
 
-/// The three norm weights. Key and query are all ones, so their norm leaves the streams at one half
-/// each; the conv weight is zero across stream 0, which is what makes that stream's convolution
-/// answer exactly zero and its residual exactly predictable.
+/// The three norm weights, all different. The key weight is two across every element, so a stage
+/// that loaded the query weight in its place answers a score of one half instead of one; the query
+/// weight is one, so its norm leaves the stream at one half; the conv weight is zero across stream
+/// 0, which is what makes that stream's convolution answer exactly zero and its residual exactly
+/// predictable.
+const gamma_key_bytes: [8 * 4]u8 = tensor_bytes(&[_]f32{ 2, 2, 2, 2, 2, 2, 2, 2 });
 const gamma_ones: [8 * 4]u8 = tensor_bytes(&[_]f32{ 1, 1, 1, 1, 1, 1, 1, 1 });
 const gamma_conv_bytes: [8 * 4]u8 = tensor_bytes(&[_]f32{
     0, 0, 0, 0, // stream 0: no conv at all
@@ -158,7 +161,7 @@ const conv_bytes: [8 * 3 * 4]u8 = tensor_bytes(&[_]f32{
 const mix: model_weights.Ple_mix = .{
     .key = tensor_of("ple_key.weight", .{ 4, 8, 1, 1 }, 2, &key_bytes),
     .value = tensor_of("ple_value.weight", .{ 4, 4, 1, 1 }, 2, &value_bytes),
-    .norm_key = tensor_of("ple_norm_key.weight", .{ 8, 1, 1, 1 }, 1, &gamma_ones),
+    .norm_key = tensor_of("ple_norm_key.weight", .{ 8, 1, 1, 1 }, 1, &gamma_key_bytes),
     .norm_query = tensor_of("ple_norm_query.weight", .{ 8, 1, 1, 1 }, 1, &gamma_ones),
     .norm_conv = tensor_of("ple_norm_conv.weight", .{ 8, 1, 1, 1 }, 1, &gamma_conv_bytes),
     .conv = tensor_of("ple_conv1d.weight", .{ 3, 8, 1, 1 }, 2, &conv_bytes),
@@ -240,28 +243,29 @@ test "the injection leaves the exact stream at its hand-computed residual" {
     try expectEqualSlices(f32, &[_]f32{ 2, 4, 4, 8 }, run.buffers.value[0..4]);
 
     // Stream 0's key and query normalize to one half each and are opposite in sign, so its score is
-    // exactly zero; stream 1's two agree, so its score is one half of the four quarters it sums.
+    // exactly zero; stream 1's two agree, so its score is the four products of a half and a whole,
+    // halved again by the scale the stream's width gives.
     try expectEqual(@as(f32, 0), run.buffers.scores[0]);
-    try expectEqual(@as(f32, 0.5), run.buffers.scores[1]);
+    try expectEqual(@as(f32, 1), run.buffers.scores[1]);
     try expectEqual(@as(f32, 0.5), run.buffers.gate[0]); // sigmoid of zero
     // sigmoid of the score's square root, which is not one half
-    try expect(run.buffers.gate[1] > 0.66 and run.buffers.gate[1] < 0.68);
+    try expect(run.buffers.gate[1] > 0.731 and run.buffers.gate[1] < 0.732);
 
     // One value row, each stream scaled by its own gate.
     try expectEqualSlices(f32, &[_]f32{ 1, 2, 2, 4 }, run.buffers.gated[0..4]);
-    try expect(run.buffers.gated[4] > 1.3 and run.buffers.gated[4] < 1.36);
+    try expect(run.buffers.gated[4] > 1.462 and run.buffers.gated[4] < 1.463);
 
     // Only the newest tap has a token in front of it, and only stream 1's channels are normalized
     // anything at all: stream 0's conv weight is zero, so its answer is `silu(0)`, exactly zero.
     try expectEqualSlices(f32, &[_]f32{ 0, 0, 0, 0 }, run.buffers.conv[0..4]);
     // silu of the newest tap's product, not the product itself
-    try expect(run.buffers.conv[4] > 0.155 and run.buffers.conv[4] < 0.161);
-    try expect(run.buffers.conv[7] > 0.83 and run.buffers.conv[7] < 0.845);
+    try expect(run.buffers.conv[4] > 0.166 and run.buffers.conv[4] < 0.167);
+    try expect(run.buffers.conv[7] > 0.884 and run.buffers.conv[7] < 0.885);
 
     // Stream 0 in full: two plus one, two plus two, minus two plus two, minus two plus four.
     try expectEqualSlices(f32, &[_]f32{ 3, 4, 0, 2 }, wide[0..4]);
-    try expect(wide[4] > 3.49 and wide[4] < 3.53);
-    try expect(wide[7] > 8.15 and wide[7] < 8.25);
+    try expect(wide[4] > 3.628 and wide[4] < 3.629);
+    try expect(wide[7] > 8.732 and wide[7] < 8.733);
 }
 
 test "the injection reads the residual it is handed and leaves no element unwritten" {

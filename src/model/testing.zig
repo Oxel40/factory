@@ -590,6 +590,21 @@ pub const tiny_mixer: weights.Derived = blk: {
     break :blk derived;
 };
 
+/// Test helper: `tiny_mixer` with the three counts a model that injects PLE fills: a per-layer
+/// embedding as wide as the model's own embedding, a convolution of three taps, and a table of
+/// seven rows. `model_ple.shape` prices one gathered row per head over `ple_dim` values, and the
+/// table count only sizes `Shape.table_rows_min`, which `gather` refuses a row past. The walk
+/// fixture below declares the head these counts stand for.
+pub const tiny_ple: weights.Derived = blk: {
+    var derived: weights.Derived = tiny_mixer;
+    derived.hc = 4; // units: hyper-connection streams, one gate score for each
+    derived.hc_dim = 8; // units: values in the wide row, `n_embd` times `hc`
+    derived.ple_dim = 2; // `embedding_length_per_layer_input`, the width of one gathered row
+    derived.ple_conv_kernel = 3; // `ple_conv_kernel`, the tap count of the convolution
+    derived.ple_rows_min = 7; // rows the table the head gathers from holds at least
+    break :blk derived;
+};
+
 /// One tensor of a model image: the name `model/weights.zig` looks up, the four dimensions
 /// `gguf/tensor_info.zig` stores, and the bytes its data section holds.
 pub const Image_row = struct {

@@ -21,11 +21,13 @@ const forward_module = @import("forward.zig"); // the command every test below r
 
 const Checkpoint = forward_module.Checkpoint;
 const Mixer_run = forward_module.Mixer_run;
+const Ple_run = forward_module.Ple_run;
 const Route_verdict = forward_module.Route_verdict;
 const Writer = std.Io.Writer;
 const check_model = forward_module.check_model;
 const keeps_same_experts = forward_module.keeps_same_experts;
 const mixer_run = forward_module.mixer_run;
+const ple_run = forward_module.ple_run;
 const print_route = forward_module.print_route;
 const read_residual = forward_module.read_residual;
 const runs_mixer = forward_module.runs_mixer;
@@ -1908,4 +1910,246 @@ test "the command's walk frees everything it allocated when one of those allocat
         check_with_allocator,
         .{&paths},
     );
+}
+
+/// Test helper: the PLE group of a config that declares one head of one n-gram order. Of the whole
+/// `Config`, `model_ple.shape` reads only this head count: it prices one gathered row of `ple_dim`
+/// values per head, and `model_testing.tiny_ple` holds the widths those rows go between.
+const ple_one_head: model_config.Config = blk: {
+    var config: model_config.Config = std.mem.zeroes(model_config.Config);
+    config.ple.head_count = 1; // units: heads the run prices a gathered row for
+    break :blk config;
+};
+
+/// Test helper: `ple_run` with the allocator its caller hands it, so the test below can fail its
+/// one allocation in turn. The run of values the stage carves is freed on the way out.
+fn ple_run_with_allocator(allocator: std.mem.Allocator) !void {
+    const derived: model_weights.Derived = model_testing.tiny_ple;
+    const stage: Ple_run = try ple_run(allocator, &ple_one_head, &derived);
+    allocator.free(stage.memory);
+}
+
+test "every allocation of a PLE run failing is reported, and none of them leaks" {
+    // The stage's run is the one allocation `ple_run` makes, so the checker fails that one and no
+    // other, and the freed run must leave the testing allocator empty on every way out.
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, ple_run_with_allocator, .{});
+}
+
+// --- A walk of a model that injects PLE at one of its blocks ----------------------------------
+
+/// Test helper: the counts that ask for a PLE block, and the counts `read_ple` reads with them: the
+/// gate names block 1, over one n-gram order of one head, a convolution of three taps, and a
+/// per-layer embedding as wide as the model's own embedding. The two multipliers, the EOS id and
+/// the token the capture names are the ones `src/model/ple_test.zig` hashes a row index from by
+/// hand, and the head's modulus is the row count of the table below.
+const image_ple_scalar_specs = [_]model_testing.Spec{
+    .{ .key = "qwen4exp.ple.ngram_size", .value = .{ .int32 = 2 } },
+    .{ .key = "qwen4exp.ple.heads_per_ngram", .value = .{ .int32 = 1 } },
+    .{ .key = "qwen4exp.ple.conv_kernel", .value = .{ .int32 = 3 } },
+    .{ .key = "qwen4exp.ple.eos_token_id", .value = .{ .int32 = 100 } },
+    .{ .key = "qwen4exp.embedding_length_per_layer_input", .value = .{ .int32 = 2 } },
+};
+
+/// Test helper: the array entries of that group: the gate of the one block, the multiplier of each
+/// of the two n-gram orders, and the one head's offset and modulus in the table below.
+const image_ple_array_specs = [_]model_testing.Array_spec{
+    .{ .key = "qwen4exp.ple.layers", .elements = .{ .int32_array = &[_]i32{1} } },
+    .{ .key = "qwen4exp.ple.layer_multipliers", .elements = .{ .uint64_array = &[_]u64{ 3, 5 } } },
+    .{ .key = "qwen4exp.ple.head_offsets", .elements = .{ .uint64_array = &[_]u64{0} } },
+    .{ .key = "qwen4exp.ple.head_vocab_sizes", .elements = .{ .uint64_array = &[_]u64{3} } },
+};
+
+/// The per-layer embedding the one head gathers from: three rows of the image's two values, only
+/// row 1 of which weighs anything. Token 7 with nothing in front of it hashes `(7 *% 3) ^ (100 *%
+/// 5)`, which is 481, and the head takes `481 % 3 + 0` -- row 1, the row of 4 and 8.
+const ple_table_values: [6]f32 = .{ 0, 0, 4, 8, 0, 0 };
+const ple_table_bytes: [ple_table_values.len * 4]u8 = tensor_bytes(&ple_table_values);
+
+/// The value projection, two rows of two: it doubles each value of the gathered row.
+const ple_value_bytes: [4 * 4]u8 = tensor_bytes(&[_]f32{ 2, 0, 0, 2 });
+
+/// Test helper: block `layer`'s six PLE tensors. The key projection is all zeros under norm weights
+/// of one, so every stream's score is zero and its gate exactly one half; the value projection
+/// doubles the gathered row, so the half gate hands each stream that row whole; and every conv tap
+/// is zero, which after `silu` adds nothing to it.
+fn image_ple_rows(comptime layer: []const u8) [6]Image_row {
+    return .{
+        .{
+            .name = image_name(layer, "ple_key.weight"),
+            .dims = .{ 2, 8, 1, 1 }, // `n_embd` values by `hc_dim` rows
+            .bytes = &image_zeros(16),
+        },
+        .{
+            .name = image_name(layer, "ple_value.weight"),
+            .dims = .{ 2, 2, 1, 1 }, // `n_embd` values by `n_embd` rows
+            .bytes = &ple_value_bytes,
+        },
+        .{
+            .name = image_name(layer, "ple_norm_key.weight"),
+            .dims = .{ 8, 1, 1, 1 }, // one weight per element of the wide row
+            .bytes = &norm_ones_bytes,
+        },
+        .{
+            .name = image_name(layer, "ple_norm_query.weight"),
+            .dims = .{ 8, 1, 1, 1 },
+            .bytes = &norm_ones_bytes,
+        },
+        .{
+            .name = image_name(layer, "ple_norm_conv.weight"),
+            .dims = .{ 8, 1, 1, 1 },
+            .bytes = &norm_ones_bytes,
+        },
+        .{
+            .name = image_name(layer, "ple_conv1d.weight"),
+            .dims = .{ 3, 8, 1, 1 }, // `ple_conv_kernel` taps per element of the wide row
+            .bytes = &image_zeros(24),
+        },
+    };
+}
+
+/// A third table, walked by the test below: the two-recurrent-block image, its PLE table, and a PLE
+/// mix at block 1. That block's own eight mix tensors are the zero rows of `image_mix_rows`, so its
+/// mixer and its feed forward each answer a zero row and the injection is the only thing that moves
+/// the wide row on its way through block 1. Block 0 is the normed one, unchanged.
+const image_rows_ple = image_model_rows ++ [_]Image_row{.{
+    .name = "per_layer_token_embd.weight",
+    .dims = .{ 2, 3, 1, 1 }, // `ple_dim` values in each of the `ple_rows_min` rows
+    .bytes = &ple_table_bytes,
+}} ++
+    image_mix_rows_normed("0") ++ image_ffn_rows("0", block_zero_logits) ++ image_delta_rows("0") ++
+    image_mix_rows("1") ++ image_ffn_rows("1", block_one_logits) ++ image_delta_rows("1") ++
+    image_ple_rows("1") ++
+    image_mix_rows("2") ++ image_ffn_rows("2", block_one_logits) ++ image_attention_rows("2");
+
+/// Test helper: the wide row block 1's layer leaves in that walk: the row block 0 left, which the
+/// two tables share, with the gathered row added to each of the four streams. The value projection
+/// doubles the row and each stream's gate is one half, so what each stream gains is exactly 4 and
+/// 8; the convolution of a history of nothing adds nothing.
+const ple_after_1: [8]f32 = .{
+    0x1.5f7898p2, 0x1.579dfcp3, 0x1.5f7898p2, 0x1.579dfcp3,
+    0x1.5f7898p2, 0x1.579dfcp3, 0x1.5f7898p2, 0x1.579dfcp3,
+};
+
+/// The experts block 1's gate kept in that walk: its mix rows are zeros, so all three of its router
+/// rows answer zero, and a tie keeps the two lowest expert indices, in that order.
+const ple_ids_1: [2]u32 = .{ 0, 1 };
+
+comptime {
+    // What makes that walk measure the injection at all: the row block 1 leaves is the row block 0
+    // left, moved by the pair the stage adds, and it is not the row a block with no stage to step
+    // would leave. Each stream carries the same pair, as the graph's broadcast leaves it.
+    assert(ple_after_1[0] == two_delta_after_0[0] + 4.0);
+    assert(ple_after_1[1] == two_delta_after_0[1] + 8.0);
+    assert(ple_after_1[0] != two_delta_after_0[0]);
+    assert(ple_after_1[1] != two_delta_after_0[1]);
+    assert(ple_after_1[2] == ple_after_1[0]);
+}
+
+/// Test helper: bytes the PLE image above holds in its data section. Units: bytes.
+const image_ple_data_bytes_max: u64 = model_testing.image_data_bytes(
+    &image_rows_ple,
+    gguf_file.alignment_default,
+);
+
+/// Test helper: the capacity, in bytes, of the buffer that image is written into: its metadata, its
+/// infos, the padding before its data section and the section itself.
+const image_ple_file_bytes_max: u64 = 12_580;
+
+/// Test helper: the whole command over the PLE image, with a capture holding the wide row each of
+/// its two recurrent blocks leaves and the experts each block's gate kept. The capture directory
+/// and the file buffers live here, and the walk is over before the helper returns.
+fn walk_ple_capture(
+    io: std.Io,
+    alloc: std.mem.Allocator,
+    printed: *Writer,
+    refused: *Writer,
+) !void {
+    var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer captured_dir.cleanup();
+
+    const streams: u64 = 4; // the model's hyper-connection count, which the image declares
+    const row: [2]f32 = .{ 1, 2 }; // `token_embd.weight`'s row 7, the token the capture names
+    try write_capture(io, &captured_dir, &row, streams, 7);
+    try write_layer_residual(io, &captured_dir, 0, &two_delta_after_0);
+    try write_layer_residual(io, &captured_dir, 1, &ple_after_1);
+    try write_routing(io, &captured_dir, 0, &two_delta_ids_0);
+    try write_routing(io, &captured_dir, 1, &ple_ids_1);
+    try write_digest_list(io, &captured_dir, &[_][]const u8{
+        model_reference.residual_first_name,
+        model_reference.token_list_name,
+        "l_last-0.bin",
+        "l_last-1.bin",
+        "ffn_moe_topk-0.bin",
+        "ffn_moe_topk-1.bin",
+    });
+
+    var file_buffer: [image_ple_file_bytes_max]u8 = undefined;
+    var section: [image_ple_data_bytes_max]u8 = undefined; // the section, assembled then placed
+    const specs: [image_scalar_specs.len + image_ple_scalar_specs.len]model_testing.Spec =
+        image_specs(3, 3, 2) ++ image_ple_scalar_specs;
+    const arrays: [image_array_specs.len + image_ple_array_specs.len]model_testing.Array_spec =
+        image_array_specs ++ image_ple_array_specs;
+    const image: []const u8 = try model_testing.image_file(&file_buffer, &section, .{
+        .entries = &specs,
+        .arrays = &arrays,
+        .tensors = &image_rows_ple,
+        .alignment_bytes = gguf_file.alignment_default,
+    });
+    // Pinned to the fixture: the image this table builds is exactly as long as the buffer it was
+    // built into, so that constant is the table's size and not slack above it.
+    assert(image.len == image_ple_file_bytes_max);
+
+    var shard_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    var reference_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    try captured_dir.dir.writeFile(io, .{
+        .sub_path = gguf_testing.fixture_shard_name,
+        .data = image,
+    });
+    const shard: []const u8 = gguf_testing.tmp_path(
+        &shard_buffer,
+        &captured_dir,
+        gguf_testing.fixture_shard_name,
+    );
+    const reference: []const u8 = std.fmt.bufPrint(
+        &reference_buffer,
+        "{s}/{s}",
+        .{ gguf_testing.tmp_subdirectory, captured_dir.sub_path },
+    ) catch unreachable; // two path parts, which `tmp_path`'s buffers already fit
+
+    try check_model(io, alloc, .{ .reference = reference, .json = false }, shard, printed, refused);
+}
+
+test "the walk gathers the token's PLE rows and injects them" {
+    // Block 1 is the one block of this image that declares a PLE mix, so the walk hashes the
+    // capture's one token into the table rows once and hands the stage to that block and to no
+    // other: block 0 carries no mix, and block 2 binds a mixer this build runs nowhere. The capture
+    // holds the row block 1's layer leaves, which is block 0's row with the gathered row added to
+    // every stream, so that block's layer line prints a distance of zero -- and a stage that
+    // gathered nothing, or injected nowhere, would leave a row the capture does not hold.
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+
+    var out_list: std.ArrayList(u8) = .empty;
+    var out: Writer = try capture(&out_list);
+    var refused_list: std.ArrayList(u8) = .empty;
+    var refused: Writer = try capture(&refused_list);
+
+    try walk_ple_capture(io, alloc, &out, &refused);
+
+    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer printed.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "input max_abs 0e0 rel_l2 0e0\n" ++
+            "ffn 0 route 1x0 x 2 match\n" ++ // block 0 normed its row, and kept its own pair
+            "ffn 1 route 0x1 x 2 match\n" ++ // block 1's zero row ties every expert
+            "ffn 2 route  x 0 missing\n" ++ // no FFN ran for the block this build skips
+            "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++ // the injected row, equal to the capture's
+            "layer 2 missing\n" ++
+            "logits missing\n",
+        printed.items,
+    );
+    var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
+    defer refused_written.deinit(alloc);
+    try std.testing.expectEqualStrings("", refused_written.items);
 }

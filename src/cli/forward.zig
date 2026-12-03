@@ -337,7 +337,7 @@ fn layer_run(
 /// What one PLE stage needs: the counts `model_ple.shape` priced from the binder's `Derived` and
 /// the config's PLE group, and the views it carves out of one caller-owned run of f32 values. Only
 /// a model that declares PLE heads has one, and the walk re-uses it for every block that injects.
-const Ple_run = struct {
+pub const Ple_run = struct {
     run: model_ple.Run,
     memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
 };
@@ -345,7 +345,7 @@ const Ple_run = struct {
 /// The run of f32 values one block's PLE injection writes, allocated and carved. Its two
 /// projections multiply the gathered embedding rows, so the head count the config declares prices
 /// the run alongside the widths the binder priced.
-fn ple_run(
+pub fn ple_run(
     gpa: std.mem.Allocator,
     config: *const Config,
     derived: *const model_weights.Derived,
@@ -728,6 +728,10 @@ fn block_diffs(
     var block: u64 = 0; // units: blocks of the model, from the first
     while (block < blocks) : (block += 1) {
         const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
+        // Only a block whose weights carry a PLE mix is handed the stage: the binder binds one
+        // exactly where `injects_ple` says the block injects, and `layer.step` refuses a stage at a
+        // block that injects nowhere, or a mix with no stage to write it in.
+        const block_ple: ?*model_ple.Run = if (layer.ple != null) ple else null;
         const checkpoint: Checkpoint = try block_checkpoint(
             io,
             gpa,
@@ -736,7 +740,7 @@ fn block_diffs(
             &layer,
             run,
             layer_blocks,
-            ple,
+            block_ple,
             wide,
             captured,
             refused,
