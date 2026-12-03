@@ -13,6 +13,7 @@ const model_delta_net = @import("../model/delta_net.zig");
 const model_ffn = @import("../model/ffn.zig");
 const model_forward = @import("../model/forward.zig");
 const model_layer = @import("../model/layer.zig");
+const model_ple = @import("../model/ple.zig");
 const model_reference = @import("../model/reference.zig");
 const model_testing = @import("../model/testing.zig"); // test-only: the tiny mixer's counts
 const model_weights = @import("../model/weights.zig");
@@ -333,6 +334,37 @@ fn layer_run(
     return run;
 }
 
+/// What one PLE stage needs: the counts `model_ple.shape` priced from the binder's `Derived` and
+/// the config's PLE group, and the views it carves out of one caller-owned run of f32 values. Only
+/// a model that declares PLE heads has one, and the walk re-uses it for every block that injects.
+const Ple_run = struct {
+    run: model_ple.Run,
+    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
+};
+
+/// The run of f32 values one block's PLE injection writes, allocated and carved. Its two
+/// projections multiply the gathered embedding rows, so the head count the config declares prices
+/// the run alongside the widths the binder priced.
+fn ple_run(
+    gpa: std.mem.Allocator,
+    config: *const Config,
+    derived: *const model_weights.Derived,
+) !Ple_run {
+    const shape: model_ple.Shape = model_ple.shape(derived, config);
+    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
+    errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
+    const run: Ple_run = .{
+        .run = .{
+            .shape = shape,
+            .buffers = try model_ple.Buffers.from_slice(memory, &shape),
+        },
+        .memory = memory,
+    };
+    assert(run.run.buffers.emb.len == shape.gathered); // one gathered row per head of the config
+    assert(run.run.buffers.gate.len == shape.streams); // one gate value per stream of the residual
+    return run;
+}
+
 /// The three wide residuals of the walk, carved out of one run of f32 values: `given` is what the
 /// token embedding writes and the input line compares, `residual` is the copy the blocks step
 /// over, and `captured` is the scratch each checkpoint read decodes into.
@@ -346,12 +378,14 @@ const Residuals = struct {
 
 /// Everything one walk of the model allocates and re-uses for every block: the three wide
 /// residuals, the layer's run of f32 scratch with the two id lists of every route, the mixer's run,
-/// and the FFN gate's run. They are freed together, in the reverse of the order they were taken.
+/// the FFN gate's run, and the PLE stage's run for a model that declares PLE heads. They are freed
+/// together, in the reverse of the order they were taken.
 const Runs = struct {
     residuals: Residuals,
     layer: Layer_run,
     mixer: Mixer_run,
     ffn: Ffn_run,
+    ple: ?Ple_run, // null when the config declares no PLE head, which is no stage to step
 
     /// The two blocks one layer runs between its mixes, pointed at the runs of this struct. The
     /// struct they come from outlives every step the walk takes with them, so the pointers stay the
@@ -369,6 +403,7 @@ const Runs = struct {
 
     fn deinit(self: *Runs, gpa: std.mem.Allocator) void {
         assert(self.residuals.memory.len == 3 * self.residuals.width); // three views of one run
+        if (self.ple) |stage| gpa.free(stage.memory); // the stage's run, when the model has one
         self.layer.deinit(gpa);
         gpa.free(self.ffn.memory);
         gpa.free(self.mixer.memory);
@@ -376,8 +411,10 @@ const Runs = struct {
     }
 };
 
-/// The four runs above, each handed over only after its own allocation and its own carve succeed,
-/// so a failure part-way through frees what came before it and leaves nothing half-owned.
+/// The runs above, each handed over only after its own allocation and its own carve succeed, so a
+/// failure part-way through frees what came before it and leaves nothing half-owned. None of them
+/// is the PLE stage's run: `check_model` takes that one after this returns, and `Runs.deinit`
+/// frees it with the rest.
 fn walk_runs(
     gpa: std.mem.Allocator,
     config: *const Config,
@@ -404,7 +441,7 @@ fn walk_runs(
     assert(ffn.shape.embd == row); // the router reads that same stream, the mixer's own row
     assert(layer.shape.hc_dim == residuals.width); // the layer steps over the whole wide residual
     assert(layer.ids.len == blocks * ffn.shape.used); // `used` route ids in each block's list
-    return .{ .residuals = residuals, .layer = layer, .mixer = mixer, .ffn = ffn };
+    return .{ .residuals = residuals, .layer = layer, .mixer = mixer, .ffn = ffn, .ple = null };
 }
 
 /// The three residuals, at the width `model_forward.residual_width` prices for a stream of `row`
@@ -478,11 +515,11 @@ pub const Checkpoint = struct {
     route: Route,
 };
 
-/// One block's two checkpoints: its whole layer over the wide residual `wide` -- mix, mixer,
-/// combine, mix, feed forward, combine -- and that residual compared with the capture's residual
-/// after the block; then the experts its second mix's row routed to, compared with the routing the
-/// capture recorded for the block. A block this build runs no mixer over answers neither, and its
-/// two lines say `missing`.
+/// One block's two checkpoints: its whole layer over the wide residual `wide` -- the PLE injection
+/// where the block has one, then mix, mixer, combine, mix, feed forward, combine -- and that
+/// residual compared with the capture's residual after the block; then the experts its second mix's
+/// row routed to, compared with the routing the capture recorded for the block. A block this build
+/// runs no mixer over answers neither, and its two lines say `missing`.
 ///
 /// The state starts at zero for every block: the capture is one token at position 0, and the graph
 /// that captured it built each block's convolution history and state matrices from zeros, so no
@@ -498,6 +535,7 @@ fn block_checkpoint(
     layer: *const model_weights.Layer,
     run: *Layer_run,
     blocks: *const model_layer.Blocks,
+    ple: ?*model_ple.Run,
     wide: []f32,
     captured: []f32,
     refused: *Writer,
@@ -517,7 +555,7 @@ fn block_checkpoint(
     assert(expected.ptr == run.expected.ptr + block * used); // and the capture's beside them
 
     model_delta_net.zero_state(blocks.mixer);
-    try model_layer.step(&run.buffers, &run.shape, layer, blocks, wide, ids, run.epsilon);
+    try model_layer.step(&run.buffers, &run.shape, layer, blocks, ple, wide, ids, run.epsilon);
 
     var name_buffer: [model_reference.residual_name_bytes_max]u8 = undefined;
     try read_residual(
@@ -570,10 +608,11 @@ pub fn check(io: std.Io, gpa: std.mem.Allocator, request: Request) !void {
 /// shard of its own. The digest list and the shards it opens are freed on every path out, the
 /// refusal paths included; a reference that is not the capture -- a file of the wrong size, or
 /// bytes that hash to something else -- refuses before anything prints. Each block's whole layer
-/// runs here, one after the other over the wide residual: the two hyper-connection mixes, the
-/// recurrent mixer, the feed-forward network and the two combines that add each block's answer back
-/// into every stream. The block's line compares that residual with the capture's, and its route
-/// line compares the experts the second mix's row routed to with the ids the capture recorded.
+/// runs here, one after the other over the wide residual: the PLE injection where the block has
+/// one, the two hyper-connection mixes, the recurrent mixer, the feed-forward network and the two
+/// combines that add each block's answer back into every stream. The block's line compares that
+/// residual with the capture's, and its route line compares the experts the second mix's row routed
+/// to with the ids the capture recorded.
 pub fn check_model(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -603,9 +642,15 @@ pub fn check_model(
 
     const derived: model_weights.Derived = try binder.derived();
     var runs: Runs = try walk_runs(gpa, &config, &derived, row, streams, blocks);
-    defer runs.deinit(gpa);
+    defer runs.deinit(gpa); // the PLE stage's run joins this list just below, and leaves with it
+    if (derived.ple_dim != 0) runs.ple = try ple_run(gpa, &config, &derived);
     try model_forward.init_wide_residual(bound.token_embd, token, streams, runs.residuals.given);
     @memcpy(runs.residuals.residual, runs.residuals.given); // block 0 reads the input line's row
+
+    // The PLE rows of the one token the capture holds, hashed from that id and gathered into the
+    // stage's own buffer for the injecting block; no PLE head means no stage and no gather.
+    if (runs.ple) |*stage| try gather_ple(&config, &bound, token, &stage.run.buffers);
+    const ple_stage: ?*model_ple.Run = if (runs.ple) |*stage| &stage.run else null;
 
     var walk_blocks: model_layer.Blocks = runs.blocks(); // the layer's two blocks, from the runs
     var walk: Walk = try block_diffs(
@@ -616,6 +661,7 @@ pub fn check_model(
         blocks,
         &runs.layer,
         &walk_blocks,
+        ple_stage,
         runs.residuals.residual,
         runs.residuals.captured,
         refused,
@@ -644,6 +690,21 @@ const Walk = struct {
     checkpoints: std.ArrayList(Checkpoint),
 };
 
+/// The PLE table rows the token's n-gram hashes select, gathered into the stage's buffer: the row
+/// list is `llm_graph_input_ple::set_input` of `src/models/qwen4exp.cpp` and the gather is
+/// `build_inp_ple` of that file. That fills a whole batch at once; this walk takes one token.
+fn gather_ple(
+    config: *const model_config.Config,
+    bound: *const model_weights.Model,
+    token: u64,
+    buffers: *model_ple.Buffers,
+) !void {
+    var rows: [model_config.ple_head_count_max]u32 = undefined; // the cap `validate` bounds by
+    const heads: []u32 = rows[0..config.ple.head_count]; // one row per head, and no more
+    try model_ple.row_indices(config, token, heads);
+    try model_ple.gather(bound.per_layer_token_embd.?, heads, buffers.emb);
+}
+
 /// The walk of the blocks, in order, each over the wide residual the one before it left. Each block
 /// routes over the row its own second mix produced, inside its own layer, so the ids the report
 /// prints are the ones that gate was given. The checkpoints go to the returned list, in the order
@@ -656,6 +717,7 @@ fn block_diffs(
     blocks: u64,
     run: *Layer_run,
     layer_blocks: *const model_layer.Blocks,
+    ple: ?*model_ple.Run,
     wide: []f32,
     captured: []f32,
     refused: *Writer,
@@ -674,6 +736,7 @@ fn block_diffs(
             &layer,
             run,
             layer_blocks,
+            ple,
             wide,
             captured,
             refused,

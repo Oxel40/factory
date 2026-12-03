@@ -109,6 +109,8 @@ const table_bytes: [30 * 2 * 4]u8 = tensor_bytes(&[_]f32{
 const want_emb = [_]f32{ 1, 2, 4, 8 };
 
 /// The table above as the `Tensor` a walk hands the gather: 30 rows of two f32 values.
+const table_fixture: Tensor =
+    tensor_of("per_layer_token_embd.weight", .{ 2, 30, 1, 1 }, 2, &table_bytes);
 
 /// The key projection: rows 0 to 3 for stream 0 and rows 4 to 7 for stream 1, each row scaling one
 /// gathered element so the answer over `want_emb` is two for the first two and two for the last two
@@ -241,17 +243,19 @@ test "the injection leaves the exact stream at its hand-computed residual" {
     // exactly zero; stream 1's two agree, so its score is one half of the four quarters it sums.
     try expectEqual(@as(f32, 0), run.buffers.scores[0]);
     try expectEqual(@as(f32, 0.5), run.buffers.scores[1]);
-    try expectEqual(@as(f32, 0.5), run.buffers.gate[0]); // sigmoid of zero, whatever the exponential
-    try expect(run.buffers.gate[1] > 0.66 and run.buffers.gate[1] < 0.68); // sigmoid of sqrt one half
+    try expectEqual(@as(f32, 0.5), run.buffers.gate[0]); // sigmoid of zero
+    // sigmoid of the score's square root, which is not one half
+    try expect(run.buffers.gate[1] > 0.66 and run.buffers.gate[1] < 0.68);
 
     // One value row, each stream scaled by its own gate.
     try expectEqualSlices(f32, &[_]f32{ 1, 2, 2, 4 }, run.buffers.gated[0..4]);
     try expect(run.buffers.gated[4] > 1.3 and run.buffers.gated[4] < 1.36);
 
-    // Only the newest tap has a token in front of it, and only stream 1's channels are normalized to
-    // anything: stream 0's conv weight is zero, so its answer is `silu(0)`, exactly zero.
+    // Only the newest tap has a token in front of it, and only stream 1's channels are normalized
+    // anything at all: stream 0's conv weight is zero, so its answer is `silu(0)`, exactly zero.
     try expectEqualSlices(f32, &[_]f32{ 0, 0, 0, 0 }, run.buffers.conv[0..4]);
-    try expect(run.buffers.conv[4] > 0.155 and run.buffers.conv[4] < 0.161); // silu, not the product
+    // silu of the newest tap's product, not the product itself
+    try expect(run.buffers.conv[4] > 0.155 and run.buffers.conv[4] < 0.161);
     try expect(run.buffers.conv[7] > 0.83 and run.buffers.conv[7] < 0.845);
 
     // Stream 0 in full: two plus one, two plus two, minus two plus two, minus two plus four.
@@ -268,8 +272,8 @@ test "the injection reads the residual it is handed and leaves no element unwrit
     const before: [8]f32 = wide;
     try model_ple.inject(&run, &mix, &wide, eps);
 
-    // Every element moved: the gate of stream 1 is not one half and stream 0's value row is not zero,
-    // so an element left at `before` would say a stream or a view was skipped.
+    // Every element moved: the gate of stream 1 is not one half and stream 0's value row is not
+    // zero, so an element left at `before` would say a stream or a view was skipped.
     var moved: u64 = 0;
     for (wide, before) |now, was| {
         if (now != was) moved += 1;

@@ -219,8 +219,8 @@ pub const Run = struct {
 /// The PLE rows of `token`, one per head, in the order the reference fills its index array and the
 /// order `gather` lays the gathered rows out. `predecessors` is empty: this stage runs for one
 /// token with nothing in front of it, so `ops_ple_rows.token_rows` reads the EOS id for every
-/// window slot but its own. A token past the `int32_t` row list the reference stores is refused before the hash
-/// runs.
+/// window slot but its own. A token past the `int32_t` row list the reference stores is refused
+/// before the hash runs.
 pub fn row_indices(config: *const model_config.Config, token: u64, rows: []u32) !void {
     assert(rows.len == config.ple.head_count); // one row per head the config declares
     if (token > std.math.maxInt(u32)) return Error.TokenOutOfRange; // the op's list is `int32_t`
@@ -237,8 +237,9 @@ pub fn row_indices(config: *const model_config.Config, token: u64, rows: []u32) 
 /// The gathered PLE embedding: `emb` receives row `rows[head]` of `table` at element
 /// `head * table.info.dimensions[0]`, which is how `ggml_get_rows` of `build_inp_ple` lays the head
 /// dimension out slowest. Each row costs `row_bytes` of the table's bytes and no other byte of it
-/// is read, so one token reads `heads` rows of the table however long the table is. A row the tensor's
-/// own bytes do not hold is `error.RowOutOfRange` from the decoder, before anything is written.
+/// is read, so one token reads `heads` rows of the table however long the table is. A row the
+/// tensor's own bytes do not hold is `error.RowOutOfRange` from the decoder, before anything is
+/// written.
 pub fn gather(table: Tensor, rows: []const u32, emb: []f32) !void {
     const head_width: u64 = table.info.dimensions[0]; // one gathered row's elements
     assert(head_width > 0); // a row of no elements has no bytes to read
