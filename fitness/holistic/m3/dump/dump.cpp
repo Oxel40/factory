@@ -17,6 +17,7 @@
 #include "ggml.h"
 #include "llama.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -124,10 +125,17 @@ int main(int argc, char ** argv) {
     }
     llama_context_params context_params = llama_context_default_params();
     context_params.n_ctx = 512;
-    context_params.n_batch = 512;
-    context_params.n_ubatch = 512;
+    // The batch holds the whole token list; no larger, so the logits buffer stays small.
+    context_params.n_batch = (uint32_t) std::max<size_t>(16, tokens.size());
+    context_params.n_ubatch = context_params.n_batch;
     context_params.n_threads = 8;
     context_params.n_threads_batch = 8;
+    // The attention the product ports: the non-flash graph over an F32 KV cache
+    // (tests/golden/gen/dense_attn.c). llama.cpp's defaults, flash attention and an F16 cache, put
+    // the first capture 1.6e-2 off it by layer 47 (fitness/holistic/m3/README.md).
+    context_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+    context_params.type_k = GGML_TYPE_F32;
+    context_params.type_v = GGML_TYPE_F32;
     context_params.cb_eval = on_tensor;
     context_params.cb_eval_user_data = &dump;
     llama_context * context = llama_init_from_model(model, context_params);

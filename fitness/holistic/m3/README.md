@@ -7,7 +7,7 @@ What `app forward --check` (T-099) compares the product with. The humans capture
 
 `/home/erik/.local/share/factory/reference/m3/`. It is outside the repository and must never be
 copied into it. Check it with `cd <dir> && sha256sum -c SHA256SUMS`. The `SHA256SUMS` file
-itself has sha256 `f12bb0293b53130938614d0e4503689dac0890731ff6ff7dc6481582857b0073`.
+itself has sha256 `ed6c5dabc97a866f37595c0a46a0f6538965783209e57b4f40f5ee6430e4055f`.
 
 ## What computed it
 
@@ -18,6 +18,14 @@ pins it:
 - the x86-64 baseline: no AVX, no FMA, no F16C;
 - `-ffp-contract=off`;
 - no llamafile sgemm and no repacked layouts.
+
+and with attention as the product ports it: **flash attention off and an F32 KV cache**, the
+non-flash graph `tests/golden/gen/dense_attn.c` records. The first capture (2026-11-26) took
+llama.cpp's defaults, flash attention and an F16 cache. It equals this one through layer 2 and
+then drifts, from the first attention layer: `rel_l2` 8.8e-4 after layer 3, 1.6e-2 after layer 47
+and 3.8e-2 on the logits, with 16 routes ordered or chosen differently. No port of the non-flash
+graph could have met the M3 tolerance against it. It was recaptured on 2026-12-03 and is kept,
+unused, at `reference/m3.flash-f16-2026-11-26/`.
 
 So it is ggml's plain `vec_dot` arithmetic, the same arithmetic the M2 op goldens come from. It
 is not Strata's GPU engine: that engine cannot write layer dumps for this model's native pack.
@@ -42,8 +50,9 @@ Raw little-endian values, no header. `index.tsv` lists every file with its ggml 
 | `result_output.bin` | f32 | 248320 | the logits |
 
 Sanity, as captured: the four streams of `hc_init` are equal, every logit is finite, and the top 5
-tokens are `Ġ`, `Ġpassage`, `Ġfollowing`, `Ġtext`, `Ġauthor` (logits 12.568, 12.392, 11.921,
-11.464, 11.188).
+tokens are `Ġ`, `Ġpassage`, `Ġfollowing`, `Ġtext`, `Ġauthor` (logits 12.629, 12.375, 11.987,
+11.568, 11.116). Every file equals position 0 of the M4 reference (`fitness/holistic/m4/`), which
+another tool computed in another run.
 
 ## Tolerance
 

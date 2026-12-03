@@ -3027,9 +3027,8 @@ Milestone M4. T-104 runs the attention mixer at position 0 over one cached token
 it at every position `p`, so the mixer must:
 1. Rotate q and k with partial mRoPE at position `p` (for text, every mRoPE section takes the
    same position `p`).
-2. Write the token's k and v into row `p` of the layer's KV cache, in the precision the
-   reference's cache keeps them (`fitness/holistic/m4/README.md` states it; llama.cpp's default
-   context stores F16).
+2. Write the token's k and v into row `p` of the layer's KV cache, as f32: the M4 reference keeps
+   them unrounded (`fitness/holistic/m4/README.md`).
 3. Attend over rows `0..p` (`ops.attention`, causal: row `p` is the newest key).
 
 The cache lives in the caller-owned struct T-104 gave, allocated once for a fixed capacity
