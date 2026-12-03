@@ -2850,7 +2850,7 @@ No allocation: the caller owns the output.
   with an error).
 
 ## T-136: ggml's dot product for the K-quants, Q8_0, Q2_0 and the float formats
-status: todo
+status: in-progress
 
 Milestone M3. One row of a weight format dotted with one quantized input row, as ggml-cpu's
 `vec_dot` for that format computes it on the path the goldens pin: integer sums per block,
