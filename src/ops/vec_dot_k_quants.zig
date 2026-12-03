@@ -37,7 +37,7 @@ const lanes: u6 = 8;
 const half_bytes: u32 = 2;
 /// One Q8_K input block: one f32 scale, 256 signed-byte quants, then 16 signed 16-bit sums.
 /// Units: bytes and elements.
-const q8k_block_bytes: u32 = 292; // sizeof(block_q8_K)
+pub const q8k_block_bytes: u32 = 292; // sizeof(block_q8_K)
 const q8k_scale_bytes: u32 = 4;
 const q8k_quants_at: u32 = 4;
 const q8k_sums_at: u32 = 260;
@@ -97,13 +97,13 @@ comptime {
 }
 
 /// The f32 scale of the Q8_K block that starts at `at` in `input`.
-fn q8k_scale(input: []const u8, at: u64) f32 {
+pub fn q8k_scale(input: []const u8, at: u64) f32 {
     const bits = std.mem.readInt(u32, input[at..][0..q8k_scale_bytes], .little);
     return @bitCast(bits);
 }
 
 /// The signed Q8_K quant `index` of the block that starts at `at` in `input`.
-fn q8k_quant(input: []const u8, at: u64, index: u32) i32 {
+pub fn q8k_quant(input: []const u8, at: u64, index: u32) i32 {
     return @as(i8, @bitCast(input[at + q8k_quants_at + index]));
 }
 
@@ -541,13 +541,13 @@ test "a Q6_K code is six signed bits read from ql and qh, biased by 32" {
     );
 }
 
-const Dot = *const fn (row: []const u8, input: []const u8) f32;
+pub const Dot = *const fn (row: []const u8, input: []const u8) f32;
 
 /// Test helper: whether `dot(row, input)` dies on one of its size asserts instead of answering a
 /// number. Zig 0.17's `std.testing` has no `expectPanics`, and a panic here would take the whole
 /// test binary with it, so the call runs in a forked child: the child reports 0 only when the dot
 /// returned, and a child that died is a pair the pricing refuses.
-fn dot_refuses(dot: Dot, row: []const u8, input: []const u8) bool {
+pub fn dot_refuses(dot: Dot, row: []const u8, input: []const u8) bool {
     const pid = std.os.linux.fork();
     if (pid == 0) { // the child: the call under test, then a report of what it did
         _ = dot(row, input);
