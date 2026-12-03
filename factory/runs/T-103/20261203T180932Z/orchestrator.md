@@ -1,1 +1,3 @@
 - 18:09:39Z started T-103: PLE injection (branch factory/T-103-20261203T180932Z, base b6efc0496bec)
+- 20:09:51Z round 1: builder timed out
+- 20:09:52Z round 1: plan.md fails 1 document check(s): every number in the fitness-prediction block equals the base tree's (the last row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the change applied, and paste what it prints

@@ -6,6 +6,8 @@ test {
     _ = @import("model/config.zig");
     _ = @import("model/ffn.zig");
     _ = @import("model/layer.zig");
+    _ = @import("model/ple.zig");
+    _ = @import("model/ple_test.zig");
     _ = @import("model/delta_net.zig");
     _ = @import("model/forward.zig");
     _ = @import("model/reference.zig");
