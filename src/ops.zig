@@ -42,6 +42,7 @@ pub const rms_norm = rms_norm_module.rms_norm;
 pub const swiglu = swiglu_module.swiglu;
 
 pub const matvec = matvec_module.matvec;
+pub const matvec_input_row_bytes = matvec_module.input_row_bytes; // one quantized input row's price
 pub const mrope = rope_module.mrope;
 pub const MropeParameters = rope_module.Parameters;
 pub const route = router_module.route;

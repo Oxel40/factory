@@ -40,7 +40,7 @@ pub const Shape = struct {
     streams: u64, // the hyper-connection streams: `hyper_connection_count`
     hc_dim: u64, // the whole wide row: the values one norm of a mix reads
     hc_lr: u64, // the mix's low rank: `hyper_connection.low_rank`
-    row_elements: u64, // the widest weight row a mix dequantizes
+    row_elements: u64, // the widest row a mix multiplies, priced in f32 slots
     total_elements: u64, // the caller's buffer `Buffers.from_slice` carves
 };
 
@@ -55,7 +55,7 @@ pub fn shape(derived: *const weights.Derived) Shape {
 
     assert(hc_dim == embd * streams); // `derived` priced `hc_dim` as `hc` times `n_embd`
     assert(streams <= std.math.maxInt(u32)); // the mixing ops count streams in a u32
-    // The widest row a mix dequantizes: one row of `hc_*_down.weight`, of `hc_*_up.weight`, or of
+    // The widest row a mix multiplies: one row of `hc_*_down.weight`, of `hc_*_up.weight`, or of
     // `hc_*_inject.weight`, each as wide as the row it multiplies.
     const row_elements: u64 = @max(hc_dim, hc_lr); // every weight row fits this scratch
 
@@ -99,7 +99,7 @@ pub const Buffers = struct {
     gate: []f32, // the up projection of `act`, one value per wide element
     inject: []f32, // the inject projection: one value per stream, the combine's weight
     mixed: []f32, // the gated mean: the row the block between the two mixes reads
-    row: []f32, // scratch for one dequantized weight row
+    input_row: []f32, // scratch for one matvec's quantized input row, four bytes an element
 
     /// Carve this struct's buffers out of `memory`, in the order the fields are declared. The
     /// result borrows `memory`, which the caller owns and keeps alive for as long as the views
@@ -124,7 +124,7 @@ pub const Buffers = struct {
             .gate = cursor.take(s.hc_dim),
             .inject = cursor.take(s.streams),
             .mixed = cursor.take(s.embd),
-            .row = cursor.take(s.row_elements),
+            .input_row = cursor.take(s.row_elements),
         };
         assert(cursor.at == memory.len); // postcondition: the carve used the whole buffer
         for ([_]u64{ @intCast(b.xn.len), @intCast(b.mixed.len), @intCast(b.inject.len) }) |len| {
@@ -174,7 +174,9 @@ pub const Blocks = struct {
 /// own norms take.
 fn mix(b: *Buffers, s: *const Shape, hc: *const weights.Hc_mix, wide: []const f32, eps: f32) !void {
     assert(@as(u64, wide.len) == s.hc_dim); // the whole wide residual, every stream
-    assert(@as(u64, b.row.len) >= s.hc_dim and @as(u64, b.row.len) >= s.hc_lr); // rows fit scratch
+    // The scratch carries an input row of four bytes an element, priced in the f32 slots the run of
+    // memory is carved from: the widest row of any of the four projections fits it.
+    assert(@as(u64, b.input_row.len) >= s.hc_dim and @as(u64, b.input_row.len) >= s.hc_lr);
     const streams: u32 = @intCast(s.streams); // the mixing ops count streams in a u32
 
     // The norm's weight is one row as wide as the whole residual, so it dequantizes in one go.
@@ -182,13 +184,13 @@ fn mix(b: *Buffers, s: *const Shape, hc: *const weights.Hc_mix, wide: []const f3
     try quant_dequantize.dequantize_rows(hc.norm, 0, b.gamma);
     try ops_hyper.grouped_norm(b.xn, wide, b.gamma, eps, streams);
 
-    try ops_matvec.matvec(b.low, hc.down, 0, b.xn, b.row);
+    try ops_matvec.matvec(b.low, hc.down, 0, b.xn, std.mem.sliceAsBytes(b.input_row));
     try ops_hyper.low_rank_activation(b.act, b.low, streams);
-    try ops_matvec.matvec(b.gate, hc.up, 0, b.act, b.row);
+    try ops_matvec.matvec(b.gate, hc.up, 0, b.act, std.mem.sliceAsBytes(b.input_row));
     try ops_hyper.gate_and_mean(b.mixed, b.xn, b.gate, streams);
 
     // The inject projection reads the normed residual, not the mean: its weight is per stream.
-    try ops_matvec.matvec(b.inject, hc.inject, 0, b.xn, b.row);
+    try ops_matvec.matvec(b.inject, hc.inject, 0, b.xn, std.mem.sliceAsBytes(b.input_row));
     assert(@as(u64, b.inject.len) == s.streams and @as(u64, b.mixed.len) == s.embd);
 }
 

@@ -137,7 +137,7 @@ pub const Buffers = struct {
     dt_bias: []f32, // `ssm_dt.bias`
     a: []f32, // `ssm_a`
     ssm_state: []f32, // one `head_size` by `head_size` matrix per value head
-    row: []f32, // scratch for one dequantized weight row
+    input_row: []f32, // scratch for one matvec's quantized input row, four bytes an element
     out: []f32, // the mixer's `n_embd` values, the output projection's answer
 
     /// Carve this struct's buffers out of `memory`, in the order the fields are declared. The
@@ -173,7 +173,7 @@ pub const Buffers = struct {
             .dt_bias = cursor.take(s.value_heads),
             .a = cursor.take(s.value_heads),
             .ssm_state = cursor.take(s.ssm_elements),
-            .row = cursor.take(s.row_elements),
+            .input_row = cursor.take(s.row_elements),
             .out = cursor.take(s.embd),
         };
         assert(cursor.at == memory.len); // postcondition: the carve used the whole buffer
@@ -254,13 +254,14 @@ fn dequantize_whole(tensor: Tensor, dest: []f32) !void {
     assert(dest.len > 0); // postcondition: a whole tensor went in, never an empty run
 }
 
-/// One projection: `tensor`'s rows against `x`, the answer in `out`, `row` as `matvec`'s scratch.
+/// One projection: `tensor`'s rows against `x`, the answer in `out`, `row` as `matvec`'s input-row
+/// scratch, at least four bytes an element of the row.
 fn project(out: []f32, tensor: Tensor, x: []const f32, row: []f32) !void {
     const row_elements: u64 = tensor.info.dimensions[0];
     const row_count: u64 = tensor.info.dimensions[1];
     assert(row_count == @as(u64, out.len)); // precondition: one output value per row
     assert(row_elements == @as(u64, x.len)); // and one input value per element of a row
-    try ops_matvec.matvec(out, tensor, 0, x, row);
+    try ops_matvec.matvec(out, tensor, 0, x, std.mem.sliceAsBytes(row));
     assert(@as(u64, out.len) == row_count and @as(u64, x.len) == row_elements); // widths held
 }
 
@@ -369,10 +370,10 @@ pub fn step(
     assert(@as(u64, b.out.len) == s.embd); // and one row out
     assert(eps > 0.0 and std.math.isFinite(eps)); // both norms divide by a square root of it
 
-    try project(b.qkv, mixer.qkv, input, b.row); // the qkv projection, before the convolution
-    try project(b.z, mixer.gate, input, b.row); // the gate projection, read again after the step
-    try project(b.alpha, mixer.alpha, input, b.row);
-    try project(b.beta, mixer.beta, input, b.row);
+    try project(b.qkv, mixer.qkv, input, b.input_row); // the qkv projection, before the convolution
+    try project(b.z, mixer.gate, input, b.input_row); // the gate projection, read after the step
+    try project(b.alpha, mixer.alpha, input, b.input_row);
+    try project(b.beta, mixer.beta, input, b.input_row);
     assert(@as(u64, b.qkv.len) == s.conv_columns); // postcondition: one row of qkv per channel
 
     try convolve(b, s, mixer);
@@ -383,7 +384,7 @@ pub fn step(
     try gates(b, s, mixer);
     try recurrence(b, s, b.conv_out[2 * key_dim .. 2 * key_dim + value_dim]);
     try gate_norm(b, s, mixer, eps);
-    try project(b.out, mixer.out, b.normed, b.row);
+    try project(b.out, mixer.out, b.normed, b.input_row);
     assert(@as(u64, b.out.len) == s.embd); // postcondition: the mixer answers exactly one row
 }
 

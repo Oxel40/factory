@@ -4,8 +4,8 @@
 //! of 16 quants. Each weight block contributes eight integer partial sums, one per lane of eight
 //! elements, scaled once by the block's own scale and kept in an array across the blocks; the
 //! eight lanes are added to the running total only after the last block. That lane split and the
-//! order of the two float accumulators are what `ops/matvec.zig`'s exact dot, which sums the
-//! dequantized values in f64, does not have.
+//! order of the two float accumulators are what an exact dot of the dequantized values in f64, the
+//! arithmetic the `exact_dots` half of `tests/golden/ops/matvec.bin` holds, does not have.
 //!
 //! Ported from `ggml_vec_dot_q4_K_q8_K_generic`, `ggml_vec_dot_q5_K_q8_K_generic` and
 //! `ggml_vec_dot_q6_K_q8_K_generic` of `ggml/src/ggml-cpu/quants.c`, the kernels

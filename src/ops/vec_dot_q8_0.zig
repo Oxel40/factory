@@ -1,7 +1,8 @@
 //! The two formats whose `vec_dot_type` is Q8_0: Q8_0 weights dotted against a Q8_0 input row,
 //! and Q2_0 weights against the two Q8_0 blocks that cover one Q2_0 block. Both keep ggml's
 //! integer sum per block and scale it once, in the order the C writes it, so the answer differs
-//! from `ops/matvec.zig`'s exact dot, which multiplies the dequantized values in f64.
+//! from an exact dot of the dequantized values in f64, the arithmetic the `exact_dots` half of
+//! `tests/golden/ops/matvec.bin` holds.
 //!
 //! Ported from `ggml_vec_dot_q8_0_q8_0_generic` and `ggml_vec_dot_q2_0_q8_0_generic` of
 //! `ggml/src/ggml-cpu/quants.c`, the kernels `ggml/src/ggml-cpu/arch-fallback.h` names for these

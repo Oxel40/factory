@@ -5,16 +5,16 @@
 //!
 //! Unlike `q8_0.zig`, nothing here reads a GGUF tensor: the real model stores no Q8_K, and the id
 //! that a golden's `vec_dot_type` field carries is refused by `gguf/tensor_type.zig` on purpose.
-//! So no `row_bytes` price is defined for it and the byte layout lives beside the code that
-//! writes it.
+//! So no `row_bytes` price is defined for it and the byte layout lives beside the code that writes
+//! it: `ops/matvec.zig` prices a quantized input row with the two constants below.
 
 const std = @import("std");
 const assert = std.debug.assert;
 
 /// Elements in one Q8_K block. Units: elements. `QK_K` of `ggml-common.h`.
-const block_elements: u32 = 256;
+pub const block_elements: u32 = 256;
 /// Bytes in one Q8_K block. Units: bytes. `sizeof(block_q8_K)` of `ggml-common.h`.
-const block_bytes: u32 = 292;
+pub const block_bytes: u32 = 292;
 /// Bytes of the stored f32 scale at the front of a block. Units: bytes.
 const scale_bytes: u32 = 4;
 /// The byte a block's quants start at. Units: bytes.

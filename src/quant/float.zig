@@ -1,7 +1,9 @@
-//! The three unquantized float formats of `src/gguf/tensor_type.zig`, dequantized to f32: F32,
-//! F16 and BF16. One contiguous row of stored bytes goes in and `out.len` values come out, and a
-//! row is exactly `out.len × element bytes` wide — the same relation `row_bytes` prices, because
-//! one block of each of these three types is one element.
+//! The three unquantized float formats of `src/gguf/tensor_type.zig`, converted to and from f32:
+//! F32, F16 and BF16. One contiguous row of stored bytes goes in and `out.len` values come out, and
+//! a row is exactly `out.len × element bytes` wide — the same relation `row_bytes` prices, because
+//! one block of each of these three types is one element. The three writers go the other way: they
+//! are the `from_float` of each format, the step that turns a row of activations into the operand a
+//! dot of that format reads.
 //!
 //! The bit-level conversions are ggml's, operation for operation, so every stored pattern comes
 //! out bit-identical, NaN payloads and subnormals included. `ggml_fp16_to_fp32`
@@ -87,6 +89,127 @@ pub fn f16_to_f32(stored: u16) f32 {
     assert(special or (result & 0x7F80_0000) != 0x7F80_0000);
     assert(!special or (result & 0x7F80_0000) == 0x7F80_0000);
     return @bitCast(result);
+}
+
+/// One row of F32 written back out unchanged but for the byte order: F32's `from_float` is a copy,
+/// and the copy keeps a signaling NaN's payload and the sign of a negative zero.
+pub fn copy_f32(x: []const f32, blocks: []u8) void {
+    assert(blocks.len == x.len * f32_element_bytes); // a whole row, priced by the caller
+    for (x, 0..) |value, index| {
+        std.mem.writeInt(u32, blocks[index * f32_element_bytes ..][0..4], @bitCast(value), .little);
+    }
+}
+
+/// One row of activations as F16: `x.len` little-endian 2-byte half floats, each made by the
+/// conversion below. This is the operand a Q8_0-style dot of F16 weights reads.
+pub fn quantize_f16(x: []const f32, blocks: []u8) void {
+    assert(blocks.len == x.len * f16_element_bytes); // a whole row, priced by the caller
+    for (x, 0..) |value, index| {
+        const at: u64 = index * f16_element_bytes; // this element's two bytes
+        std.mem.writeInt(u16, blocks[at..][0..2], f32_to_f16(value), .little);
+    }
+}
+
+/// One row of activations as BF16: `x.len` little-endian 2-byte brain floats, each made by the
+/// conversion below.
+pub fn quantize_bf16(x: []const f32, blocks: []u8) void {
+    assert(blocks.len == x.len * bf16_element_bytes); // a whole row, priced by the caller
+    for (x, 0..) |value, index| {
+        const at: u64 = index * bf16_element_bytes; // this element's two bytes
+        std.mem.writeInt(u16, blocks[at..][0..2], f32_to_bf16(value), .little);
+    }
+}
+
+/// The f16 ggml makes of one f32, `ggml_compute_fp32_to_fp16` (`ggml/src/ggml-impl.h`) line for
+/// line, reached by `ggml_cpu_fp32_to_fp16` in a build with no F16C. There is no shift here: the
+/// scaling by 2¹¹² and 2⁻¹¹⁰ and the float add put the value on the f16 grid so that the rounding
+/// the adder does is the rounding of the result, and `bias` is the exponent that adder is chosen
+/// for. A NaN is the only value the `0xFF00_0000` comparison catches: an out-of-range finite value
+/// goes through the arithmetic and comes out with the infinity pattern, 0x4780_0000 (65536.0) as
+/// 0x7C00.
+pub fn f32_to_f16(value: f32) u16 {
+    const scale_to_inf: f32 = 0x1.0p+112;
+    const scale_to_zero: f32 = 0x1.0p-110;
+    var base: f32 = (@abs(value) * scale_to_inf) * scale_to_zero;
+    const w: u32 = @bitCast(value);
+    const twice: u32 = w +% w; // C's `w + w` on a uint32_t: the sign bit shifts out
+    const sign: u32 = w & 0x8000_0000;
+    var bias: u32 = twice & 0xFF00_0000;
+    if (bias < 0x7100_0000) bias = 0x7100_0000; // the smallest addend the trick uses
+    base = @as(f32, @bitCast((bias >> 1) +% 0x0780_0000)) + base;
+    const bits: u32 = @bitCast(base);
+    const exp_bits: u32 = (bits >> 13) & 0x0000_7C00;
+    const mantissa_bits: u32 = bits & 0x0000_0FFF;
+    const nonsign: u32 = exp_bits + mantissa_bits;
+    return @truncate((sign >> 16) | if (twice > 0xFF00_0000) 0x7E00 else nonsign);
+}
+
+/// The bf16 ggml makes of one f32, `ggml_compute_fp32_to_bf16` (`ggml/src/ggml-impl.h`): the high
+/// half of the word with the round-to-nearest-even carry added below it, so 0x3F80_8001 becomes
+/// 0x3F81 and 0x3F80_7FFF becomes 0x3F80, and an exact tie goes to the even half: 0x3F80_8000 to
+/// 0x3F80 and 0x3F81_8000 to 0x3F82. A NaN keeps its payload and is forced quiet, which is what
+/// keeps the carry from turning one into an infinity.
+pub fn f32_to_bf16(value: f32) u16 {
+    const u: u32 = @bitCast(value);
+    if ((u & 0x7FFF_FFFF) > 0x7F80_0000) { // a NaN, either sign: the exponent is not all ones
+        return @truncate((u >> 16) | 64); // bit 6 of the bf16 mantissa: the quiet bit
+    }
+    // A non-NaN is finite or infinite, so `u` is at most 0xFF80_0000 and the carry cannot overflow.
+    return @truncate((u +% (0x7FFF + ((u >> 16) & 1))) >> 16);
+}
+
+test "the two f32-to-half conversions answer what the ggml conversions answer" {
+    // The expected patterns are the two C functions' own answers, read out of a program that
+    // includes `ggml-impl.h` and calls them.
+    const Case = struct { value: u32, f16: u16, bf16: u16 };
+    const cases = [_]Case{
+        .{ .value = 0x3F80_0000, .f16 = 0x3C00, .bf16 = 0x3F80 }, // 1.0
+        .{ .value = 0xBF80_0000, .f16 = 0xBC00, .bf16 = 0xBF80 }, // -1.0
+        .{ .value = 0x477F_E000, .f16 = 0x7BFF, .bf16 = 0x4780 }, // 65504, the largest f16
+        .{ .value = 0x4780_0000, .f16 = 0x7C00, .bf16 = 0x4780 }, // 65536, one past it: an infinity
+        .{ .value = 0x3380_0000, .f16 = 0x0001, .bf16 = 0x3380 }, // 2⁻²⁴, subnormal in f16
+        .{ .value = 0x0080_0000, .f16 = 0x0000, .bf16 = 0x0080 }, // 2⁻¹²⁶, bf16's smallest normal
+        .{ .value = 0x8000_0000, .f16 = 0x8000, .bf16 = 0x8000 }, // -0.0 keeps its sign
+        .{ .value = 0x7F80_0000, .f16 = 0x7C00, .bf16 = 0x7F80 }, // +inf
+        .{ .value = 0xFF80_0000, .f16 = 0xFC00, .bf16 = 0xFF80 }, // -inf
+        .{ .value = 0x7FC0_0000, .f16 = 0x7E00, .bf16 = 0x7FC0 }, // a quiet NaN
+        .{ .value = 0x7F80_0001, .f16 = 0x7E00, .bf16 = 0x7FC0 }, // a signaling NaN, quieted
+        .{ .value = 0x3F80_8000, .f16 = 0x3C04, .bf16 = 0x3F80 }, // an exact tie, high half even
+        .{ .value = 0x3F80_8001, .f16 = 0x3C04, .bf16 = 0x3F81 }, // one bit past the tie
+        .{ .value = 0x3F81_8000, .f16 = 0x3C0C, .bf16 = 0x3F82 }, // a tie with an odd high half
+    };
+    for (cases) |case| {
+        const value: f32 = @bitCast(case.value);
+        try std.testing.expectEqual(case.f16, f32_to_f16(value));
+        try std.testing.expectEqual(case.bf16, f32_to_bf16(value));
+    }
+    // The two arms are what the fixture separates: without the carry a truncation answers 0x3F80
+    // for 0x3F80_8001, and without the NaN arm the same carry answers 0x7F80 for 0x7F80_0001.
+}
+
+test "each writer stores one row of its own format, little-endian" {
+    const x = [_]f32{ 1.0, @bitCast(@as(u32, 0x3F80_8001)), -0.0, 65536.0 };
+    var made: [x.len * 4]u8 = undefined;
+
+    copy_f32(&x, made[0 .. x.len * f32_element_bytes]);
+    try std.testing.expectEqual(@as(u32, 0x3F80_0000), std.mem.readInt(u32, made[0..4], .little));
+    try std.testing.expectEqual(@as(u32, 0x3F80_8001), std.mem.readInt(u32, made[4..8], .little));
+    try std.testing.expectEqual(@as(u32, 0x8000_0000), std.mem.readInt(u32, made[8..12], .little));
+    // The fourth value round-trips too: an f32 row is copied, not converted, so a signaling NaN's
+    // payload and a negative zero survive.
+    try std.testing.expectEqual(@as(u32, 0x4780_0000), std.mem.readInt(u32, made[12..16], .little));
+
+    quantize_f16(&x, made[0 .. x.len * f16_element_bytes]);
+    try std.testing.expectEqual(@as(u16, 0x3C00), std.mem.readInt(u16, made[0..2], .little));
+    try std.testing.expectEqual(@as(u16, 0x3C04), std.mem.readInt(u16, made[2..4], .little));
+    try std.testing.expectEqual(@as(u16, 0x8000), std.mem.readInt(u16, made[4..6], .little));
+    try std.testing.expectEqual(@as(u16, 0x7C00), std.mem.readInt(u16, made[6..8], .little));
+
+    quantize_bf16(&x, made[0 .. x.len * bf16_element_bytes]);
+    try std.testing.expectEqual(@as(u16, 0x3F80), std.mem.readInt(u16, made[0..2], .little));
+    try std.testing.expectEqual(@as(u16, 0x3F81), std.mem.readInt(u16, made[2..4], .little));
+    try std.testing.expectEqual(@as(u16, 0x8000), std.mem.readInt(u16, made[4..6], .little));
+    try std.testing.expectEqual(@as(u16, 0x4780), std.mem.readInt(u16, made[6..8], .little));
 }
 
 /// The f32 ggml makes of one stored BF16 pattern: `ggml_compute_bf16_to_fp32`

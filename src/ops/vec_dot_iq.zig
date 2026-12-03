@@ -6,7 +6,8 @@
 //! sub-block for IQ4_XS and once per block for the other four, with IQ3_XXS and IQ2_S scaling the
 //! finished row by 1/4 and 1/8. The IQ3 scale fields read as `2*field + 1`, the grid bytes are
 //! unsigned magnitudes, and each element's sign is applied to its own product: three things
-//! `ops/matvec.zig`'s exact dot, which multiplies dequantized values in f64, does not have.
+//! an exact dot of the dequantized values in f64, the arithmetic the `exact_dots` half of
+//! `tests/golden/ops/matvec.bin` holds, does not have.
 //!
 //! Ported from `ggml_vec_dot_iq4_nl_q8_0_generic`, `ggml_vec_dot_iq4_xs_q8_K_generic`,
 //! `ggml_vec_dot_iq3_xxs_q8_K_generic`, `ggml_vec_dot_iq3_s_q8_K_generic` and

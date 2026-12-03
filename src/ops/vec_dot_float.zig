@@ -8,7 +8,8 @@
 //! the goldens come from defines no `GGML_SIMD`, so their scalar tail is the whole kernel:
 //! `ggml_float sumf`, a `double`, and one `(ggml_float)(x[i]*y[i])` step per element. The product
 //! is therefore an f32 multiply and the running sum is not -- which is what separates these three
-//! from `ops/matvec.zig`'s exact dot, whose product is taken in f64. The conversions are the ones
+//! from an exact dot of the same pair, the `exact_dots` half of `tests/golden/ops/matvec.bin`,
+//! whose product is taken in f64. The conversions are the ones
 //! `quant/float.zig` already reproduces for these formats: `GGML_CPU_FP16_TO_FP32` and
 //! `GGML_BF16_TO_FP32` of the C.
 //!

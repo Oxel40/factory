@@ -85,7 +85,7 @@ pub const Buffers = struct {
     shared_gate_out: []f32,
     shared_up: []f32,
     shared_act: []f32,
-    row: []f32, // scratch for one dequantized weight row
+    input_row: []f32, // scratch for one matvec's quantized input row, four bytes an element
     out: []f32, // the FFN's `embd` answers
 
     /// Carve these buffers out of `memory`, in the order the fields are declared. The result
@@ -112,11 +112,16 @@ pub const Buffers = struct {
             .shared_gate_out = cursor.take(s.shared_ff),
             .shared_up = cursor.take(s.shared_ff),
             .shared_act = cursor.take(s.shared_ff),
-            .row = cursor.take(s.row_elements),
+            .input_row = cursor.take(s.row_elements),
             .out = cursor.take(s.embd),
         };
         assert(cursor.at == @as(u64, memory.len)); // postcondition: the carve used the whole run
-        for ([_]u64{ @intCast(b.logits.len), @intCast(b.out.len), @intCast(b.row.len) }) |len| {
+        const lengths: [3]u64 = .{
+            @intCast(b.logits.len),
+            @intCast(b.out.len),
+            @intCast(b.input_row.len),
+        };
+        for (lengths) |len| {
             assert(len > 0); // postcondition: no view came out empty
         }
         return b;
@@ -132,7 +137,7 @@ fn parts_of(s: *const Shape) [part_count]u64 {
         s.embd, // one expert's answer, and the shared expert's
         1, 1, // the shared gate's logit and its sigmoid
         s.shared_ff, s.shared_ff, s.shared_ff, // the shared expert's gate, up, activation
-        s.row_elements, // one dequantized weight row
+        s.row_elements, // one matvec's quantized input row
         s.embd, // the FFN's answer
     };
 }
@@ -164,7 +169,7 @@ pub fn route(
     assert(@as(u64, ids.len) == s.used); // the ids name exactly the experts the gating keeps
     assert(@as(u64, b.weights.len) == s.used); // and the weights view was carved for the same run
     assert(@as(u64, input.len) == s.embd); // one input value per column of the router's rows
-    try project(b.logits, ffn.router, 0, input, b.row);
+    try project(b.logits, ffn.router, 0, input, b.input_row);
     ops_route.route(ids, b.weights, b.logits, b.probs);
 }
 
@@ -215,10 +220,10 @@ fn one_expert(
     assert(expert < s.expert_count); // an id above the stack's count reads past its last row
     const gate_rows_first: u64 = expert * s.expert_ff;
     const down_rows_first: u64 = expert * s.embd;
-    try project(b.gate, ffn.gate_exps, gate_rows_first, input, b.row);
-    try project(b.up, ffn.up_exps, gate_rows_first, input, b.row);
+    try project(b.gate, ffn.gate_exps, gate_rows_first, input, b.input_row);
+    try project(b.up, ffn.up_exps, gate_rows_first, input, b.input_row);
     ops_swiglu.swiglu(b.act, b.gate, b.up);
-    try project(b.down, ffn.down_exps, down_rows_first, b.act, b.row);
+    try project(b.down, ffn.down_exps, down_rows_first, b.act, b.input_row);
     assert(@as(u64, b.act.len) == s.expert_ff); // the activation is as wide as the expert's rows
 }
 
@@ -226,23 +231,24 @@ fn one_expert(
 /// -- `ggml_mul_mat` of `ffn_gate_inp_shexp.weight` over `ggml_sigmoid` -- and four more give the
 /// expert itself. Its answer lands in `down`, its gate in `shared_gate`.
 fn shared_expert(b: *Buffers, s: *const Shape, ffn: *const weights.Ffn, input: []const f32) !void {
-    try project(b.shared_logit, ffn.gate_bias, 0, input, b.row);
+    try project(b.shared_logit, ffn.gate_bias, 0, input, b.input_row);
     ops_gates.beta_gate(b.shared_gate, b.shared_logit);
-    try project(b.shared_gate_out, ffn.gate_shexp, 0, input, b.row);
-    try project(b.shared_up, ffn.up_shexp, 0, input, b.row);
+    try project(b.shared_gate_out, ffn.gate_shexp, 0, input, b.input_row);
+    try project(b.shared_up, ffn.up_shexp, 0, input, b.input_row);
     ops_swiglu.swiglu(b.shared_act, b.shared_gate_out, b.shared_up);
-    try project(b.down, ffn.down_shexp, 0, b.shared_act, b.row);
+    try project(b.down, ffn.down_shexp, 0, b.shared_act, b.input_row);
     assert(@as(u64, b.shared_act.len) == s.shared_ff); // as wide as the shared expert's rows
     assert(@as(u64, b.shared_gate.len) == 1); // one gate scales the whole shared answer
 }
 
 /// One projection of the FFN: the `out.len` rows of `tensor` from `first_row`, each the dot of one
 /// row with `x`. Every projection this file runs answers as many rows as its tensor's second
-/// dimension, which is the relation the asserts here name.
+/// dimension, which is the relation the asserts here name. `row` is the scratch `matvec` quantizes
+/// `x` into: one row of the input, at least four bytes an element.
 fn project(out: []f32, tensor: Tensor, first_row: u64, x: []const f32, row: []f32) !void {
     assert(tensor.info.dimensions[0] == @as(u64, x.len)); // precondition: one input per row element
     assert(@as(u64, row.len) >= tensor.info.dimensions[0]); // precondition: the scratch holds a row
-    try ops_matvec.matvec(out, tensor, first_row, x, row);
+    try ops_matvec.matvec(out, tensor, first_row, x, std.mem.sliceAsBytes(row));
     assert(tensor.info.dimensions[1] == @as(u64, out.len)); // the projection answered every row
 }
 
