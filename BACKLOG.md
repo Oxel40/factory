@@ -2865,7 +2865,7 @@ Cite each ported function once.
 - Unit tests cover one block, the last block of a row, and a row of several blocks.
 
 ## T-137: ggml's dot product for the IQ formats
-status: in-progress
+status: done
 
 Milestone M3. As T-136, for IQ4_NL (input Q8_0) and IQ4_XS, IQ3_XXS, IQ3_S and IQ2_S (input
 Q8_K). Use the grids and sign tables in `src/quant/iq_tables.zig`. Do not add second copies.
@@ -3716,7 +3716,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4538,6 +4538,22 @@ comment is right. Leave it as it is.)
 >   Rewrite the clause to give the measured figure ("… the 16 that lift sub-blocks 4..7's mins to
 >   31") or drop the number; the fixture's expected values are unaffected because those mins multiply
 >   groups 8..15, whose stored sums are 0.
+
+### Nits from T-137 (ggml's dot product for the IQ formats)
+
+> - `src/ops/vec_dot_iq.zig:37` — the doc comment over `subblock_count` says "every IQ4 and IQ3 format
+>   keeps two indices per quant byte, IQ2_S one per element". False for both named formats: the code
+>   and C consume 16 code bytes per 32-element IQ4 sub-block (2 indices/byte), 8 per IQ3_XXS and IQ3_S
+>   sub-block (`sub * (2 * iq3_pair_count)` at `:403`, `:445`; C `q3 += 8`, `qs += 8`) and 4 per IQ2_S
+>   (`sub * iq2s_index_count` at `:493`; C `qs += 4`), so IQ3 keeps one index per code byte (4 elements
+>   each) and IQ2_S one per code byte (8 elements each). State those three counts, or drop the clause:
+>   a next-task implementer porting IQ2_XS/IQ1_S reads strides off this sentence.
+> - `src/ops/vec_dot_iq.zig:426` — "IQ3_S ends without the trailing factor IQ3_XXS and IQ2_S end with,
+>   as its two `*_generic` kernels do." ggml has exactly one IQ3_S generic kernel
+>   (`grep -rn "ggml_vec_dot_iq3_s_q8_K_generic" ggml/src` → one definition in `ggml-cpu/quants.c`, the
+>   rest are callers), and the other reading (the two IQ3 kernels) is false too, because
+>   `ggml_vec_dot_iq3_xxs_q8_K_generic` ends `*s = 0.25f * sumf`. Cite the one kernel: "as
+>   `ggml_vec_dot_iq3_s_q8_K_generic` does, where IQ3_XXS and IQ2_S end with `0.25f` and `0.125f`".
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
