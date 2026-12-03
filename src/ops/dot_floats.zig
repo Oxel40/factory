@@ -28,6 +28,8 @@ comptime {
 /// two rows is `elements` stored f32s, little-endian, and the two must hold the same count.
 pub fn dot_f32(weights: []const u8, input: []const u8) !f32 {
     const elements = try element_count(weights, input, f32_bytes);
+    // `element_count` prices both rows: the count times the element width is each row's length.
+    assert(elements * f32_bytes == weights.len and elements * f32_bytes == input.len);
     var sum: f64 = 0.0;
     var at: u64 = 0;
     while (at < elements) : (at += 1) {
@@ -40,6 +42,8 @@ pub fn dot_f32(weights: []const u8, input: []const u8) !f32 {
 /// converts both operands to f32 and multiplies them there.
 pub fn dot_f16(weights: []const u8, input: []const u8) !f32 {
     const elements = try element_count(weights, input, f16_bytes);
+    // `element_count` prices both rows: the count times the element width is each row's length.
+    assert(elements * f16_bytes == weights.len and elements * f16_bytes == input.len);
     var sum: f64 = 0.0;
     var at: u64 = 0;
     while (at < elements) : (at += 1) {
@@ -53,6 +57,8 @@ pub fn dot_f16(weights: []const u8, input: []const u8) !f32 {
 /// The dot of one row of BF16 weights with one row of BF16 input: `ggml_vec_dot_bf16`.
 pub fn dot_bf16(weights: []const u8, input: []const u8) !f32 {
     const elements = try element_count(weights, input, f16_bytes);
+    // `element_count` prices both rows: the count times the element width is each row's length.
+    assert(elements * f16_bytes == weights.len and elements * f16_bytes == input.len);
     var sum: f64 = 0.0;
     var at: u64 = 0;
     while (at < elements) : (at += 1) {
@@ -83,72 +89,148 @@ fn u16_at(bytes: []const u8, at: u64) u16 {
     return std.mem.readInt(u16, bytes[at * f16_bytes ..][0..f16_bytes], .little);
 }
 
-// Test helper: one F32 row of `count` copies of `value`. Units: elements.
-fn f32_row(count: u64, value: f32, row: []u8) void {
-    assert(row.len == count * f32_bytes); // Precondition: room for exactly `count` elements
-    assert(count > 0);
-    const bits: u32 = @bitCast(value);
-    for (0..count) |at| std.mem.writeInt(u32, row[at * f32_bytes ..][0..f32_bytes], bits, .little);
+// Test helper: an F32 row holding `values`, little-endian, and nothing else.
+fn f32_row(row: []u8, values: []const f32) void {
+    assert(row.len == values.len * f32_bytes); // Precondition: room for exactly these elements
+    assert(values.len > 0);
+    for (values, 0..) |value, at| {
+        std.mem.writeInt(u32, row[at * f32_bytes ..][0..f32_bytes], @bitCast(value), .little);
+    }
 }
 
-// What dot_f32 answers for `count` elements of `1.0 * 2.0` each, and for the same row
-// cut to one element and to its last element alone.
-test "dot_f32 reads one element, the last element of a row, and a row of several" {
-    var weights: [4 * f32_bytes]u8 = undefined;
-    var input: [4 * f32_bytes]u8 = undefined;
-    f32_row(1, 1.0, weights[0..f32_bytes]);
-    f32_row(1, 2.0, input[0..f32_bytes]);
-    try std.testing.expectEqual(@as(f32, 2.0), dot_f32(weights[0..f32_bytes], input[0..f32_bytes]));
-    // Several elements, the last one a different value: a loop that stopped short or read the same
-    // element twice answers 4.0 + 4.0 + 4.0, not this.
-    f32_row(3, 1.0, weights[0..]);
-    f32_row(2, 2.0, input[0..2 * f32_bytes]);
-    f32_row(1, 8.0, input[2 * f32_bytes ..]);
-    try std.testing.expectEqual(@as(f32, 12.0), dot_f32(weights[0..], input[0..]));
-    // The row's last element on its own: the same value the three-element row gains from it.
-    try std.testing.expectEqual(@as(f32, 8.0), dot_f32(weights[2 * f32_bytes ..], input[2 *
-        f32_bytes ..]));
+// Test helper: a row of the two-byte float formats holding the stored halves `halves`,
+// little-endian.
+fn f16_row(row: []u8, halves: []const u16) void {
+    assert(row.len == halves.len * f16_bytes); // Precondition: room for exactly these halves
+    assert(halves.len > 0);
+    for (halves, 0..) |half, at| {
+        std.mem.writeInt(u16, row[at * f16_bytes ..][0..f16_bytes], half, .little);
+    }
 }
 
-/// Test helper fixture: an F16 row of `count` copies of the stored pattern `bits`.
-fn f16_row(count: u64, bits: u16, row: []u8) void {
-    assert(row.len == count * f16_bytes); // Precondition: room for exactly `count` halves
-    assert(count > 0);
-    for (0..count) |at| std.mem.writeInt(u16, row[at * f16_bytes ..][0..f16_bytes], bits, .little);
+// F16's patterns for 1.0, 2.0 and 4.0, and BF16's for the same three values. The two formats agree
+// only on 2.0.
+const f16_one: u16 = 0x3C00;
+const f16_two: u16 = 0x4000;
+const f16_four: u16 = 0x4400;
+const bf16_one: u16 = 0x3F80; // read as F16 this is 1.875
+const bf16_two: u16 = 0x4000;
+const bf16_four: u16 = 0x4080; // read as F16 this is 2.25
+
+test "dot_f32 reads one block, the last block of a row, and a row of several blocks" {
+    var weights: [3 * f32_bytes]u8 = @splat(0);
+    var input: [3 * f32_bytes]u8 = @splat(0);
+    // One block, which for these three formats is one element: 1.0 * 2.0.
+    f32_row(weights[0..f32_bytes], &.{1.0});
+    f32_row(input[0..f32_bytes], &.{2.0});
+    try std.testing.expectEqual(@as(f32, 2.0), try dot_f32(
+        weights[0..f32_bytes],
+        input[0..f32_bytes],
+    ));
+
+    // A row of three blocks whose products differ: a loop that stopped after the first element, or
+    // read element 0 three times, answers 2.0 or 6.0, not 14.0.
+    f32_row(&weights, &.{ 1.0, 2.0, 4.0 });
+    f32_row(&input, &.{ 2.0, 2.0, 2.0 });
+    try std.testing.expectEqual(@as(f32, 14.0), try dot_f32(&weights, &input));
+
+    // The last block of that row on its own: 4.0 * 2.0, the part of 14.0 that block carries.
+    try std.testing.expectEqual(@as(f32, 8.0), try dot_f32(
+        weights[2 * f32_bytes ..],
+        input[2 * f32_bytes ..],
+    ));
+
+    // Three identical blocks: three times the one-block value, which a stride that ignored the
+    // block index would not give.
+    f32_row(&weights, &.{ 1.0, 1.0, 1.0 });
+    try std.testing.expectEqual(@as(f32, 6.0), try dot_f32(&weights, &input));
 }
 
-test "dot_f16 and dot_bf16 read one element, the last, and a row of several" {
-    var weights: [3 * f16_bytes]u8 = undefined;
-    var input: [3 * f16_bytes]u8 = undefined;
-    // 0x3C00 is f16 1.0 and 0x4000 is f16 2.0; BF16 spells the same two values 0x3F80 and 0x4000.
-    f16_row(3, 0x3C00, &weights);
-    f16_row(2, 0x4000, input[0..2 * f16_bytes]);
-    f16_row(1, 0x4200, input[2 * f16_bytes ..]); // f16 32.0
-    try std.testing.expectEqual(@as(f32, 36.0), dot_f16(&weights, &input));
-    // The same bytes as BF16: 1.0 + 1.0 + 128.0, since 0x4200 there is f32 128.0.
-    try std.testing.expectEqual(@as(f32, 130.0), dot_bf16(&weights, &input));
-    // The last element alone.
-    try std.testing.expectEqual(@as(f32, 32.0), dot_f16(weights[2 * f16_bytes ..], input[2 *
-        f16_bytes ..]));
-    try std.testing.expectEqual(@as(f32, 128.0), dot_bf16(weights[2 * f16_bytes ..], input[2 *
-        f16_bytes ..]));
+test "dot_f16 and dot_bf16 read one block, the last block, and a row of several blocks" {
+    var weights: [3 * f16_bytes]u8 = @splat(0);
+    var input: [3 * f16_bytes]u8 = @splat(0);
+    var twice: [3 * f16_bytes]u8 = @splat(0);
+    f16_row(&twice, &.{ f16_two, f16_two, f16_two }); // 2.0 in both formats
+
+    f16_row(weights[0..f16_bytes], &.{f16_one});
+    f16_row(input[0..f16_bytes], &.{f16_two});
+    try std.testing.expectEqual(@as(f32, 2.0), try dot_f16(
+        weights[0..f16_bytes],
+        input[0..f16_bytes],
+    ));
+
+    f16_row(&weights, &.{ f16_one, f16_one, f16_one });
+    f16_row(&input, &.{ f16_two, f16_two, f16_four });
+    try std.testing.expectEqual(@as(f32, 8.0), try dot_f16(&weights, &input));
+    // The last block alone is 1.0 * 4.0, the part of 8.0 that block carries.
+    try std.testing.expectEqual(@as(f32, 4.0), try dot_f16(
+        weights[2 * f16_bytes ..],
+        input[2 * f16_bytes ..],
+    ));
+    f16_row(&weights, &.{ f16_one, f16_one, f16_one });
+    try std.testing.expectEqual(@as(f32, 6.0), try dot_f16(&weights, &twice));
+
+    // The same three shapes in BF16, whose patterns for 1.0 and 4.0 are different: 1.875 and 2.25
+    // are what the F16 conversion makes of them, so these fixtures tell the two conversions apart.
+    f16_row(weights[0..f16_bytes], &.{bf16_one});
+    f16_row(input[0..f16_bytes], &.{bf16_two});
+    try std.testing.expectEqual(@as(f32, 2.0), try dot_bf16(
+        weights[0..f16_bytes],
+        input[0..f16_bytes],
+    ));
+    f16_row(&weights, &.{ bf16_one, bf16_one, bf16_one });
+    f16_row(&input, &.{ bf16_two, bf16_two, bf16_four });
+    try std.testing.expectEqual(@as(f32, 8.0), try dot_bf16(&weights, &input));
+    try std.testing.expectEqual(@as(f32, 4.0), try dot_bf16(
+        weights[2 * f16_bytes ..],
+        input[2 * f16_bytes ..],
+    ));
+    f16_row(&weights, &.{ bf16_one, bf16_one, bf16_one });
+    try std.testing.expectEqual(@as(f32, 6.0), try dot_bf16(&weights, &twice));
 }
 
 test "the float dots refuse an empty row, a part element, and two rows of different counts" {
-    var weights: [8 * f32_bytes]u8 = undefined;
-    var input: [8 * f32_bytes]u8 = undefined;
-    f32_row(8, 1.0, &weights);
-    f32_row(8, 1.0, &input);
-    try std.testing.expectError(error.NotBlockAligned, dot_f32(&.{}, &.{ 0, 0, 0, 0 }));
-    try std.testing.expectError(error.NotBlockAligned, dot_f32(weights[0..3], input[0..4]));
-    try std.testing.expectError(error.NotBlockAligned, dot_f32(weights[0..4], input[0..7]));
-    try std.testing.expectError(error.SizeMismatch, dot_f32(weights[0..4], input[0..8]));
+    var weights: [4 * f32_bytes]u8 = @splat(0);
+    var input: [4 * f32_bytes]u8 = @splat(0);
+    f32_row(&weights, &.{ 1.0, 1.0, 1.0, 1.0 });
+    f32_row(&input, &.{ 2.0, 2.0, 2.0, 2.0 });
+    try std.testing.expectError(error.NotBlockAligned, dot_f32(&.{}, input[0..f32_bytes]));
+    try std.testing.expectError(error.NotBlockAligned, dot_f32(weights[0..f32_bytes], &.{}));
+    try std.testing.expectError(error.NotBlockAligned, dot_f32(
+        weights[0 .. 3 * f32_bytes + 1],
+        input[0..],
+    ));
+    try std.testing.expectError(error.NotBlockAligned, dot_f32(
+        weights[0 .. 2 * f32_bytes],
+        input[0 .. 2 * f32_bytes + 3],
+    ));
+    try std.testing.expectError(error.SizeMismatch, dot_f32(
+        weights[0..f32_bytes],
+        input[0 .. 2 * f32_bytes],
+    ));
+    // The same rows at their whole lengths answer values, which is what makes each refusal above a
+    // matter of length and not of what the row holds.
+    try std.testing.expectEqual(@as(f32, 2.0), try dot_f32(
+        weights[0..f32_bytes],
+        input[0..f32_bytes],
+    ));
+    try std.testing.expectEqual(@as(f32, 8.0), try dot_f32(&weights, &input));
+
+    var h_weights: [3 * f16_bytes]u8 = @splat(0);
+    var h_input: [3 * f16_bytes]u8 = @splat(0);
+    f16_row(&h_weights, &.{ f16_one, f16_one, f16_one });
+    f16_row(&h_input, &.{ f16_two, f16_two, f16_two });
     try std.testing.expectError(error.NotBlockAligned, dot_f16(&.{}, &.{}));
-    try std.testing.expectError(error.NotBlockAligned, dot_f16(weights[0..3], input[0..2]));
-    try std.testing.expectError(error.SizeMismatch, dot_f16(weights[0..4], input[0..6]));
-    try std.testing.expectError(error.SizeMismatch, dot_bf16(weights[0..4], input[0..6]));
-    // The same fixtures at their whole length answer a value, which is what makes each refusal
-    // above the length and not the format.
-    try std.testing.expectEqual(@as(f32, 1.0), dot_f32(weights[0..4], input[0..4]));
-    try std.testing.expectEqual(@as(f32, 1.0), dot_f16(weights[0..2], input[0..2]));
+    try std.testing.expectError(error.NotBlockAligned, dot_f16(h_weights[0..3], h_input[0..2]));
+    try std.testing.expectError(error.NotBlockAligned, dot_f16(h_weights[0..2], h_input[0..3]));
+    try std.testing.expectError(error.SizeMismatch, dot_f16(h_weights[0..4], h_input[0..6]));
+    try std.testing.expectEqual(@as(f32, 6.0), try dot_f16(&h_weights, &h_input));
+    // The same three refusals and the same whole-length value, over a row BF16 reads as three 1.0s
+    // against three 2.0s.
+    f16_row(&h_weights, &.{ bf16_one, bf16_one, bf16_one });
+    f16_row(&h_input, &.{ bf16_two, bf16_two, bf16_two });
+    try std.testing.expectError(error.NotBlockAligned, dot_bf16(&.{}, h_input[0..2]));
+    try std.testing.expectError(error.NotBlockAligned, dot_bf16(h_weights[0..5], h_input[0..6]));
+    try std.testing.expectError(error.SizeMismatch, dot_bf16(h_weights[0..2], h_input[0..6]));
+    try std.testing.expectEqual(@as(f32, 6.0), try dot_bf16(&h_weights, &h_input));
 }

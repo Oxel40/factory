@@ -44,7 +44,7 @@ const half_bytes: u32 = 2;
 /// `qs`. Units: bytes.
 const k_scale_at: u32 = 2 * half_bytes;
 const k_quants_at: u32 = k_scale_at + k_quants.scale_min_bytes;
-const q5_quants_at: u32 = k_quants_at + k_quants.qh_bytes;
+const q5_qs_at: u32 = k_quants_at + k_quants.qh_bytes;
 /// Bytes of the `qs` section of Q4_K and Q5_K: 4 bits of every element, 32 at a time.
 /// Units: bytes.
 const q4_qs_bytes: u32 = 128;
@@ -66,11 +66,13 @@ const q6_code_max: u32 = 32;
 /// Units: codes.
 const k_scale_max: u32 = 0x3F;
 const q6_scale_max: u32 = 128;
+/// Elements of one block that fall to one lane. Units: elements.
+const lane_elements: u32 = block_elements / product_lanes;
 /// Most one lane of `aux32` holds for one block: the elements that fall to one lane, each at most
 /// code x quant x scale. Units: products.
-const q4_k_lane_bound: u32 = (block_elements / product_lanes) * q4_code_max * q8_quant_max * k_scale_max;
-const q5_k_lane_bound: u32 = (block_elements / product_lanes) * q5_code_max * q8_quant_max * k_scale_max;
-const q6_k_lane_bound: u32 = (block_elements / product_lanes) * q6_code_max * q8_quant_max * q6_scale_max;
+const q4_k_lane_bound: u32 = lane_elements * q4_code_max * q8_quant_max * k_scale_max;
+const q5_k_lane_bound: u32 = lane_elements * q5_code_max * q8_quant_max * k_scale_max;
+const q6_k_lane_bound: u32 = lane_elements * q6_code_max * q8_quant_max * q6_scale_max;
 /// Most the min product of one Q4_K or Q5_K block sums to: every group sum against its min.
 /// Units: sums.
 const min_term_bound: u32 = q8_k_groups * q8_group_sum_max * k_scale_max;
@@ -87,7 +89,7 @@ comptime {
     assert(q6_groups * q6_group_elements == block_elements);
     // Each `qs` section is 4 bits per element, so 128 bytes of the 144 and 176.
     assert(k_quants_at + q4_qs_bytes == tensor_type_module.block_bytes(.q4_k));
-    assert(q5_quants_at + q4_qs_bytes == tensor_type_module.block_bytes(.q5_k));
+    assert(q5_qs_at + q4_qs_bytes == tensor_type_module.block_bytes(.q5_k));
     assert(q6_d_at + half_bytes == tensor_type_module.block_bytes(.q6_k));
     // Every lane is inside int32, and inside the range an f32 carries without rounding.
     assert(q4_k_lane_bound <= f32_integer_max);
@@ -119,8 +121,8 @@ fn add_products(
     quants: *const [block_elements]i8,
     scales: []const i32,
     comptime groups: u32,
-    comptime group_elements: u32,
 ) void {
+    const group_elements: u32 = @divExact(block_elements, groups); // 32 sub-blocks, or 16 Q6_K ones
     assert(scales.len == groups); // one scale per group, the group step of the C loop
     assert(group_elements % product_lanes == 0); // a group fills each lane the same number of times
     for (0..groups) |group| {
@@ -138,6 +140,21 @@ fn q8_k_quants(row: []const u8, at: u64) *const [block_elements]i8 {
     return @ptrCast(row[at + q8_k_scale_bytes ..][0..block_elements]);
 }
 
+/// The f32 scale that starts the Q8_K block at `at`.
+fn q8_k_scale(row: []const u8, at: u64) f32 {
+    return @bitCast(std.mem.readInt(u32, row[at..][0..q8_k_scale_bytes], .little));
+}
+
+/// The stored scale bytes of the weight block that starts at `at`, the shape `scale_min` takes.
+fn k_scale_ptr(row: []const u8, at: u64) *const [k_quants.scale_min_bytes]u8 {
+    return @ptrCast(row[at..][0..k_quants.scale_min_bytes]);
+}
+
+/// The stored f16 `bytes` into the weight block that starts at `at`, widened to f32.
+fn stored_half(row: []const u8, at: u64) f32 {
+    return float.f16_to_f32(std.mem.readInt(u16, row[at..][0..half_bytes], .little));
+}
+
 /// The dot of one row of Q4_K weights with the same row as Q8_K, ggml's int32 lanes per block and
 /// its eight f32 partial sums across the row. An empty row, or one cut inside a block of either
 /// format, answers `error.NotBlockAligned`; a row whose two operands price different element
@@ -145,20 +162,25 @@ fn q8_k_quants(row: []const u8, at: u64) *const [block_elements]i8 {
 pub fn dot_q4_k(weights: []const u8, input: []const u8) !f32 {
     const block_bytes = tensor_type_module.block_bytes(.q4_k);
     const blocks = try blocks_of(weights, input, .q4_k);
+    // The loop steps the weights by one block of the format and the input by one Q8_K block, and
+    // its reads are unchecked: these are the lengths those steps stay inside.
+    assert(@as(u64, blocks) * block_bytes == weights.len); // whole blocks of weights
+    assert(@as(u64, blocks) * q8_k_block_bytes == input.len); // one Q8_K block against each
     var sums: [product_lanes]f32 = @splat(0.0);
     var sumf: f32 = 0.0;
     for (0..blocks) |block| {
         const at: u64 = @intCast(block * block_bytes);
         const aux = block * q8_k_block_bytes;
-        const scales: *const [k_quants.scale_min_bytes]u8 = weights[at + k_scale_at ..][0..];
+        const scales = k_scale_ptr(weights, at + k_scale_at);
         // The low nibble of each of the 32 quant bytes of a sub-block pair comes first, its high
         // nibble 32 elements later, which is how `quant/k_quants.zig` reads the same bytes.
         var codes: [block_elements]i8 = undefined;
         for (0..k_groups / 2) |pair| {
             for (0..k_group_elements) |element| {
                 const byte = weights[at + k_quants_at + pair * k_group_elements + element];
-                codes[pair * 2 * k_group_elements + element] = @intCast(byte & 0x0F);
-                codes[pair * 2 * k_group_elements + k_group_elements + element] = @intCast(byte >> 4);
+                const sub_block = pair * 2 * k_group_elements;
+                codes[sub_block + element] = @intCast(byte & 0x0F);
+                codes[sub_block + k_group_elements + element] = @intCast(byte >> 4);
             }
         }
         var scale_of: [k_groups]i32 = undefined;
@@ -169,7 +191,7 @@ pub fn dot_q4_k(weights: []const u8, input: []const u8) !f32 {
             min_of[group] = pair.minimum;
         }
         var aux32: [product_lanes]i32 = @splat(0);
-        add_products(&aux32, &codes, q8_k_quants(input, aux), &scale_of, k_groups, k_group_elements);
+        add_products(&aux32, &codes, q8_k_quants(input, aux), &scale_of, k_groups);
         for (aux32) |lane| assert(@abs(lane) <= q4_k_lane_bound); // exact as f32, inside int32
 
         var sumi: i32 = 0;
@@ -183,12 +205,9 @@ pub fn dot_q4_k(weights: []const u8, input: []const u8) !f32 {
         }
         assert(@abs(sumi) <= min_term_bound); // int32 room for the min product
 
-        const d: f32 = float.f16_to_f32(std.mem.readInt(u16, weights[at..][0..half_bytes], .little)) *
-            @as(f32, @bitCast(std.mem.readInt(u32, input[aux..][0..q8_k_scale_bytes], .little)));
+        const d: f32 = stored_half(weights, at) * q8_k_scale(input, aux);
         for (0..product_lanes) |lane| sums[lane] += d * @as(f32, @floatFromInt(aux32[lane]));
-        const dmin: f32 = float.f16_to_f32(
-            std.mem.readInt(u16, weights[at + half_bytes ..][0..half_bytes], .little),
-        ) * @as(f32, @bitCast(std.mem.readInt(u32, input[aux..][0..q8_k_scale_bytes], .little)));
+        const dmin: f32 = stored_half(weights, at + half_bytes) * q8_k_scale(input, aux);
         sumf -= dmin * @as(f32, @floatFromInt(sumi));
     }
     for (sums) |lane| sumf += lane;
@@ -200,25 +219,30 @@ pub fn dot_q4_k(weights: []const u8, input: []const u8) !f32 {
 pub fn dot_q5_k(weights: []const u8, input: []const u8) !f32 {
     const block_bytes = tensor_type_module.block_bytes(.q5_k);
     const blocks = try blocks_of(weights, input, .q5_k);
+    // The loop steps the weights by one block of the format and the input by one Q8_K block, and
+    // its reads are unchecked: these are the lengths those steps stay inside.
+    assert(@as(u64, blocks) * block_bytes == weights.len); // whole blocks of weights
+    assert(@as(u64, blocks) * q8_k_block_bytes == input.len); // one Q8_K block against each
     var sums: [product_lanes]f32 = @splat(0.0);
     var sumf: f32 = 0.0;
     for (0..blocks) |block| {
         const at: u64 = @intCast(block * block_bytes);
         const aux = block * q8_k_block_bytes;
-        const scales: *const [k_quants.scale_min_bytes]u8 = weights[at + k_scale_at ..][0..];
+        const scales = k_scale_ptr(weights, at + k_scale_at);
         var codes: [block_elements]i8 = undefined;
         for (0..k_groups / 2) |pair| {
             for (0..k_group_elements) |element| {
-                const byte = weights[at + k_quants_at + pair * k_group_elements + element];
+                // Q5_K's `qh` starts where Q4_K's `qs` does, and its own `qs` 32 bytes later.
+                const byte = weights[at + q5_qs_at + pair * k_group_elements + element];
                 // Sub-block `2*pair` takes bit `2*pair` of each `qh` byte and sub-block
                 // `2*pair+1` the bit above it, ggml's `m <<= 1` over the eight sub-blocks.
                 const first_bit: u3 = @intCast(2 * pair);
                 const second_bit: u3 = @intCast(2 * pair + 1);
-                const high_byte = weights[at + q5_quants_at + element];
+                const fifth_bit = weights[at + k_quants_at + element];
                 codes[pair * 2 * k_group_elements + element] =
-                    @intCast((byte & 0x0F) + (((high_byte >> first_bit) & 1) << 4));
+                    @intCast((byte & 0x0F) + (((fifth_bit >> first_bit) & 1) << 4));
                 codes[pair * 2 * k_group_elements + k_group_elements + element] =
-                    @intCast((byte >> 4) + (((high_byte >> second_bit) & 1) << 4));
+                    @intCast((byte >> 4) + (((fifth_bit >> second_bit) & 1) << 4));
             }
         }
         var scale_of: [k_groups]i32 = undefined;
@@ -229,7 +253,7 @@ pub fn dot_q5_k(weights: []const u8, input: []const u8) !f32 {
             min_of[group] = pair.minimum;
         }
         var aux32: [product_lanes]i32 = @splat(0);
-        add_products(&aux32, &codes, q8_k_quants(input, aux), &scale_of, k_groups, k_group_elements);
+        add_products(&aux32, &codes, q8_k_quants(input, aux), &scale_of, k_groups);
         for (aux32) |lane| assert(@abs(lane) <= q5_k_lane_bound);
 
         var sumi: i32 = 0;
@@ -243,12 +267,9 @@ pub fn dot_q5_k(weights: []const u8, input: []const u8) !f32 {
         }
         assert(@abs(sumi) <= min_term_bound);
 
-        const d: f32 = float.f16_to_f32(std.mem.readInt(u16, weights[at..][0..half_bytes], .little)) *
-            @as(f32, @bitCast(std.mem.readInt(u32, input[aux..][0..q8_k_scale_bytes], .little)));
+        const d: f32 = stored_half(weights, at) * q8_k_scale(input, aux);
         for (0..product_lanes) |lane| sums[lane] += d * @as(f32, @floatFromInt(aux32[lane]));
-        const dmin: f32 = float.f16_to_f32(
-            std.mem.readInt(u16, weights[at + half_bytes ..][0..half_bytes], .little),
-        ) * @as(f32, @bitCast(std.mem.readInt(u32, input[aux..][0..q8_k_scale_bytes], .little)));
+        const dmin: f32 = stored_half(weights, at + half_bytes) * q8_k_scale(input, aux);
         sumf -= dmin * @as(f32, @floatFromInt(sumi));
     }
     for (sums) |lane| sumf += lane;
@@ -260,6 +281,10 @@ pub fn dot_q5_k(weights: []const u8, input: []const u8) !f32 {
 pub fn dot_q6_k(weights: []const u8, input: []const u8) !f32 {
     const block_bytes = tensor_type_module.block_bytes(.q6_k);
     const blocks = try blocks_of(weights, input, .q6_k);
+    // The loop steps the weights by one block of the format and the input by one Q8_K block, and
+    // its reads are unchecked: these are the lengths those steps stay inside.
+    assert(@as(u64, blocks) * block_bytes == weights.len); // whole blocks of weights
+    assert(@as(u64, blocks) * q8_k_block_bytes == input.len); // one Q8_K block against each
     var sums: [product_lanes]f32 = @splat(0.0);
     var sumf: f32 = 0.0;
     for (0..blocks) |block| {
@@ -285,19 +310,15 @@ pub fn dot_q6_k(weights: []const u8, input: []const u8) !f32 {
         }
         var scale_of: [q6_groups]i32 = undefined;
         for (0..q6_groups) |group| {
-            scale_of[group] = @as(i32, @bitCast(weights[at + q6_scale_at + group]));
+            scale_of[group] = @as(i32, @as(i8, @bitCast(weights[at + q6_scale_at + group])));
         }
         var aux32: [product_lanes]i32 = @splat(0);
-        add_products(&aux32, &codes, q8_k_quants(input, aux), &scale_of, q6_groups, q6_group_elements);
+        add_products(&aux32, &codes, q8_k_quants(input, aux), &scale_of, q6_groups);
         for (aux32) |lane| assert(@abs(lane) <= q6_k_lane_bound);
 
-        const d: f32 = float.f16_to_f32(
-            std.mem.readInt(u16, weights[at + q6_d_at ..][0..half_bytes], .little),
-        ) * @as(f32, @bitCast(std.mem.readInt(u32, input[aux..][0..q8_k_scale_bytes], .little)));
+        const d: f32 = stored_half(weights, at + q6_d_at) * q8_k_scale(input, aux);
         for (0..product_lanes) |lane| sums[lane] += d * @as(f32, @floatFromInt(aux32[lane]));
     }
     for (sums) |lane| sumf += lane;
     return sumf;
 }
-
-

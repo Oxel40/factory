@@ -74,14 +74,18 @@ fn stored_scale(row: []const u8, at: u64) f32 {
 /// products per block, scaled by the two stored f16 scales and added to an f32 running total.
 pub fn dot_q8_0(weights: []const u8, input: []const u8) !f32 {
     const blocks = try blocks_of(weights, input, .q8_0);
+    // The loop steps both rows by one Q8_0 block per iteration without a bounds check, so these
+    // are the lengths its reads stay inside.
+    assert(@as(u64, blocks) * q8_0_block_bytes == weights.len); // whole blocks of weights
+    assert(@as(u64, blocks) * q8_0_block_bytes == input.len); // and the same count of Q8_0 quants
     var sumf: f32 = 0.0;
     for (0..blocks) |block| {
         const at = block * q8_0_block_bytes;
         var sumi: i32 = 0;
         for (0..q8_0_elements) |element| {
-            const product: i32 = @as(i32, @intCast(@as(i8, @bitCast(weights[at + q8_0_quants_at + element])))) *
-                @as(i32, @intCast(@as(i8, @bitCast(input[at + q8_0_quants_at + element]))));
-            sumi += product;
+            const w: i8 = @bitCast(weights[at + q8_0_quants_at + element]);
+            const v: i8 = @bitCast(input[at + q8_0_quants_at + element]);
+            sumi += @as(i32, w) * @as(i32, v);
         }
         assert(@abs(sumi) <= q8_0_term_bound); // int32 room, and exact as the f32 it folds into
         sumf += stored_scale(weights, at) * stored_scale(input, at) *
@@ -95,6 +99,10 @@ pub fn dot_q8_0(weights: []const u8, input: []const u8) !f32 {
 /// scaled once by the Q2_0 block's scale at the end.
 pub fn dot_q2_0(weights: []const u8, input: []const u8) !f32 {
     const blocks = try blocks_of(weights, input, .q2_0);
+    // One Q2_0 block of weights meets `scale_groups` Q8_0 blocks of input, and the reads below
+    // step both rows by that pairing without a bounds check.
+    assert(@as(u64, blocks) * q2_0_block_bytes == weights.len); // whole blocks of weights
+    assert(@as(u64, blocks) * scale_groups * q8_0_block_bytes == input.len); // its Q8_0 partner
     var sumf: f32 = 0.0;
     for (0..blocks) |block| {
         const at = block * q2_0_block_bytes;
@@ -103,14 +111,18 @@ pub fn dot_q2_0(weights: []const u8, input: []const u8) !f32 {
             const aux: u64 = @intCast((scale_groups * block + group) * q8_0_block_bytes);
             var sumi_block: i32 = 0;
             for (0..@divExact(q8_0_elements, elements_per_byte)) |byte| {
-                const bits: u8 = weights[at + q2_0_quants_at +
-                    group * @divExact(q8_0_elements, elements_per_byte) + byte];
+                const bits: u8 = weights[
+                    at + q2_0_quants_at +
+                        group * @divExact(q8_0_elements, elements_per_byte) + byte
+                ];
                 for (0..elements_per_byte) |quarter| {
-                    const code: i8 = @as(i8, @intCast((bits >> @intCast(quarter * bits_per_element)) &
-                        0x03)) - code_bias;
+                    const shift: u3 = @intCast(quarter * bits_per_element);
+                    const code: i8 = @as(i8, @intCast((bits >> shift) & 0x03)) - code_bias;
                     sumi_block += @as(i32, code) *
-                        @as(i32, @intCast(@as(i8, @bitCast(input[aux + q8_0_quants_at +
-                            quarter + byte * elements_per_byte]))));
+                        @as(i32, @intCast(@as(i8, @bitCast(input[
+                            aux + q8_0_quants_at +
+                                quarter + byte * elements_per_byte
+                        ]))));
                 }
             }
             assert(@abs(sumi_block) <= q2_0_term_bound); // int32 room for one group's products
@@ -141,8 +153,8 @@ fn fill_q2_0(row: []u8, stored_d: u16, code: u8) void {
     for (0..@divExact(row.len, q2_0_block_bytes)) |block| {
         const at = block * q2_0_block_bytes;
         std.mem.writeInt(u16, row[at..][0..scale_bytes], stored_d, .little);
-        @memset(row[at + q2_0_quants_at ..][0..@divExact(q2_0_elements, elements_per_byte)],
-            code | (code << 2) | (code << 4) | (code << 6));
+        const quants = row[at + q2_0_quants_at ..][0..@divExact(q2_0_elements, elements_per_byte)];
+        @memset(quants, code | (code << 2) | (code << 4) | (code << 6));
     }
 }
 
@@ -161,7 +173,7 @@ test "dot_q8_0 keeps one int32 partial and one f32 fold per block" {
     ));
     try std.testing.expectEqual(@as(f32, 192.0), try dot_q8_0(weights[0..], input[0..]));
 
-    @memset(weights[0..][0..2 * q8_0_block_bytes], 0); // only the last block is left non-zero
+    @memset(weights[0..][0 .. 2 * q8_0_block_bytes], 0); // only the last block is left non-zero
     try std.testing.expectEqual(@as(f32, 64.0), try dot_q8_0(weights[0..], input[0..]));
 
     fill_q8_0(weights[0..], 0x3C00, 1);
@@ -184,11 +196,11 @@ test "dot_q2_0 reads two Q8_0 blocks per Q2_0 block and biases each code by one"
 
     try std.testing.expectEqual(@as(f32, 256.0), try dot_q2_0(
         weights[0..q2_0_block_bytes],
-        input[0..2 * q8_0_block_bytes],
+        input[0 .. 2 * q8_0_block_bytes],
     ));
     try std.testing.expectEqual(@as(f32, 768.0), try dot_q2_0(weights[0..], input[0..]));
 
-    @memset(weights[0..][0..2 * q2_0_block_bytes], 0); // only the last block is left non-zero
+    @memset(weights[0..][0 .. 2 * q2_0_block_bytes], 0); // only the last block is left non-zero
     try std.testing.expectEqual(@as(f32, 256.0), try dot_q2_0(weights[0..], input[0..]));
 
     fill_q2_0(weights[0..q2_0_block_bytes], 0x3C00, 0x03);

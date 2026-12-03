@@ -65,7 +65,7 @@ pub fn build(b: *std.Build) void {
     // the quant area and files below `src/gguf/`, and Zig keeps one file in one module: handing a
     // test module a second module rooted at `src/quant.zig` alongside it reads `error: file exists
     // in modules 'ops' and 'quant'`, which is why the area root re-exports the names of both areas
-    // and this one module serves all fourteen golden tests.
+    // and this one module serves all fifteen golden tests.
     //
     // The paths are spelled out in full because a value read out of a `const` array by a runtime
     // `for` is not comptime-known, and `"tests/golden/" ++ root` would need it to be.
@@ -84,6 +84,7 @@ pub fn build(b: *std.Build) void {
         "tests/golden/hc_mix_test.zig",
         "tests/golden/ple_rows_test.zig",
         "tests/golden/moe_route_test.zig",
+        "tests/golden/vec_dot_test.zig",
     };
     for (golden_roots) |root| {
         const golden_tests = b.addTest(.{
