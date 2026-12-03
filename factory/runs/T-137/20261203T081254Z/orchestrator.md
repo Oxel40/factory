@@ -3,3 +3,5 @@
 - 09:42:12Z round 1: plan.md fails 2 document check(s): sections that have no heading: §9;every number in the fitness-prediction block equals the base tree's (the last row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the change applied, and paste what it prints
 - 10:04:52Z round 1: fitness gates failed
 - 11:13:28Z round 2: fitness gates failed
+- 12:21:25Z round 3: fitness gates pass
+- 12:56:57Z round 3: evaluator verdict REVISE
