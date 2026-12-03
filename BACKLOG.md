@@ -2850,7 +2850,7 @@ No allocation: the caller owns the output.
   with an error).
 
 ## T-136: ggml's dot product for the K-quants, Q8_0, Q2_0 and the float formats
-status: in-progress
+status: done
 
 Milestone M3. One row of a weight format dotted with one quantized input row, as ggml-cpu's
 `vec_dot` for that format computes it on the path the goldens pin: integer sums per block,
@@ -3465,7 +3465,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4276,6 +4276,17 @@ comment is right. Leave it as it is.)
 >   scale/min (`ggml-quants.c`: `sumi += y[i].bsums[j] * mins[j/2]`, `summs += y[i].bsums[j] *
 >   (sc[j] >> 4)`), not accumulators the dot keeps its partial results in. Drop that clause (or state
 >   the min/scale compensation) — the T-136 dot implementer is this sentence's reader.
+
+### Nits from T-136 (ggml's dot product for the K-quants, Q8_0, Q2_0 and the float formats)
+
+> - `src/ops/vec_dot_k_quants.zig:380-382` — the comment's parenthetical is false as written:
+>   "bytes 4..7 give those sub-blocks their mins (0x7F keeps 63 and, in its top two bits, the 48 that
+>   sub-blocks 4..7 add)". A byte of 0x7F has top two bits `01`, and `scale_min` shifts them
+>   `(0x7F >> 6) << 4 = 16` (probe: sub-blocks 4..7 answer min 31 = 0xF | 16 for this fixture), so
+>   the contribution is 16, never 48 — 48 would need a byte ≥ 192, which a 6-bit field never is.
+>   Rewrite the clause to give the measured figure ("… the 16 that lift sub-blocks 4..7's mins to
+>   31") or drop the number; the fixture's expected values are unaffected because those mins multiply
+>   groups 8..15, whose stored sums are 0.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
