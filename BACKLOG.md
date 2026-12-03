@@ -2876,7 +2876,7 @@ Q8_K). Use the grids and sign tables in `src/quant/iq_tables.zig`. Do not add se
 - Unit tests cover one block, the last block of a row, and a row of several blocks.
 
 ## T-138: The model's matvec computes what ggml computes
-status: in-progress
+status: done
 
 Milestone M3. `ops.matvec` quantizes `x` once per call to the format's `vec_dot_type` (T-135),
 then dots each row with T-136's or T-137's dot product. This replaces dequantize + f64. Every
@@ -3716,7 +3716,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4554,6 +4554,26 @@ comment is right. Leave it as it is.)
 >   rest are callers), and the other reading (the two IQ3 kernels) is false too, because
 >   `ggml_vec_dot_iq3_xxs_q8_K_generic` ends `*s = 0.25f * sumf`. Cite the one kernel: "as
 >   `ggml_vec_dot_iq3_s_q8_K_generic` does, where IQ3_XXS and IQ2_S end with `0.25f` and `0.125f`".
+
+### Nits from T-138 (The model's matvec computes what ggml computes)
+
+> - `tests/golden/matvec_test.zig:41-43` — the comment kept from the base is now false: "and
+>   `src/ops/matvec.zig` runs that second arithmetic, so its output is pinned bit against the second
+>   half." The diff made the op run ggml's arithmetic and pinned it against `at.ggml`, the *first*
+>   half (the test below was renamed to "writes ggml's rows … bit for bit"). A reader of this block
+>   would believe the op is the exact dot. Fix: change the clause to say the op runs the first
+>   (ggml) arithmetic and is pinned bit against it, and that the exact half is only the reference the
+>   bound is measured between — the file header at :1-6 already says that correctly.
+> - `src/ops/matvec.zig:157` — the new `/// Test helper` `untouched_bytes` is a comparison helper no
+>   test pins, and the mutation pass reports it cannot reach it ("5 of the lines are in `/// Test
+>   helper` functions, which are never mutated"). I planted it neutered (`if (byte !=
+>   unwritten_byte) return true;`, so it always answers "untouched") and the whole tree stayed green:
+>   `Build Summary: 31/31 steps succeeded`, 878/878, exit 0. Every use is a positive
+>   `assert(untouched_bytes(...))` (:311, :331, :347), so those three claims ride entirely on this
+>   helper. The base's f32 `untouched` (:148) has the same gap — the same plant there is also green,
+>   pre-existing at the base. Fix inside `src/`: in the refusal test around :340-347, write one byte
+>   of the buffer it already holds (`short[0] = 0;`) and `assert(!untouched_bytes(&short));`, so the
+>   helper's false answer is pinned; the same two lines pin `untouched` for `f32` in the test at :330.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
