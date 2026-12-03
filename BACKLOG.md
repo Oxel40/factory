@@ -2876,7 +2876,7 @@ Q8_K). Use the grids and sign tables in `src/quant/iq_tables.zig`. Do not add se
 - Unit tests cover one block, the last block of a row, and a row of several blocks.
 
 ## T-138: The model's matvec computes what ggml computes
-status: todo
+status: in-progress
 
 Milestone M3. `ops.matvec` quantizes `x` once per call to the format's `vec_dot_type` (T-135),
 then dots each row with T-136's or T-137's dot product. This replaces dequantize + f64. Every
