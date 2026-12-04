@@ -1,0 +1,6 @@
+- 03:28:37Z started T-104: The attention mixer for one token (branch factory/T-104-20261204T032831Z, base b6391d5b048b)
+- 05:35:52Z round 1: fitness gates failed
+- 07:06:12Z round 2: fitness gates pass
+- 07:33:59Z round 2: evaluator verdict REVISE
+- 08:44:50Z round 3: fitness gates pass
+- 09:02:24Z round 3: evaluator verdict APPROVE
