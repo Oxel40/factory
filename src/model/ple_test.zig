@@ -229,6 +229,32 @@ test "the buffer carve answers a mismatched length, and no length at all for an 
     try expectError(error.NoMemory, model_ple.Buffers.from_slice(&.{}, &ple_shape));
 }
 
+test "the shape prices one PLE stage: its parts, the gather and the row scratch" {
+    // The fixture's counts: two heads of two embedding values, three taps for each of the eight
+    // wide elements, and a projection input row as wide as the whole gather.
+    try expectEqual(@as(u64, 4), ple_shape.gathered); // head_width 2 times heads 2
+    try expectEqual(@as(u64, 24), ple_shape.kernel_elements); // hc_dim 8 times taps 3
+    try expectEqual(@as(u64, 4), ple_shape.row_elements); // both projections read the gather
+    try expect(ple_shape.row_elements >= ple_shape.embd); // one row covers one stream's row
+    // The 13 views `Buffers` declares, in `parts_of`'s order: 4 gathered; key, query, normed,
+    // gated, conv and gamma at hc_dim 8 each; value at embd 4; conv_state at 8 taps-less-one; the
+    // kernel at 24; two values per stream; and one projection row.
+    try expectEqual(@as(u64, 104), ple_shape.total_elements);
+
+    var memory: [ple_shape.total_elements]f32 = undefined;
+    const run: model_ple.Run = try make_run(&memory);
+    try expectEqual( // one gathered row per head the config declares
+        @as(u64, ple_shape.heads * ple_shape.head_width),
+        @as(u64, run.buffers.emb.len),
+    );
+    try expectEqual(@as(u64, ple_shape.kernel_elements), @as(u64, run.buffers.kernel.len));
+    try expectEqual(
+        @as(u64, ple_shape.hc_dim * (ple_shape.taps - 1)),
+        @as(u64, run.buffers.conv_state.len),
+    );
+    try expectEqual(@as(u64, ple_shape.row_elements), @as(u64, run.buffers.input_row.len));
+}
+
 test "the injection leaves the exact stream at its hand-computed residual" {
     var memory: [ple_shape.total_elements]f32 = undefined;
     var run: model_ple.Run = try make_run(&memory);

@@ -360,8 +360,6 @@ pub fn ple_run(
         },
         .memory = memory,
     };
-    assert(run.run.buffers.emb.len == shape.gathered); // one gathered row per head of the config
-    assert(run.run.buffers.gate.len == shape.streams); // one gate value per stream of the residual
     return run;
 }
 

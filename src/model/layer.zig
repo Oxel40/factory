@@ -786,3 +786,37 @@ test "a PLE block injects ahead of its first mix, and the sum walks the whole la
     try expectEqualSlices(f32, &r2.wide, &r.wide);
     try expectEqualSlices(u32, &r2.ids, &r.ids);
 }
+
+test "a refused block takes no PLE injection" {
+    // A full-attention block carrying the PLE stage and its run: the refusal of the mixer this
+    // build does not have answers before the assert that pairs the two, and before `inject`.
+    // The all-ones bit pattern is a signaling NaN: any arithmetic over it answers a quiet NaN, so a
+    // row or scratch buffer some stage wrote would not still hold these bits.
+    const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));
+    const f: Fixture = .{};
+    var layer: weights.Layer = f.layer();
+    layer.index = 1; // the block the real model injects its PLE at
+    layer.kind = .attention;
+    layer.mixer = .{ .attention = std.mem.zeroes(weights.Attention) };
+    layer.ple = ple_mix;
+    var r: Run = .{};
+    var blocks: Blocks = try r.arm();
+    for (r.wide[0..]) |*slot| slot.* = unwritten;
+    var memory: [ple_layer_shape.total_elements]f32 = @splat(0.0);
+    var ple: model_ple.Run = try ple_run_over(&memory);
+    @memset(ple.buffers.gated[0..], unwritten); // the first term `inject` writes
+    @memset(ple.buffers.conv[0..], unwritten); // and the one the convolution answers
+
+    try expectError(
+        error.MixerNotBuilt,
+        step(&r.buffers, &layer_shape, &layer, &blocks, &ple, &r.wide, &r.ids, rms_epsilon),
+    );
+    for (r.wide) |value| {
+        try expectEqual(@as(u32, 0xFFFF_FFFF), @as(u32, @bitCast(value))); // the row is as it came
+    }
+    for (ple.buffers.gated, ple.buffers.conv) |first, second| {
+        try expectEqual(@as(u32, 0xFFFF_FFFF), @as(u32, @bitCast(first)));
+        try expectEqual(@as(u32, 0xFFFF_FFFF), @as(u32, @bitCast(second)));
+    }
+    try expectEqualSlices(u32, &[_]u32{ 9, 9 }, &r.ids); // and nothing was routed
+}
