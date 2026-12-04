@@ -2908,7 +2908,7 @@ Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) fo
 - Unit tests on a synthetic table of a few rows.
 
 ## T-104: The attention mixer for one token
-status: todo
+status: in-progress
 
 Milestone M3. Port `build_layer_attn` (`qwen4exp.cpp:775-860`) for one token at position 0, as a
 mixer of its own with unit tests. T-139 wires it into the layer and `app forward`.
