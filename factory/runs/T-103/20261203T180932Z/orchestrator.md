@@ -1,0 +1,12 @@
+- 18:09:39Z started T-103: PLE injection (branch factory/T-103-20261203T180932Z, base b6efc0496bec)
+- 20:09:51Z round 1: builder timed out
+- 20:09:52Z round 1: plan.md fails 1 document check(s): every number in the fitness-prediction block equals the base tree's (the last row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the change applied, and paste what it prints
+- 20:10:28Z round 1: fitness gates failed
+- 21:17:29Z round 2: fitness gates failed
+- 22:46:42Z round 3: fitness gates pass
+- 23:31:44Z round 3: evaluator verdict REVISE
+- 01:00:25Z round 4: fitness gates pass
+- 01:36:29Z round 4: evaluator verdict REVISE
+- 02:59:46Z round 5: fitness gates pass
+- 03:22:19Z round 5: evaluator verdict NEEDS_GUIDANCE
+- 03:22:23Z not approved: the evaluator needs guidance
