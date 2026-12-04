@@ -5,3 +5,5 @@
 - 21:17:29Z round 2: fitness gates failed
 - 22:46:42Z round 3: fitness gates pass
 - 23:31:44Z round 3: evaluator verdict REVISE
+- 01:00:25Z round 4: fitness gates pass
+- 01:36:29Z round 4: evaluator verdict REVISE
