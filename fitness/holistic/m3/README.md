@@ -7,7 +7,7 @@ What `app forward --check` (T-099) compares the product with. The humans capture
 
 `/home/erik/.local/share/factory/reference/m3/`. It is outside the repository and must never be
 copied into it. Check it with `cd <dir> && sha256sum -c SHA256SUMS`. The `SHA256SUMS` file
-itself has sha256 `ed6c5dabc97a866f37595c0a46a0f6538965783209e57b4f40f5ee6430e4055f`.
+itself has sha256 `cdc82f6054d7276d1b6db5efc6ded2ad0babd2341b4ccddf25bbdd061425a291`.
 
 ## What computed it
 
@@ -48,6 +48,23 @@ Raw little-endian values, no header. `index.tsv` lists every file with its ggml 
 | `ffn_moe_weights_norm-N.bin` | f32 | 1 x 10 | the same weights normalized, as they scale the experts' outputs |
 | `ffn_moe_weights_sum-N.bin`, `ffn_moe_weights_sum_clamped-N.bin` | f32 | 1 | the normalizer, before and after its clamp |
 | `result_output.bin` | f32 | 248320 | the logits |
+
+The PLE injection at block 1 (`qwen4exp.ple.layers`), every stage of `build_inp_ple` and
+`build_ple` in `qwen4exp.cpp`, added on 2026-12-04 for T-103. The files above did not change.
+llama.cpp names four of them (`cb`); `m3-dump` names the others after the weight they read.
+
+| file | type | shape | what it is |
+|---|---|---|---|
+| `ple_embd.bin` | f32 | 2560 | the 16 gathered rows of `per_layer_token_embd`, 160 values each, head-major |
+| `ple_key-1.bin` | f32 | 10240 | `ple_key` times `ple_embd`: one key of 2560 per stream |
+| `ple_value-1.bin` | f32 | 2560 | `ple_value` times `ple_embd`: one value for every stream |
+| `ple_key_normed-1.bin` | f32 | 2560 x 4 | the key after the grouped RMSNorm (`ple_norm_key`), per stream |
+| `ple_query_normed-1.bin` | f32 | 2560 x 4 | the wide residual after the grouped RMSNorm (`ple_norm_query`) |
+| `ple_gate-1.bin` | f32 | 1 x 4 | the gate of each stream: the sigmoid of the signed root of the scaled key-query dot |
+| `ple_gated_value-1.bin` | f32 | 2560 x 4 | the value broadcast to the four streams, times each stream's gate |
+| `ple_conv_in-1.bin` | f32 | 2560 x 4 | the gated value after the grouped RMSNorm (`ple_norm_conv`), what the conv reads |
+| `ple_conv_out-1.bin` | f32 | 2560 x 4 | the conv's output after its SiLU (position 0: a zero history) |
+| `ple_out-1.bin` | f32 | 2560 x 4 | the wide residual after the injection, `l_last-0 + (gated + conv_out)` bit for bit, the input of block 1's first hyper-connection mix |
 
 Sanity, as captured: the four streams of `hc_init` are equal, every logit is finite, and the top 5
 tokens are `Ġ`, `Ġpassage`, `Ġfollowing`, `Ġtext`, `Ġauthor` (logits 12.629, 12.375, 11.987,

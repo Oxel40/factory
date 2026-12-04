@@ -10,7 +10,7 @@
 // last position.
 //
 // OUT_DIR/pos-P/ holds what fitness/holistic/m3/README.md describes for position P: hc_init.bin,
-// l_last-N.bin, the ffn_moe_* routes and result_output.bin, with an index.tsv. OUT_DIR/tokens.txt
+// l_last-N.bin, the ffn_moe_* routes, the ple_* stages and result_output.bin, with an index.tsv. OUT_DIR/tokens.txt
 // lists the decoded token of every position, one per line as M3's; continuation.txt the generated
 // ids, the same way; prompt.txt the prompt, and prompt_tokens.txt how many positions are prompt.
 //
@@ -39,18 +39,57 @@ struct Dump {
     int written = 0;
 };
 
-bool wanted(const char * name) {
-    if (std::strstr(name, " (") != nullptr) return false;  // a view llama.cpp derived, e.g. "(reshaped)"
+bool starts_with(const char * name, const char * prefix) {
+    return std::strncmp(name, prefix, std::strlen(prefix)) == 0;
+}
+
+// The block number of a weight named `blk.N.<what>.weight`, or -1 when `t` is not that weight.
+int block_of(const ggml_tensor * t, const char * what) {
+    int block = -1;
+    char rest[64] = {0};
+    if (t == nullptr || std::sscanf(t->name, "blk.%d.%63s", &block, rest) != 2) return -1;
+    return starts_with(rest, what) ? block : -1;
+}
+
+// The file name a tensor is written under, or "" when it is not recorded. llama.cpp names the
+// residuals, the routes and four PLE stages itself (`cb(...)` in qwen4exp.cpp); the PLE stages it
+// leaves unnamed are told apart by the weight they read.
+std::string output_name(const ggml_tensor * t) {
+    const char * name = t->name;
+    if (std::strstr(name, " (") != nullptr) return "";  // a view llama.cpp derived, e.g. "(reshaped)"
     static const char * prefixes[] = { "hc_init", "l_last-", "ffn_moe_topk-", "ffn_moe_weights",
-                                       "result_output" };
+                                       "result_output", "ple_embd", "ple_gate-", "ple_gated_value-",
+                                       "ple_conv_out-" };
     for (const char * prefix : prefixes) {
-        if (std::strncmp(name, prefix, std::strlen(prefix)) == 0) return true;
+        if (starts_with(name, prefix)) return name;
     }
-    return false;
+    int block = -1;
+    if (t->op == GGML_OP_MUL_MAT && (block = block_of(t->src[0], "ple_key.")) >= 0) {
+        return "ple_key-" + std::to_string(block);  // `build_lora_mm(ple_key, emb)`
+    }
+    if (t->op == GGML_OP_MUL_MAT && (block = block_of(t->src[0], "ple_value.")) >= 0) {
+        return "ple_value-" + std::to_string(block);
+    }
+    if (t->op == GGML_OP_MUL && (block = block_of(t->src[1], "ple_norm_key.")) >= 0) {
+        return "ple_key_normed-" + std::to_string(block);  // `grouped_norm(key, ple_norm_key)`
+    }
+    if (t->op == GGML_OP_MUL && (block = block_of(t->src[1], "ple_norm_query.")) >= 0) {
+        return "ple_query_normed-" + std::to_string(block);
+    }
+    if (t->op == GGML_OP_MUL && (block = block_of(t->src[1], "ple_norm_conv.")) >= 0) {
+        return "ple_conv_in-" + std::to_string(block);  // the grouped norm the conv reads
+    }
+    // `ggml_add(hidden, ggml_add(gated, conv_out))`: the wide residual after the injection.
+    const ggml_tensor * inner = t->src[1];
+    if (t->op == GGML_OP_ADD && inner != nullptr && inner->op == GGML_OP_ADD && inner->src[1] != nullptr &&
+        starts_with(inner->src[1]->name, "ple_conv_out-")) {
+        return std::string("ple_out-") + (inner->src[1]->name + std::strlen("ple_conv_out-"));
+    }
+    return "";
 }
 
 // Writes the tensor element by element in ne order, so a strided view is written dense.
-bool write_tensor(Dump & dump, const ggml_tensor * t) {
+bool write_tensor(Dump & dump, const ggml_tensor * t, const std::string & name) {
     if (t->type != GGML_TYPE_F32 && t->type != GGML_TYPE_I32) {
         std::fprintf(stderr, "m4-dump: %s has type %s, not f32 or i32\n", t->name, ggml_type_name(t->type));
         return false;
@@ -58,7 +97,7 @@ bool write_tensor(Dump & dump, const ggml_tensor * t) {
     const size_t n_bytes = ggml_nbytes(t);
     dump.staging.resize(n_bytes);
     ggml_backend_tensor_get(t, dump.staging.data(), 0, n_bytes);
-    const std::string path = dump.dir + "/" + t->name + ".bin";
+    const std::string path = dump.dir + "/" + name + ".bin";
     std::FILE * out = std::fopen(path.c_str(), "wb");
     if (out == nullptr) {
         std::fprintf(stderr, "m4-dump: cannot write %s\n", path.c_str());
@@ -75,16 +114,17 @@ bool write_tensor(Dump & dump, const ggml_tensor * t) {
         }
     }
     const bool ok = std::fclose(out) == 0;
-    std::fprintf(dump.index, "%s.bin\t%s\t%lld\t%lld\t%lld\t%lld\n", t->name, ggml_type_name(t->type),
+    std::fprintf(dump.index, "%s.bin\t%s\t%lld\t%lld\t%lld\t%lld\n", name.c_str(), ggml_type_name(t->type),
                  (long long) t->ne[0], (long long) t->ne[1], (long long) t->ne[2], (long long) t->ne[3]);
     ++dump.written;
     return ok;
 }
 
 bool on_tensor(ggml_tensor * t, bool ask, void * user_data) {
-    if (ask) return wanted(t->name);
+    const std::string name = output_name(t);
+    if (ask) return !name.empty();
     Dump & dump = *(Dump *) user_data;
-    if (dump.index != nullptr && wanted(t->name) && !write_tensor(dump, t)) std::exit(1);
+    if (dump.index != nullptr && !name.empty() && !write_tensor(dump, t, name)) std::exit(1);
     return true;
 }
 

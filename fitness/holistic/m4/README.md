@@ -8,7 +8,7 @@ it.
 
 `/home/erik/.local/share/factory/reference/m4/`. It is outside the repository and must never be
 copied into it. Check it with `cd <dir> && sha256sum -c SHA256SUMS`. The `SHA256SUMS` file
-itself has sha256 `e645053b4f8e0d1b8cdeab29f0760cbddfe576360e4f6ed5e8efc678160df5de`.
+itself has sha256 `4ac19d26ac92f0d62902afec7843629d82f10093d60469d6a37b30210624cc67`.
 
 ## What computed it
 
@@ -52,7 +52,9 @@ holds the generated ids the same way, `prompt_tokens.txt` how many positions are
 
 `pos-P/` holds, for position `P`, the files `fitness/holistic/m3/README.md` lists for position 0,
 in the same raw formats and with its own `index.tsv`: `hc_init.bin`, `l_last-N.bin` for N = 0..47,
-the `ffn_moe_*` routes, and `result_output.bin` (the 248,320 logits of that position). Each
+the `ffn_moe_*` routes, the `ple_*` stages of block 1 (the n-gram rows and the conv history of the
+earlier positions show there first), and `result_output.bin` (the 248,320 logits of that
+position). Each
 position's tensors hold that one token only.
 
 As text, the prompt and continuation read `The capital of France is` ` Paris. The capital of
