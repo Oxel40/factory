@@ -372,10 +372,16 @@ plan_problems() {
 	fi
 	prediction_problems "$plan" "$prediction"
 	# A metric the manifest has just gained is not in the history until a task merges with it: T-115
-	# lost a whole plan over `pub_undocumented`.
+	# lost a whole plan over `pub_undocumented`. Nor is one the analyzer has just gained, which no
+	# manifest function reads yet: T-135's one plan problem was `density_asserts`, a field of the
+	# analyzer's `Summary` that the round's own fitness.json held. So that struct's fields count too.
 	known=$( { tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics | keys'
-		jq -c '[.functions[].metric]' "$WT/fitness/manifest.json"; } 2>/dev/null |
-		jq -sc 'add | unique' 2>/dev/null || true)
+		jq -c '[.functions[].metric]' "$WT/fitness/manifest.json"
+		awk '/^const Summary = struct/ { inside = 1; next } inside && /^};/ { exit }
+			inside && match($0, /^[ \t]+[a-z_0-9]+:/) {
+				name = substr($0, RSTART, RLENGTH - 1); gsub(/[ \t]/, "", name); print name }' \
+			"$WT/fitness/analyzer/src/main.zig" | jq -Rsc 'split("\n") | map(select(. != ""))'
+		} 2>/dev/null | jq -sc 'add | unique' 2>/dev/null || true)
 	[ -n "$known" ] && [ "$known" != null ] || return 0
 	unknown=$(jq -r --argjson known "$known" 'keys - $known | join(", ")' <<<"$prediction")
 	[ -z "$unknown" ] && return 0
@@ -1023,6 +1029,63 @@ prompt_builder() {
 	printf '%s\n' "$file"
 }
 
+# deviation_problems REPORT: what the report's `## Deviations` section claims of the plan and the
+# plan does not hold, one per line. Evaluators kept finding these by hand (T-102: four deviations;
+# T-135: two of five; T-103: an "Appendix C" and a "type gate" the plan never had, which a whole
+# round chased), so the evaluator is now handed them:
+# - a quoted phrase of three words or more that the text just before it gives to the plan (`plan`
+#   or a `§N` within 80 characters) and that is in none of task.md, plan.md and the earlier
+#   rounds' feedback.md, with whitespace, line breaks and backticks aside. A quote of anything
+#   else (a check the implementer tried, a test name) is not the plan's to hold. A code span that
+#   holds a double quote is code, not a quote; curly quotes count as straight ones, and an
+#   ellipsis splits a quote in parts;
+# - a `§N` or `Appendix X` that no line of the plan starts;
+# - a `plan.md:N` past the plan's end, or on a blank line.
+# Code blocks are left out: they quote the tree, not the plan.
+deviation_problems() {
+	local report=$1 corpus quote plan=$WT/$RUN_REL/plan.md line_count cited at
+	[ -f "$report" ] && [ -f "$plan" ] || return 0
+	corpus=$(cat "$WT/$RUN_REL/task.md" "$plan" "$WT/$RUN_REL"/round-*/feedback.md 2>/dev/null |
+		tr -s '[:space:]' ' ' | sed -e 's/“/"/g; s/”/"/g' | tr -d '`')
+	local section
+	section=$(awk '
+		/^#+[ \t]/ { inside = (tolower($0) ~ /deviation/); next }
+		/^[ \t]*```/ { fence = !fence; next }
+		inside && !fence { print }' "$report")
+	[ -n "$section" ] || return 0
+	tr -s '[:space:]' ' ' <<<"$section" | sed -e 's/“/"/g; s/”/"/g' |
+		sed -E 's/`[^`]*"[^`]*`//g; s/`//g' |
+		grep -oE '(plan|§[0-9])[^"]{0,80}"[^"]{8,300}"' |
+		sed -E 's/^[^"]*"//; s/"$//; s/(…|\.\.\.)/\n/g' | sed -E 's/^ +//; s/ +$//' |
+		while IFS= read -r quote; do
+			[ "$(wc -w <<<"$quote")" -ge 3 ] || continue
+			grep -qF -- "$quote" <<<"$corpus" && continue
+			printf 'Deviations give the plan the words "%s", which are in none of task.md, ' "$quote"
+			printf 'plan.md and the earlier feedback\n'
+		done
+	# A section is a line that starts with its number, under a heading or bare (a builder's plan
+	# writes `1. Goal`); a `§N.M` counts when `§N` exists, as plans number few subsections.
+	grep -oE '§[0-9]+|Appendix [A-Z0-9]+' <<<"$section" | sort -u |
+		while IFS= read -r cited; do
+			if [[ $cited == §* ]]; then
+				grep -qE "^(#+[ \t]+)?(§)?${cited#§}([^0-9]|$)" "$plan" && continue
+			else
+				grep -qE "^(#+[ \t]+)?$cited([^A-Z0-9]|$)" "$plan" && continue
+			fi
+			printf 'Deviations cite %s, which no line of plan.md starts\n' "$cited"
+		done
+	line_count=$(wc -l <"$plan")
+	grep -oE 'plan\.md:[0-9]+' <<<"$section" | sort -u |
+		while IFS= read -r cited; do
+			at=${cited#plan.md:}
+			if [ "$at" -gt "$line_count" ]; then
+				printf 'Deviations cite %s, past the end of plan.md (%s lines)\n' "$cited" "$line_count"
+			elif ! sed -n "${at}p" "$plan" | grep -q '[^[:space:]]'; then
+				printf 'Deviations cite %s, a blank line\n' "$cited"
+			fi
+		done
+}
+
 # prompt_evaluator ROUND [RETRY]: RETRY, when set, says why the previous attempt wrote no verdict.
 prompt_evaluator() {
 	local round=$1 retry=${2:-} file=$FACTORY_STATE/prompts/$ID-evaluator-$1.md dir=$RUN_REL/round-$1
@@ -1038,6 +1101,18 @@ prompt_evaluator() {
 		if [ -f "$WT/$dir/violations.txt" ]; then
 			printf -- '- `%s/violations.txt`: changes outside the allowed paths, already ' "$dir"
 			printf 'reverted. Judge whether the change still works without them.\n'
+		fi
+		local deviations
+		deviations=$(deviation_problems "$WT/$dir/implementer.md")
+		if [ -n "$deviations" ]; then
+			printf -- '- A mechanical check of `%s/implementer.md`'"'"'s Deviations found claims ' "$dir"
+			printf 'about the plan that the plan does not hold. Check each one, and treat a false one '
+			printf 'as the evaluator prompt says:
+
+'
+			sed 's/^/  - /' <<<"$deviations"
+			printf '
+'
 		fi
 		printf -- '- `docs/TIGER_STYLE.md`\n\nThe change under review:\n\n'
 		printf '```sh\ngit diff %s -- src tests bench build.zig build.zig.zon\n```\n\n' "$BASE"

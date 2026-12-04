@@ -12,9 +12,9 @@
 # had changed, and nothing else is: that is how a task kills the survivors in code written before
 # the gate existed (`fitness/mutate.sh . "$TMPDIR/m" HEAD src/quant/dequantize.zig`).
 #
-# Golden files are measuring instruments, so a changed one is mutated too (`golden-byte`): one
-# byte flipped at its start, its middle and its end, each of which the tests must notice. A mutant that does not compile
-# is `invalid` and counts for nothing. Writes <out-prefix>.json and <out-prefix>.md, prints the
+# Golden files are measuring instruments, so a changed one, or one a changed test embeds, is mutated
+# too (`golden-byte`): one byte flipped at its start, its middle and its end, each of which the
+# tests must notice. A mutant that does not compile is `invalid` and counts for nothing. Writes <out-prefix>.json and <out-prefix>.md, prints the
 # markdown, and exits 0 when it could run (whatever survived), 2 when it could not. At most
 # MUTANTS_MAX mutants run, and none starts after MUTATION_BUDGET_S seconds; the rest are reported
 # as not run.
@@ -90,13 +90,28 @@ tracked() {
 	git -C "$project" ls-files --error-unmatch -- "$1" >/dev/null 2>&1
 }
 
-# changed_goldens: the golden data files under tests/golden/ that changed since $base. None
-# without a base: a whole-tree run is about code, and every golden file has been flipped once.
+# changed_goldens: the golden data files under tests/golden/ that changed since $base, and those a
+# changed test file names (`ops_table.bytes_of("matvec.bin")`, `@embedFile("quant/q8_0.bin")`, or
+# `tests/golden/ops/matvec.bin` in its doc comment), matched by file name: a test whose acceptance
+# is a byte compare against an unchanged golden got no golden evidence otherwise (T-135 planted 69
+# mutants, none in the `matvec.bin` its whole clause read). None without a base: a whole-tree run
+# is about code, and every golden file has been flipped once.
 changed_goldens() {
 	[ -n "$base" ] && [ ${#named[@]} -eq 0 ] || return 0
+	local test_file name
 	{
 		git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'tests/golden/*.bin'
 		untracked 'tests/golden/*.bin'
+		{
+			git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'tests/*.zig'
+			untracked 'tests/*.zig'
+		} | while IFS= read -r test_file; do
+			[ -f "$project/$test_file" ] || continue
+			{ grep -oE '[A-Za-z0-9_]+\.bin\b' "$project/$test_file" || true; } | sort -u |
+				while IFS= read -r name; do
+					(cd "$project" && find tests/golden -type f -name "$name")
+				done
+		done
 	} | sort -u
 }
 
