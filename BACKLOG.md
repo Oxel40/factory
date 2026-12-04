@@ -2908,7 +2908,7 @@ Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) fo
 - Unit tests on a synthetic table of a few rows.
 
 ## T-104: The attention mixer for one token
-status: in-progress
+status: done
 
 Milestone M3. Port `build_layer_attn` (`qwen4exp.cpp:775-860`) for one token at position 0, as a
 mixer of its own with unit tests. T-139 wires it into the layer and `app forward`.
@@ -3716,7 +3716,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4574,6 +4574,37 @@ comment is right. Leave it as it is.)
 >   pre-existing at the base. Fix inside `src/`: in the refusal test around :340-347, write one byte
 >   of the buffer it already holds (`short[0] = 0;`) and `assert(!untouched_bytes(&short));`, so the
 >   helper's false answer is pinned; the same two lines pin `untouched` for `f32` in the test at :330.
+
+### Nits from T-104 (The attention mixer for one token)
+
+> - `src/model/attention.zig:80-82` — the `shape` doc comment says "Each guard states a relation
+>   between the file's dimensions that `derived` established, so it is asserted rather than answered
+>   with an error: **no record that function returns breaks one**." That is false for the guard at
+>   `:87`: `weights.zig:357-360` prices `attention_key_length` and `attention_value_length` through
+>   `dimension_range` independently and `config_rules.zig:161-165` checks only that `head_count` is
+>   tiled by `head_count_kv` — no relation between the two lengths. The tree proves the gap:
+>   `src/model/weights_test.zig:239-240` is the fixture every weights test binds from, with
+>   `attention_key_length 4` and `attention_value_length 6`, and `:278` asserts they differ, green.
+>   So `derived()` returns a `Derived` that `shape` stops the process over. Fix: drop the umbrella
+>   clause (delta_net's `shape` at `src/model/delta_net.zig:74-82` names the source per guard and
+>   makes no such claim), or say which guards come from `derived`/`validate` and that `key_len ==
+>   value_len` is one this file adds. plan.md:53-56 orders the assert itself and claims nothing about
+>   `derived`, so rewording contradicts no plan line.
+> - `src/model/attention.zig:219-220` — `Cache.from_slice`'s doc: "Nothing here is zeroed: every row
+>   the mixer has not written is one the caller's mask hides." Measured false as a safety claim. In
+>   the same copy I filled a 2-row cache run with NaN (what an unwritten `alloc` can hold) and ran one
+>   `step` with mask `{0.0, -inf}`: `src/ops/attention.zig:102` `assert(sum >= 1.0)` fires, `564 pass,
+>   1 crash`, exit 1 — a hidden row whose values are not finite makes the score NaN, the sum NaN, and
+>   stops the process. Every test zeroes its cache (`std.mem.zeroes`), so nothing pins the boundary.
+>   Fix either side: `@memset(memory, 0)` in `Cache.from_slice`, or state that the caller must hand a
+>   zeroed (or at least finite) run and that `-inf` alone only neutralizes a finite score. This is
+>   the caller `app forward`/M4 will be.
+> - `src/model/attention.zig:336` — `assert(@as(u64, b.k.len) == s.kv_heads * width); //
+>   postcondition: every head was normed` is the same class as the four round 2 deleted: `:326`
+>   already asserts `b.k.len == s.kv_columns and s.kv_columns == s.kv_heads * width` in the same
+>   function, and no slice length changes across `rms_norm`, so the assert can never fire — and what
+>   its comment claims it proves ("every head was normed") is not what it states. Delete it: density
+>   moves `1045 → 1044` of 516 functions, `2.0232`, still 12 asserts above the `>= 2` floor.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
