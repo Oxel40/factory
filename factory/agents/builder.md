@@ -128,10 +128,6 @@ covers the build. This section is how to *plan* the build you are about to do.
   plan.md` before you quote them: T-135's D1 paraphrased a §4 sentence §4 does not hold and D5 cited
   "§3's row for the test helpers", a row §3 never had — the evaluator called D5 not a deviation at
   all, a false line in the record of an approved round.
-- A report assembled by substituting into a template needs a placeholder that cannot sit inside a
-  word: T-102's `tpl.replace("MUT", mutation_summary)` also matched inside `FITNESS_MUTATION_BASE`,
-  so its round-1 report reads `env FITNESS_### Mutation: 68 of 70 … ATION_BASE=426d27f…` and the
-  command it meant to record is gone.
 - Read each file you work on whole, once, and keep notes in `$TMPDIR` rather than re-reading
   slices: your context is compacted every ~20 minutes, and re-reading the same file dozens of times
   (T-121: one file 121 times) is what fills it.
@@ -140,6 +136,9 @@ covers the build. This section is how to *plan* the build you are about to do.
 - Every number in the plan and the report comes from a command you ran this session: baselines from
   `fitness/run.sh` on the current tree, never from `metrics.jsonl` or `history.jsonl`. Attribute
   every number to the artifact that holds it (T-119: `inspect` prints only `config_print_fields`).
+  A claim's `reason` in `tests/equivalent_mutants.jsonl` is shipped text too: T-103's counted 13
+  lengths where `parts_of` returns 15, and called a function's *declared* error set the set its body
+  returns.
   A count of one file's test blocks is `grep -c '^test '` on that file at the task base: T-133's §7
   said "the 26 tests of `forward.zig`" and "its 19 tests" where those files held 24 and 21, and its
   report spent a Deviation reconciling the plan with itself. And a move adds no blocks: that §7
@@ -208,6 +207,12 @@ covers the build. This section is how to *plan* the build you are about to do.
   checks on each side: T-102's report said "provably equivalent, the ids are distinct" for a gate
   whose own ids are distinct; the capture's list is read from a file that refuses only a negative
   id, so `{1,1}` tells the directions apart and the claim cost round 2.
+- An equivalence claim is matched by `file` + `operator` + the two texts, and the **first** claim of
+  that key wins: four identical `errdefer gpa.free(memory);` lines in `src/cli/forward.zig` made
+  T-103's new claim inert, so the round printed another function's reason for its survivor.
+  Before appending, `jq -r '[.file,.operator,.original,.mutated]|@tsv' tests/equivalent_mutants.jsonl
+  | sort | uniq -d`; on a collision, give the source line a comment naming what it frees, so the
+  texts differ.
 - A decision *not* to transform printed output needs the fixture that shows it (a value holding a
   newline), or the version that does transform it passes every test (T-127).
 - A step that moves a limit greps the old digits over every file it touches.
@@ -256,7 +261,9 @@ covers the build. This section is how to *plan* the build you are about to do.
   shipped "as its two `*_generic` kernels do" over the trailing factor, and ggml defines exactly one
   `ggml_vec_dot_iq3_s_q8_K_generic`.
 - Every number, count, quantifier, order or position in a comment is checked against the code
-  beside it or measured. If you cannot check it, leave it out.
+  beside it or measured. If you cannot check it, leave it out. A list of what a function writes
+  enumerates its assignments: T-103's `step` doc said it writes the residual and the wide row `and
+  nothing else`, but the body writes `ids` too.
 - In a comment sweep, a comment you keep is the base's words or a claim you measured, and you
   shorten by deleting whole clauses: a hedge that scopes a claim *is* the claim (T-113). A base
   sentence can be false before you touch it, and keeping it makes it yours (T-114, T-130). After a
