@@ -2911,7 +2911,7 @@ Keep the KV cache in a struct the caller owns, for M4.
 - No change to `src/cli/`.
 
 ## T-103: PLE injection
-status: in-progress
+status: done
 
 Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) for one token:
 1. Look up the token's n-gram rows (`ops.ple_token_rows`), reading only those rows of
@@ -3780,7 +3780,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4669,6 +4669,26 @@ comment is right. Leave it as it is.)
 >   function, and no slice length changes across `rms_norm`, so the assert can never fire — and what
 >   its comment claims it proves ("every head was normed") is not what it states. Delete it: density
 >   moves `1045 → 1044` of 516 functions, `2.0232`, still 12 asserts above the `>= 2` floor.
+
+### Nits from T-103 (PLE injection)
+
+> - `tests/equivalent_mutants.jsonl:45` — the new claim's reason carries two facts the code
+>   contradicts, and it can never be the claim that matches. Wrong: "the sum of the same **13**
+>   `parts_of` lengths" (`parts_of` at `src/model/ple.zig:124-145` returns **15** lengths — one per
+>   field of `Buffers`, `src/model/ple.zig:147-161`, 15 fields by grep) and "whose whole error set is
+>   `NoMemory` … and `BufferLengthMismatch`" (`from_slice` is declared `Error!Buffers`, and
+>   `model_ple.Error` also names `TokenOutOfRange`; the argument needs "the two its body can return",
+>   not "its whole error set"). Also inert: its `original` text is byte-identical to the claim at
+>   `:31`, and the matcher keys on `file`+`operator`+`original`+`mutated`, so this round's survivor at
+>   `src/cli/forward.zig:389` was recorded against `:31`'s reason, which describes `mixer_run`
+>   (`round-1/fitness.md` prints that text for line 389). Do: give the comment at
+>   `src/cli/forward.zig:389` text that names what it frees (e.g. `// the PLE stage's run: the carve
+>   is the last step, and nothing owns the run before it`) so the claim can distinguish it from the
+>   three siblings at 277/307/352, then re-claim with the corrected counts.
+> - `src/model/layer.zig:204` — "`step` writes it and the wide row and nothing else" is false about
+>   `ids`: the doc four lines above (`layer.zig:199-200`) says "`ids` receives the experts the FFN's
+>   gating kept", and the body writes it. Do: name all three of the caller's outputs — "writes it, the
+>   wide row and `ids`" — or drop the clause.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
