@@ -103,14 +103,12 @@ covers the build. This section is how to *plan* the build you are about to do.
   a failing `no-surviving-mutants` gate, and round 2 spent its whole budget on the ten survivors.
   `mutate.sh` names them all in ~130 s, so run it the moment `zig build test` is green, not when you
   feel finished: T-102 ran it at second 6 240 of 7 200, read its list, and fixed none of it. One call
-  reaches ~80 mutants (about 11 s each, and the idle ceiling cuts the call at 900 s): when it prints
-  `Only the first N of M ran`, report that line and hand-plant the mutants the *cut* tail holds —
-  `analyzer --mutants <file>` prints all M in the same order, so past the cut is a list, not a guess,
-  and the classes to plant are the ones the tool has operators for, `guard-swap` first (T-104: the
-  builder's pass ran the first 48 of 141 and reported no survivor; the round's own pass ran 125 and
-  failed the gate on a `guard-swap` at `:394`, one round for a mutant already sitting in the list).
-  A second cold pass buys nothing new (T-137: 54 of 300 at 600 s/2 jobs, then 72 of 300 at 800 s/6
-  jobs, ~1 400 s, no survivors either time, and the round's own pass still ran only 108).
+  reaches ~50-80 mutants (about 11 s each, and the idle ceiling cuts the call at 900 s): when it
+  prints `Run the same command with MUTANTS_OFFSET=N for the rest`, do exactly that, one call per
+  slice, until a pass reaches the last mutant. Each slice runs mutants no earlier pass ran (T-104:
+  the builder's pass ran the first 48 of 141 and reported no survivor; the round's own pass ran 125
+  and failed the gate on a `guard-swap` at `:394`, one round for a mutant past the cut; T-137 ran
+  the same first slice twice, 54 then 72 of 300, and learned nothing from the second).
 - §Tests comes **before** the before/after capture and the gate table, because the measuring is what
   eats the session. "They were **not written**: the budget ended after the gate table was green" is
   not a deviation, it is a round bought back with interest: T-133's new shared writer landed with

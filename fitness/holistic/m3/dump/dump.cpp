@@ -10,6 +10,10 @@
 // - result_output.bin    the logits
 // - ple_*.bin            every stage of the PLE injection (fitness/holistic/m3/README.md)
 //
+// With M3_DUMP_NODES=N,N,... it also writes every named f32 node of those blocks (a name that ends
+// in `-N`) into OUT_DIR/nodes/, as `SEQ-NAME.bin`, SEQ the node's place in the order the graph ran
+// it, with its own nodes/index.tsv. The files above are the same with or without it.
+//
 // OUT_DIR/index.tsv lists every file with its ggml type and shape (ne0..ne3, ne0 fastest).
 // Every position of the prompt is an output, so no layer drops rows. This is the humans' tool
 // (fitness/holistic/m3/README.md); it links llama.cpp from Strata's third_party and is never a
@@ -32,7 +36,27 @@ struct Dump {
     std::FILE * index = nullptr;
     std::vector<uint8_t> staging;
     int written = 0;
+    std::vector<int> node_blocks;  // M3_DUMP_NODES
+    std::FILE * node_index = nullptr;
+    int node_seq = 0;
 };
+
+// The block a node name ends in (`attn_norm-1` is 1), or -1 when it ends in no `-N`.
+int name_block(const char * name) {
+    const char * dash = std::strrchr(name, '-');
+    if (dash == nullptr || dash[1] == '\0') return -1;
+    for (const char * at = dash + 1; *at != '\0'; ++at) {
+        if (*at < '0' || *at > '9') return -1;
+    }
+    return std::atoi(dash + 1);
+}
+
+bool is_node_output(const Dump & dump, const ggml_tensor * t) {
+    if (dump.node_blocks.empty() || t->type != GGML_TYPE_F32) return false;
+    if (std::strstr(t->name, " (") != nullptr) return false;  // a view llama.cpp derived
+    const int block = name_block(t->name);
+    return std::find(dump.node_blocks.begin(), dump.node_blocks.end(), block) != dump.node_blocks.end();
+}
 
 bool starts_with(const char * name, const char * prefix) {
     return std::strncmp(name, prefix, std::strlen(prefix)) == 0;
@@ -84,7 +108,8 @@ std::string output_name(const ggml_tensor * t) {
 }
 
 // Writes the tensor element by element in ne order, so a strided view is written dense.
-bool write_tensor(Dump & dump, const ggml_tensor * t, const std::string & name) {
+bool write_tensor(Dump & dump, const ggml_tensor * t, const std::string & name, const std::string & dir,
+                  std::FILE * index) {
     if (t->type != GGML_TYPE_F32 && t->type != GGML_TYPE_I32) {
         std::fprintf(stderr, "m3-dump: %s has type %s, not f32 or i32\n", t->name, ggml_type_name(t->type));
         return false;
@@ -92,7 +117,7 @@ bool write_tensor(Dump & dump, const ggml_tensor * t, const std::string & name) 
     const size_t n_bytes = ggml_nbytes(t);
     dump.staging.resize(n_bytes);
     ggml_backend_tensor_get(t, dump.staging.data(), 0, n_bytes);
-    const std::string path = dump.dir + "/" + name + ".bin";
+    const std::string path = dir + "/" + name + ".bin";
     std::FILE * out = std::fopen(path.c_str(), "wb");
     if (out == nullptr) {
         std::fprintf(stderr, "m3-dump: cannot write %s\n", path.c_str());
@@ -109,17 +134,25 @@ bool write_tensor(Dump & dump, const ggml_tensor * t, const std::string & name) 
         }
     }
     const bool ok = std::fclose(out) == 0;
-    std::fprintf(dump.index, "%s.bin\t%s\t%lld\t%lld\t%lld\t%lld\n", name.c_str(), ggml_type_name(t->type),
+    std::fprintf(index, "%s.bin\t%s\t%lld\t%lld\t%lld\t%lld\n", name.c_str(), ggml_type_name(t->type),
                  (long long) t->ne[0], (long long) t->ne[1], (long long) t->ne[2], (long long) t->ne[3]);
-    ++dump.written;
     return ok;
 }
 
 bool on_tensor(ggml_tensor * t, bool ask, void * user_data) {
-    const std::string name = output_name(t);
-    if (ask) return !name.empty();
     Dump & dump = *(Dump *) user_data;
-    if (!name.empty() && !write_tensor(dump, t, name)) std::exit(1);
+    const std::string name = output_name(t);
+    const bool node = is_node_output(dump, t);
+    if (ask) return !name.empty() || node;
+    if (!name.empty()) {
+        if (!write_tensor(dump, t, name, dump.dir, dump.index)) std::exit(1);
+        ++dump.written;
+    }
+    if (node) {
+        char seq[16];
+        std::snprintf(seq, sizeof seq, "%04d-", dump.node_seq++);
+        if (!write_tensor(dump, t, seq + std::string(t->name), dump.dir + "/nodes", dump.node_index)) std::exit(1);
+    }
     return true;
 }
 
@@ -154,6 +187,16 @@ int main(int argc, char ** argv) {
     if (dump.index == nullptr) {
         std::fprintf(stderr, "m3-dump: cannot write %s/index.tsv\n", argv[2]);
         return 1;
+    }
+
+    if (const char * nodes = std::getenv("M3_DUMP_NODES")) {
+        for (llama_token block : parse_tokens(nodes)) dump.node_blocks.push_back((int) block);
+        const std::string node_dir = dump.dir + "/nodes";
+        dump.node_index = std::fopen((node_dir + "/index.tsv").c_str(), "w");
+        if (dump.node_index == nullptr) {
+            std::fprintf(stderr, "m3-dump: cannot write %s/index.tsv (create the directory)\n", node_dir.c_str());
+            return 1;
+        }
     }
 
     llama_backend_init();
@@ -199,7 +242,9 @@ int main(int argc, char ** argv) {
         return 1;
     }
     std::fclose(dump.index);
+    if (dump.node_index != nullptr) std::fclose(dump.node_index);
     std::printf("m3-dump: %d tensors for %zu tokens in %s\n", dump.written, tokens.size(), argv[2]);
+    if (dump.node_index != nullptr) std::printf("m3-dump: %d nodes in %s/nodes\n", dump.node_seq, argv[2]);
 
     llama_batch_free(batch);
     llama_free(context);

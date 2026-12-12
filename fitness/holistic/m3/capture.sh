@@ -6,7 +6,8 @@
 # Builds fitness/holistic/m3/dump (m3-dump, llama.cpp's CPU qwen4exp graph from Strata's
 # third_party, ggml pinned to the x86-64 baseline) outside the repository, runs it over TOKENS,
 # and writes the residual before and after every layer, the routing and the logits into OUT_DIR
-# (default ~/.local/share/factory/reference/m3). Prints the sha256 of every file for README.md.
+# (default ~/.local/share/factory/reference/m3), and every named node of the blocks in NODES
+# (default 0,1) into OUT_DIR/nodes. Prints the sha256 of every file for README.md.
 #
 # Strata's engine cannot write these dumps for this model: its only pack is native, and a native
 # pack always takes the speculative path, which writes no layer dump (2026-11-26).
@@ -28,16 +29,19 @@ out=${1:-$HOME/.local/share/factory/reference/m3}
 # so the default is the first token.
 tokens=${2:-760}
 memory_max=${MEMORY_MAX:-8G}
+nodes=${NODES:-0,1}
 
 main() {
-	mkdir -p "$build" "$out"
+	mkdir -p "$build" "$out/nodes"
 	cmake -S "$here/dump" -B "$build" -DCMAKE_BUILD_TYPE=Release -DLLAMA_DIR="$llama" >/dev/null
 	nice -n 10 cmake --build "$build" --target m3-dump -j6 >/dev/null
-	rm -f "$out"/*.bin "$out/index.tsv"
-	systemd-run --user --scope --quiet --collect -p MemoryMax="$memory_max" -p MemorySwapMax=0 \
+	rm -f "$out"/*.bin "$out/index.tsv" "$out"/nodes/*.bin "$out/nodes/index.tsv"
+	M3_DUMP_NODES="$nodes" systemd-run --user --scope --quiet --collect -p MemoryMax="$memory_max" -p MemorySwapMax=0 \
 		timeout 3600 "$build/m3-dump" "$model" "$out" "$tokens" 2>&1 | tail -n 5
 	printf '%s\n' "$tokens" >"$out/tokens.txt"
 	git -C "$llama" rev-parse HEAD >"$out/source-commit.txt"
+	# Two flat lists: the product reads the top one and refuses a path in it.
+	(cd "$out/nodes" && sha256sum index.tsv ./*.bin >SHA256SUMS && wc -l <SHA256SUMS)
 	(cd "$out" && sha256sum index.tsv tokens.txt ./*.bin >SHA256SUMS && wc -l <SHA256SUMS && du -sh .)
 }
 

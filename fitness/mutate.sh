@@ -17,7 +17,8 @@
 # tests must notice. A mutant that does not compile is `invalid` and counts for nothing. Writes <out-prefix>.json and <out-prefix>.md, prints the
 # markdown, and exits 0 when it could run (whatever survived), 2 when it could not. At most
 # MUTANTS_MAX mutants run, and none starts after MUTATION_BUDGET_S seconds; the rest are reported
-# as not run.
+# as not run. MUTANTS_OFFSET=N skips the first N, so a second pass under a command's time limit
+# runs the mutants the first one did not reach: the report names the offset to pass next.
 #
 # A surviving mutant is either a missing test or an equivalent mutant (one no test can tell apart
 # from the original). An equivalent one is claimed in tests/equivalent_mutants.jsonl, one JSON
@@ -31,6 +32,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 state=${FACTORY_STATE:-$HOME/.local/state/factory}
 mutants_max=${MUTANTS_MAX:-400}
+mutants_offset=${MUTANTS_OFFSET:-0}
 mutant_timeout_min_s=${MUTANT_TIMEOUT_MIN_S:-60}
 mutation_budget_s=${MUTATION_BUDGET_S:-1200} # No mutant starts after this many seconds.
 # Concurrent build jobs per `zig build test`, or empty for one per core. An agent's session is
@@ -267,7 +269,8 @@ main() {
 	jq -c 'select(has("skipped") | not)' "$work/generated.jsonl" >"$work/mutants.jsonl"
 	local total
 	total=$(wc -l <"$work/mutants.jsonl")
-	head -n "$mutants_max" "$work/mutants.jsonl" >"$work/selected.jsonl"
+	[ "$mutants_offset" -le "$total" ] || die "MUTANTS_OFFSET=$mutants_offset is past the $total mutants"
+	tail -n +"$((mutants_offset + 1))" "$work/mutants.jsonl" | head -n "$mutants_max" >"$work/selected.jsonl"
 
 	local mutant result
 	: >"$work/results.jsonl"
@@ -277,7 +280,8 @@ main() {
 		jq -c --arg result "$result" '. + {result: $result}' <<<"$mutant" >>"$work/results.jsonl"
 	done <"$work/selected.jsonl"
 
-	jq -s --arg base "$base" --argjson total "$total" --argjson named "$(named_json)" \
+	jq -s --arg base "$base" --argjson total "$total" --argjson offset "$mutants_offset" \
+		--argjson named "$(named_json)" \
 		--argjson zig_changed "$(changed_files | wc -l)" \
 		--argjson seconds "$((SECONDS - started))" --slurpfile claims "$work/equivalents.json" \
 		--slurpfile skipped "$work/skipped.jsonl" '
@@ -293,7 +297,8 @@ main() {
 			files: (if ($named | length) == 0 then null else $named end),
 			zig_files_changed: $zig_changed,
 			mutants_generated: $total,
-			mutants_truncated: ($total > length),
+			mutants_offset: $offset,
+			mutants_truncated: ($offset > 0 or $total > $offset + length),
 			mutants_planted: ($valid | length),
 			mutants_killed: ($valid | map(select(.result == "killed")) | length),
 			mutants_survived: ($valid | map(select(.result == "survived")) | length),
@@ -337,7 +342,13 @@ main() {
 		else "\(.mutants_invalid) did not compile and count for nothing; \(.seconds) s." end) +
 			skipped_note +
 			(if .mutants_truncated then
-				" Only the first \(.mutants_planted + .mutants_invalid) of \(.mutants_generated) ran."
+				(.mutants_offset + .mutants_planted + .mutants_invalid) as $end
+				| (if .mutants_offset == 0
+					then " Only the first \($end) of \(.mutants_generated) ran."
+					else " Only mutants \(.mutants_offset + 1) to \($end) of \(.mutants_generated) ran." end)
+				+ (if $end < .mutants_generated
+					then " Run the same command with `MUTANTS_OFFSET=\($end)` for the rest."
+					else "" end)
 			else "" end),
 		"",
 		(if (.survivors | length) == 0 then "No mutant survived." else

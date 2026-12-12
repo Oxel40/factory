@@ -997,6 +997,8 @@ prompt_checks() {
 	printf 'one `zig build test` each, for at most %s s:\n\n```sh\n' "$((STALL_S * 2 / 3))"
 	printf 'MUTATION_JOBS=2 MUTATION_BUDGET_S=%s timeout %s %s/fitness/mutate.sh . "$TMPDIR/mutation" %s\n```\n\n' \
 		"$((STALL_S * 2 / 3))" "$((STALL_S - 60))" "$FACTORY_HOME" "$BASE"
+	printf 'When it says only some ran, run it again with the `MUTANTS_OFFSET=` it names, '
+	printf 'until every mutant has run. '
 	printf 'Kill every survivor it lists, or claim a true equivalent as its report says. '
 	printf 'The round runs the same check after your report, with every mutant.\n\n'
 	printf 'Last action: write your report to `%s/round-%s/implementer.md`, ' "$RUN_REL" "$round"

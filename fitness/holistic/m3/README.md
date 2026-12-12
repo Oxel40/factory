@@ -7,7 +7,9 @@ What `app forward --check` (T-099) compares the product with. The humans capture
 
 `/home/erik/.local/share/factory/reference/m3/`. It is outside the repository and must never be
 copied into it. Check it with `cd <dir> && sha256sum -c SHA256SUMS`. The `SHA256SUMS` file
-itself has sha256 `cdc82f6054d7276d1b6db5efc6ded2ad0babd2341b4ccddf25bbdd061425a291`.
+itself has sha256 `cdc82f6054d7276d1b6db5efc6ded2ad0babd2341b4ccddf25bbdd061425a291`. It lists the
+top directory only, flat, as `src/model/reference.zig` reads it; `nodes/` has its own
+`SHA256SUMS`, with sha256 `d920c178969aa546a121a418374f25df408a3f6e730f4462006b6ae9aa4ba9af`.
 
 ## What computed it
 
@@ -65,6 +67,24 @@ llama.cpp names four of them (`cb`); `m3-dump` names the others after the weight
 | `ple_conv_in-1.bin` | f32 | 2560 x 4 | the gated value after the grouped RMSNorm (`ple_norm_conv`), what the conv reads |
 | `ple_conv_out-1.bin` | f32 | 2560 x 4 | the conv's output after its SiLU (position 0: a zero history) |
 | `ple_out-1.bin` | f32 | 2560 x 4 | the wide residual after the injection, `l_last-0 + (gated + conv_out)` bit for bit, the input of block 1's first hyper-connection mix |
+
+Every node of blocks 0 and 1, added on 2026-12-12 to find where block 1 leaves the tolerance
+(T-103 measured layer 0 at `rel_l2` 8e-8, every PLE stage of block 1 at rounding size, and layer 1
+at 1.19e-3). `nodes/` holds each f32 tensor of the graph whose llama.cpp name (`cb(...)` in
+`qwen4exp.cpp` and the files it calls) ends in `-0` or `-1`, as `SEQ-NAME.bin`, SEQ the order the
+graph computed it, so the same name appears once per use (`hc_norm-1` is the attention side's mix
+at SEQ 0055 and the FFN side's at 0081). `nodes/index.tsv` gives each one's type and shape, and `nodes/SHA256SUMS` their digests. In
+order, per block: the hyper-connection mix (`hc_norm`, `hc_gate`, `hc_mixed`), the delta-net
+(`linear_attn_qkv_mixed`, the conv, `q_conv`, `k_conv`, `alpha`, `a_softplus`, `gate`,
+`beta_sigmoid`, the state, `attn_output`, `norm`, `z`, `final_output`, `linear_attn_out`), the
+combine (`hc_inject`, `hc_combine`), the FFN side's mix, the router (`ffn_moe_logits`,
+`ffn_moe_probs`, the weights), the routed experts (`ffn_moe_gate`, `ffn_moe_up`, `ffn_moe_swiglu`,
+`ffn_moe_down`, `ffn_moe_weighted`, `ffn_moe_out`), the shared expert (`ffn_gate`, `ffn_up`,
+`ffn_swiglu`, `ffn_shexp`, `shared_expert_gate_sigmoid`, `ffn_shexp_gated`), `ffn_out`, and
+`l_last`. Block 1 uses weight formats block 0 does not: `attn_qkv` Q5_K (block 0: Q6_K),
+`attn_gate` Q6_K (Q4_K), `ffn_down_exps` Q2_0 (IQ4_NL), `ffn_gate_exps` and `ffn_up_exps` IQ2_S
+(IQ3_XXS), `ffn_gate_shexp` IQ4_XS (Q4_K), `ffn_up_shexp` Q4_K (IQ4_XS). The files above did not
+change: all 300 are bit for bit the same.
 
 Sanity, as captured: the four streams of `hc_init` are equal, every logit is finite, and the top 5
 tokens are `Ġ`, `Ġpassage`, `Ġfollowing`, `Ġtext`, `Ġauthor` (logits 12.629, 12.375, 11.987,

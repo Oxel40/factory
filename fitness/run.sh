@@ -161,17 +161,18 @@ forward_check() {
 		forward_rel_l2_layer0: ([.[] | select(.checkpoint == "layer" and .layer == 0)
 			| .rel_l2 // empty] | first // null),
 		forward_routes_matched: ([.[] | select(.checkpoint == "ffn"
-			and (.match == true or .match == "match"))] | length)
+			and (.verdict == "match" or .match == true or .match == "match"))] | length)
 	}' "$work/forward.records" >"$work/forward.json"
 	{
 		printf '### Real model: `app forward --check` (advisory)\n\n```\n'
 		[ "$status" -eq 0 ] || printf 'exit status %s\n' "$status"
 		jq -r 'select(.checkpoint != "ffn" and (.missing | not))
-			| "\(.checkpoint)\(if .layer == null then "" else " \(.layer)" end) max_abs \(.max_abs) rel_l2 \(.rel_l2)"' \
+			| "\(.stage // .checkpoint)\(if .layer == null then "" else " \(.layer)" end) max_abs \(.max_abs) rel_l2 \(.rel_l2)"' \
 			"$work/forward.records"
 		jq -s -r '[.[] | select(.checkpoint == "ffn")] |
 			"routes: \(length), matching the capture in order: \([.[] |
-			select(.match == true or .match == "match")] | length)"' "$work/forward.records"
+			select(.verdict == "match" or .match == true or .match == "match")] | length)"' \
+			"$work/forward.records"
 		[ "$status" -eq 0 ] || tail -n 10 "$work/forward.log"
 		printf '```\n'
 	} >"$work/forward.md"

@@ -2921,13 +2921,74 @@ Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) fo
 4. Add the result to the residual before the layer's mixer, at every layer `injects_ple` names.
 
 ### Acceptance
-- `app forward --check` reports every layer up to the first attention layer within the tolerance
-  in `fitness/holistic/m3/README.md`, and every route `match`es. Paste the whole output.
+- `app forward --check` compares every PLE stage of block 1 with its file in the reference, one
+  line per stage (and in `--json`), and each is within `rel_l2 <= 1e-3`. Layer 0 is within the
+  tolerance in `fitness/holistic/m3/README.md`, and the routes of blocks 0, 1 and 2 `match`.
+  Layers 1 and 2 are reported, not judged: T-156 owns their gap (humans, 2026-12-12). Paste the
+  whole output.
 - The plan states how many bytes of the PLE shard one token reads.
 - Unit tests on a synthetic table of a few rows.
 
+## T-157: Split `src/cli/forward.zig`: the checkpoint report apart from the walk
+status: todo
+
+A refactoring task, with no change in behaviour. `src/cli/forward.zig` is the tree's top refactor
+hotspot (5 tasks, 5,510 lines changed, complexity 61), changes together with `src/model.zig` in 4
+tasks, and is the only file that has ever failed the `function-length` gate (twice). T-103 leaves
+`check_model` at exactly 70 lines, and T-156 and T-139 both add to the walk next. T-103's retro
+asked for this split.
+
+1. Move the comparison of a checkpoint with its capture file and its printing, text and `--json`
+   (`print_checkpoint`, `print_route`, `print_stage` and what only they use), into a file of its
+   own in `src/cli/` (the plan picks the name), registered in `src/cli.zig`. `forward.zig` keeps
+   the walk.
+2. Split `check_model` so that it, and every function in both files, is at most 55 lines: the next
+   two tasks need the room.
+
+### Acceptance
+- No behaviour change: on the real model, `app forward --check` and `app forward --check --json`
+  print the same bytes before and after. The plan pastes `cmp` of both pairs.
+- Each file holds one concern, and no function in either is over 55 lines.
+- The test count does not drop, and every gate passes.
+
+## T-156: Find and fix where block 1 leaves the tolerance
+status: todo
+
+Milestone M3. T-103 measured layer 0 at `rel_l2` 8e-8 and every PLE stage of block 1 at rounding
+size, but layer 1 at 1.19e-3 and layer 2 at 3.3e-3, over the M3 tolerance of `1e-3`
+(`fitness/holistic/m3/README.md`). Block 0 runs the same code and matches, so the cause is
+something only block 1 exercises. One lead, not a finding: block 1 reads weight formats block 0
+does not (`attn_qkv` Q5_K, `attn_gate` Q6_K, `ffn_down_exps` Q2_0, `ffn_gate_exps` and
+`ffn_up_exps` IQ2_S, `ffn_gate_shexp` IQ4_XS, `ffn_up_shexp` Q4_K; the README lists block 0's).
+
+The reference now holds every named node of blocks 0 and 1 in `nodes/`, in the order llama.cpp's
+graph computed them (the README lists them: the hyper-connection mixes, every delta-net stage, the
+combine, the router, the routed and shared experts, `ffn_out`).
+
+1. Make `app forward --check` compare each node of `nodes/` that the walk computes with its file,
+   one line per node and in `--json`, in the capture's order, each file checked against
+   `nodes/SHA256SUMS` (a list of its own: the top one stays flat). A node the walk has no buffer for
+   prints `missing`; the plan says which and why.
+2. Find the first node of block 1 that is over `rel_l2 <= 1e-3` while the nodes it reads are within
+   it, and fix the code that computes it. This task may change any merged code under `src/` the
+   cause is in (`ops`, `quant`, `model`), with a unit test or golden case that fails before the
+   fix and passes after.
+3. If the cause is a weight format's matvec or dot product, say in the plan which of the formats
+   the model uses the goldens cover at the model's row lengths, and add a case for any that the
+   cause shows to be uncovered.
+
+### Acceptance
+- **`app forward --check` reports layers 0, 1 and 2 within the tolerance**, every PLE stage within
+  it, and the routes of blocks 0, 1 and 2 `match`. Paste the node lines of block 1 before the fix
+  and after it, and the whole output after.
+- The plan names the cause in one sentence, and the test that pins it.
+- A reference the reader refuses prints the file and the error before the exit status 1: today a
+  digest list with a path in it, or one over 32 KiB, exits 1 with no output at all (2026-12-12).
+- If every node of block 1 is within the tolerance and layer 1 still is not, or the first node
+  over it computes what ggml computes on its inputs, answer `NEEDS_GUIDANCE` with the node table.
+
 ## T-139: `app forward` runs every layer: the attention mixer in the walk
-status: in-progress
+status: todo
 
 Milestone M3. Wire T-104's attention mixer into the layer (T-102) and into `app forward`'s
 walk, so every layer of the model runs for one token at position 0. Keep the KV cache in the
