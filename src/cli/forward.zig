@@ -621,10 +621,27 @@ fn block_checkpoint(
         assert(stages.items.len % model_reference.ple_stage_count == 0); // one entry per stage
     }
 
+    const route: Route = try route_checkpoint(io, gpa, reference, block, ids, expected, refused);
+    return .{ .diff = diff, .route = route };
+}
+
+/// The routing checkpoint of one block: the experts this build's gate kept (`ids`) against the
+/// routing the capture recorded for that block (`expected`). A gate that keeps no expert, and a
+/// capture whose digest list holds no row for that block's routing file, both answer `missing` with
+/// two empty lists, so the report prints no ids for either.
+fn route_checkpoint(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    reference: *model_reference.Reference,
+    block: u64,
+    ids: []const u32,
+    expected: []u32,
+    refused: *Writer,
+) !Route {
     // A gate that keeps no expert has no ids of its own, and the read below decodes a file of one
     // id per slot it keeps.
     var recorded: bool = false; // the capture's record of the experts this block's gate kept
-    if (used != 0) recorded = try read_route(io, gpa, reference, block, expected, refused);
+    if (ids.len != 0) recorded = try read_route(io, gpa, reference, block, expected, refused);
     const verdict: Route_verdict = if (!recorded)
         .missing // the capture holds no routing to compare this gate's ids with
     else if (std.mem.eql(u32, ids, expected))
@@ -635,15 +652,12 @@ fn block_checkpoint(
         .differ;
     assert(verdict != .match or std.mem.eql(u32, ids, expected)); // `match` claims the order too
     assert(ids.len == expected.len); // two `used`-long windows of two `blocks * used` lists
-    assert(used != 0 or verdict == .missing); // a gate keeping nothing compares nothing
+    assert(ids.len != 0 or verdict == .missing); // a gate keeping nothing compares nothing
     return .{
-        .diff = diff,
-        .route = .{
-            .block = block,
-            .ids = ids,
-            .expected = if (recorded) expected else &.{},
-            .verdict = verdict,
-        },
+        .block = block,
+        .ids = ids,
+        .expected = if (recorded) expected else &.{},
+        .verdict = verdict,
     };
 }
 

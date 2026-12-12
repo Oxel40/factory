@@ -2102,30 +2102,26 @@ const image_ple_data_bytes_max: u64 = model_testing.image_data_bytes(
 /// infos, the padding before its data section and the section itself.
 const image_ple_file_bytes_max: u64 = 12_580;
 
-/// Test helper: the whole command over the PLE image, with a capture holding the wide row each of
-/// its two recurrent blocks leaves and the experts each block's gate kept. The capture directory
-/// and the file buffers live here, and the walk is over before the helper returns.
-fn walk_ple_capture(
+/// Test helper: the capture directory of the PLE walk below: the wide row each of the image's two
+/// recurrent blocks leaves, the experts each block's gate kept, and one file per PLE stage of block
+/// 1. Every stage file holds a row of distinct values no stage of this image answers: the ten stage
+/// lines then carry the distance to those rows, and a line that reads the wrong stage, the wrong
+/// window or the wrong name carries different numbers. With `stages_in_the_digest_list` false, the
+/// ten stage files sit in the directory while the digest list leaves them off: the command then has
+/// no checksum for the file it wants, which is the answer a capture that recorded the block but no
+/// stage of it gives.
+fn write_ple_capture(
     io: std.Io,
-    alloc: std.mem.Allocator,
-    printed: *Writer,
-    refused: *Writer,
+    dir: *std.testing.TmpDir,
     stages_in_the_digest_list: bool,
-    as_json: bool,
 ) !void {
-    var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
-    defer captured_dir.cleanup();
-
     const streams: u64 = 4; // the model's hyper-connection count, which the image declares
     const row: [2]f32 = .{ 1, 2 }; // `token_embd.weight`'s row 7, the token the capture names
-    try write_capture(io, &captured_dir, &row, streams, 7);
-    try write_layer_residual(io, &captured_dir, 0, &two_delta_after_0);
-    try write_layer_residual(io, &captured_dir, 1, &ple_after_1);
-    try write_routing(io, &captured_dir, 0, &two_delta_ids_0);
-    try write_routing(io, &captured_dir, 1, &ple_ids_1);
-    // Every PLE stage file, each holding a row of distinct values no stage of this image answers:
-    // the ten stage lines then carry the distance to those rows, and a line that reads the wrong
-    // stage, the wrong window or the wrong name carries different numbers.
+    try write_capture(io, dir, &row, streams, 7);
+    try write_layer_residual(io, dir, 0, &two_delta_after_0);
+    try write_layer_residual(io, dir, 1, &ple_after_1);
+    try write_routing(io, dir, 0, &two_delta_ids_0);
+    try write_routing(io, dir, 1, &ple_ids_1);
     // One name per stage, built by the reference's own name builder and kept in one run of bytes
     // that outlives the digest list written from them.
     const fixed_names: u64 = 6; // the capture files this walk already wrote
@@ -2147,16 +2143,29 @@ fn walk_ple_capture(
         @memcpy(name_store[at..][0..name.len], name);
         names[fixed_names + index] = name_store[at..][0..name.len];
         const stage_row: []const f32 = ple_stage_fixture[0..ple_stage_lengths[index]];
-        try write_stage_file(io, &captured_dir, name, stage_row);
+        try write_stage_file(io, dir, name, stage_row);
     }
-    // The second walk below leaves the ten stage files off the digest list while they sit in the
-    // directory: the command then has no checksum for the file it wants, which is the answer a
-    // capture that recorded the block but no stage of it gives.
     if (stages_in_the_digest_list) {
-        try write_digest_list(io, &captured_dir, &names);
+        try write_digest_list(io, dir, &names);
     } else {
-        try write_digest_list(io, &captured_dir, names[0..fixed_names]);
+        try write_digest_list(io, dir, names[0..fixed_names]);
     }
+}
+
+/// Test helper: the whole command over the PLE image, with a capture holding the wide row each of
+/// its two recurrent blocks leaves and the experts each block's gate kept. The capture directory
+/// and the file buffers live here, and the walk is over before the helper returns.
+fn walk_ple_capture(
+    io: std.Io,
+    alloc: std.mem.Allocator,
+    printed: *Writer,
+    refused: *Writer,
+    stages_in_the_digest_list: bool,
+    as_json: bool,
+) !void {
+    var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer captured_dir.cleanup();
+    try write_ple_capture(io, &captured_dir, stages_in_the_digest_list);
 
     var file_buffer: [image_ple_file_bytes_max]u8 = undefined;
     var section: [image_ple_data_bytes_max]u8 = undefined; // the section, assembled then placed
