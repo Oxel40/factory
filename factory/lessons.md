@@ -19,20 +19,18 @@ paragraph.
   - `extern "c" fn expf` binds to compiler_rt's musl port, not libm: prove which object a sweep's
     reference symbol lives in (`dladdr`), or it compares a function with itself (T-131).
   - `zig fmt` wraps nothing: keep lines at 98 columns by hand.
-  - `zig build test --summary all` prints `X/X tests passed` only when the tests ran (a cached run
-    prints the first half only); read the exit code, not the `failed command:` lines a green tree
-    still prints. Across a move compare X with the base: `tests` counts blocks statically (T-132).
+  - `zig build test --summary all` prints `X/X tests passed` only when the tests ran; read the
+    exit code, not the `failed command:` lines a green tree still prints. Across a move compare X
+    with the base: `tests` counts blocks statically (T-132).
 - Zig compiles only what is referenced: a declaration nothing calls is never compiled or tested
   (T-018), and every mutant planted on its lines survives (T-101: 18 of round 1's 27). Anchor code
   whose caller comes later with `_ = &f;` in the file's `comptime` block, and delete it when the
   caller lands.
 
 ### Comments
-- Fewer comments, each one true: a doc comment per public declaration says what it is for, a line
-  comment gives a non-obvious *why*. Every comment is a claim to verify; the cheapest true comment
-  is the one not written.
-- Ported code names its source **file and function** once, in the doc comment
-  (`Ported from ggml-cpu/ops.cpp, ggml_compute_forward_rms_norm_f32.`). Never a line number
+- Fewer comments, each one true: a doc comment says what a declaration is for, a line comment the
+  non-obvious *why*; the cheapest true comment is the one not written.
+- Ported code names its source **file and function** once, in the doc comment. Never a line number
   (`ops.cpp:3960`): line numbers go stale, the most common wrong fact in every review.
   `grep -rn` each symbol name in the reference checkout first (T-098 shipped `ggml_sign`; it is
   `ggml_sgn`).
@@ -46,15 +44,15 @@ paragraph.
   partial results in`).
 - A `path:N` inside a **string literal** is data, not a comment: the needle tables of
   `tests/golden/*_test.zig` pin the generated `ops/README.md` sentence by sentence, so deleting one
-  is invisible to every gate (T-115, T-116), and a citation a generator stops
-  printing fails the test that greps the README (T-129).
+  is invisible to every gate (T-115, T-116), and one a generator stops printing fails the test
+  that greps it (T-129).
 
 ### Asserts
 - An assert pins something independent: name the edit to the lines above that would make it
   fire, or delete it. Never write one to reach the 2.0 density.
 - The analyzer flags self-comparison, a restated assignment or guard, a comptime twin and a length
-  assert on `*const [N]T`. Unseen: a fact the loop bounds give, and a precondition no input can
-  reach. A relation between constants goes in `comptime { … }`.
+  assert on `*const [N]T`; it misses a fact the loop bounds give and an unreachable precondition.
+  Put a relation between constants in `comptime { … }`.
 - An assert on a value a caller can hand over turns a documented error into a panic: a `pub fn`
   that re-checks what `parse` guaranteed returns an error, with a test (T-007).
 - In a test the independent thing is the fixture: assert its shape, write its keys as literal
@@ -69,7 +67,7 @@ paragraph.
 - Two same-typed arguments need a fixture where they differ, and one where *swapping* them answers
   differently (T-102: a capture list that repeats an id). An equivalence claim about that swap covers
   only what the code validates on each input. A first-winner scan needs a tie at the winner; zero
-  and one get their own cases; every header field gets a non-zero, asymmetric value.
+  and one get their own cases; every header field a non-zero, asymmetric value.
 - A tolerance is pinned to the measured worst by equality, not by a slack bound (T-082).
 - An arithmetic order (association, where a scale applies) is pinned only by an input whose bits
   differ between the orders: find it by planting the other order. Powers of two hide it, and no
@@ -95,8 +93,6 @@ paragraph.
   `app inspect`; about a tool by running it. Write `not run` rather than report
   an unmeasured number. What a compiler *does* at an optimize level is a tool fact
   too: plant the alternative and run it (T-111: LLVM constant-folds `@exp` of an `@embedFile`d load).
-  A float's narrowed bits come from the cast run, not decimal arithmetic (T-100 shipped
-  `0x4E80_0080`; the cast answers `0x4E80_0001`).
 - Reconcile the counts your own command printed: a read of a bounded window says nothing past it,
   and a negative from one is not a fact (T-114 round 2: an 8 MiB scan of an 83 GB shard, key at
   byte 10 946 006).
@@ -104,26 +100,24 @@ paragraph.
 ## Planner
 - Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,
   the base hash (`git rev-parse --short HEAD`) and the `fitness-prediction` block, taken from the
-  scratch copy that holds every appendix, after the last patch. Never retype a paste (T-120's §6 named `88280945`; the base was `88a6744`).
-- Give each fact one owner. The appendix fence owns the code; §4 and §7 name it and do not
-  restate it. Dictate an index as arithmetic, not as a second literal.
+  scratch copy, after the last patch. Never retype a paste (T-120's §6 named `88280945`; the base
+  was `88a6744`).
+- Give each fact one owner: the code fence owns the code; §4 and §7 name it, not restate it.
+  Dictate an index as arithmetic, not as a second literal.
 - Nothing declared may be inert: every constant, alias and `fn` in a fence is read by code below
   it (`zig ast-check` parses, never compiles: T-101's fence held a fixture builder no test called —
   18 of round 1's 27 survivors).
 - A §8 row that orders an existing test extended names the fixture that extension needs, grepped
-  for at the base: T-101's `checkAllAllocationFailures` row needed a tensor-bearing model image the
-  tree did not have.
-- Never dictate text a gate's grep rejects (`fitness/manifest.json` patterns and §7's greps).
+  for at the base (T-101 needed a tensor-bearing model image the tree did not have).
+- Never dictate text a gate's grep rejects (manifest patterns, §7's greps).
 - After the orchestrator applies the appendices, `HEAD` is the changed tree: every "before"
   command names the task base hash (T-067).
 - A sweep is defined by its class: run the gate's own grep over the whole tree and rule every hit;
   the task's list is where to start, not the set (T-096).
 - In a split or move, `diff` each fence against the base text it replaces and read every hunk that
-  is not a move: T-120's fence reworded a comment it was told to carry, and in a sweep the fence *is*
-  the product: T-115's three false kept sentences were reworded base text in its fences. Before
-  §9, grep the tree
-  for names the change removes or re-points, and always allow appending to
-  `tests/equivalent_mutants.jsonl`.
+  is not a move (T-120 reworded a comment it was told to carry; in a sweep the fence *is* the
+  product, T-115). Before §9, grep the tree for names the change removes or re-points, and always
+  allow appending to `tests/equivalent_mutants.jsonl`.
 
 ## Implementer
 - Write every test §Tests names before reporting. Run the mutation pass your prompt shows once, as
@@ -137,6 +131,11 @@ paragraph.
 - Claim an equivalent mutant by appending to `tests/equivalent_mutants.jsonl` (`cat >>`), never by
   rewriting it (T-106). Every fact in the claim's reason, and every number in your Deviations,
   comes from a command you ran.
+- A move is proven by a diff, not by reading: each moved declaration's base text against the new
+  file, `pub` and the qualification stripped; paste what is left, those hunks are your Deviations
+  (T-157: 380 lines moved, 2 changed). `Files changed` is `git diff --name-only <base>` plus new
+  files, and every name in `Concerns` is grepped in the tree (T-157: a re-pointed file missing from
+  the table; four `const` called `pub`).
 
 ## Evaluator
 - Read the Mutation section of `round-N/fitness.json` first: test-only, declaration-only and move
