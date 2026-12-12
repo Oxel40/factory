@@ -28,6 +28,28 @@ pub const residual_name_bytes_max: u64 = 16;
 /// `.bin`. Units: bytes.
 pub const routing_name_bytes_max: u64 = 24;
 
+/// Every PLE stage file the capture holds for a block that injects, in the order the graph computes
+/// them. `ple_embd` is gathered once for the model, so it carries no block number.
+pub const ple_stage_names = [_][]const u8{
+    "ple_embd",
+    "ple_key",
+    "ple_value",
+    "ple_key_normed",
+    "ple_query_normed",
+    "ple_gate",
+    "ple_gated_value",
+    "ple_conv_in",
+    "ple_conv_out",
+    "ple_out",
+};
+
+/// Units: files, one per PLE stage of one block.
+pub const ple_stage_count: u64 = ple_stage_names.len;
+
+/// Bound on `ple_stage_name`'s buffer: the longest stage name, a block number of two digits, the
+/// `-` and `.bin`.
+pub const ple_stage_name_bytes_max: u64 = 32;
+
 /// Bytes of the longest name kept in a `Trace`. The same width `model/weights.zig`'s trace holds.
 /// Units: bytes.
 const name_bytes_max: u64 = 64;
@@ -131,6 +153,21 @@ pub const Reference = struct {
             .{block},
         ) catch unreachable; // the bound above prices the longest number ever printed here
         assert(name.len <= routing_name_bytes_max); // the name fits the buffer it was built in
+        return name;
+    }
+
+    /// The name of the capture's file for PLE stage `stage` of block `block`, into `buffer`, which
+    /// `ple_stage_name_bytes_max` bounds. The names are the ones `capture.sh` took from the graph's
+    /// node names; `ple_embd` is the one of them the graph builds once for the whole model.
+    pub fn ple_stage_name(buffer: []u8, block: u64, stage: u64) []const u8 {
+        assert(@as(u64, buffer.len) == ple_stage_name_bytes_max); // the buffer is the bound
+        assert(stage < ple_stage_count); // a stage the capture names, and no other
+        const stem: []const u8 = ple_stage_names[stage];
+        const name: []const u8 = if (std.mem.eql(u8, stem, "ple_embd"))
+            std.fmt.bufPrint(buffer, "{s}.bin", .{stem}) catch unreachable
+        else
+            std.fmt.bufPrint(buffer, "{s}-{d}.bin", .{ stem, block }) catch unreachable;
+        assert(name.len <= ple_stage_name_bytes_max); // the name fits the buffer it was built in
         return name;
     }
 
@@ -340,6 +377,8 @@ pub fn open(io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir) ReadError!Refer
 
 comptime {
     assert(routing_name_bytes_max > "ffn_moe_topk-47.bin".len); // the longest routing name
+    assert(ple_stage_count == 10); // the capture's record: ten PLE stages for block 1
+    assert(ple_stage_name_bytes_max > "ple_query_normed-47.bin".len); // the longest PLE stage name
     assert(checksum_list_bytes_max > token_list_bytes_max); // the digest list is the bigger file
     assert(digest_hex_bytes == 64); // the width `sha256sum` writes, which the rows are read at
     assert(residual_name_bytes_max > "l_last-47.bin".len); // the longest name the reference holds

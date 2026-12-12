@@ -32,6 +32,7 @@ const l2_norm_module = @import("ops/l2_norm.zig");
 const norm_gated_module = @import("ops/norm_gated.zig");
 const delta_net_gates_module = @import("ops/delta_net_gates.zig");
 const ple_gate_module = @import("ops/ple_gate.zig");
+const ple_score_module = @import("ops/ple_score.zig");
 const exp_module = @import("ops/exp.zig");
 const vec_dot_float_module = @import("ops/vec_dot_float.zig");
 const vec_dot_q8_0_module = @import("ops/vec_dot_q8_0.zig");
@@ -62,6 +63,7 @@ pub const norm_gated = norm_gated_module.norm_gated; // norm, weight, and a sigm
 pub const beta_gate = delta_net_gates_module.beta_gate; // the step's write strength
 pub const decay_gate = delta_net_gates_module.decay_gate; // the step's decay gate
 pub const ple_gate = ple_gate_module.ple_gate; // the PLE product's sqrt-magnitude gate
+pub const ple_score = ple_score_module.score; // the per-stream key-query score, scaled
 pub const expf = exp_module.expf; // the reference expf, bit for bit
 // The dot products of ggml's `vec_dot_type` input, per weight format.
 pub const dot_f32 = vec_dot_float_module.dot_f32;
@@ -102,6 +104,7 @@ test {
     _ = @import("ops/norm_gated.zig");
     _ = @import("ops/delta_net_gates.zig");
     _ = @import("ops/ple_gate.zig");
+    _ = @import("ops/ple_score.zig");
     _ = @import("ops/exp.zig");
     _ = @import("ops/vec_dot_float.zig");
     _ = @import("ops/vec_dot_q8_0.zig");
