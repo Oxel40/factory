@@ -2,3 +2,5 @@
 - 16:17:30Z round 1: builder timed out
 - 16:17:30Z round 1: plan.md fails 1 document check(s): no ```fitness-prediction block
 - 16:40:11Z round 1: fitness gates failed
+- 18:03:57Z round 2: fitness gates pass
+- 18:34:43Z round 2: evaluator verdict NEEDS_GUIDANCE
