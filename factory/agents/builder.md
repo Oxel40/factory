@@ -76,9 +76,11 @@ covers the build. This section is how to *plan* the build you are about to do.
   … } > <run>/plan.md`), before the first long build: a hung build kills the session, and a plan
   only in your head is lost with it (T-111). §8's rows may say `not run` until you measure them;
   the fitness-prediction fence never does — it is pasted JSON from a `fitness/run.sh` run, and
-  `not run` there is a document-check failure (T-100, `plan_problems: 1`). So is an *empty* fence:
-  paste the base run's JSON when you write §8 and re-paste it from your last `run.sh` before you
-  stop editing, or `plan_prediction` is null in the metrics and the plan's own numbers are never
+  `not run` there is a document-check failure (T-100, `plan_problems: 1`). So is an *empty* fence,
+  and so is an untagged one: the info string `fitness-prediction` is part of the check, and T-103
+  pasted a correct metrics object under a bare fence, so the run read no block at all
+  (`plan_problems: 1`, `plan_prediction: null`). Paste the base run's JSON when you write §8 and
+  re-paste it from your last `run.sh` before you stop editing, or the plan's own numbers are never
   checked (T-100 and T-102 each shipped one, `plan_problems: 1` apiece). The fence is that run's
   `.metrics` object **and nothing else**: T-133 piped the whole `run.sh` report (`pass`, `results`,
   `logs`), the check read no object of numbers, and the run lost its `plan_prediction`/`plan_actual`
@@ -144,6 +146,11 @@ covers the build. This section is how to *plan* the build you are about to do.
   said "the 26 tests of `forward.zig`" and "its 19 tests" where those files held 24 and 21, and its
   report spent a Deviation reconciling the plan with itself. And a move adds no blocks: that §7
   predicted `669 -> about 693` by adding the tests it was also moving, and the round measured 669.
+- A §8 row that copies the base number and the threshold predicts nothing: name the declaration
+  your change lengthens and what it will measure. `function-length` has failed the manifest twice,
+  both on `src/cli/forward.zig`: T-103's row read `69 -> <= 70` while §4's stage lines took
+  `block_checkpoint` to 79, and T-100's §8 left the gate out (86). When the base's longest
+  function sits within a few lines of the ceiling, §6 opens with the split.
 - A §8 row quotes `fitness/manifest.json` (op, gate) and your run's numbers. The
   `fitness-prediction` keys are analyzer metric names (`jq -r '.metrics | keys[]'` on a
   `fitness.json`), never manifest ids (T-127 typed `size` for `loc`).
@@ -270,6 +277,11 @@ covers the build. This section is how to *plan* the build you are about to do.
   it is the one false line that run merged. What a *variant* of your code would answer is the variant
   built and run: T-135's `a little over 127` described a reciprocal taken from the stored f16 while
   the code inverts the f32, and the run answers exactly `127.0`.
+- A buffer-width cap is the sum of the parts its own comment lists, and no input can reach past it:
+  T-103 shipped `ple_stage_name_bytes_max = 32` with "the longest stage name, a block number of two
+  digits, the `-` and `.bin`" — that sums to 23 — and round 1's `limit` mutant on the 9 spare bytes
+  survived every test. Price the cap from the longest name the code builds and pin it with that name
+  as a literal, the way `routing_name_bytes_max` already is.
 - A comment you patch in place is re-read as the finished file shows it: T-135 merged `… do not share
   a rounding step. A block of no` followed two lines later by the same sentence complete — the front
   half of the sentence its own edit replaced.
