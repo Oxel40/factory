@@ -2927,7 +2927,7 @@ Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) fo
 - Unit tests on a synthetic table of a few rows.
 
 ## T-139: `app forward` runs every layer: the attention mixer in the walk
-status: todo
+status: in-progress
 
 Milestone M3. Wire T-104's attention mixer into the layer (T-102) and into `app forward`'s
 walk, so every layer of the model runs for one token at position 0. Keep the KV cache in the
