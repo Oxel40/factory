@@ -2930,7 +2930,7 @@ Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) fo
 - Unit tests on a synthetic table of a few rows.
 
 ## T-157: Split `src/cli/forward.zig`: the checkpoint report apart from the walk
-status: todo
+status: in-progress
 
 A refactoring task, with no change in behaviour. `src/cli/forward.zig` is the tree's top refactor
 hotspot (5 tasks, 5,510 lines changed, complexity 61), changes together with `src/model.zig` in 4
