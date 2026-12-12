@@ -1,5 +1,5 @@
 //! The two numbers that say how far one array of f32 sits from the array it is checked against:
-//! the largest element difference and the relative L2 distance. `cli/forward.zig` prints them for
+//! the largest element difference and the relative L2 distance. `cli/report.zig` prints them for
 //! every checkpoint of a forward pass against the captured reference of
 //! `fitness/holistic/m3/README.md`.
 

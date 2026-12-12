@@ -9,5 +9,6 @@ test {
     _ = @import("cli/forward.zig");
     _ = @import("cli/forward_test.zig");
     _ = @import("cli/inspect.zig");
+    _ = @import("cli/report.zig");
     _ = @import("cli/run.zig");
 }

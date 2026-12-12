@@ -1,8 +1,9 @@
 //! `app forward --check DIR`: run the model as far as this build can, and compare what it produced
-//! with the reference of `fitness/holistic/m3/README.md`, one line per checkpoint. The command
-//! names the reference directory and no model, so `model_path` says which model the report is
-//! about -- the same shard `fitness/holistic/m3/capture.sh` ran the reference on. Position 0 only:
-//! one token, no state, and the residual before block 0.
+//! with the reference of `fitness/holistic/m3/README.md`, one line per checkpoint. The comparison
+//! and the printing are `cli/report.zig`; this file is the walk. The command names the reference
+//! directory and no model, so `model_path` says which model the report is about -- the same shard
+//! `fitness/holistic/m3/capture.sh` ran the reference on. Position 0 only: one token, no state, and
+//! the residual before block 0.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -18,6 +19,7 @@ const model_reference = @import("../model/reference.zig");
 const model_testing = @import("../model/testing.zig"); // test-only: the tiny mixer's counts
 const model_weights = @import("../model/weights.zig");
 const ops_compare = @import("../ops/compare.zig");
+const report = @import("report.zig");
 
 const Config = model_config.Config;
 const ModelFiles = gguf_model.ModelFiles;
@@ -29,225 +31,12 @@ const Writer = std.Io.Writer;
 pub const model_path: []const u8 = "/home/erik/Documents/gits/Strata-data/models/IQ3_S/" ++
     "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
 
-/// The four checkpoint names the report prints. `layer` and `ffn` are the two printed with a
-/// number; the `ffn` line names the experts that block's router picked.
-const checkpoint_input: []const u8 = "input";
-const checkpoint_layer: []const u8 = "layer";
-const checkpoint_ffn: []const u8 = "ffn";
-const checkpoint_logits: []const u8 = "logits";
-const checkpoint_ple: []const u8 = "ple";
-
 /// The command's two arguments after its name: the reference directory, and in the last slot the
 /// flag that asks for one JSON object per line instead of the text line.
 pub const Request = struct {
     reference: []const u8,
     json: bool,
 };
-
-/// One checkpoint's line, in whichever shape was asked for: both numbers when a comparison ran,
-/// `missing` when the step that would produce this residual does not exist in this build. `block`
-/// is the block number of a `layer` line and null for the two checkpoints that have none.
-fn print_checkpoint(
-    out: *Writer,
-    json: bool,
-    name: []const u8,
-    block: ?u64,
-    diff: ?ops_compare.Diff,
-) !void {
-    const carries_block: bool = std.mem.eql(u8, name, checkpoint_layer);
-    assert((block != null) == carries_block); // only a layer line carries a block number
-    assert(diff == null or diff.?.max_abs >= 0); // a printed distance is never negative
-    if (json) {
-        try out.print("{{\"checkpoint\":\"{s}\"", .{name});
-        if (block != null) try out.print(",\"layer\":{d}", .{block.?});
-        if (diff != null) {
-            const numbers = diff.?;
-            const form = ",\"max_abs\":{e},\"rel_l2\":{e}}}\n";
-            try out.print(form, .{ numbers.max_abs, numbers.rel_l2 });
-        } else {
-            try out.print(",\"missing\":true}}\n", .{});
-        }
-        return;
-    }
-    if (block != null) {
-        try out.print("{s} {d} ", .{ name, block.? });
-    } else {
-        try out.print("{s} ", .{name});
-    }
-    if (diff != null) {
-        try out.print("max_abs {e} rel_l2 {e}\n", .{ diff.?.max_abs, diff.?.rel_l2 });
-    } else {
-        try out.writeAll("missing\n"); // the step is not here, so the numbers have no subject
-    }
-}
-
-/// Whether a block's route could be compared at all, and how the two sides came out when it could.
-pub const Route_verdict = enum(u2) {
-    /// This build ran no FFN for the block, the capture recorded no routing for it, or this
-    /// block's gate keeps no expert, so no routing of its own is read.
-    missing,
-    /// The two id lists are equal, element for element and in the same order.
-    match,
-    /// The two id lists hold the same experts, written in another order.
-    reordered,
-    /// The two id lists hold other experts.
-    differ,
-};
-
-/// One block's route: the ids this build's gating kept, the ids the capture recorded for the same
-/// block, and how the two compare. Both lists are empty when no comparison ran.
-const Route = struct {
-    block: u64,
-    ids: []const u32,
-    expected: []const u32,
-    verdict: Route_verdict,
-};
-
-/// One block's route: its ids joined by `x` and followed by their count and the verdict word, and
-/// the JSON line's `ids` and `expected` lists with their count and their `verdict`. A block with no
-/// comparison of the two answers `missing` and a `verdict` of `null`.
-pub fn print_route(out: *Writer, json: bool, route: Route) !void {
-    assert(route.verdict == .missing or route.ids.len == route.expected.len); // a comparison is
-    // between two lists of one count
-    assert(route.verdict != .missing or route.expected.len == 0); // none ran, so nothing printed
-    const kept: u64 = @intCast(route.ids.len); // units: experts this block's gating kept
-    if (json) {
-        const head = "{{\"checkpoint\":\"{s}\",\"layer\":{d},\"ids\":[";
-        try out.print(head, .{ checkpoint_ffn, route.block });
-        try print_ids(out, ",", route.ids);
-        try out.print("],\"count\":{d},\"expected\":[", .{kept});
-        try print_ids(out, ",", route.expected);
-        const verdict: []const u8 = switch (route.verdict) {
-            .missing => "null", // no comparison ran, so the line says neither way
-            .match => "\"match\"",
-            .reordered => "\"reordered\"", // the same experts, another order
-            .differ => "\"differ\"",
-        };
-        try out.print("],\"verdict\":{s}}}\n", .{verdict});
-        return;
-    }
-    try out.print("{s} {d} route ", .{ checkpoint_ffn, route.block }); // the ids follow `route`
-    try print_ids(out, "x", route.ids);
-    const word: []const u8 = switch (route.verdict) {
-        .missing => "missing",
-        .match => "match",
-        .reordered => "reordered",
-        .differ => "differ",
-    };
-    try out.print(" x {d} {s}\n", .{ kept, word }); // count, then the verdict
-}
-
-/// One PLE stage's line: the capture's own name for the file without its extension, and the two
-/// numbers when the capture holds that file. `missing` says it does not.
-fn print_stage(out: *Writer, json: bool, stage: Stage) !void {
-    assert(stage.stage < model_reference.ple_stage_count); // a stage the capture names
-    var name_buffer: [model_reference.ple_stage_name_bytes_max]u8 = undefined;
-    const file: []const u8 = model_reference.Reference.ple_stage_name(
-        &name_buffer,
-        stage.block,
-        stage.stage,
-    );
-    const stem: []const u8 = file[0 .. file.len - ".bin".len]; // the name the report prints
-    if (json) {
-        const head = "{{\"checkpoint\":\"{s}\",\"stage\":\"{s}\",\"block\":{d}";
-        try out.print(head, .{ checkpoint_ple, stem, stage.block });
-        if (stage.diff) |numbers| {
-            const form = ",\"max_abs\":{e},\"rel_l2\":{e}}}\n";
-            try out.print(form, .{ numbers.max_abs, numbers.rel_l2 });
-        } else {
-            try out.print(",\"missing\":true}}\n", .{});
-        }
-        return;
-    }
-    try out.print("{s} ", .{stem});
-    if (stage.diff) |numbers| {
-        try out.print("max_abs {e} rel_l2 {e}\n", .{ numbers.max_abs, numbers.rel_l2 });
-    } else {
-        try out.writeAll("missing\n"); // no file of the capture, so the numbers have no subject
-    }
-}
-
-/// The ids of one route in order, joined by `sep`: never before the first or after the last, and
-/// nothing at all when the list is empty.
-fn print_ids(out: *Writer, comptime sep: []const u8, ids: []const u32) !void {
-    for (ids, 0..) |expert, at| {
-        if (at != 0) try out.print("{s}", .{sep});
-        try out.print("{d}", .{expert});
-    }
-}
-
-/// The whole report: the input checkpoint compared against the residual the capture holds before
-/// block 0, then one route line per block of the model, then one layer line per block, then the
-/// logits line. A layer line carries the numbers of what this build's whole layer left in the wide
-/// residual, and says `missing` for a block this build runs no mixer over; a route line carries
-/// the ids that block's gating kept, the ones the capture recorded, and the word for how the two
-/// came out -- `match`, `reordered` or `differ`, or `missing` when either side has no ids. The
-/// logits line says `missing`: the output norm, the hyper-connection combine that picks the last
-/// stream and the output projection are tasks after this one.
-pub fn write_report(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    reference: *model_reference.Reference,
-    out: *Writer,
-    json: bool,
-    checkpoints: []const Checkpoint,
-    stages: []const Stage,
-    given: []const f32,
-    expected: []f32,
-    refused: *Writer,
-) !void {
-    assert(checkpoints.len <= 48); // the capture's record: 48 blocks, one layer line each
-    assert(given.len == expected.len); // both sides hold one wide residual, of one width
-    try read_residual(io, gpa, reference, model_reference.residual_first_name, expected, refused);
-    const input: ops_compare.Diff = try ops_compare.compare(expected, given);
-    try print_checkpoint(out, json, checkpoint_input, null, input);
-
-    // One route line per block, before all of the layer lines: the experts that block's gating kept
-    // for the row this build's second mix handed it, in the order that gate kept them.
-    var routed: u64 = 0; // units: blocks whose route line printed
-    for (checkpoints) |checkpoint| {
-        try print_route(out, json, checkpoint.route);
-        routed += 1;
-    }
-    assert(routed == checkpoints.len); // Postcondition: one route line for every block of the model
-
-    // Each diff was measured in `check_model`, where the model's weights are bound; a null is a
-    // block this build runs no mixer over.
-    var block: u64 = 0; // units: blocks of the model, from the first
-    while (block < checkpoints.len) : (block += 1) {
-        const diff: ?ops_compare.Diff = checkpoints[block].diff;
-        try print_checkpoint(out, json, checkpoint_layer, block, diff);
-    }
-    assert(block == checkpoints.len); // Postcondition: the walk ran one line for every block
-    // One line per PLE stage, in the order the graph computes them, for the blocks that inject one.
-    for (stages) |stage| try print_stage(out, json, stage);
-    try print_checkpoint(out, json, checkpoint_logits, null, null);
-    // Printed here, and flushed here: a line still in the buffer when the command exits is lost.
-    try out.flush();
-}
-
-/// The residual the capture holds under `name`, decoded into `out`.
-///
-/// The error tag says which check failed; the reader's trace says which file of the capture it
-/// failed on. The name goes to the refusal writer, never the report: a broken capture must not mix
-/// a half line in with the checkpoint lines.
-pub fn read_residual(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    reference: *model_reference.Reference,
-    name: []const u8,
-    out: []f32,
-    refused: *Writer,
-) !void {
-    assert(out.len > 0); // a wide residual holds at least one stream of one value
-    reference.residual(io, gpa, name, out) catch |err| {
-        refused.print("forward: {s}: {t}\n", .{ reference.trace.name_of(), err }) catch return err;
-        // Flushed here, before the error leaves: the caller prints nothing else, so a refusal line
-        // still in the buffer at that point is a line the terminal never sees.
-        refused.flush() catch return err;
-        return err;
-    };
-}
 
 /// The blocks this build runs a mixer over: the recurrent ones. A full-attention block's mixer is
 /// not implemented in this build, and its line keeps saying `missing`.
@@ -499,62 +288,6 @@ fn residual_run(gpa: std.mem.Allocator, row: u64, streams: u64) !Residuals {
     return run;
 }
 
-/// The experts the capture recorded for block `block`, decoded into `expected`, and whether it
-/// recorded any: false when its digest list holds no row for that routing file, true when the ids
-/// are in `expected`. Every other refusal -- a file of another size, bytes that hash to something
-/// else, an id that names no expert -- is written to `refused` and returned.
-fn read_route(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    reference: *model_reference.Reference,
-    block: u64,
-    expected: []u32,
-    refused: *Writer,
-) !bool {
-    assert(expected.len > 0); // the window is the count the block's own gate keeps
-    var name_buffer: [model_reference.routing_name_bytes_max]u8 = undefined;
-    const name: []const u8 = model_reference.Reference.routing_name(&name_buffer, block);
-    reference.routing(io, gpa, name, expected) catch |err| {
-        if (err == model_reference.Error.MissingChecksum) {
-            return false; // this capture records no routing for this block
-        }
-        refused.print("forward: {s}: {t}\n", .{ reference.trace.name_of(), err }) catch return err;
-        // Flushed here, before the error leaves: a refusal line still in the buffer at that point
-        // is a line the terminal never sees.
-        refused.flush() catch return err;
-        return err;
-    };
-    return true;
-}
-
-/// Whether `ids` and `expected` name the same experts in another order. This build's gating keeps
-/// an expert at most once, so an id it kept that the capture's list does not hold is an expert the
-/// two sides disagree on keeping, not one written in another slot.
-pub fn keeps_same_experts(ids: []const u32, expected: []const u32) bool {
-    if (ids.len != expected.len) return false; // a different number of experts kept
-    for (ids) |id| {
-        if (std.mem.findScalar(u32, expected, id) == null) return false; // kept here, not there
-    }
-    return true;
-}
-
-/// The two checkpoints one block leaves: `diff` compares the wide residual this build's whole layer
-/// left with the capture's residual after the block, and is null when the block runs no mixer here;
-/// `route` carries the experts that block's gate kept and the ones the capture recorded, with the
-/// verdict the two came out under.
-pub const Checkpoint = struct {
-    diff: ?ops_compare.Diff,
-    route: Route,
-};
-
-/// One PLE stage of one block: the index of its name in `model_reference.ple_stage_names`, and the
-/// distance to the capture's file for it. A null distance is a stage the capture holds no file for.
-pub const Stage = struct {
-    block: u64,
-    stage: u64, // units: index into `model_reference.ple_stage_names`
-    diff: ?ops_compare.Diff,
-};
-
 /// One block's two checkpoints: its whole layer over the wide residual `wide` -- the PLE injection
 /// where the block has one, then mix, mixer, combine, mix, feed forward, combine -- and that
 /// residual compared with the capture's residual after the block; then the experts its second mix's
@@ -578,18 +311,13 @@ fn block_checkpoint(
     ple: ?*model_ple.Run,
     wide: []f32,
     captured: []f32,
-    stages: *std.ArrayList(Stage),
+    stages: *std.ArrayList(report.Stage),
     refused: *Writer,
-) !Checkpoint {
+) !report.Checkpoint {
     assert(captured.len == wide.len); // the comparison lines up one element of each operand
     assert(@as(u64, wide.len) == run.shape.hc_dim); // and that is the whole wide row a mix reads
     const used: u64 = blocks.ffn_shape.used; // units: experts one block's gate keeps
-    if (!runs_mixer(layer.kind)) {
-        return .{
-            .diff = null,
-            .route = .{ .block = block, .ids = &.{}, .expected = &.{}, .verdict = .missing },
-        };
-    }
+    if (!runs_mixer(layer.kind)) return report.missing_checkpoint(block);
     const ids: []u32 = run.ids[block * used ..][0..used]; // this block's list, at its own offset
     const expected: []u32 = run.expected[block * used ..][0..used];
     assert(ids.ptr == run.ids.ptr + block * used); // block N's ids, where N says they are
@@ -599,7 +327,7 @@ fn block_checkpoint(
     try model_layer.step(&run.buffers, &run.shape, layer, blocks, ple, wide, ids, run.epsilon);
 
     var name_buffer: [model_reference.residual_name_bytes_max]u8 = undefined;
-    try read_residual(
+    try report.read_residual(
         io,
         gpa,
         reference,
@@ -614,104 +342,15 @@ fn block_checkpoint(
     // wider than the wide residual it held.
     if (ple != null) {
         var distances: [model_reference.ple_stage_count]?ops_compare.Diff = undefined;
-        try ple_stage_diffs(io, gpa, reference, block, ple.?, captured, &distances, refused);
+        try report.ple_stage_diffs(io, gpa, reference, block, ple.?, captured, &distances, refused);
         for (distances, 0..) |distance, index| {
             try stages.append(gpa, .{ .block = block, .stage = index, .diff = distance });
         }
         assert(stages.items.len % model_reference.ple_stage_count == 0); // one entry per stage
     }
 
-    const route: Route = try route_checkpoint(io, gpa, reference, block, ids, expected, refused);
+    const route = try report.route_checkpoint(io, gpa, reference, block, ids, expected, refused);
     return .{ .diff = diff, .route = route };
-}
-
-/// The routing checkpoint of one block: the experts this build's gate kept (`ids`) against the
-/// routing the capture recorded for that block (`expected`). A gate that keeps no expert, and a
-/// capture whose digest list holds no row for that block's routing file, both answer `missing` with
-/// two empty lists, so the report prints no ids for either.
-fn route_checkpoint(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    reference: *model_reference.Reference,
-    block: u64,
-    ids: []const u32,
-    expected: []u32,
-    refused: *Writer,
-) !Route {
-    // A gate that keeps no expert has no ids of its own, and the read below decodes a file of one
-    // id per slot it keeps.
-    var recorded: bool = false; // the capture's record of the experts this block's gate kept
-    if (ids.len != 0) recorded = try read_route(io, gpa, reference, block, expected, refused);
-    const verdict: Route_verdict = if (!recorded)
-        .missing // the capture holds no routing to compare this gate's ids with
-    else if (std.mem.eql(u32, ids, expected))
-        .match
-    else if (keeps_same_experts(ids, expected))
-        .reordered // one order against the other's, over the same experts
-    else
-        .differ;
-    assert(verdict != .match or std.mem.eql(u32, ids, expected)); // `match` claims the order too
-    assert(ids.len == expected.len); // two `used`-long windows of two `blocks * used` lists
-    assert(ids.len != 0 or verdict == .missing); // a gate keeping nothing compares nothing
-    return .{
-        .block = block,
-        .ids = ids,
-        .expected = if (recorded) expected else &.{},
-        .verdict = verdict,
-    };
-}
-
-/// Each PLE stage of `run`, measured against the capture's file for that stage of `block`. The
-/// capture holds the ten files for the block that injects and none for the others; a stage whose
-/// file is absent answers null, which prints as `missing` and counts as no comparison.
-fn ple_stage_diffs(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    reference: *model_reference.Reference,
-    block: u64,
-    run: *const model_ple.Run,
-    captured: []f32,
-    out: []?ops_compare.Diff,
-    refused: *Writer,
-) !void {
-    assert(out.len == model_reference.ple_stage_count); // one distance per name the capture holds
-    const b: *const model_ple.Buffers = &run.buffers;
-    // The stage's own buffers, in `ple_stage_names` order: the gathered rows, the two projections,
-    // the two normalized rows the score reads, the gate, the gated value, the row the convolution
-    // reads, its answer, and the wide row the injection hands to the mix.
-    const sides: [model_reference.ple_stage_count][]const f32 = .{
-        b.emb,
-        b.key,
-        b.value,
-        b.normed_key,
-        b.query,
-        b.gate,
-        b.gated,
-        b.normed,
-        b.conv,
-        b.out,
-    };
-    var name_buffer: [model_reference.ple_stage_name_bytes_max]u8 = undefined;
-    for (sides, 0..) |side, index| {
-        assert(captured.len >= side.len); // the walk's scratch holds the widest stage row
-        const file: []const u8 = model_reference.Reference.ple_stage_name(
-            &name_buffer,
-            block,
-            index,
-        );
-        const expected: []f32 = captured[0..side.len]; // exactly the file's own count of values
-        reference.residual(io, gpa, file, expected) catch |err| {
-            if (err == model_reference.Error.MissingChecksum) {
-                out[index] = null; // this capture records no stage of this block
-                continue;
-            }
-            const name: []const u8 = reference.trace.name_of();
-            refused.print("forward: {s}: {t}\n", .{ name, err }) catch return err;
-            refused.flush() catch return err;
-            return err;
-        };
-        out[index] = try ops_compare.compare(expected, side);
-    }
 }
 
 /// `app forward --check DIR`: the report on standard output and the refusal line on standard
@@ -728,11 +367,11 @@ pub fn check(io: std.Io, gpa: std.mem.Allocator, request: Request) !void {
 /// shard of its own. The digest list and the shards it opens are freed on every path out, the
 /// refusal paths included; a reference that is not the capture -- a file of the wrong size, or
 /// bytes that hash to something else -- refuses before anything prints. Each block's whole layer
-/// runs here, one after the other over the wide residual: the PLE injection where the block has
-/// one, the two hyper-connection mixes, the recurrent mixer, the feed-forward network and the two
-/// combines that add each block's answer back into every stream. The block's line compares that
-/// residual with the capture's, and its route line compares the experts the second mix's row routed
-/// to with the ids the capture recorded.
+/// runs in `block_checkpoint`, one after the other over the wide residual: the PLE injection where
+/// the block has one, the two hyper-connection mixes, the recurrent mixer, the feed-forward network
+/// and the two combines that add each block's answer back into every stream. The block's line
+/// compares that residual with the capture's, and its route line compares the experts the second
+/// mix's row routed to with the ids the capture recorded.
 pub fn check_model(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -772,12 +411,43 @@ pub fn check_model(
     if (runs.ple) |*stage| try gather_ple(&config, &bound, token, &stage.run.buffers);
     const ple_stage: ?*model_ple.Run = if (runs.ple) |*stage| &stage.run else null;
 
-    var walk_blocks: model_layer.Blocks = runs.blocks(); // the layer's two blocks, from the runs
-    var walk: Walk = try block_diffs(
+    try walk_and_report(
         io,
         gpa,
         &reference,
         &binder,
+        blocks,
+        &runs,
+        ple_stage,
+        request.json,
+        out,
+        refused,
+    );
+}
+
+/// The walk of the blocks, and the report of what they left: every block stepped in the order the
+/// capture names them, each over the wide residual the block before it left, and then one line per
+/// checkpoint. The two lists the walk recorded are freed on the way out, the refusal path included.
+fn walk_and_report(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    reference: *model_reference.Reference,
+    binder: *model_weights.Binder,
+    blocks: u64,
+    runs: *Runs,
+    ple_stage: ?*model_ple.Run,
+    json: bool,
+    out: *Writer,
+    refused: *Writer,
+) !void {
+    assert(runs.residuals.residual.len == runs.residuals.captured.len);
+    // the two sides of every layer line, one wide residual each
+    var walk_blocks: model_layer.Blocks = runs.blocks(); // the layer's two blocks
+    var walk: Walk = try block_diffs(
+        io,
+        gpa,
+        reference,
+        binder,
         blocks,
         &runs.layer,
         &walk_blocks,
@@ -787,15 +457,16 @@ pub fn check_model(
         refused,
     );
     defer walk.deinit(gpa); // the checkpoint lines and the stage lines the walk recorded
+    assert(@as(u64, walk.checkpoints.items.len) == blocks); // one checkpoint line per block
 
     // `write_report` flushes what it prints, and names the capture file it refused:
     // a buffered writer keeps its bytes in the process, and the command's exit does not.
-    try write_report(
+    try report.write_report(
         io,
         gpa,
-        &reference,
+        reference,
         out,
-        request.json,
+        json,
         walk.checkpoints.items,
         walk.stages.items,
         runs.residuals.given,
@@ -808,8 +479,8 @@ pub fn check_model(
 /// the comparison of what this build's whole layer left in the wide residual with the capture's
 /// residual after that block -- null for a block whose mixer runs nowhere here -- and its route.
 const Walk = struct {
-    checkpoints: std.ArrayList(Checkpoint),
-    stages: std.ArrayList(Stage), // the PLE stages of the block that injects one
+    checkpoints: std.ArrayList(report.Checkpoint),
+    stages: std.ArrayList(report.Stage), // the PLE stages of the block that injects one
 
     fn deinit(self: *Walk, gpa: std.mem.Allocator) void {
         self.checkpoints.deinit(gpa);
@@ -859,7 +530,7 @@ fn block_diffs(
         // exactly where `injects_ple` says the block injects, and `layer.step` refuses a stage at a
         // block that injects nowhere, or a mix with no stage to write it in.
         const block_ple: ?*model_ple.Run = if (layer.ple != null) ple else null;
-        const checkpoint: Checkpoint = try block_checkpoint(
+        const checkpoint: report.Checkpoint = try block_checkpoint(
             io,
             gpa,
             reference,

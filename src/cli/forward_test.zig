@@ -1,7 +1,7 @@
-//! The tests of `forward.zig`: the report's lines, the capture fixtures they read, and a whole
-//! synthetic model image that `check_model` walks end to end. The model file every test of the walk
-//! builds comes from `model/testing.zig`'s image writer; the capture files are written here, digest
-//! list and all, because the refusals under test are that list's.
+//! The tests of `forward.zig` and `report.zig`: the report's lines, the capture fixtures they read,
+//! and a whole synthetic model image that `check_model` walks end to end. The model file every test
+//! of the walk builds comes from `model/testing.zig`'s image writer; the capture files are written
+//! here, digest list and all, because the refusals under test are that list's.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -18,21 +18,22 @@ const model_weights = @import("../model/weights.zig");
 const ops_compare = @import("../ops/compare.zig");
 
 const forward_module = @import("forward.zig"); // the command every test below runs
+const report_module = @import("report.zig"); // the checkpoint records and the line each one prints
 
-const Checkpoint = forward_module.Checkpoint;
+const Checkpoint = report_module.Checkpoint;
 const Mixer_run = forward_module.Mixer_run;
 const Ple_run = forward_module.Ple_run;
-const Route_verdict = forward_module.Route_verdict;
-const Stage = forward_module.Stage;
+const Route_verdict = report_module.Route_verdict;
+const Stage = report_module.Stage;
 const Writer = std.Io.Writer;
 const check_model = forward_module.check_model;
-const keeps_same_experts = forward_module.keeps_same_experts;
+const keeps_same_experts = report_module.keeps_same_experts;
 const mixer_run = forward_module.mixer_run;
 const ple_run = forward_module.ple_run;
-const print_route = forward_module.print_route;
-const read_residual = forward_module.read_residual;
+const print_route = report_module.print_route;
+const read_residual = report_module.read_residual;
 const runs_mixer = forward_module.runs_mixer;
-const write_report = forward_module.write_report;
+const write_report = report_module.write_report;
 /// Test helper: a captured directory in `tmp` -- `hc_init.bin` holding `row` repeated `streams`
 /// times, a `tokens.txt` holding `token`, and the digest list over those two files, written as
 /// `sha256sum` writes it. Each row hashes the bytes this helper really writes, so a test that asks
