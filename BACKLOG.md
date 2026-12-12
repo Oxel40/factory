@@ -2907,25 +2907,6 @@ Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) fo
 - The plan states how many bytes of the PLE shard one token reads.
 - Unit tests on a synthetic table of a few rows.
 
-## T-104: The attention mixer for one token
-status: done
-
-Milestone M3. Port `build_layer_attn` (`qwen4exp.cpp:775-860`) for one token at position 0, as a
-mixer of its own with unit tests. T-139 wires it into the layer and `app forward`.
-1. The q, k and v projections.
-2. The q and k RMSNorm.
-3. Partial mRoPE (`ops.mrope`).
-4. Dense attention over one cached token (`ops.attention`; the QSA indexer selects every token
-   below about 2050, see `docs/ROADMAP.md`).
-5. The output gate and projection.
-
-Keep the KV cache in a struct the caller owns, for M4.
-
-### Acceptance
-- Unit tests on synthetic weights of one query head and one KV head, with the arithmetic of each
-  step checked against the M2 ops it composes.
-- No change to `src/cli/`.
-
 ## T-139: `app forward` runs every layer: the attention mixer in the walk
 status: todo
 
@@ -2940,6 +2921,9 @@ struct T-104 gives the caller.
 - `write_report`'s `assert(checkpoints.len <= 48)` (`src/cli/forward.zig`) panics on a number
   read from the model file. When the walk reads every block, a model with more blocks than the
   capture records is refused with an error that names both counts, and a test covers it.
+- `attention.cache_elements` is `pub` and asserts `rows >= 1`, so a caller's 0 stops the process.
+  Where the walk passes it a row count read from the model or chosen by a caller, that case is an
+  error with a test; otherwise it loses `pub` and stays internal to `attention.zig` (T-104 retro).
 
 ## T-105: The output head: logits for the first token
 status: todo
@@ -2956,69 +2940,6 @@ Milestone M3. Port the head (`qwen4exp.cpp:445-455`):
   divergence of the softmaxes).
 - `app forward` without `--check` prints the top 10 tokens and their logits.
 - The plan states the wall time and peak memory of one forward pass, cold and warm.
-
-## T-141: Split `src/model/testing.zig`: the config fixture apart from the model-image writer
-status: todo
-
-A refactoring task, with no change in behaviour. `src/model/testing.zig` is the tree's top
-refactor hotspot (874 lines, 3 tasks, complexity 127). T-133 put a second, unrelated family in
-it: next to the config-metadata fixture (`Spec`, `Fixture`, `build_fixture`, `parse_fixture`,
-`config_of`, `expect_config_error`) it now holds the synthetic model-image writer (`Image_row`,
-`Image`, `image_*`, `zero_row`), its `fork`-based abort probes and its tests, and T-103, T-104
-and T-139 add fixtures to it before this runs. M4's session tasks add more. T-133's retro asked
-for this split.
-
-1. Move the image writer, its probes and its tests into a file of its own in `src/model/` (the
-   plan picks the name), registered in `src/model.zig`.
-2. `testing.zig` keeps the config fixture. Each caller imports the file that holds what it uses.
-3. Put `tiny_mixer` with whichever family uses it, or say in the plan why it stays.
-
-### Acceptance
-- No behaviour change: on the real model, `app forward --check` prints the same bytes before and
-  after. The plan pastes both outputs.
-- Neither file holds the other's family, and each is under 600 lines.
-- The test count does not drop, and every gate passes.
-
-## T-142: Split `src/cli/forward_test.zig` by concern
-status: todo
-
-A refactoring task, with no change in behaviour. `src/cli/forward_test.zig` is 1,911 lines with
-three concerns (T-133's round-2 Concerns named them): the report and capture-file tests with
-their capture writers (`write_capture`, `write_routing`, `write_digest_list`, ...), the tables of
-the two-block model image (`image_*_rows`, `image_specs`, `image_file`, `image_paths`), and the
-tests that walk that image end to end through `check_model`. T-103 and T-139 add walk tests here
-before this runs, and T-147 adds more after it.
-
-1. Split the file along those three concerns. The plan picks the file names and says which
-   helpers two files share and where they live.
-2. Every new file is reachable from `src/cli.zig`'s test roots (the `registered-files` and
-   `referenced-files` gates).
-
-### Acceptance
-- The same tests run, and the test count does not drop. The plan lists each test's new file.
-- Each file is under 1,000 lines and holds one concern.
-- Every gate passes.
-
-## T-143: One owner for the golden framing walk
-status: todo
-
-A refactoring task, with no change in behaviour. T-134 added one 4-byte field to the golden
-header, and eight Zig files changed for it: four of them (`rms_norm_test.zig`,
-`swiglu_test.zig`, `ple_rows_test.zig`, `ops_table.zig`) only to carry `vec_dot_bytes` in a walk
-over the sections or to move a byte total. Each test module walks the framing itself, while
-`tests/golden/compare.zig` already holds the per-case ranges and checksums. T-134's retro asked
-for one owner.
-
-Fold the section walk and the per-file byte totals into `compare.zig` (or `sample.zig`, the plan
-decides), so that an op's test asks for its sections by name and never sums their sizes.
-
-### Acceptance
-- A change to the framing touches `sample.zig`, `compare.zig` and the test of the op whose
-  sections changed, and no other test module. The plan shows this by naming the files a new
-  header field would change.
-- Running `tests/golden/gen/run.sh` reproduces every golden file byte for byte; no `.bin`
-  changes.
-- The test count does not drop, and every gate passes.
 
 ## T-144: The attention mixer at any position: a KV cache that grows
 status: todo
@@ -3069,6 +2990,48 @@ Both are state the caller owns and resets, next to the DeltaNet and KV state.
   tokens than it holds (the oldest input drops out at the right position).
 - Position 0 still gives T-103's bytes: `app forward --check` prints the same output before and
   after. Paste both.
+
+## T-141: Split `src/model/testing.zig`: the config fixture apart from the model-image writer
+status: todo
+
+A refactoring task, with no change in behaviour. `src/model/testing.zig` is the tree's top
+refactor hotspot (874 lines, 3 tasks, complexity 127). T-133 put a second, unrelated family in
+it: next to the config-metadata fixture (`Spec`, `Fixture`, `build_fixture`, `parse_fixture`,
+`config_of`, `expect_config_error`) it now holds the synthetic model-image writer (`Image_row`,
+`Image`, `image_*`, `zero_row`), its `fork`-based abort probes and its tests, and T-103, T-104
+and T-139 add fixtures to it before this runs. M4's session tasks add more. T-133's retro asked
+for this split.
+
+1. Move the image writer, its probes and its tests into a file of its own in `src/model/` (the
+   plan picks the name), registered in `src/model.zig`.
+2. `testing.zig` keeps the config fixture. Each caller imports the file that holds what it uses.
+3. Put `tiny_mixer` with whichever family uses it, or say in the plan why it stays.
+
+### Acceptance
+- No behaviour change: on the real model, `app forward --check` prints the same bytes before and
+  after. The plan pastes both outputs.
+- Neither file holds the other's family, and each is under 600 lines.
+- The test count does not drop, and every gate passes.
+
+## T-142: Split `src/cli/forward_test.zig` by concern
+status: todo
+
+A refactoring task, with no change in behaviour. `src/cli/forward_test.zig` is 1,911 lines with
+three concerns (T-133's round-2 Concerns named them): the report and capture-file tests with
+their capture writers (`write_capture`, `write_routing`, `write_digest_list`, ...), the tables of
+the two-block model image (`image_*_rows`, `image_specs`, `image_file`, `image_paths`), and the
+tests that walk that image end to end through `check_model`. T-103 and T-139 add walk tests here
+before this runs, and T-147 adds more after it.
+
+1. Split the file along those three concerns. The plan picks the file names and says which
+   helpers two files share and where they live.
+2. Every new file is reachable from `src/cli.zig`'s test roots (the `registered-files` and
+   `referenced-files` gates).
+
+### Acceptance
+- The same tests run, and the test count does not drop. The plan lists each test's new file.
+- Each file is under 1,000 lines and holds one concern.
+- Every gate passes.
 
 ## T-146: A session: the whole model for one token at the next position
 status: todo
@@ -3269,6 +3232,46 @@ states when that happens). Ends at EOF.
   app chat`) answers both turns, and the second turn feeds fewer tokens than the whole
   conversation. Paste the output with each turn's fed and generated token counts.
 - Unit tests on the synthetic model image: the fed suffix of a second turn, and the reset path.
+
+## T-143: One owner for the golden framing walk
+status: todo
+
+A refactoring task, with no change in behaviour. T-134 added one 4-byte field to the golden
+header, and eight Zig files changed for it: four of them (`rms_norm_test.zig`,
+`swiglu_test.zig`, `ple_rows_test.zig`, `ops_table.zig`) only to carry `vec_dot_bytes` in a walk
+over the sections or to move a byte total. Each test module walks the framing itself, while
+`tests/golden/compare.zig` already holds the per-case ranges and checksums. T-134's retro asked
+for one owner.
+
+Fold the section walk and the per-file byte totals into `compare.zig` (or `sample.zig`, the plan
+decides), so that an op's test asks for its sections by name and never sums their sizes.
+
+### Acceptance
+- A change to the framing touches `sample.zig`, `compare.zig` and the test of the op whose
+  sections changed, and no other test module. The plan shows this by naming the files a new
+  header field would change.
+- Running `tests/golden/gen/run.sh` reproduces every golden file byte for byte; no `.bin`
+  changes.
+- The test count does not drop, and every gate passes.
+
+## T-104: The attention mixer for one token
+status: done
+
+Milestone M3. Port `build_layer_attn` (`qwen4exp.cpp:775-860`) for one token at position 0, as a
+mixer of its own with unit tests. T-139 wires it into the layer and `app forward`.
+1. The q, k and v projections.
+2. The q and k RMSNorm.
+3. Partial mRoPE (`ops.mrope`).
+4. Dense attention over one cached token (`ops.attention`; the QSA indexer selects every token
+   below about 2050, see `docs/ROADMAP.md`).
+5. The output gate and projection.
+
+Keep the KV cache in a struct the caller owns, for M4.
+
+### Acceptance
+- Unit tests on synthetic weights of one query head and one KV head, with the arithmetic of each
+  step checked against the M2 ops it composes.
+- No change to `src/cli/`.
 
 ## T-117: Comments in `src/quant/`, part 1: fewer, and cite functions, not lines
 status: todo
