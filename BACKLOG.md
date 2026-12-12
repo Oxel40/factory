@@ -2911,7 +2911,7 @@ Keep the KV cache in a struct the caller owns, for M4.
 - No change to `src/cli/`.
 
 ## T-103: PLE injection
-status: blocked
+status: todo
 
 Milestone M3. Port `build_inp_ple` and `build_ple` (`qwen4exp.cpp:1185-1294`) for one token:
 1. Look up the token's n-gram rows (`ops.ple_token_rows`), reading only those rows of
