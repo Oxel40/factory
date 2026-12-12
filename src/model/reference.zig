@@ -28,6 +28,28 @@ pub const residual_name_bytes_max: u64 = 16;
 /// `.bin`. Units: bytes.
 pub const routing_name_bytes_max: u64 = 24;
 
+/// Every PLE stage file the capture holds for a block that injects, in the order the graph computes
+/// them. `ple_embd` is gathered once for the model, so it carries no block number.
+pub const ple_stage_names = [_][]const u8{
+    "ple_embd",
+    "ple_key",
+    "ple_value",
+    "ple_key_normed",
+    "ple_query_normed",
+    "ple_gate",
+    "ple_gated_value",
+    "ple_conv_in",
+    "ple_conv_out",
+    "ple_out",
+};
+
+/// Units: files, one per PLE stage of one block.
+pub const ple_stage_count: u64 = ple_stage_names.len;
+
+/// Exact width of `ple_stage_name`'s buffer: `ple_query_normed`, the longest stage name at 16
+/// bytes, the `-`, a block number of two digits, and `.bin`. Units: bytes.
+pub const ple_stage_name_bytes_max: u64 = 23;
+
 /// Bytes of the longest name kept in a `Trace`. The same width `model/weights.zig`'s trace holds.
 /// Units: bytes.
 const name_bytes_max: u64 = 64;
@@ -131,6 +153,21 @@ pub const Reference = struct {
             .{block},
         ) catch unreachable; // the bound above prices the longest number ever printed here
         assert(name.len <= routing_name_bytes_max); // the name fits the buffer it was built in
+        return name;
+    }
+
+    /// The name of the capture's file for PLE stage `stage` of block `block`, into `buffer`, which
+    /// `ple_stage_name_bytes_max` bounds. The names are the ones `capture.sh` took from the graph's
+    /// node names; `ple_embd` is the one of them the graph builds once for the whole model.
+    pub fn ple_stage_name(buffer: []u8, block: u64, stage: u64) []const u8 {
+        assert(@as(u64, buffer.len) == ple_stage_name_bytes_max); // the buffer is the bound
+        assert(stage < ple_stage_count); // a stage the capture names, and no other
+        const stem: []const u8 = ple_stage_names[stage];
+        const name: []const u8 = if (std.mem.eql(u8, stem, "ple_embd"))
+            std.fmt.bufPrint(buffer, "{s}.bin", .{stem}) catch unreachable
+        else
+            std.fmt.bufPrint(buffer, "{s}-{d}.bin", .{ stem, block }) catch unreachable;
+        assert(name.len <= ple_stage_name_bytes_max); // the name fits the buffer it was built in
         return name;
     }
 
@@ -340,6 +377,8 @@ pub fn open(io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir) ReadError!Refer
 
 comptime {
     assert(routing_name_bytes_max > "ffn_moe_topk-47.bin".len); // the longest routing name
+    assert(ple_stage_count == 10); // the capture's record: ten PLE stages for block 1
+    assert(ple_stage_name_bytes_max >= "ple_query_normed-47.bin".len); // the bound holds that name
     assert(checksum_list_bytes_max > token_list_bytes_max); // the digest list is the bigger file
     assert(digest_hex_bytes == 64); // the width `sha256sum` writes, which the rows are read at
     assert(residual_name_bytes_max > "l_last-47.bin".len); // the longest name the reference holds
@@ -892,6 +931,22 @@ test "a routing id that is negative is refused, naming the file" {
     );
     try std.testing.expectEqualStrings("ffn_moe_topk-0.bin", reference.trace.name_of());
     try std.testing.expectEqual(@as(u32, 71), ids[0]); // the ids before the refusal decoded as read
+}
+
+test "the PLE stage name bound is the length of the longest name it builds" {
+    // The buffer's width is written here as the number the bound is set to, not as
+    // `ple_stage_name_bytes_max`: a bound that grew would leave this fixture the wrong width, and
+    // the builder refuses a buffer it was not priced for rather than print the name. The longest
+    // stem at the last block of the reference's 48 fills those bytes exactly.
+    var buffer: [23]u8 = undefined; // units: bytes, the width `ple_query_normed-47.bin` needs
+    const longest: []const u8 = Reference.ple_stage_name(&buffer, 47, 4); // stage 4 is that stem
+    try std.testing.expectEqualStrings("ple_query_normed-47.bin", longest);
+    try std.testing.expectEqual(@as(u64, longest.len), ple_stage_name_bytes_max);
+    // The one stage name the graph builds once for the whole model carries no block number, so the
+    // widest block number still leaves it inside the same buffer.
+    const gathered: []const u8 = Reference.ple_stage_name(&buffer, 47, 0);
+    try std.testing.expectEqualStrings("ple_embd.bin", gathered);
+    try std.testing.expectEqual(@as(u64, 12), @as(u64, gathered.len)); // units: bytes
 }
 
 test "the routing name bound is the length of the longest name it builds" {

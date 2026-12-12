@@ -4,7 +4,10 @@
 //! order the token's window is folded into one `uint64_t` by a multiply per position and an xor
 //! between the products, and every head of that order reduces that value by its own modulus and
 //! adds its own offset. The window's older slots come from the caller: the reference reads them
-//! from its attention cache, which is not this area's to reach.
+//! from its attention cache, which is not this area's to reach. In this product that caller is
+//! `model/ple.zig`, `row_indices`: it hands `token_rows` the walk's current token and an empty
+//! `predecessors`, because the forward check walks one token at a time, and reads back one row for
+//! each of the `head_count` heads the config declares.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -146,6 +149,33 @@ const id_eos: u32 = 248_044;
 const id_top: u32 = 248_319;
 /// The three `qwen4exp.ple.layer_multipliers` of the model, at the width the shard stores them.
 const factors_model = [3]u64{ 23_703_573_157_769, 20_109_073_645_365, 8_052_911_324_071 };
+
+/// The model's two per-head arrays, as the first shard stores them: head `h` owns the table rows
+/// `head_offsets[h]` through `head_offsets[h] + head_vocab_sizes[h] - 1`, and 16 heads is what
+/// `(ngram_size - 1) * heads_per_ngram` counts for `ngram_size 3`, `heads_per_ngram 8`.
+const offsets_model = [16]u64{
+    0,           20_000_003,  40_000_026,  60_000_059,  80_000_106,  100_000_165, 120_000_228,
+    140_000_297, 160_000_374, 180_000_455, 200_000_548, 220_000_655, 240_000_802, 260_000_955,
+    280_001_114, 300_001_275,
+};
+const vocab_model = [16]u64{
+    20_000_003, 20_000_023, 20_000_033, 20_000_047, 20_000_059, 20_000_063, 20_000_069,
+    20_000_077, 20_000_081, 20_000_093, 20_000_107, 20_000_147, 20_000_153, 20_000_159,
+    20_000_161, 20_000_171,
+};
+
+/// The token of the reference capture's `tokens.txt`, the id `app forward --check` walks.
+const id_walk: u32 = 760;
+
+/// The model's own hash: its window shape, EOS id, three multipliers and 16 head ranges.
+const model_params: Parameters = .{
+    .ngram_size = grams_model,
+    .heads_per_ngram = heads_per_gram_model,
+    .eos_token_id = id_eos,
+    .multipliers = &factors_model,
+    .head_offsets = &offsets_model,
+    .head_vocab_sizes = &vocab_model,
+};
 
 /// Test helper: the four-head fixture the tests below hash with: the model's n-gram size and its
 /// three multipliers, two heads per n-gram, and four small ranges that differ from one another.
@@ -459,4 +489,44 @@ test "a head with no rows, or a range past the int32 row index, is refused" {
     for (0..4) |head| {
         assert(refusals[head] == unwritten); // six refusals, and not one row written
     }
+}
+
+test "one token with no predecessors hashes its own id into the unigram heads" {
+    // The token the forward check walks, with nothing before it. The 2-gram value is
+    // `(760 *% 23703573157769) ^ (248044 *% 20109073645365)` = 5005949768151888484, so head 0 takes
+    // `5005949768151888484 % 20000003 + 0` = 19535898 and head 7 `... % 20000077 + 140000297`.
+    var rows: [16]u32 = @splat(unwritten);
+    try token_rows(rows[0..], id_walk, &.{}, model_params);
+    const expected = [16]u32{
+        19_535_898,  36_275_492,  48_399_749,  77_578_720,  83_636_702,  119_790_413,
+        124_771_716, 159_481_876, 169_296_599, 182_115_424, 219_950_608, 230_633_741,
+        259_947_418, 270_489_910, 294_277_337, 315_261_947,
+    };
+    for (0..16) |head| {
+        assert(rows[head] == expected[head]);
+        assert(offsets_model[head] <= rows[head]); // each row in its own head's window
+        assert(rows[head] < offsets_model[head] + vocab_model[head]);
+    }
+    assert(rows[15] == 300_001_275 + 15_260_672); // the 3-gram head at the top of the table
+}
+
+test "the longer n-gram heads of a first token read the padded zero row" {
+    // Heads 8 to 15 hash the 3-gram window: with no predecessor its two older slots are the EOS id,
+    // the same window as spelling those slots out. The 3-gram value there is
+    // `5005949768151888484 ^ (248044 *% 8052911324071)` = 6827671369066350480.
+    var padded: [16]u32 = @splat(unwritten);
+    var spelled: [16]u32 = @splat(unwritten);
+    try token_rows(padded[0..], id_walk, &.{}, model_params);
+    try token_rows(spelled[0..], id_walk, &.{ id_eos, id_eos }, model_params);
+    for (8..16) |head| assert(padded[head] == spelled[head]);
+    // Two real predecessors, 1 one back and 2 two back: a different window at both orders, and the
+    // first token's rows are not reachable from it at any head.
+    var real: [16]u32 = @splat(unwritten);
+    try token_rows(real[0..], id_walk, &.{ 2, 1 }, model_params);
+    var moved: u32 = 0;
+    for (8..16) |head| {
+        if (real[head] != padded[head]) moved += 1;
+    }
+    assert(moved == 8); // every 3-gram head moved
+    for (0..8) |head| assert(real[head] != padded[head]); // and so did every 2-gram head
 }

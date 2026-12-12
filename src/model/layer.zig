@@ -10,9 +10,9 @@
 //! Each combine reads a stream value and writes that same index, so the layer runs in place over
 //! the caller's residual.
 //!
-//! The PLE injection that comes before the first mix on a PLE layer is not here: it arrives with
-//! `ple_key.weight` and its conv, and on a model whose PLE layer is one layer, every other layer
-//! runs the whole of this file without it.
+//! The PLE injection that comes before the first mix of a PLE layer is here: `step` takes that
+//! block's `ple.Run` scratch next to the PLE weights `weights.Binder.bind_layer` bound, and a
+//! block that injects nothing carries neither.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -25,6 +25,7 @@ const ops_matvec = @import("../ops/matvec.zig");
 const model_config = @import("config.zig");
 const model_delta_net = @import("delta_net.zig");
 const model_ffn = @import("ffn.zig");
+const model_ple = @import("ple.zig");
 const weights = @import("weights.zig");
 
 const expect = std.testing.expect;
@@ -194,15 +195,19 @@ fn mix(b: *Buffers, s: *const Shape, hc: *const weights.Hc_mix, wide: []const f3
     assert(@as(u64, b.inject.len) == s.streams and @as(u64, b.mixed.len) == s.embd);
 }
 
-/// One whole layer, in the order the layer loop builds it: mix, mixer, combine, mix, FFN, combine.
+/// One whole layer, in the order the layer loop builds it: a PLE injection on a block that injects,
+/// mix, mixer, combine, mix, FFN, combine.
 /// The layer reads and writes `wide` in place. `ids` receives the experts the FFN's gating kept,
 /// `Blocks.ffn_shape.used` of them, in that gate's own order; `eps` is the layer's
 /// `layer_norm_rms_epsilon`. A block of the other kind answers `MixerNotBuilt` and writes nothing.
+/// `ple_run` is the scratch of a block that injects its PLE: it is present with `layer.ple` and
+/// absent without it, and `step` writes it and the wide row and nothing else.
 pub fn step(
     b: *Buffers,
     s: *const Shape,
     layer: *const weights.Layer,
     blocks: *const Blocks,
+    ple_run: ?*model_ple.Run,
     wide: []f32,
     ids: []u32,
     eps: f32,
@@ -214,6 +219,11 @@ pub fn step(
     assert(@as(u64, wide.len) == s.hc_dim); // the whole wide residual, every stream
     assert(@as(u64, ids.len) == blocks.ffn_shape.used); // the id list holds the gate's own count
     assert(blocks.mixer.out.len == s.embd and blocks.ffn.out.len == s.embd); // one row per block
+    // a block's PLE weights and its scratch travel together, one without the other is a caller bug
+    assert((layer.ple != null) == (ple_run != null));
+
+    // The injection comes first, before the block reads the wide row for its first mix.
+    if (ple_run) |run| try model_ple.inject(run, &layer.ple.?, wide, eps);
 
     try mix(b, s, &layer.hc_attn, wide, eps);
     try model_delta_net.step(blocks.mixer, blocks.mixer_shape, recurrent, b.mixed, eps);
@@ -567,7 +577,7 @@ test "one whole layer runs mix, mixer, combine, mix, feed forward, combine" {
     const layer: weights.Layer = f.layer();
     var r: Run = .{};
     var blocks: Blocks = try r.arm();
-    try step(&r.buffers, &layer_shape, &layer, &blocks, &r.wide, &r.ids, rms_epsilon);
+    try step(&r.buffers, &layer_shape, &layer, &blocks, null, &r.wide, &r.ids, rms_epsilon);
     const after = [_]f32{
         127.77422, 210.84357, 262.5068,
         92.86468,  153.81563, 194.20943,
@@ -590,7 +600,7 @@ test "the feed forward routes the second mix's row, not the first mix's" {
     try model_ffn.route(&r.ffn, &ffn_shape, &layer.ffn, r.buffers.mixed, &first_ids);
     const first = [_]u32{ 2, 1 };
     try expectEqualSlices(u32, &first, &first_ids);
-    try step(&r.buffers, &layer_shape, &layer, &blocks, &r.wide, &r.ids, rms_epsilon);
+    try step(&r.buffers, &layer_shape, &layer, &blocks, null, &r.wide, &r.ids, rms_epsilon);
     const second = [_]u32{ 3, 2 };
     try expectEqualSlices(u32, &second, &r.ids);
     try expect(!std.mem.eql(u32, &first, &r.ids)); // the FFN saw the row the second mix wrote
@@ -629,7 +639,7 @@ test "a full-attention block is refused, and the wide residual is left as it was
     var blocks: Blocks = try r.arm();
     try expectError(
         error.MixerNotBuilt,
-        step(&r.buffers, &layer_shape, &layer, &blocks, &r.wide, &r.ids, rms_epsilon),
+        step(&r.buffers, &layer_shape, &layer, &blocks, null, &r.wide, &r.ids, rms_epsilon),
     );
     try expectEqualSlices(f32, &wide_in, &r.wide); // nothing was written
     try expectEqualSlices(u32, &[_]u32{ 9, 9 }, &r.ids); // and nothing was routed
@@ -642,4 +652,171 @@ test "a run that is not the length the shape prices is refused" {
     try expectError(error.BufferLengthMismatch, Buffers.from_slice(&long, &layer_shape));
     const empty: [0]f32 = @splat(0.0);
     try expectError(error.NoMemory, Buffers.from_slice(&empty, &layer_shape));
+}
+
+// --- a PLE block: the injection comes before the first mix -------------------------------------
+
+/// The same small layer with a PLE stage: two heads of two embedding values each, and a convolution
+/// of two taps. `ple_dim` and `ple_conv_kernel` are the counts `weights.Binder.derived` prices from
+/// the config's PLE group and the `qwen4exp.ple.conv_kernel` key.
+const ple_small: weights.Derived = blk: {
+    var d: weights.Derived = small;
+    d.ple_dim = 2;
+    d.ple_conv_kernel = 2;
+    break :blk d;
+};
+
+/// The config those counts come from: `head_count` is `(ngram_size - 1) * heads_per_ngram`, and the
+/// one block index in `layers` is the block that injects, which is the kind of block this file can
+/// run.
+const ple_config: model_config.Config = blk: {
+    var c: model_config.Config = std.mem.zeroes(model_config.Config);
+    c.ple.ngram_size = 2;
+    c.ple.heads_per_ngram = 2;
+    c.ple.head_count = 2;
+    c.ple.conv_kernel = 2;
+    c.ple.layers = 0;
+    break :blk c;
+};
+
+const ple_layer_shape: model_ple.Shape = model_ple.shape(&ple_small, &ple_config);
+
+/// The embedding rows the block's token gathered: head first, two values each.
+const ple_emb = [_]f32{ 1, 2, 3, 4 };
+
+/// The key projection: one unit row per output, so the answer is the gathered values, first come
+/// first served: `1, 2, 3, 4, 1, 2`.
+const ple_key_values = [_]f32{
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+    0, 0, 0, 1,
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+};
+
+/// The value projection: the first three rows of the key above, so the answer is `1, 2, 3`.
+const ple_value_values = [_]f32{
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, 1, 0,
+};
+
+const ple_gamma_values: [6]f32 = @splat(1); // each norm scales by one and keeps the stream's values
+
+const ple_conv_values: [12]f32 = @splat(1); // two taps of one for each of the six wide elements
+
+const ple_key_bytes: [24 * 4]u8 = tensor_bytes(&ple_key_values);
+const ple_value_bytes: [12 * 4]u8 = tensor_bytes(&ple_value_values);
+const ple_gamma_bytes: [6 * 4]u8 = tensor_bytes(&ple_gamma_values);
+const ple_conv_bytes: [12 * 4]u8 = tensor_bytes(&ple_conv_values);
+
+/// The PLE mix of block 0, with the weights `weights.Binder.bind_ple_mix` reads and their dims:
+/// each projection takes the four gathered values and gives the number of hyper-connection streams'
+/// wide elements, or the embedding length.
+const ple_mix: weights.Ple_mix = .{
+    .key = tensor_of("blk.0.ple_key.weight", .{ 4, 6, 1, 1 }, 2, &ple_key_bytes),
+    .value = tensor_of("blk.0.ple_value.weight", .{ 4, 3, 1, 1 }, 2, &ple_value_bytes),
+    .norm_key = tensor_of("blk.0.ple_norm_key.weight", .{ 6, 1, 1, 1 }, 1, &ple_gamma_bytes),
+    .norm_query = tensor_of("blk.0.ple_norm_query.weight", .{ 6, 1, 1, 1 }, 1, &ple_gamma_bytes),
+    .norm_conv = tensor_of("blk.0.ple_norm_conv.weight", .{ 6, 1, 1, 1 }, 1, &ple_gamma_bytes),
+    .conv = tensor_of("blk.0.ple_conv1d.weight", .{ 2, 6, 1, 1 }, 2, &ple_conv_bytes),
+};
+
+/// Test helper: a PLE run over the caller's buffer, its embedding rows already gathered.
+fn ple_run_over(memory: []f32) !model_ple.Run {
+    const run: model_ple.Run = .{
+        .shape = ple_layer_shape,
+        .buffers = try model_ple.Buffers.from_slice(memory, &ple_layer_shape),
+    };
+    @memcpy(run.buffers.emb, &ple_emb);
+    return run;
+}
+
+test "a PLE block injects ahead of its first mix, and the sum walks the whole layer" {
+    const f: Fixture = .{};
+    var layer: weights.Layer = f.layer();
+    layer.ple = ple_mix; // as `bind_layer` sets it for a block `config_rules.injects_ple` names
+    var r: Run = .{};
+    var blocks: Blocks = try r.arm();
+    var memory: [ple_layer_shape.total_elements]f32 = @splat(0.0);
+    var ple: model_ple.Run = try ple_run_over(&memory);
+
+    try step(&r.buffers, &layer_shape, &layer, &blocks, &ple, &r.wide, &r.ids, rms_epsilon);
+
+    // The sum reached the residual the layer walks on: every one of the values the same layer with
+    // no PLE stage leaves is changed, and the routed ids are the gate's own.
+    const without_ple = [_]f32{ 127.77422, 210.84357, 262.5068, 92.86468, 153.81563, 194.20943 };
+    for (r.wide, without_ple) |now, was| try expect(now != was);
+
+    // The order is the layer loop's: `build_ple` first, then the mix that reads the wide row. Doing
+    // the injection by hand ahead of the five pieces answers the same residual, and a stage run in
+    // place of the step's own would answer another one.
+    const f2: Fixture = .{};
+    const plain: weights.Layer = f2.layer();
+    var r2: Run = .{};
+    const blocks2: Blocks = try r2.arm();
+    var memory2: [ple_layer_shape.total_elements]f32 = @splat(0.0);
+    var ple2: model_ple.Run = try ple_run_over(&memory2);
+    try model_ple.inject(&ple2, &ple_mix, &r2.wide, rms_epsilon);
+    try mix(&r2.buffers, &layer_shape, &plain.hc_attn, &r2.wide, rms_epsilon);
+    try model_delta_net.step(
+        blocks2.mixer,
+        blocks2.mixer_shape,
+        &plain.mixer.delta_net,
+        r2.buffers.mixed,
+        rms_epsilon,
+    );
+    try ops_hyper.combine(
+        &r2.wide,
+        &r2.wide,
+        blocks2.mixer.out,
+        r2.buffers.inject,
+        layer_shape.streams,
+    );
+    try mix(&r2.buffers, &layer_shape, &plain.hc_ffn, &r2.wide, rms_epsilon);
+    try model_ffn.step(blocks2.ffn, blocks2.ffn_shape, &plain.ffn, r2.buffers.mixed, &r2.ids);
+    try ops_hyper.combine(
+        &r2.wide,
+        &r2.wide,
+        blocks2.ffn.out,
+        r2.buffers.inject,
+        layer_shape.streams,
+    );
+    try expectEqualSlices(f32, &r2.wide, &r.wide);
+    try expectEqualSlices(u32, &r2.ids, &r.ids);
+}
+
+test "a refused block takes no PLE injection" {
+    // A full-attention block carrying the PLE stage and its run: the refusal of the mixer this
+    // build does not have answers before the assert that pairs the two, and before `inject`.
+    // The all-ones bit pattern is a signaling NaN: any arithmetic over it answers a quiet NaN, so a
+    // row or scratch buffer some stage wrote would not still hold these bits.
+    const unwritten: f32 = @bitCast(@as(u32, 0xFFFF_FFFF));
+    const f: Fixture = .{};
+    var layer: weights.Layer = f.layer();
+    layer.index = 1; // the block the real model injects its PLE at
+    layer.kind = .attention;
+    layer.mixer = .{ .attention = std.mem.zeroes(weights.Attention) };
+    layer.ple = ple_mix;
+    var r: Run = .{};
+    var blocks: Blocks = try r.arm();
+    for (r.wide[0..]) |*slot| slot.* = unwritten;
+    var memory: [ple_layer_shape.total_elements]f32 = @splat(0.0);
+    var ple: model_ple.Run = try ple_run_over(&memory);
+    @memset(ple.buffers.gated[0..], unwritten); // the first term `inject` writes
+    @memset(ple.buffers.conv[0..], unwritten); // and the one the convolution answers
+
+    try expectError(
+        error.MixerNotBuilt,
+        step(&r.buffers, &layer_shape, &layer, &blocks, &ple, &r.wide, &r.ids, rms_epsilon),
+    );
+    for (r.wide) |value| {
+        try expectEqual(@as(u32, 0xFFFF_FFFF), @as(u32, @bitCast(value))); // the row is as it came
+    }
+    for (ple.buffers.gated, ple.buffers.conv) |first, second| {
+        try expectEqual(@as(u32, 0xFFFF_FFFF), @as(u32, @bitCast(first)));
+        try expectEqual(@as(u32, 0xFFFF_FFFF), @as(u32, @bitCast(second)));
+    }
+    try expectEqualSlices(u32, &[_]u32{ 9, 9 }, &r.ids); // and nothing was routed
 }

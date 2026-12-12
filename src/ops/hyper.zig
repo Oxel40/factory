@@ -36,7 +36,7 @@ fn sigmoid(x: f32) f32 {
 
 /// `silu(x)`: `x/(1.0f + expf(-x))` of ggml_silu_f32 of ggml-cpu/vec.h, whose `__SSE2__` form
 /// ggml_vec_silu_f32 of ggml-cpu/vec.cpp answers with the `ggml_v_expf` polynomial instead.
-fn silu(x: f32) f32 {
+pub fn silu(x: f32) f32 {
     return x / (1.0 + @exp(-x));
 }
 
