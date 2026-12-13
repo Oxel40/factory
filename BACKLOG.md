@@ -2952,7 +2952,7 @@ asked for this split.
 - The test count does not drop, and every gate passes.
 
 ## T-156: Compare every node of blocks 0 and 1 with the capture
-status: in-progress
+status: done
 
 Milestone M3. T-103 measured layer 0 at `rel_l2` 8e-8 and every PLE stage of block 1 at rounding
 size, but layer 1 at 1.19e-3 and layer 2 at 3.3e-3, over the M3 tolerance of `1e-3`
@@ -3821,7 +3821,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4730,6 +4730,16 @@ comment is right. Leave it as it is.)
 >   `ids`: the doc four lines above (`layer.zig:199-200`) says "`ids` receives the experts the FFN's
 >   gating kept", and the body writes it. Do: name all three of the caller's outputs — "writes it, the
 >   wide row and `ids`" — or drop the clause.
+
+### Nits from T-156 (Compare every node of blocks 0 and 1 with the capture)
+
+> - `src/cli/forward.zig:672-673` — a doc-comment fragment this task added, sitting above
+>   `const Named_slot` (`:677`): "The hyper-connection nodes of a block: `occurrence` 0 names the mix
+>   its mixer read and 1 the mix its feed-forward network read. `hc_combine` is the wide row after the
+>   first combine, and" — it ends mid-sentence and documents something other than the declaration it is
+>   attached to; the occurrence rule it trails off about is stated whole twice over, on
+>   `node_occurrence` (`:654-657`) and on `layer_attn_slots` (`:688-691`). Delete `:672-673` and leave
+>   `Named_slot`'s own sentence at `:674-676` as its doc comment.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
