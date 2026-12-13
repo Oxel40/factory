@@ -2988,7 +2988,7 @@ combine, the router, the routed and shared experts, `ffn_out`).
   over it computes what ggml computes on its inputs, answer `NEEDS_GUIDANCE` with the node table.
 
 ## T-139: `app forward` runs every layer: the attention mixer in the walk
-status: todo
+status: in-progress
 
 Milestone M3. Wire T-104's attention mixer into the layer (T-102) and into `app forward`'s
 walk, so every layer of the model runs for one token at position 0. Keep the KV cache in the
