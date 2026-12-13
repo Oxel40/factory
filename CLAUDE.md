@@ -13,6 +13,9 @@ What we own (the factory may not change it): task order and text, the orchestrat
 - Steering sessions run **on** the factory host (Arch-Beast, also `ssh -p 25522 erik@217.27.186.206`
   from elsewhere): read its state and tmux directly, never ssh to it. The loop runs in tmux session
   `factory` from this same checkout, so keep the tree clean (edit in a scratch clone); its state, logs and `status.md` are in `~/.local/state/factory/`.
+- Pause the factory with `factory/pause.sh` and continue with `factory/resume.sh`: a running agent
+  stops within 15 s and later resumes its own pi session, and Strata's model is unloaded meanwhile.
+  `touch ~/.local/state/factory/stop` ends the loop between iterations instead.
 - The factory talks to us only through git (`factory/questions/`, `factory/proposals/`,
   run journals) and ntfy. It has a deploy key, no GitHub API access.
 - Test orchestrator changes on the host with `FACTORY_OFFLINE=1 factory/run.sh --once` in a

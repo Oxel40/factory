@@ -202,7 +202,7 @@ plan_phase() {
 		task_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" \
 			plan_complete || status=$?
 		AGENT_NUDGE_S='' AGENT_NUDGE_FIRST_S='' AGENT_NUDGE_FN=''
-		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started))
+		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started - AGENT_PAUSED_S))
 		[ "$status" -eq 0 ] && ! plan_names_task "$plan" && status=$status_wrong_task
 		if [ "$status" -eq 0 ]; then
 			problems=$(plan_problems "$plan")
@@ -1146,7 +1146,7 @@ implement_step() {
 		task_agent "$role" "$WT" "$WT/$dir/implementer.md" "$timeout_s" write "$prompt" ||
 			status=$?
 		AGENT_NUDGE_S='' AGENT_NUDGE_FN=''
-		spent=$((SECONDS - started))
+		spent=$((SECONDS - started - AGENT_PAUSED_S))
 		if [ "$role" = builder ]; then
 			SECONDS_BUILDER=$((SECONDS_BUILDER + spent))
 		else
@@ -1296,7 +1296,7 @@ evaluate_step() {
 		status=0
 		task_agent evaluator "$WT" "$dir/evaluation.md" "$TIMEOUT_EVALUATOR_S" readonly \
 			"$(prompt_evaluator "$round" "$retry")" || status=$?
-		SECONDS_EVALUATOR=$((SECONDS_EVALUATOR + SECONDS - started))
+		SECONDS_EVALUATOR=$((SECONDS_EVALUATOR + SECONDS - started - AGENT_PAUSED_S))
 		[ "$status" -eq 2 ] && TIMEOUTS=$((TIMEOUTS + 1))
 		[ "$status" -eq 3 ] && STALLS=$((STALLS + 1))
 		[ -s "$dir/evaluation.md" ] && break

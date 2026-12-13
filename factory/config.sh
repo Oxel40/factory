@@ -103,6 +103,12 @@ ENGINE_PROBE_TIMEOUT_S=${ENGINE_PROBE_TIMEOUT_S:-300}
 ENGINE_SLEEP_S=${ENGINE_SLEEP_S:-900}
 ENGINE_ABORTS_MAX=${ENGINE_ABORTS_MAX:-3}
 
+# Pausing (factory/pause.sh, factory/resume.sh). While paused, Strata's model is unloaded through
+# STRATA_UNLOAD_URL: its engine process exits and frees ~51 GB, and the next request loads it
+# again (~95 s). pause.sh waits up to PAUSE_ACK_S for the loop to stop its agent before it gives up.
+STRATA_UNLOAD_URL=${STRATA_UNLOAD_URL:-${STRATA_URL%/v1}/unload?wait=1}
+PAUSE_ACK_S=${PAUSE_ACK_S:-120}
+
 # Notifications: the factory's only push channel. setup-host.sh generates a random NTFY_TOPIC in
 # ~/.config/factory/env (ntfy.sh topics are public to anyone who knows the name). Empty disables.
 NTFY_SERVER=${NTFY_SERVER:-https://ntfy.sh}

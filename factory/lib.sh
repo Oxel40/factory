@@ -37,6 +37,58 @@ notify() {
 
 online() { [ "$FACTORY_OFFLINE" != 1 ]; }
 
+# ---------------------------------------------------------------------------------------------
+# Pausing. factory/pause.sh creates $FACTORY_STATE/pause and factory/resume.sh removes it. The loop
+# pauses at three points: a running agent is stopped within WATCH_INTERVAL_S and resumes its own
+# session afterwards (run_agent), no agent starts, and run.sh waits between iterations. Other steps,
+# such as a fitness run, finish first. While paused, Strata's model is unloaded and $FACTORY_STATE/
+# paused exists. $FACTORY_STATE/agent-running exists while run_agent runs.
+
+paused() { [ -f "$FACTORY_STATE/pause" ]; }
+
+# strata_unload: free the model's memory. Strata loads it again on the next request.
+strata_unload() {
+	curl -fsS -m 300 -X POST -H 'Content-Type: application/json' -d '{}' "$STRATA_UNLOAD_URL" \
+		>/dev/null 2>&1
+}
+
+# status_now TEXT: replace the "Now" line of status.md, which status_update rewrites whole.
+status_now() {
+	local file=$FACTORY_STATE/status.md
+	[ -f "$file" ] || return 0
+	awk -v now="$1" '!done && /^\*\*Now:\*\* / { print "**Now:** " now; done = 1; next } { print }' \
+		"$file" >"$file.now" && mv "$file.now" "$file"
+}
+
+# pause_wait WHERE [stoppable]: while the factory is paused, unload Strata and wait for the resume.
+# With "stoppable", a stop request ends the wait too. PAUSED_S is how many seconds it waited.
+PAUSED_S=0
+pause_wait() {
+	local since=$SECONDS before='' strata='Strata is unloaded'
+	PAUSED_S=0
+	paused || return 0
+	strata_unload || strata='Strata did not unload; it unloads itself after 600 s idle'
+	[ -f "$FACTORY_STATE/status.md" ] &&
+		before=$(sed -n 's/^\*\*Now:\*\* //p' "$FACTORY_STATE/status.md" | head -n 1)
+	status_now "Paused since $(date -u '+%F %TZ') ($1). Resume with factory/resume.sh."
+	touch "$FACTORY_STATE/paused"
+	log "paused ($1); $strata"
+	notify "Factory paused" "$1. $strata." low
+	while paused; do
+		[ "${2:-}" = stoppable ] && [ -f "$FACTORY_STATE/stop" ] && break
+		sleep 5
+	done
+	rm -f "$FACTORY_STATE/paused"
+	PAUSED_S=$((SECONDS - since))
+	if paused; then
+		log "stop requested while paused (${PAUSED_S}s); the pause stays requested"
+		return 0
+	fi
+	[ -z "$before" ] || status_now "$before"
+	log "resumed after ${PAUSED_S}s"
+	notify "Factory resumed" "after $((PAUSED_S / 60)) min" low
+}
+
 # disk_check: stop with a clear reason before a full disk shows up as empty prompt files, failed
 # pulls and an analyzer that "does not build".
 #
@@ -232,7 +284,12 @@ backlog_check() {
 # AGENT_NUDGE_FIRST_S, when set, is an earlier nudge that fires only while the result file does
 # not exist; AGENT_NUDGE_S is still armed after it. AGENT_NUDGE_ELAPSED tells AGENT_NUDGE_FN how
 # many seconds have gone.
+#
+# A pause (factory/pause.sh) stops the agent the same way, waits in pause_wait, and resumes its
+# session with agent_pause_message. The paused time does not count against TIMEOUT_S or the nudges,
+# and AGENT_PAUSED_S says how long it was, so callers keep it out of their own timings.
 AGENT_LOG=''
+AGENT_PAUSED_S=0
 AGENT_NUDGE_S=''
 AGENT_NUDGE_FIRST_S=''
 AGENT_NUDGE_FN=''
@@ -257,6 +314,12 @@ run_agent() {
 	local tools=read,write,edit,ls,grep,find,bash
 	[ "$mode" = readonly ] && tools=read,write,ls,grep,find,bash
 
+	# agent-running is set before the pause check, so factory/pause.sh either sees it and waits for
+	# the loop to pause, or the loop sees the pause before it launches the agent. Either way Strata
+	# is never unloaded under a request.
+	touch "$FACTORY_STATE/agent-running"
+	pause_wait "before the $role of ${FACTORY_TASK:-adhoc}"
+	AGENT_PAUSED_S=$PAUSED_S
 	log "$role: starting ($model, $mode, timeout ${timeout_s}s)"
 	touch "$marker"
 	local launch=("$role" "$worktree" "$mode" "$result" "$model" "$tools" "$tmp" "$sessions"
@@ -271,6 +334,23 @@ run_agent() {
 			"$pid" "$sessions" "$marker" "$complete_fn" \
 			"$(nudge_left "$nudge_s" "$started")" "$(nudge_left "$first_s" "$started")" ||
 			status=$?
+		# Paused: the agent is stopped, and resumes its own session when the pause ends, with the
+		# paused time off its clock. A session that has not saved a turn yet starts over.
+		if [ "$status" -eq 5 ]; then
+			session=$(agent_session "$sessions" "$marker")
+			pause_wait "stopped the $role of ${FACTORY_TASK:-adhoc} after $((SECONDS - started))s"
+			started=$((started + PAUSED_S))
+			AGENT_PAUSED_S=$((AGENT_PAUSED_S + PAUSED_S))
+			if [ -n "$session" ]; then
+				log "$role: resuming its session after the pause"
+				agent_launch "${launch[@]}" "$(agent_pause_message "$result")" --session "$session"
+			else
+				log "$role: no session saved before the pause; starting it again"
+				agent_launch "${launch[@]}" "$(cat "$prompt_file")"
+			fi
+			pid=$AGENT_PID
+			continue
+		fi
 		# A session that ends its turn without a tool call and without its result is resumed
 		# once, with its context: T-128's evaluator announced its verdict file and stopped (3 of
 		# 12 runs did), and T-099's retro ended on a reply that held only reasoning. A cold retry
@@ -278,8 +358,7 @@ run_agent() {
 		# caller's to wait out, not a session to resume.
 		if [ "$status" -eq 1 ] && [ "$resumed" -eq 0 ] &&
 			[ $((timeout_s - (SECONDS - started))) -gt "$RESUME_MIN_S" ] && ! engine_fault; then
-			session=$(find "$sessions" -maxdepth 1 -name '*.jsonl' -newer "$marker" \
-				-printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)
+			session=$(agent_session "$sessions" "$marker")
 			if [ -n "$session" ]; then
 				resumed=1
 				log "$role: ended without its result after $((SECONDS - started))s; resuming its session once"
@@ -297,8 +376,7 @@ run_agent() {
 		else
 			first_s=0 nudge_s=0
 		fi
-		session=$(find "$sessions" -maxdepth 1 -name '*.jsonl' -newer "$marker" -printf '%T@ %p\n' |
-			sort -n | tail -n 1 | cut -d' ' -f2-)
+		session=$(agent_session "$sessions" "$marker")
 		AGENT_NUDGE_ELAPSED=$((SECONDS - started))
 		log "$role: no result after ${AGENT_NUDGE_ELAPSED}s; resuming its session with the nudge"
 		agent_launch "${launch[@]}" "$("$AGENT_NUDGE_FN" "$result")" --session "$session"
@@ -312,7 +390,7 @@ run_agent() {
 	compactions=$(session_compactions "$sessions" "$marker")
 	printf -v "$counter" '%s' "$((${!counter:-0} + compactions))"
 	[ "$compactions" -eq 0 ] || log "$role: its session compacted $compactions time(s)"
-	rm -f "$marker"
+	rm -f "$marker" "$FACTORY_STATE/agent-running"
 	[ -n "${AGENT_TMPDIR:-}" ] || rm -rf "$tmp"
 	# An engine crash and a reply without a tool call both end pi on its own: its last line says which.
 	[ "$status" -eq 1 ] && log "$role: exited on its own without its result: $(agent_last_line)"
@@ -325,6 +403,19 @@ run_agent() {
 agent_resume_message() {
 	printf 'Your turn ended, but %s does not exist. Nothing reads your replies: only that file ' "$1"
 	printf 'counts. Continue from where you stopped, write the file with your write tool, then stop.\n'
+}
+
+# agent_pause_message RESULT: the user message that resumes a session the pause stopped.
+agent_pause_message() {
+	printf 'The factory was paused, which stopped your session. A command that was running then '
+	printf 'was killed: if its output is missing above, run it again. Nothing else changed. '
+	printf 'Continue from where you stopped; your result is still %s.\n' "$1"
+}
+
+# agent_session SESSIONS MARKER: the newest pi session written since MARKER was touched, or nothing.
+agent_session() {
+	find "$1" -maxdepth 1 -name '*.jsonl' -newer "$2" -printf '%T@ %p\n' | sort -n | tail -n 1 |
+		cut -d' ' -f2-
 }
 
 # agent_launch ROLE WORKTREE MODE RESULT MODEL TOOLS TMP SESSIONS LOG PROMPT [PI_ARG...]: start
@@ -399,6 +490,9 @@ engine_probe() {
 # last change to it. The grace restarts whenever the result changes, so a role may write a complete
 # draft early and keep improving it. A result that COMPLETE_FN finds unfinished arms no grace: a
 # planner writes its plan in parts, and each part takes minutes to generate.
+#
+# It returns 5 when the factory is paused and the result is not whole: run_agent waits out the
+# pause and resumes the session. A whole result is left to its grace, so the role ends as done.
 agent_watch() {
 	local role=$1 worktree=$2 result=$3 timeout_s=$4 pid=$5 sessions=$6 marker=$7
 	local complete_fn=${8:-} nudge_s=${9:-0} first_s=${10:-0}
@@ -426,6 +520,11 @@ agent_watch() {
 				status=0
 				break
 			fi
+		fi
+		if paused && [ "$whole" = false ]; then
+			log "$role: the factory is paused; stopping it"
+			status=5
+			break
 		fi
 		if [ "$first_s" -gt 0 ] && [ "$session_size" -gt 0 ] && [ ! -e "$result" ] &&
 			[ $((SECONDS - started)) -ge "$first_s" ]; then
@@ -455,6 +554,7 @@ agent_watch() {
 	# final. Before this, T-113's attempt 2 was stopped at exactly PLAN_NUDGE_S (2,703 s) and its
 	# half-written plan went on as the attempt's result.
 	[ "$status" -ne 4 ] || return 4
+	[ "$status" -ne 5 ] || return 5
 	if [ -s "$result" ]; then return 0; fi
 	return $status
 }

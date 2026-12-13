@@ -5,6 +5,8 @@
 #   factory/run.sh --once    # one iteration, then exit
 #
 # Stop gracefully with: touch ~/.local/state/factory/stop  (checked between iterations).
+# Pause with factory/pause.sh and continue with factory/resume.sh: a running agent resumes its own
+# session, and Strata is unloaded while paused (see "Pausing" in factory/lib.sh).
 # Each iteration is a fresh factory/iterate.sh process after pulling main, so self-improvements
 # merged by the retro, and our own steering changes, take effect on the next iteration.
 set -euo pipefail
@@ -20,6 +22,10 @@ main() {
 	log "factory loop started (offline=$FACTORY_OFFLINE, repo=$FACTORY_REPO)"
 	notify "Factory started" "on $(hostname)"
 	while :; do
+		# An iteration that dies leaves these behind; between iterations neither is true.
+		rm -f "$FACTORY_STATE/paused" "$FACTORY_STATE/agent-running"
+		pause_wait "between iterations" stoppable
+		[ -f "$FACTORY_STATE/stop" ] && break
 		if online; then
 			g -C "$FACTORY_HOME" pull --rebase --quiet origin main || log "pull failed; continuing"
 		fi
@@ -47,7 +53,7 @@ main() {
 
 sleep_unless_stopped() {
 	local waited=0
-	while [ "$waited" -lt "$1" ] && [ ! -f "$FACTORY_STATE/stop" ]; do
+	while [ "$waited" -lt "$1" ] && [ ! -f "$FACTORY_STATE/stop" ] && ! paused; do
 		sleep 5
 		waited=$((waited + 5))
 	done
