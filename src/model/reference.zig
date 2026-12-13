@@ -54,9 +54,26 @@ pub const ple_stage_name_bytes_max: u64 = 23;
 /// Units: bytes.
 const name_bytes_max: u64 = 64;
 
-/// Bytes the digest list is read up to. The real capture's list is 292 rows of 88 characters:
-/// 25 KiB. Units: bytes.
+/// Bytes the digest list is read up to. The real capture's list is 315 rows of 88 characters:
+/// 27 754 bytes. Units: bytes.
 const checksum_list_bytes_max: u64 = 32_768;
+
+/// The directory the capture's named nodes live in, and the two lists that describe them: the index
+/// in the order the graph computed them, and the digest list of the directory itself.
+pub const node_dir_name: []const u8 = "nodes";
+pub const node_index_name: []const u8 = "nodes/index.tsv";
+pub const node_checksum_list_name: []const u8 = "nodes/SHA256SUMS";
+
+/// Bytes the node index is read up to. The real capture's index is 106 rows of at most 44
+/// characters: 4 028 bytes. Units: bytes.
+const node_index_bytes_max: u64 = 8_192;
+
+/// The type of node file this reader decodes: every file of `nodes/` the graph wrote is f32.
+const node_type_f32: []const u8 = "f32";
+
+/// Bytes of the longest path this reader builds inside `nodes/`: the directory name, `/`, a node
+/// name, `.bin`. The widest name of the real capture's index is 30 characters. Units: bytes.
+const node_path_bytes_max: u64 = 64;
 
 /// Bytes the token list is read up to. Position 0 reads the first line, so a list longer than this
 /// is refused rather than searched. Units: bytes.
@@ -94,6 +111,12 @@ pub const Error = error{
     BadTokenList,
     /// The first token of the token list is `maxInt(u64)`, which indexes no embedding row.
     TokenTooLarge,
+    /// A row of `nodes/index.tsv` is not `name<TAB>type<TAB>elements`, or names a type this reader
+    /// does not decode.
+    BadIndexList,
+    /// The capture has one of `nodes/index.tsv` and `nodes/SHA256SUMS` and not the other: half a
+    /// node list says nothing about the nodes it left out.
+    HalfNodeList,
 };
 
 /// What reading the directory adds to those reasons: opening a file, reading it, and allocating
@@ -118,16 +141,33 @@ const Row = struct {
     name: []const u8,
 };
 
+/// One row of `nodes/index.tsv`: the file's name inside `nodes/` and the number of f32 values the
+/// file holds. Both borrow the index bytes the `Reference` owns.
+pub const Node = struct {
+    name: []const u8,
+    elements: u64,
+};
+
 /// One captured directory, verified file by file. `dir` belongs to the caller and stays open for
-/// the run; `sums` is the digest list, read once by `open`.
+/// the run; `sums` is the flat digest list of the top-level files, `node_sums` the list of `nodes/`
+/// itself, and `nodes` the rows of `nodes/index.tsv`, in the capture's order. All four are read
+/// once by `open`.
 pub const Reference = struct {
     dir: std.Io.Dir,
     sums: []u8,
+    node_sums: []u8 = "",
+    index: []u8 = "",
+    nodes: []Node = &.{},
     trace: Trace = .{},
 
-    /// Frees the digest list. The directory is the caller's to close.
+    /// Frees the digest lists, the index and the rows parsed from it. The directory is the caller's
+    /// to close. A capture with no `nodes/` directory holds none of the three node fields, and an
+    /// empty one was never allocated.
     pub fn deinit(self: *Reference, gpa: std.mem.Allocator) void {
         gpa.free(self.sums);
+        free_read(gpa, self.index);
+        free_read(gpa, self.node_sums);
+        if (self.nodes.len != 0) gpa.free(self.nodes);
     }
 
     /// The name of the residual after block `block`, into `buffer`, which `residual_name_bytes_max`
@@ -169,6 +209,44 @@ pub const Reference = struct {
             std.fmt.bufPrint(buffer, "{s}-{d}.bin", .{ stem, block }) catch unreachable;
         assert(name.len <= ple_stage_name_bytes_max); // the name fits the buffer it was built in
         return name;
+    }
+
+    /// The bytes of the node file `node`, verified against `nodes/SHA256SUMS` and decoded into
+    /// `out`, which must hold exactly `node.elements` f32 values. A capture with no node list
+    /// answers `MissingChecksum`, which is what a caller that asked for a node of a capture that
+    /// holds none deserves.
+    pub fn node_values(
+        self: *Reference,
+        io: std.Io,
+        gpa: std.mem.Allocator,
+        node: *const Node,
+        out: []f32,
+    ) ReadError!void {
+        assert(@as(u64, out.len) == node.elements); // the caller sized its row from the index
+        var path: [node_path_bytes_max]u8 = undefined;
+        const sub_path: []const u8 = std.fmt.bufPrint(
+            &path,
+            "{s}/{s}",
+            .{ node_dir_name, node.name },
+        ) catch unreachable; // the bound below prices the longest name the index holds
+        assert(@as(u64, sub_path.len) <= node_path_bytes_max); // the name fit the buffer it built
+        const bytes: []u8 = try self.read_bytes_in(
+            io,
+            gpa,
+            self.node_sums,
+            sub_path,
+            node.name, // the digest list of `nodes/` records the bare name
+            node.elements * f32_bytes,
+            node.elements * f32_bytes,
+        );
+        defer gpa.free(bytes);
+        var at: u64 = 0; // units: bytes of `bytes` decoded so far
+        for (out) |*value| {
+            value.* = @bitCast(std.mem.readInt(u32, bytes[at..][0..4], .little));
+            at += f32_bytes;
+        }
+        assert(at == bytes.len); // Postcondition: the decode walked the file to its end
+        assert(at % f32_bytes == 0); // Postcondition: it walked whole values, never half one
     }
 
     /// The `out.len` expert ids the router of block `sub_path` chose, in the router's own order.
@@ -263,11 +341,17 @@ pub const Reference = struct {
         return reason;
     }
 
+    /// The row of the top-level list for `name`.
+    fn row_of(self: *Reference, name: []const u8) ReadError!Row {
+        return self.row_in(self.sums, name);
+    }
+
     /// The list's row for `name`. Every row walked is checked as it is walked, so a malformed list
     /// is refused even when the row asked for would have been usable, and a list that simply does
-    /// not mention the file answers `MissingChecksum`.
-    fn row_of(self: *Reference, name: []const u8) ReadError!Row {
-        var rest: []const u8 = self.sums;
+    /// not mention the file answers `MissingChecksum`. A name with a `/` in it is refused: each of
+    /// the capture's two lists is flat within its own directory.
+    fn row_in(self: *Reference, sums: []const u8, name: []const u8) ReadError!Row {
+        var rest: []const u8 = sums;
         while (rest.len > 0) {
             const cut: u64 = std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len;
             const line: []const u8 = rest[0..cut];
@@ -299,8 +383,8 @@ pub const Reference = struct {
         return self.refuse(name, error.MissingChecksum);
     }
 
-    /// The bytes of `sub_path`, verified: read whole, sized to `expected_bytes` exactly, and hashed
-    /// against its row of the digest list. The caller owns the returned slice.
+    /// The bytes of `sub_path`, verified against the top-level digest list: read whole, sized to
+    /// the caller's limit, hashed against its row. The caller owns the returned slice.
     fn read_bytes(
         self: *Reference,
         io: std.Io,
@@ -309,7 +393,31 @@ pub const Reference = struct {
         limit_bytes: u64,
         exact_bytes: ?u64,
     ) ReadError![]u8 {
-        const row: Row = try self.row_of(sub_path); // the list is read before the file is opened
+        return self.read_bytes_in(
+            io,
+            gpa,
+            self.sums,
+            sub_path,
+            sub_path, // a flat list records the file by the path it is opened by
+            limit_bytes,
+            exact_bytes,
+        );
+    }
+
+    /// The bytes of `sub_path`, verified against the digest list `sums`, whose row for the file is
+    /// recorded under `list_name`. The node read separates the two: the file
+    /// `nodes/0000-hc_norm-0.bin` is opened by its path and recorded by its bare name.
+    fn read_bytes_in(
+        self: *Reference,
+        io: std.Io,
+        gpa: std.mem.Allocator,
+        sums: []const u8,
+        sub_path: []const u8,
+        list_name: []const u8,
+        limit_bytes: u64,
+        exact_bytes: ?u64,
+    ) ReadError![]u8 {
+        const row: Row = try self.row_in(sums, list_name); // the list is read before the file
         // One byte more than the caller's array prices: `readFileAlloc` reports a stream longer
         // than its limit rather than filling it, so a file of exactly `limit_bytes + 1` bytes is
         // read here and refused by the length check below.
@@ -357,6 +465,52 @@ fn is_digest_hex(text: []const u8) bool {
 
 /// The digest list of a directory, read whole and checked row by row. `dir` is the caller's, and
 /// stays open for every read that follows.
+/// The rows of `nodes/index.tsv`, in the file's own order: `name<TAB>type<TAB>elements`, then the
+/// tensor's remaining shape fields, which the element count already holds the product of. A row of
+/// a type other than f32 is refused rather than skipped, so a capture that starts holding a node of
+/// another type stops the walk rather than silently dropping a line.
+pub fn parse_index(gpa: std.mem.Allocator, text: []const u8) (Error || std.mem.Allocator.Error)![]Node {
+    var rows: std.ArrayList(Node) = .empty;
+    errdefer rows.deinit(gpa);
+    var rest: []const u8 = text;
+    while (rest.len > 0) {
+        const cut: u64 = std.mem.indexOfScalar(u8, rest, '\n') orelse rest.len;
+        const line: []const u8 = rest[0..cut];
+        rest = if (cut == rest.len) "" else rest[cut + 1 ..];
+        if (line.len == 0) continue; // the closing newline
+        const fields: [index_row_fields][]const u8 = split_fields(line) orelse {
+            return error.BadIndexList; // a row is name, type and element count at least
+        };
+        if (std.mem.indexOfScalar(u8, fields[0], '/') != null) return error.BadIndexList; // a row names a file of nodes/
+        if (!std.mem.eql(u8, fields[1], node_type_f32)) return error.BadIndexList; // no other type
+        const elements: u64 = std.fmt.parseInt(u64, fields[2], 10) catch {
+            return error.BadIndexList; // the count is a decimal number of values
+        };
+        if (elements == 0) return error.BadIndexList; // a node file of no values holds no row
+        try rows.append(gpa, .{ .name = fields[0], .elements = elements });
+    }
+    return rows.items;
+}
+
+/// Fields of an index row that carry a value: the name, the type and the element count. The three
+/// shape fields after the count are the tensor's `ne1`, `ne2` and `ne3`, which the count already
+/// holds the product of.
+const index_row_fields: u64 = 3;
+
+/// The first `index_row_fields` TAB-separated fields of an index row, or null when the row has
+/// fewer. The name and the type may not be empty; the count is parsed by the caller.
+fn split_fields(line: []const u8) ?[index_row_fields][]const u8 {
+    var fields: [index_row_fields][]const u8 = undefined;
+    var rest: []const u8 = line;
+    for (&fields) |*field| {
+        const cut: u64 = std.mem.indexOfScalar(u8, rest, '\t') orelse return null;
+        field.* = rest[0..cut];
+        rest = rest[cut + 1 ..];
+    }
+    if (fields[0].len == 0 or fields[1].len == 0 or fields[2].len == 0) return null;
+    return fields;
+}
+
 pub fn open(io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir) ReadError!Reference {
     var reference: Reference = .{ .dir = dir, .sums = undefined };
     reference.sums = dir.readFileAlloc(
@@ -372,7 +526,73 @@ pub fn open(io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir) ReadError!Refer
     errdefer gpa.free(reference.sums);
     assert(@as(u64, reference.sums.len) <= checksum_list_bytes_max); // the limit the read was given
     _ = try reference.row_of(residual_first_name); // the list names the first checkpoint
+
+    // The node lists come together or not at all: a capture with an index and no digest list would
+    // compare node files against nothing, and one with a digest list and no index names no order.
+    const index_read: ReadError!?[]u8 = read_node_file(
+        io,
+        gpa,
+        dir,
+        node_index_name,
+        node_index_bytes_max,
+    );
+    const list_read: ReadError!?[]u8 = read_node_file(
+        io,
+        gpa,
+        dir,
+        node_checksum_list_name,
+        checksum_list_bytes_max,
+    );
+    const index_bytes: ?[]u8 = index_read catch |err| {
+        if (list_read) |maybe| {
+            if (maybe) |held| gpa.free(held); // both lists are freed on the way out
+        } else |_| {}
+        return err;
+    };
+    const node_sums: ?[]u8 = list_read catch |err| {
+        free_read(gpa, index_bytes);
+        return err;
+    };
+    if ((index_bytes == null) != (node_sums == null)) {
+        free_read(gpa, index_bytes); // the capture has one list and not the other
+        free_read(gpa, node_sums);
+        return reference.refuse(node_index_name, error.HalfNodeList);
+    }
+    reference.index = index_bytes orelse "";
+    reference.node_sums = node_sums orelse "";
+    errdefer {
+        free_read(gpa, reference.index);
+        free_read(gpa, reference.node_sums);
+    }
+    assert(@as(u64, reference.index.len) <= node_index_bytes_max); // the limit the read was given
+    assert(@as(u64, reference.node_sums.len) <= checksum_list_bytes_max); // the same bound again
+    reference.nodes = parse_index(gpa, reference.index) catch |err| switch (err) {
+        error.OutOfMemory => return err, // the allocator refused, no file is at fault
+        else => return reference.refuse(node_index_name, err), // the row that stopped the parse
+    };
+    assert((reference.nodes.len == 0) == (reference.index.len == 0)); // no index, no rows
     return reference;
+}
+
+/// One file up to `limit_bytes`, or null when the capture does not hold it -- a capture from before
+/// the node capture has neither node list, and the walk prints no node line for it.
+fn read_node_file(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    dir: std.Io.Dir,
+    sub_path: []const u8,
+    limit_bytes: u64,
+) ReadError!?[]u8 {
+    return dir.readFileAlloc(io, sub_path, gpa, .limited(limit_bytes)) catch |err| switch (err) {
+        error.FileNotFound => null,
+        else => |other| other,
+    };
+}
+
+/// Free a node read that the capture did not have to answer. A capture with no `nodes/` directory
+/// leaves the field empty, and an empty read was never allocated.
+fn free_read(gpa: std.mem.Allocator, bytes: ?[]const u8) void {
+    if (bytes) |held| if (held.len != 0) gpa.free(held); // an empty read was never allocated
 }
 
 comptime {
