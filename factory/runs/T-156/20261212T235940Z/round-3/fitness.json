@@ -1,0 +1,1437 @@
+{
+  "pass": false,
+  "manifest": "1955b5b4f17e",
+  "analyzer": "e65ad51525ec",
+  "metrics": {
+    "files": 87,
+    "functions": 700,
+    "tests": 761,
+    "loc": 41837,
+    "fn_lines_max": 65,
+    "line_length_max": 100,
+    "asserts": 1148,
+    "assert_density": 2.001788908765653,
+    "density_asserts": 1119,
+    "density_functions": 559,
+    "recursive_fns": 0,
+    "usize_count": 0,
+    "todo_count": 0,
+    "history_refs": 0,
+    "parse_errors": 0,
+    "unbounded_loops": 0,
+    "swallowed_errors": 0,
+    "allocation_sites": 21,
+    "vacuous_asserts": 0,
+    "guarded_asserts": 0,
+    "layer_violations": 0,
+    "import_cycles": 0,
+    "unlisted_areas": 0,
+    "alloc_untested_files": 0,
+    "fuzz_tests": 6,
+    "unreferenced_files": 0,
+    "unregistered_files": 0,
+    "build_ok": 1,
+    "test_ok": 1,
+    "test_releasesafe_ok": 1,
+    "doc_lines_deleted": 11,
+    "fmt_ok": 1,
+    "dependencies": 0,
+    "inspect_real_ok": 1,
+    "mutation_ok": 1,
+    "fuzz_ok": 1,
+    "fuzz_edges": 844,
+    "golden_regen_ok": 1,
+    "citations_bad": 0,
+    "symbols_bad": 0,
+    "line_citations": 100,
+    "comment_ratio": 0.304,
+    "pub_undocumented": 20,
+    "forward_ok": 1,
+    "forward_layers": 36,
+    "forward_rel_l2_layer0": 7.955551070242233E-8,
+    "forward_routes_matched": 3,
+    "mutants_generated": 152,
+    "mutants_planted": 95,
+    "mutants_killed": 4,
+    "mutants_survived": 91,
+    "mutants_equivalent": 0,
+    "mutants_invalid": 5,
+    "mutants_skipped_lines": 2,
+    "mutation_score": 0.042
+  },
+  "mutation": {
+    "base": "39207b222e9490aa70068aac675c75cc08fe8ceb",
+    "files": null,
+    "zig_files_changed": 6,
+    "mutants_generated": 152,
+    "mutants_offset": 0,
+    "mutants_truncated": true,
+    "mutants_planted": 95,
+    "mutants_killed": 4,
+    "mutants_survived": 91,
+    "mutants_equivalent": 0,
+    "mutants_invalid": 5,
+    "mutants_skipped_lines": 2,
+    "skipped": [
+      {
+        "skipped": 2,
+        "rule": "test-helper",
+        "file": "src/cli/forward_test.zig"
+      }
+    ],
+    "seconds": 1202,
+    "survivors": [
+      {
+        "file": "src/cli/forward.zig",
+        "line": 627,
+        "operator": "boundary",
+        "original": "    if (last <= first) return null; // no block number between the two dashes",
+        "mutated": "    if (last < first) return null; // no block number between the two dashes"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 628,
+        "operator": "arithmetic",
+        "original": "    const tail: []const u8 = name[last + 1 ..]; // `NN` then the extension the capture writes",
+        "mutated": "    const tail: []const u8 = name[last - 1 ..]; // `NN` then the extension the capture writes"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 628,
+        "operator": "operand",
+        "original": "    const tail: []const u8 = name[last + 1 ..]; // `NN` then the extension the capture writes",
+        "mutated": "    const tail: []const u8 = name[last ..]; // `NN` then the extension the capture writes"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 631,
+        "operator": "arithmetic",
+        "original": "    return .{ .stem = name[first + 1 .. last], .block = block };",
+        "mutated": "    return .{ .stem = name[first - 1 .. last], .block = block };"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 631,
+        "operator": "operand",
+        "original": "    return .{ .stem = name[first + 1 .. last], .block = block };",
+        "mutated": "    return .{ .stem = name[first .. last], .block = block };"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 647,
+        "operator": "negate",
+        "original": "        if (other.block == name.block and std.mem.eql(u8, other.stem, name.stem)) earlier += 1;",
+        "mutated": "        if (other.block != name.block and std.mem.eql(u8, other.stem, name.stem)) earlier += 1;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 647,
+        "operator": "logic",
+        "original": "        if (other.block == name.block and std.mem.eql(u8, other.stem, name.stem)) earlier += 1;",
+        "mutated": "        if (other.block == name.block or std.mem.eql(u8, other.stem, name.stem)) earlier += 1;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 657,
+        "operator": "negate",
+        "original": "    const attn: bool = occurrence == 0; // the first of the two mixes this stem was named at",
+        "mutated": "    const attn: bool = occurrence != 0; // the first of the two mixes this stem was named at"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 857,
+        "operator": "negate",
+        "original": "        if (name.block != block) continue; // another block's node, recorded on its own step",
+        "mutated": "        if (name.block == block) continue; // another block's node, recorded on its own step"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 863,
+        "operator": "negate",
+        "original": "        if (view.len != node.elements) continue; // the buffer holds another count than the file",
+        "mutated": "        if (view.len == node.elements) continue; // the buffer holds another count than the file"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 627,
+        "operator": "guard-delete",
+        "original": "    if (last <= first) return null; // no block number between the two dashes",
+        "mutated": "    if (last <= first) {} // no block number between the two dashes"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 658,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_norm\")) return if (attn) .hc_norm_attn else .hc_norm_ffn;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"hc_norm\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 659,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_gate\")) return if (attn) .hc_gate_attn else .hc_gate_ffn;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"hc_gate\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 658,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_norm\")) return if (attn) .hc_norm_attn else .hc_norm_ffn;\n    if (std.mem.eql(u8, stem, \"hc_gate\")) return if (attn) .hc_gate_attn else .hc_gate_ffn;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"hc_gate\")) return if (attn) .hc_gate_attn else .hc_gate_ffn;\n    if (std.mem.eql(u8, stem, \"hc_norm\")) return if (attn) .hc_norm_attn else .hc_norm_ffn;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 660,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_mixed\")) return if (attn) .hc_mixed_attn else .hc_mixed_ffn;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"hc_mixed\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 659,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_gate\")) return if (attn) .hc_gate_attn else .hc_gate_ffn;\n    if (std.mem.eql(u8, stem, \"hc_mixed\")) return if (attn) .hc_mixed_attn else .hc_mixed_ffn;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"hc_mixed\")) return if (attn) .hc_mixed_attn else .hc_mixed_ffn;\n    if (std.mem.eql(u8, stem, \"hc_gate\")) return if (attn) .hc_gate_attn else .hc_gate_ffn;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 661,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_inject\")) return if (attn) .hc_inject_attn else .hc_inject_ffn;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"hc_inject\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 660,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_mixed\")) return if (attn) .hc_mixed_attn else .hc_mixed_ffn;\n    if (std.mem.eql(u8, stem, \"hc_inject\")) return if (attn) .hc_inject_attn else .hc_inject_ffn;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"hc_inject\")) return if (attn) .hc_inject_attn else .hc_inject_ffn;\n    if (std.mem.eql(u8, stem, \"hc_mixed\")) return if (attn) .hc_mixed_attn else .hc_mixed_ffn;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 662,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_combine\")) return .hc_combine;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"hc_combine\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 661,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_inject\")) return if (attn) .hc_inject_attn else .hc_inject_ffn;\n    if (std.mem.eql(u8, stem, \"hc_combine\")) return .hc_combine;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"hc_combine\")) return .hc_combine;\n    if (std.mem.eql(u8, stem, \"hc_inject\")) return if (attn) .hc_inject_attn else .hc_inject_ffn;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 663,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"l_last\")) return .l_last;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"l_last\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 662,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"hc_combine\")) return .hc_combine;\n    if (std.mem.eql(u8, stem, \"l_last\")) return .l_last;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"l_last\")) return .l_last;\n    if (std.mem.eql(u8, stem, \"hc_combine\")) return .hc_combine;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 671,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"linear_attn_qkv_mixed\")) return .qkv;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"linear_attn_qkv_mixed\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 672,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"conv_output_silu\")) return .conv_silu;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"conv_output_silu\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 671,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"linear_attn_qkv_mixed\")) return .qkv;\n    if (std.mem.eql(u8, stem, \"conv_output_silu\")) return .conv_silu;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"conv_output_silu\")) return .conv_silu;\n    if (std.mem.eql(u8, stem, \"linear_attn_qkv_mixed\")) return .qkv;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 673,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"q_conv\")) return .q_conv;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"q_conv\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 672,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"conv_output_silu\")) return .conv_silu;\n    if (std.mem.eql(u8, stem, \"q_conv\")) return .q_conv;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"q_conv\")) return .q_conv;\n    if (std.mem.eql(u8, stem, \"conv_output_silu\")) return .conv_silu;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 674,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"q_conv_predelta\")) return .q_predelta;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"q_conv_predelta\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 673,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"q_conv\")) return .q_conv;\n    if (std.mem.eql(u8, stem, \"q_conv_predelta\")) return .q_predelta;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"q_conv_predelta\")) return .q_predelta;\n    if (std.mem.eql(u8, stem, \"q_conv\")) return .q_conv;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 675,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"k_conv\")) return .k_conv;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"k_conv\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 674,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"q_conv_predelta\")) return .q_predelta;\n    if (std.mem.eql(u8, stem, \"k_conv\")) return .k_conv;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"k_conv\")) return .k_conv;\n    if (std.mem.eql(u8, stem, \"q_conv_predelta\")) return .q_predelta;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 676,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"k_conv_predelta\")) return .k_predelta;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"k_conv_predelta\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 675,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"k_conv\")) return .k_conv;\n    if (std.mem.eql(u8, stem, \"k_conv_predelta\")) return .k_predelta;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"k_conv_predelta\")) return .k_predelta;\n    if (std.mem.eql(u8, stem, \"k_conv\")) return .k_conv;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 677,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"v_conv_predelta\")) return .v_predelta;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"v_conv_predelta\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 676,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"k_conv_predelta\")) return .k_predelta;\n    if (std.mem.eql(u8, stem, \"v_conv_predelta\")) return .v_predelta;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"v_conv_predelta\")) return .v_predelta;\n    if (std.mem.eql(u8, stem, \"k_conv_predelta\")) return .k_predelta;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 678,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"alpha\")) return .alpha;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"alpha\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 677,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"v_conv_predelta\")) return .v_predelta;\n    if (std.mem.eql(u8, stem, \"alpha\")) return .alpha;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"alpha\")) return .alpha;\n    if (std.mem.eql(u8, stem, \"v_conv_predelta\")) return .v_predelta;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 679,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"gate\")) return .decay;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"gate\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 678,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"alpha\")) return .alpha;\n    if (std.mem.eql(u8, stem, \"gate\")) return .decay;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"gate\")) return .decay;\n    if (std.mem.eql(u8, stem, \"alpha\")) return .alpha;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 680,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"beta\")) return .beta;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"beta\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 679,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"gate\")) return .decay;\n    if (std.mem.eql(u8, stem, \"beta\")) return .beta;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"beta\")) return .beta;\n    if (std.mem.eql(u8, stem, \"gate\")) return .decay;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 681,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"beta_sigmoid\")) return .beta_sigmoid;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"beta_sigmoid\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 680,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"beta\")) return .beta;\n    if (std.mem.eql(u8, stem, \"beta_sigmoid\")) return .beta_sigmoid;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"beta_sigmoid\")) return .beta_sigmoid;\n    if (std.mem.eql(u8, stem, \"beta\")) return .beta;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 682,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"new_state\")) return .new_state;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"new_state\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 681,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"beta_sigmoid\")) return .beta_sigmoid;\n    if (std.mem.eql(u8, stem, \"new_state\")) return .new_state;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"new_state\")) return .new_state;\n    if (std.mem.eql(u8, stem, \"beta_sigmoid\")) return .beta_sigmoid;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 683,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"attn_output\")) return .attn_output;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"attn_output\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 682,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"new_state\")) return .new_state;\n    if (std.mem.eql(u8, stem, \"attn_output\")) return .attn_output;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"attn_output\")) return .attn_output;\n    if (std.mem.eql(u8, stem, \"new_state\")) return .new_state;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 684,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"z\")) return .z;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"z\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 683,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"attn_output\")) return .attn_output;\n    if (std.mem.eql(u8, stem, \"z\")) return .z;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"z\")) return .z;\n    if (std.mem.eql(u8, stem, \"attn_output\")) return .attn_output;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 685,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"final_output\")) return .final_output;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"final_output\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 684,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"z\")) return .z;\n    if (std.mem.eql(u8, stem, \"final_output\")) return .final_output;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"final_output\")) return .final_output;\n    if (std.mem.eql(u8, stem, \"z\")) return .z;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 686,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"linear_attn_out\")) return .linear_attn_out;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"linear_attn_out\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 685,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"final_output\")) return .final_output;\n    if (std.mem.eql(u8, stem, \"linear_attn_out\")) return .linear_attn_out;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"linear_attn_out\")) return .linear_attn_out;\n    if (std.mem.eql(u8, stem, \"final_output\")) return .final_output;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 694,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_moe_logits\")) return .moe_logits;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_moe_logits\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 695,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_moe_weights_norm\")) return .moe_weights_norm;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_moe_weights_norm\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 694,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_moe_logits\")) return .moe_logits;\n    if (std.mem.eql(u8, stem, \"ffn_moe_weights_norm\")) return .moe_weights_norm;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_moe_weights_norm\")) return .moe_weights_norm;\n    if (std.mem.eql(u8, stem, \"ffn_moe_logits\")) return .moe_logits;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 696,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_moe_out\")) return .moe_out;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_moe_out\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 695,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_moe_weights_norm\")) return .moe_weights_norm;\n    if (std.mem.eql(u8, stem, \"ffn_moe_out\")) return .moe_out;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_moe_out\")) return .moe_out;\n    if (std.mem.eql(u8, stem, \"ffn_moe_weights_norm\")) return .moe_weights_norm;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 697,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_gate\")) return .ffn_gate;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_gate\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 696,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_moe_out\")) return .moe_out;\n    if (std.mem.eql(u8, stem, \"ffn_gate\")) return .ffn_gate;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_gate\")) return .ffn_gate;\n    if (std.mem.eql(u8, stem, \"ffn_moe_out\")) return .moe_out;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 698,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_up\")) return .ffn_up;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_up\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 697,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_gate\")) return .ffn_gate;\n    if (std.mem.eql(u8, stem, \"ffn_up\")) return .ffn_up;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_up\")) return .ffn_up;\n    if (std.mem.eql(u8, stem, \"ffn_gate\")) return .ffn_gate;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 699,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_swiglu\")) return .ffn_swiglu;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_swiglu\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 698,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_up\")) return .ffn_up;\n    if (std.mem.eql(u8, stem, \"ffn_swiglu\")) return .ffn_swiglu;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_swiglu\")) return .ffn_swiglu;\n    if (std.mem.eql(u8, stem, \"ffn_up\")) return .ffn_up;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 700,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_shexp\")) return .ffn_shexp;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_shexp\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 699,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_swiglu\")) return .ffn_swiglu;\n    if (std.mem.eql(u8, stem, \"ffn_shexp\")) return .ffn_shexp;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_shexp\")) return .ffn_shexp;\n    if (std.mem.eql(u8, stem, \"ffn_swiglu\")) return .ffn_swiglu;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 701,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"shared_expert_gate\")) return .shexp_gate;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"shared_expert_gate\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 700,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_shexp\")) return .ffn_shexp;\n    if (std.mem.eql(u8, stem, \"shared_expert_gate\")) return .shexp_gate;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"shared_expert_gate\")) return .shexp_gate;\n    if (std.mem.eql(u8, stem, \"ffn_shexp\")) return .ffn_shexp;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 702,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"shared_expert_gate_sigmoid\")) return .shexp_gate_sigmoid;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"shared_expert_gate_sigmoid\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 701,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"shared_expert_gate\")) return .shexp_gate;\n    if (std.mem.eql(u8, stem, \"shared_expert_gate_sigmoid\")) return .shexp_gate_sigmoid;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"shared_expert_gate_sigmoid\")) return .shexp_gate_sigmoid;\n    if (std.mem.eql(u8, stem, \"shared_expert_gate\")) return .shexp_gate;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 703,
+        "operator": "guard-delete",
+        "original": "    if (std.mem.eql(u8, stem, \"ffn_out\")) return .ffn_out;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_out\")) {}"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 702,
+        "operator": "guard-swap",
+        "original": "    if (std.mem.eql(u8, stem, \"shared_expert_gate_sigmoid\")) return .shexp_gate_sigmoid;\n    if (std.mem.eql(u8, stem, \"ffn_out\")) return .ffn_out;",
+        "mutated": "    if (std.mem.eql(u8, stem, \"ffn_out\")) return .ffn_out;\n    if (std.mem.eql(u8, stem, \"shared_expert_gate_sigmoid\")) return .shexp_gate_sigmoid;"
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 496,
+        "operator": "statement-delete",
+        "original": "        self.nodes.deinit(gpa);",
+        "mutated": ""
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 867,
+        "operator": "statement-delete",
+        "original": "        defer gpa.free(scratch);",
+        "mutated": ""
+      },
+      {
+        "file": "src/cli/forward.zig",
+        "line": 878,
+        "operator": "statement-delete",
+        "original": "        diffs[at] = try ops_compare.compare(scratch, view);",
+        "mutated": ""
+      },
+      {
+        "file": "src/cli/report.zig",
+        "line": 165,
+        "operator": "statement-delete",
+        "original": "            try out.print(\",\\\"missing\\\":true}}\\n\", .{});",
+        "mutated": ""
+      },
+      {
+        "file": "src/cli/report.zig",
+        "line": 173,
+        "operator": "statement-delete",
+        "original": "        try out.writeAll(\"missing\\n\"); // this build computes no such tensor, so nothing compares",
+        "mutated": ""
+      },
+      {
+        "file": "src/cli/report.zig",
+        "line": 169,
+        "operator": "statement-delete",
+        "original": "    try out.print(\"{s} {s} \", .{ checkpoint_node, node.name }); // the capture's own file name",
+        "mutated": ""
+      },
+      {
+        "file": "src/model/ffn.zig",
+        "line": 210,
+        "operator": "statement-delete",
+        "original": "    @memcpy(b.moe_out, b.out); // the sum the routed experts left, before the shared one is added",
+        "mutated": ""
+      },
+      {
+        "file": "src/model/layer.zig",
+        "line": 278,
+        "operator": "boolean",
+        "original": "    try mix(b, s, &layer.hc_attn, wide, eps, true); // the mix the mixer reads",
+        "mutated": "    try mix(b, s, &layer.hc_attn, wide, eps, false); // the mix the mixer reads"
+      },
+      {
+        "file": "src/model/layer.zig",
+        "line": 287,
+        "operator": "boolean",
+        "original": "    try mix(b, s, &layer.hc_ffn, wide, eps, false);",
+        "mutated": "    try mix(b, s, &layer.hc_ffn, wide, eps, true);"
+      },
+      {
+        "file": "src/model/layer.zig",
+        "line": 241,
+        "operator": "statement-delete",
+        "original": "        @memcpy(b.attn_xn, b.xn);",
+        "mutated": ""
+      },
+      {
+        "file": "src/model/layer.zig",
+        "line": 242,
+        "operator": "statement-delete",
+        "original": "        @memcpy(b.attn_gate, b.gate);",
+        "mutated": ""
+      },
+      {
+        "file": "src/model/layer.zig",
+        "line": 243,
+        "operator": "statement-delete",
+        "original": "        @memcpy(b.attn_inject, b.inject);",
+        "mutated": ""
+      },
+      {
+        "file": "src/model/layer.zig",
+        "line": 244,
+        "operator": "statement-delete",
+        "original": "        @memcpy(b.attn_mixed, b.mixed);",
+        "mutated": ""
+      },
+      {
+        "file": "src/model/layer.zig",
+        "line": 285,
+        "operator": "statement-delete",
+        "original": "    @memcpy(b.attn_combined, wide); // the second combine writes over this row again",
+        "mutated": ""
+      },
+      {
+        "file": "src/model/reference.zig",
+        "line": 173,
+        "operator": "negate",
+        "original": "        if (self.nodes.len != 0) gpa.free(self.nodes);",
+        "mutated": "        if (self.nodes.len == 0) gpa.free(self.nodes);"
+      },
+      {
+        "file": "src/model/reference.zig",
+        "line": 242,
+        "operator": "arithmetic",
+        "original": "            node.elements * f32_bytes,",
+        "mutated": "            node.elements / f32_bytes,"
+      },
+      {
+        "file": "src/model/reference.zig",
+        "line": 242,
+        "operator": "operand",
+        "original": "            node.elements * f32_bytes,",
+        "mutated": "            node.elements,"
+      },
+      {
+        "file": "src/model/reference.zig",
+        "line": 243,
+        "operator": "arithmetic",
+        "original": "            node.elements * f32_bytes,",
+        "mutated": "            node.elements / f32_bytes,"
+      },
+      {
+        "file": "src/model/reference.zig",
+        "line": 243,
+        "operator": "operand",
+        "original": "            node.elements * f32_bytes,",
+        "mutated": "            node.elements,"
+      }
+    ],
+    "equivalents": [],
+    "mutation_score": 0.042
+  },
+  "results": [
+    {
+      "id": "build",
+      "metric": "build_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "tests",
+      "metric": "test_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "tests-releasesafe",
+      "metric": "test_releasesafe_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "format",
+      "metric": "fmt_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "function-length",
+      "metric": "fn_lines_max",
+      "op": "<=",
+      "threshold": 70,
+      "gate": true,
+      "value": 65,
+      "previous": 65,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "line-length",
+      "metric": "line_length_max",
+      "op": "<=",
+      "threshold": 100,
+      "gate": true,
+      "value": 100,
+      "previous": 100,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "assertion-density",
+      "metric": "assert_density",
+      "op": ">=",
+      "threshold": 2,
+      "gate": true,
+      "value": 2.001788908765653,
+      "previous": 2.014787430683919,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "no-recursion",
+      "metric": "recursive_fns",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "bounded-loops",
+      "metric": "unbounded_loops",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "handled-errors",
+      "metric": "swallowed_errors",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "no-vacuous-asserts",
+      "metric": "vacuous_asserts",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "no-guarded-asserts",
+      "metric": "guarded_asserts",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "zero-dependencies",
+      "metric": "dependencies",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "parse-errors",
+      "metric": "parse_errors",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "tests-never-shrink",
+      "metric": "tests",
+      "op": "no_decrease",
+      "threshold": null,
+      "gate": true,
+      "value": 761,
+      "previous": 761,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "explicit-int-sizes",
+      "metric": "usize_count",
+      "op": "no_increase",
+      "threshold": null,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "allocation-sites",
+      "metric": "allocation_sites",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 21,
+      "previous": 16,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "layering",
+      "metric": "layer_violations",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "no-import-cycles",
+      "metric": "import_cycles",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "listed-areas",
+      "metric": "unlisted_areas",
+      "op": "<=",
+      "threshold": 0,
+      "gate": false,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "referenced-files",
+      "metric": "unreferenced_files",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "registered-files",
+      "metric": "unregistered_files",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "no-history-comments",
+      "metric": "history_refs",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "real-model-inspect",
+      "metric": "inspect_real_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "forward-check-runs",
+      "metric": "forward_ok",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "forward-check-layers",
+      "metric": "forward_layers",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 36,
+      "previous": 36,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "forward-check-runs-gate",
+      "metric": "forward_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "forward-layers-never-shrink",
+      "metric": "forward_layers",
+      "op": "no_decrease",
+      "threshold": null,
+      "gate": true,
+      "value": 36,
+      "previous": 36,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "forward-check-layer0",
+      "metric": "forward_rel_l2_layer0",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 7.955551070242233E-8,
+      "previous": 7.955551070242233E-8,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "forward-check-routes",
+      "metric": "forward_routes_matched",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 3,
+      "previous": 3,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "todo-markers",
+      "metric": "todo_count",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "allocation-failure-tests",
+      "metric": "alloc_untested_files",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "fuzz-tests-never-shrink",
+      "metric": "fuzz_tests",
+      "op": "no_decrease",
+      "threshold": null,
+      "gate": true,
+      "value": 6,
+      "previous": 6,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "fuzz",
+      "metric": "fuzz_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "golden-regen",
+      "metric": "golden_regen_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "citations-bad",
+      "metric": "citations_bad",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "citations-never-grow",
+      "metric": "citations_bad",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "symbols-never-grow",
+      "metric": "symbols_bad",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "line-citations-never-grow",
+      "metric": "line_citations",
+      "op": "no_increase",
+      "threshold": null,
+      "gate": true,
+      "value": 100,
+      "previous": 100,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "comment-ratio",
+      "metric": "comment_ratio",
+      "op": "<=",
+      "threshold": 0.307,
+      "gate": true,
+      "value": 0.304,
+      "previous": 0.305,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "pub-documented",
+      "metric": "pub_undocumented",
+      "op": "no_increase",
+      "threshold": null,
+      "gate": true,
+      "value": 20,
+      "previous": 20,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "doc-lines-deleted",
+      "metric": "doc_lines_deleted",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 11,
+      "previous": 16,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "fuzz-coverage",
+      "metric": "fuzz_edges",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 844,
+      "previous": 840,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "mutation-score",
+      "metric": "mutation_score",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 0.042,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "mutation-runs",
+      "metric": "mutation_ok",
+      "op": "==",
+      "threshold": 1,
+      "gate": true,
+      "value": 1,
+      "previous": 1,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "no-surviving-mutants",
+      "metric": "mutants_survived",
+      "op": "<=",
+      "threshold": 0,
+      "gate": true,
+      "value": 91,
+      "previous": 0,
+      "pass": false,
+      "vacuous": false,
+      "offenders": [
+        "src/cli/forward.zig:627 boundary survives (Mutation section below)",
+        "src/cli/forward.zig:628 arithmetic survives (Mutation section below)",
+        "src/cli/forward.zig:628 operand survives (Mutation section below)",
+        "src/cli/forward.zig:631 arithmetic survives (Mutation section below)",
+        "src/cli/forward.zig:631 operand survives (Mutation section below)",
+        "src/cli/forward.zig:647 negate survives (Mutation section below)",
+        "src/cli/forward.zig:647 logic survives (Mutation section below)",
+        "src/cli/forward.zig:657 negate survives (Mutation section below)",
+        "src/cli/forward.zig:857 negate survives (Mutation section below)",
+        "src/cli/forward.zig:863 negate survives (Mutation section below)",
+        "src/cli/forward.zig:627 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:658 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:659 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:658 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:660 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:659 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:661 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:660 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:662 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:661 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:663 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:662 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:671 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:672 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:671 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:673 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:672 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:674 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:673 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:675 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:674 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:676 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:675 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:677 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:676 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:678 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:677 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:679 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:678 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:680 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:679 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:681 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:680 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:682 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:681 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:683 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:682 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:684 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:683 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:685 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:684 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:686 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:685 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:694 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:695 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:694 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:696 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:695 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:697 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:696 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:698 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:697 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:699 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:698 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:700 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:699 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:701 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:700 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:702 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:701 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:703 guard-delete survives (Mutation section below)",
+        "src/cli/forward.zig:702 guard-swap survives (Mutation section below)",
+        "src/cli/forward.zig:496 statement-delete survives (Mutation section below)",
+        "src/cli/forward.zig:867 statement-delete survives (Mutation section below)",
+        "src/cli/forward.zig:878 statement-delete survives (Mutation section below)",
+        "src/cli/report.zig:165 statement-delete survives (Mutation section below)",
+        "src/cli/report.zig:173 statement-delete survives (Mutation section below)",
+        "src/cli/report.zig:169 statement-delete survives (Mutation section below)",
+        "src/model/ffn.zig:210 statement-delete survives (Mutation section below)",
+        "src/model/layer.zig:278 boolean survives (Mutation section below)",
+        "src/model/layer.zig:287 boolean survives (Mutation section below)",
+        "src/model/layer.zig:241 statement-delete survives (Mutation section below)",
+        "src/model/layer.zig:242 statement-delete survives (Mutation section below)",
+        "src/model/layer.zig:243 statement-delete survives (Mutation section below)",
+        "src/model/layer.zig:244 statement-delete survives (Mutation section below)",
+        "src/model/layer.zig:285 statement-delete survives (Mutation section below)",
+        "src/model/reference.zig:173 negate survives (Mutation section below)",
+        "src/model/reference.zig:242 arithmetic survives (Mutation section below)",
+        "src/model/reference.zig:242 operand survives (Mutation section below)",
+        "src/model/reference.zig:243 arithmetic survives (Mutation section below)",
+        "src/model/reference.zig:243 operand survives (Mutation section below)"
+      ]
+    },
+    {
+      "id": "equivalent-mutants",
+      "metric": "mutants_equivalent",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 0,
+      "previous": 0,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "mutants-invalid",
+      "metric": "mutants_invalid",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 5,
+      "previous": 14,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "mutants-planted",
+      "metric": "mutants_planted",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 95,
+      "previous": 39,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "mutants-generated",
+      "metric": "mutants_generated",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 152,
+      "previous": 53,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    },
+    {
+      "id": "size",
+      "metric": "loc",
+      "op": "track",
+      "threshold": null,
+      "gate": false,
+      "value": 41837,
+      "previous": 41145,
+      "pass": true,
+      "vacuous": false,
+      "offenders": []
+    }
+  ],
+  "logs": {
+    "build": "",
+    "test": "",
+    "test_releasesafe": "",
+    "fmt": ""
+  }
+}
