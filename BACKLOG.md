@@ -2952,7 +2952,7 @@ asked for this split.
 - The test count does not drop, and every gate passes.
 
 ## T-156: Find and fix where block 1 leaves the tolerance
-status: in-progress
+status: blocked
 
 Milestone M3. T-103 measured layer 0 at `rel_l2` 8e-8 and every PLE stage of block 1 at rounding
 size, but layer 1 at 1.19e-3 and layer 2 at 3.3e-3, over the M3 tolerance of `1e-3`
