@@ -312,6 +312,7 @@ fn block_checkpoint(
     wide: []f32,
     captured: []f32,
     stages: *std.ArrayList(report.Stage),
+    nodes: *std.ArrayList(?ops_compare.Diff),
     refused: *Writer,
 ) !report.Checkpoint {
     assert(captured.len == wide.len); // the comparison lines up one element of each operand
@@ -348,6 +349,10 @@ fn block_checkpoint(
         }
         assert(stages.items.len % model_reference.ple_stage_count == 0); // one entry per stage
     }
+
+    // Every node of the capture's index that names this block, against the buffers this step left.
+    const views: Views = block_views(run, blocks, ple, wide);
+    try record_nodes(io, gpa, reference, block, &views, nodes.items, refused);
 
     const route = try report.route_checkpoint(io, gpa, reference, block, ids, expected, refused);
     return .{ .diff = diff, .route = route };
@@ -469,6 +474,8 @@ fn walk_and_report(
         json,
         walk.checkpoints.items,
         walk.stages.items,
+        reference.nodes,
+        walk.nodes.items,
         runs.residuals.given,
         runs.residuals.captured,
         refused,
@@ -481,10 +488,12 @@ fn walk_and_report(
 const Walk = struct {
     checkpoints: std.ArrayList(report.Checkpoint),
     stages: std.ArrayList(report.Stage), // the PLE stages of the block that injects one
+    nodes: std.ArrayList(?ops_compare.Diff), // one per row of `nodes/index.tsv`, in that order
 
     fn deinit(self: *Walk, gpa: std.mem.Allocator) void {
         self.checkpoints.deinit(gpa);
         self.stages.deinit(gpa);
+        self.nodes.deinit(gpa);
     }
 };
 
@@ -521,8 +530,12 @@ fn block_diffs(
     refused: *Writer,
 ) !Walk {
     assert(wide.len == captured.len); // both sides of a layer line are one wide residual
-    var walk: Walk = .{ .checkpoints = .empty, .stages = .empty };
+    var walk: Walk = .{ .checkpoints = .empty, .stages = .empty, .nodes = .empty };
     errdefer walk.deinit(gpa);
+    // One slot per row of the capture's node index, in that order: each starts empty, and the step
+    // of the block a row names fills it when this build keeps a buffer for that node.
+    for (reference.nodes) |_| try walk.nodes.append(gpa, null);
+    assert(walk.nodes.items.len == reference.nodes.len); // one slot per row, and no row skipped
     var block: u64 = 0; // units: blocks of the model, from the first
     while (block < blocks) : (block += 1) {
         const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
@@ -542,12 +555,328 @@ fn block_diffs(
             wide,
             captured,
             &walk.stages,
+            &walk.nodes,
             refused,
         );
         try walk.checkpoints.append(gpa, checkpoint);
     }
     assert(walk.checkpoints.items.len == blocks); // one entry per block, in the order they step
+    assert(walk.nodes.items.len == reference.nodes.len); // one node slot per row of the index
     return walk;
+}
+
+/// Which buffer of a block's walk answers one node of the capture's index. `node_slot` names it for
+/// each stem the capture records; a node of no buffer of this build keeps its empty slot and prints
+/// `missing`.
+const Slot = enum {
+    hc_norm_attn,
+    hc_gate_attn,
+    hc_mixed_attn,
+    hc_inject_attn,
+    hc_norm_ffn,
+    hc_gate_ffn,
+    hc_mixed_ffn,
+    hc_inject_ffn,
+    hc_combine,
+    l_last,
+    qkv,
+    conv_silu,
+    q_conv,
+    q_predelta,
+    k_conv,
+    k_predelta,
+    v_predelta,
+    alpha,
+    decay,
+    beta,
+    beta_sigmoid,
+    new_state,
+    attn_output,
+    z,
+    final_output,
+    linear_attn_out,
+    moe_logits,
+    moe_weights_norm,
+    moe_out,
+    ffn_gate,
+    ffn_up,
+    ffn_swiglu,
+    ffn_shexp,
+    shexp_gate,
+    shexp_gate_sigmoid,
+    ffn_out,
+    ple_gate,
+    ple_gated_value,
+    ple_conv_out,
+};
+
+/// One row of `nodes/index.tsv` read as a name: `NNNN-<stem>-<block>.bin` holds the sequence
+/// number the graph numbered the tensor with, the graph's own name for it, and the block it was
+/// computed in. The sequence number is what orders the list; the walk needs the other two.
+const Node_name = struct {
+    stem: []const u8,
+    block: u64,
+};
+
+/// The stem and the block of a node name, or null when the name carries neither -- a row the walk
+/// cannot place in a block prints `missing` and asks for nothing.
+fn node_name(name: []const u8) ?Node_name {
+    // The name's first dash ends the sequence number, its last begins the block number.
+    const first: u64 = std.mem.indexOfScalar(u8, name, '-') orelse return null;
+    const last: u64 = std.mem.lastIndexOfScalar(u8, name, '-') orelse return null;
+    if (last <= first) return null; // no block number between the two dashes
+    const tail: []const u8 = name[last + 1 ..]; // `NN` then the extension the capture writes
+    const dot: u64 = std.mem.indexOfScalar(u8, tail, '.') orelse tail.len;
+    const block: u64 = std.fmt.parseInt(u64, tail[0..dot], 10) catch return null;
+    return .{ .stem = name[first + 1 .. last], .block = block };
+}
+
+/// How many times the index names this stem in this block before row `at`: a block's two
+/// hyper-connection mixes each leave an `hc_norm`, an `hc_gate`, an `hc_mixed` and an `hc_inject`,
+/// and the index lists them in the order the graph computed them, so the first of each is the mix
+/// the mixer read and the second the mix the feed-forward network read.
+fn node_occurrence(
+    reference: *const model_reference.Reference,
+    at: u64,
+    name: *const Node_name,
+) u64 {
+    assert(at <= reference.nodes.len); // the row being asked about is a row of the index
+    var earlier: u64 = 0; // units: rows above `at` naming the same stem in the same block
+    for (reference.nodes[0..at]) |row| {
+        const other: Node_name = node_name(row.name) orelse continue;
+        if (other.block == name.block and std.mem.eql(u8, other.stem, name.stem)) earlier += 1;
+    }
+    return earlier;
+}
+
+/// The hyper-connection nodes of a block: `occurrence` 0 names the mix its mixer read and 1 the mix
+/// its feed-forward network read. `hc_combine` is the wide row after the first combine, and
+/// `l_last` the row after the second -- the capture names that one tensor only once, the later name
+/// winning.
+fn layer_slot(stem: []const u8, occurrence: u64) ?Slot {
+    const attn: bool = occurrence == 0; // the first of the two mixes this stem was named at
+    if (std.mem.eql(u8, stem, "hc_norm")) return if (attn) .hc_norm_attn else .hc_norm_ffn;
+    if (std.mem.eql(u8, stem, "hc_gate")) return if (attn) .hc_gate_attn else .hc_gate_ffn;
+    if (std.mem.eql(u8, stem, "hc_mixed")) return if (attn) .hc_mixed_attn else .hc_mixed_ffn;
+    if (std.mem.eql(u8, stem, "hc_inject")) return if (attn) .hc_inject_attn else .hc_inject_ffn;
+    if (std.mem.eql(u8, stem, "hc_combine")) return .hc_combine;
+    if (std.mem.eql(u8, stem, "l_last")) return .l_last;
+    return null;
+}
+
+/// The nodes of the recurrent mixer. `q_conv`, `k_conv` and `v_conv_predelta` are views of the one
+/// convolved row, and `q_conv_predelta` and `k_conv_predelta` the same row after its L2 norm; the
+/// graph names `v_conv` and `v_conv_predelta` the same tensor, so the index holds one of them.
+fn mixer_slot(stem: []const u8) ?Slot {
+    if (std.mem.eql(u8, stem, "linear_attn_qkv_mixed")) return .qkv;
+    if (std.mem.eql(u8, stem, "conv_output_silu")) return .conv_silu;
+    if (std.mem.eql(u8, stem, "q_conv")) return .q_conv;
+    if (std.mem.eql(u8, stem, "q_conv_predelta")) return .q_predelta;
+    if (std.mem.eql(u8, stem, "k_conv")) return .k_conv;
+    if (std.mem.eql(u8, stem, "k_conv_predelta")) return .k_predelta;
+    if (std.mem.eql(u8, stem, "v_conv_predelta")) return .v_predelta;
+    if (std.mem.eql(u8, stem, "alpha")) return .alpha;
+    if (std.mem.eql(u8, stem, "gate")) return .decay;
+    if (std.mem.eql(u8, stem, "beta")) return .beta;
+    if (std.mem.eql(u8, stem, "beta_sigmoid")) return .beta_sigmoid;
+    if (std.mem.eql(u8, stem, "new_state")) return .new_state;
+    if (std.mem.eql(u8, stem, "attn_output")) return .attn_output;
+    if (std.mem.eql(u8, stem, "z")) return .z;
+    if (std.mem.eql(u8, stem, "final_output")) return .final_output;
+    if (std.mem.eql(u8, stem, "linear_attn_out")) return .linear_attn_out;
+    return null;
+}
+
+/// The nodes of the feed-forward network. The five per-expert nodes name a tensor of one row per
+/// kept expert, and this build runs the kept experts one at a time through the same buffers, so
+/// none of the five has a view here.
+fn ffn_slot(stem: []const u8) ?Slot {
+    if (std.mem.eql(u8, stem, "ffn_moe_logits")) return .moe_logits;
+    if (std.mem.eql(u8, stem, "ffn_moe_weights_norm")) return .moe_weights_norm;
+    if (std.mem.eql(u8, stem, "ffn_moe_out")) return .moe_out;
+    if (std.mem.eql(u8, stem, "ffn_gate")) return .ffn_gate;
+    if (std.mem.eql(u8, stem, "ffn_up")) return .ffn_up;
+    if (std.mem.eql(u8, stem, "ffn_swiglu")) return .ffn_swiglu;
+    if (std.mem.eql(u8, stem, "ffn_shexp")) return .ffn_shexp;
+    if (std.mem.eql(u8, stem, "shared_expert_gate")) return .shexp_gate;
+    if (std.mem.eql(u8, stem, "shared_expert_gate_sigmoid")) return .shexp_gate_sigmoid;
+    if (std.mem.eql(u8, stem, "ffn_out")) return .ffn_out;
+    return null;
+}
+
+/// The nodes of a block's PLE injection, and the walk's slot for a node of the index: the four
+/// areas above, in the order their buffers are written.
+fn node_slot(stem: []const u8, occurrence: u64) ?Slot {
+    const ple_slot: ?Slot = if (std.mem.eql(u8, stem, "ple_gate"))
+        .ple_gate
+    else if (std.mem.eql(u8, stem, "ple_gated_value"))
+        .ple_gated_value
+    else if (std.mem.eql(u8, stem, "ple_conv_out"))
+        .ple_conv_out
+    else
+        null;
+    return layer_slot(stem, occurrence) orelse mixer_slot(stem) orelse ffn_slot(stem) orelse
+        ple_slot;
+}
+
+/// The buffers of one block's walk that a node name can point at: one field per `Slot`, so a slot
+/// with no field of the same name does not compile. A null keeps no buffer for that name.
+const Views = struct {
+    hc_norm_attn: ?[]const f32,
+    hc_gate_attn: ?[]const f32,
+    hc_mixed_attn: ?[]const f32,
+    hc_inject_attn: ?[]const f32,
+    hc_norm_ffn: ?[]const f32,
+    hc_gate_ffn: ?[]const f32,
+    hc_mixed_ffn: ?[]const f32,
+    hc_inject_ffn: ?[]const f32,
+    hc_combine: ?[]const f32,
+    l_last: ?[]const f32,
+    qkv: ?[]const f32,
+    conv_silu: ?[]const f32,
+    q_conv: ?[]const f32,
+    q_predelta: ?[]const f32,
+    k_conv: ?[]const f32,
+    k_predelta: ?[]const f32,
+    v_predelta: ?[]const f32,
+    alpha: ?[]const f32,
+    decay: ?[]const f32,
+    beta: ?[]const f32,
+    beta_sigmoid: ?[]const f32,
+    new_state: ?[]const f32,
+    attn_output: ?[]const f32,
+    z: ?[]const f32,
+    final_output: ?[]const f32,
+    linear_attn_out: ?[]const f32,
+    moe_logits: ?[]const f32,
+    moe_weights_norm: ?[]const f32,
+    moe_out: ?[]const f32,
+    ffn_gate: ?[]const f32,
+    ffn_up: ?[]const f32,
+    ffn_swiglu: ?[]const f32,
+    ffn_shexp: ?[]const f32,
+    shexp_gate: ?[]const f32,
+    shexp_gate_sigmoid: ?[]const f32,
+    ffn_out: ?[]const f32,
+    ple_gate: ?[]const f32,
+    ple_gated_value: ?[]const f32,
+    ple_conv_out: ?[]const f32,
+};
+
+/// The buffer of this block's walk behind each slot. The views of the mixer and the feed-forward
+/// network are the runs the layer stepped with, and hold this block's answers; the layer's `attn_*`
+/// views hold its first mix, which its second mix overwrote in the live views.
+fn block_views(
+    run: *const Layer_run,
+    blocks: *const model_layer.Blocks,
+    ple: ?*model_ple.Run,
+    wide: []const f32,
+) Views {
+    const l: *const model_layer.Buffers = &run.buffers;
+    const m: *const model_delta_net.Buffers = blocks.mixer;
+    const f: *const model_ffn.Buffers = blocks.ffn;
+    const ms: *const model_delta_net.Shape = blocks.mixer_shape;
+    // The convolved row split the way `build_delta_net` views it: q, then k, then v.
+    const two_key_rows: u64 = 2 * ms.key_dim; // units: channels of the q and k rows
+    assert(two_key_rows <= m.conv_out.len); // the row holds both key rows and v's after them
+    assert(@as(u64, l.attn_combined.len) == @as(u64, wide.len)); // the saved combine, the residual
+    assert(l.attn_xn.len == l.attn_gate.len); // the saved norm and gate are one width
+    assert(l.attn_inject.len == l.inject.len); // and the saved injection is as wide as the live one
+    assert(@as(u64, f.moe_out.len) == @as(u64, f.out.len)); // the saved sum is the whole routed row
+    assert(m.conv_out[two_key_rows..].len == ms.value_dim); // and v's row is the mixer's own width
+    // A block that injects nothing has no stage, and the three nodes of one print `missing`.
+    const stage: ?*model_ple.Buffers = if (ple) |run_ple| &run_ple.buffers else null;
+    return .{
+        .hc_norm_attn = l.attn_xn,
+        .hc_gate_attn = l.attn_gate,
+        .hc_mixed_attn = l.attn_mixed,
+        .hc_inject_attn = l.attn_inject,
+        .hc_norm_ffn = l.xn,
+        .hc_gate_ffn = l.gate,
+        .hc_mixed_ffn = l.mixed,
+        .hc_inject_ffn = l.inject,
+        .hc_combine = l.attn_combined,
+        .l_last = wide,
+        .qkv = m.qkv,
+        .conv_silu = m.conv_out,
+        .q_conv = m.conv_out[0..ms.key_dim],
+        .q_predelta = m.q,
+        .k_conv = m.conv_out[ms.key_dim..two_key_rows],
+        .k_predelta = m.k,
+        .v_predelta = m.conv_out[two_key_rows..],
+        .alpha = m.alpha,
+        .decay = m.decay,
+        .beta = m.beta,
+        .beta_sigmoid = m.strength,
+        .new_state = m.ssm_state,
+        .attn_output = m.attn,
+        .z = m.z,
+        .final_output = m.normed,
+        .linear_attn_out = m.out,
+        .moe_logits = f.logits,
+        .moe_weights_norm = f.weights,
+        .moe_out = f.moe_out,
+        .ffn_gate = f.shared_gate_out,
+        .ffn_up = f.shared_up,
+        .ffn_swiglu = f.shared_act,
+        .ffn_shexp = f.down,
+        .shexp_gate = f.shared_logit,
+        .shexp_gate_sigmoid = f.shared_gate,
+        .ffn_out = f.out,
+        .ple_gate = if (stage) |buf| buf.gate else null,
+        .ple_gated_value = if (stage) |buf| buf.gated else null,
+        .ple_conv_out = if (stage) |buf| buf.conv else null,
+    };
+}
+
+/// The buffer behind one slot: `@field` under the slot's own name, which is how the enum above and
+/// the struct above cannot drift apart.
+fn view_of(views: *const Views, slot: Slot) ?[]const f32 {
+    return switch (slot) {
+        inline else => |which| @field(views, @tagName(which)),
+    };
+}
+
+/// The nodes of the capture's index that name `block`, each compared with this block's buffer and
+/// recorded at its row's slot. A node this build keeps no buffer for, and one whose buffer holds
+/// another count of values than the file does, keep the empty slot they started with, which prints
+/// `missing`. The file's bytes are checked against `nodes/SHA256SUMS` by `node_values`: bytes that
+/// hash to something else stop the walk, naming the file, exactly as an edited residual file does.
+fn record_nodes(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    reference: *model_reference.Reference,
+    block: u64,
+    views: *const Views,
+    diffs: []?ops_compare.Diff,
+    refused: *Writer,
+) !void {
+    assert(diffs.len == reference.nodes.len); // one slot per row of the capture's index
+    for (reference.nodes, 0..) |node, at| {
+        const name: Node_name = node_name(node.name) orelse continue; // no block to place it in
+        if (name.block != block) continue; // another block's node, recorded on its own step
+        const slot: Slot = node_slot(
+            name.stem,
+            node_occurrence(reference, at, &name),
+        ) orelse continue; // this build computes no tensor of that name
+        const view: []const f32 = view_of(views, slot) orelse continue; // keeps no buffer for it
+        if (view.len != node.elements) continue; // the buffer holds another count than the file
+        // The widest node file is wider than the walk's residual scratch, so its own row is
+        // allocated here and freed before the next row is read.
+        const scratch: []f32 = try gpa.alloc(f32, @intCast(node.elements));
+        defer gpa.free(scratch);
+        assert(scratch.len == view.len); // the row read is exactly as wide as the buffer
+        reference.node_values(io, gpa, &node, scratch) catch |err| {
+            refused.print("forward: {s}: {t}\n", .{ reference.trace.name_of(), err }) catch {
+                return err;
+            };
+            // Flushed here, before the error leaves: a refusal line still in the buffer at that
+            // point is a line the terminal never sees.
+            refused.flush() catch return err;
+            return err;
+        };
+        diffs[at] = try ops_compare.compare(scratch, view);
+    }
 }
 
 /// The norm epsilon the fixture model of the test below declares: the value the reference model

@@ -168,6 +168,8 @@ test "the report of a two-block model: input, two layers, logits" {
             fixture_checkpoint(1, null, &[_]u32{ 100, 42 }, &[_]u32{ 7, 8 }, .differ),
         },
         &[_]Stage{}, // no PLE stage of its own in this fixture
+        &[_]model_reference.Node{}, // no node index of its own in this fixture
+        &[_]?ops_compare.Diff{},
         expected_row,
         expected_row,
         &refused,
@@ -222,6 +224,8 @@ test "the same report as one JSON object per line" {
             fixture_checkpoint(1, null, &[_]u32{ 100, 42 }, &[_]u32{ 7, 8 }, .differ),
         },
         &[_]Stage{}, // no PLE stage of its own in this fixture
+        &[_]model_reference.Node{}, // no node index of its own in this fixture
+        &[_]?ops_compare.Diff{},
         &given,
         &expected,
         &refused,
@@ -282,6 +286,8 @@ test "a capture file of the wrong size names the file it refused, and prints no 
             false,
             &[_]Checkpoint{fixture_checkpoint(0, null, &[_]u32{9}, &[_]u32{9}, .match)},
             &[_]Stage{}, // no PLE stage of its own in this fixture
+            &[_]model_reference.Node{}, // no node index of its own in this fixture
+            &[_]?ops_compare.Diff{},
             &given,
             &expected,
             &refused,
@@ -346,6 +352,8 @@ test "the report reaches a file, and a match writes nothing to the error channel
         false,
         &[_]Checkpoint{fixture_checkpoint(0, null, &[_]u32{9}, &[_]u32{9}, .match)},
         &[_]Stage{}, // no PLE stage of its own in this fixture
+        &[_]model_reference.Node{}, // no node index of its own in this fixture
+        &[_]?ops_compare.Diff{},
         &given,
         &expected,
         &refused_writer.interface,
@@ -430,6 +438,8 @@ test "a capture edited after it was opened is refused by name, after no report l
             false,
             &[_]Checkpoint{fixture_checkpoint(0, null, &[_]u32{9}, &[_]u32{9}, .match)},
             &[_]Stage{}, // no PLE stage of its own in this fixture
+            &[_]model_reference.Node{}, // no node index of its own in this fixture
+            &[_]?ops_compare.Diff{},
             &given,
             &expected,
             &refused_writer.interface,
@@ -582,6 +592,8 @@ fn write_report_with_allocator(allocator: std.mem.Allocator, tmp: *std.testing.T
             fixture_checkpoint(1, diffs[1], &[_]u32{ 100, 42 }, &[_]u32{ 7, 8 }, .differ),
         },
         &[_]Stage{}, // no PLE stage of its own in this fixture
+        &[_]model_reference.Node{}, // no node index of its own in this fixture
+        &[_]?ops_compare.Diff{},
         &given,
         &expected,
         &refused.writer,
@@ -874,6 +886,8 @@ test "a block's line carries its numbers, and a block this build skips says miss
             fixture_checkpoint(1, diffs[1], &[_]u32{ 100, 42 }, &[_]u32{ 42, 100 }, .reordered),
         },
         &[_]Stage{}, // no PLE stage of its own in this fixture
+        &[_]model_reference.Node{}, // no node index of its own in this fixture
+        &[_]?ops_compare.Diff{},
         &given,
         &expected_row,
         &refused,
@@ -907,6 +921,8 @@ test "a block's line carries its numbers, and a block this build skips says miss
             fixture_checkpoint(1, diffs[1], &[_]u32{ 100, 42 }, &[_]u32{ 42, 100 }, .reordered),
         },
         &[_]Stage{}, // no PLE stage of its own in this fixture
+        &[_]model_reference.Node{}, // no node index of its own in this fixture
+        &[_]?ops_compare.Diff{},
         &given,
         &expected_row,
         &refused,

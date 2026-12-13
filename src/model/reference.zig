@@ -58,10 +58,13 @@ const name_bytes_max: u64 = 64;
 /// 27 754 bytes. Units: bytes.
 const checksum_list_bytes_max: u64 = 32_768;
 
-/// The directory the capture's named nodes live in, and the two lists that describe them: the index
-/// in the order the graph computed them, and the digest list of the directory itself.
+/// The directory the capture's named nodes live in.
 pub const node_dir_name: []const u8 = "nodes";
+
+/// The list of `nodes/`'s files, in the order the graph computed them.
 pub const node_index_name: []const u8 = "nodes/index.tsv";
+
+/// The digest list of the `nodes/` directory itself, flat inside it like the top level's.
 pub const node_checksum_list_name: []const u8 = "nodes/SHA256SUMS";
 
 /// Bytes the node index is read up to. The real capture's index is 106 rows of at most 44
@@ -463,13 +466,14 @@ fn is_digest_hex(text: []const u8) bool {
     return true;
 }
 
-/// The digest list of a directory, read whole and checked row by row. `dir` is the caller's, and
-/// stays open for every read that follows.
-/// The rows of `nodes/index.tsv`, in the file's own order: `name<TAB>type<TAB>elements`, then the
-/// tensor's remaining shape fields, which the element count already holds the product of. A row of
-/// a type other than f32 is refused rather than skipped, so a capture that starts holding a node of
+/// The rows of `nodes/index.tsv`, in the file's own order: `name<TAB>type<TAB>ne0<TAB>ne1<TAB>
+/// ne2<TAB>ne3`, so a row's value count is the product of its four shape fields. A row of a type
+/// other than f32 is refused rather than skipped, so a capture that starts holding a node of
 /// another type stops the walk rather than silently dropping a line.
-pub fn parse_index(gpa: std.mem.Allocator, text: []const u8) (Error || std.mem.Allocator.Error)![]Node {
+pub fn parse_index(
+    gpa: std.mem.Allocator,
+    text: []const u8,
+) (std.mem.Allocator.Error || error{BadIndexList})![]Node {
     var rows: std.ArrayList(Node) = .empty;
     errdefer rows.deinit(gpa);
     var rest: []const u8 = text;
@@ -479,38 +483,65 @@ pub fn parse_index(gpa: std.mem.Allocator, text: []const u8) (Error || std.mem.A
         rest = if (cut == rest.len) "" else rest[cut + 1 ..];
         if (line.len == 0) continue; // the closing newline
         const fields: [index_row_fields][]const u8 = split_fields(line) orelse {
-            return error.BadIndexList; // a row is name, type and element count at least
+            return error.BadIndexList; // a row names its file, its type and its shape
         };
-        if (std.mem.indexOfScalar(u8, fields[0], '/') != null) return error.BadIndexList; // a row names a file of nodes/
+        if (std.mem.indexOfScalar(u8, fields[0], '/') != null) {
+            return error.BadIndexList; // a row names one file of `nodes/`, never a path
+        }
         if (!std.mem.eql(u8, fields[1], node_type_f32)) return error.BadIndexList; // no other type
-        const elements: u64 = std.fmt.parseInt(u64, fields[2], 10) catch {
-            return error.BadIndexList; // the count is a decimal number of values
-        };
+        var elements: u64 = 1;
+        for (fields[name_fields..]) |extent| {
+            const side: u64 = std.fmt.parseInt(u64, extent, 10) catch {
+                return error.BadIndexList; // a shape field is a decimal number of values
+            };
+            elements = std.math.mul(u64, elements, side) catch {
+                return error.BadIndexList; // a shape whose product wraps names no file
+            };
+        }
         if (elements == 0) return error.BadIndexList; // a node file of no values holds no row
+        if (elements > std.math.maxInt(u64) / f32_bytes) {
+            return error.BadIndexList; // its byte count would not fit a length
+        }
         try rows.append(gpa, .{ .name = fields[0], .elements = elements });
     }
-    return rows.items;
+    // The caller frees what this returns as one block of exactly one row per line, so the list
+    // hands over its storage rather than a view of a longer allocation.
+    return rows.toOwnedSlice(gpa);
 }
 
-/// Fields of an index row that carry a value: the name, the type and the element count. The three
-/// shape fields after the count are the tensor's `ne1`, `ne2` and `ne3`, which the count already
-/// holds the product of.
-const index_row_fields: u64 = 3;
+/// Fields of an index row before the shape: the name and the ggml type.
+const name_fields: u64 = 2;
 
-/// The first `index_row_fields` TAB-separated fields of an index row, or null when the row has
-/// fewer. The name and the type may not be empty; the count is parsed by the caller.
+/// Shape fields of an index row, as the capture's own record of a tensor spells it: `ne0 ne1 ne2
+/// ne3`, the first varying fastest.
+const shape_fields: u64 = 4;
+
+/// Fields of an index row: the name, the ggml type, and the tensor's four shape fields, whose
+/// product is the file's value count.
+const index_row_fields: u64 = name_fields + shape_fields;
+
+/// The `index_row_fields` TAB-separated fields of an index row, or null when the row has fewer,
+/// has an empty field, or holds a further tab past the last field. The last field runs to the end
+/// of the row, which is why a row of six fields carries five tabs.
 fn split_fields(line: []const u8) ?[index_row_fields][]const u8 {
     var fields: [index_row_fields][]const u8 = undefined;
     var rest: []const u8 = line;
-    for (&fields) |*field| {
-        const cut: u64 = std.mem.indexOfScalar(u8, rest, '\t') orelse return null;
-        field.* = rest[0..cut];
+    for (fields[0 .. index_row_fields - 1]) |*field| {
+        const cut: u64 = std.mem.indexOfScalar(u8, rest, '\t') orelse return null; // one short
+        field.* = rest[0..cut]; // of the tabs a full row holds
         rest = rest[cut + 1 ..];
     }
-    if (fields[0].len == 0 or fields[1].len == 0 or fields[2].len == 0) return null;
+    fields[index_row_fields - 1] = rest; // the last field has no tab after it
+    if (std.mem.indexOfScalar(u8, rest, '\t') != null) return null; // a seventh field
+    for (fields) |field| {
+        if (field.len == 0) return null; // an empty field names no file, type or extent
+    }
     return fields;
 }
 
+/// The digest list of a directory, read whole and checked row by row. `dir` is the caller's, and
+/// stays open for every read that follows. A capture with a `nodes/` directory is read with its two
+/// node lists too: the index of the nodes and that directory's own digest list.
 pub fn open(io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir) ReadError!Reference {
     var reference: Reference = .{ .dir = dir, .sums = undefined };
     reference.sums = dir.readFileAlloc(
@@ -568,7 +599,7 @@ pub fn open(io: std.Io, gpa: std.mem.Allocator, dir: std.Io.Dir) ReadError!Refer
     assert(@as(u64, reference.node_sums.len) <= checksum_list_bytes_max); // the same bound again
     reference.nodes = parse_index(gpa, reference.index) catch |err| switch (err) {
         error.OutOfMemory => return err, // the allocator refused, no file is at fault
-        else => return reference.refuse(node_index_name, err), // the row that stopped the parse
+        error.BadIndexList => return reference.refuse(node_index_name, error.BadIndexList),
     };
     assert((reference.nodes.len == 0) == (reference.index.len == 0)); // no index, no rows
     return reference;

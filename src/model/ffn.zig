@@ -87,6 +87,7 @@ pub const Buffers = struct {
     shared_act: []f32,
     input_row: []f32, // scratch for one matvec's quantized input row, four bytes an element
     out: []f32, // the FFN's `embd` answers
+    moe_out: []f32, // `out` before the shared expert was added: `ffn_moe_out` of the capture
 
     /// Carve these buffers out of `memory`, in the order the fields are declared. The result
     /// borrows `memory`, which the caller owns and keeps alive for as long as the views are read.
@@ -114,11 +115,14 @@ pub const Buffers = struct {
             .shared_act = cursor.take(s.shared_ff),
             .input_row = cursor.take(s.row_elements),
             .out = cursor.take(s.embd),
+            .moe_out = cursor.take(s.embd),
         };
         assert(cursor.at == @as(u64, memory.len)); // postcondition: the carve used the whole run
-        const lengths: [3]u64 = .{
+        assert(@as(u64, b.moe_out.len) == s.embd); // the saved sum is one value per stream
+        const lengths: [4]u64 = .{
             @intCast(b.logits.len),
             @intCast(b.out.len),
+            @intCast(b.moe_out.len),
             @intCast(b.input_row.len),
         };
         for (lengths) |len| {
@@ -139,10 +143,11 @@ fn parts_of(s: *const Shape) [part_count]u64 {
         s.shared_ff, s.shared_ff, s.shared_ff, // the shared expert's gate, up, activation
         s.row_elements, // one matvec's quantized input row
         s.embd, // the FFN's answer
+        s.embd, // the routed sum before the shared expert was added
     };
 }
 
-const part_count: u64 = 14;
+const part_count: u64 = 15;
 
 /// The cursor `from_slice` hands the run out with; the pattern of `delta_net.zig`.
 const Cursor = struct {
@@ -201,6 +206,8 @@ pub fn step(
         }
     }
     assert(summed_experts == s.used); // every kept expert, and no other, reached the sum
+    assert(@as(u64, b.moe_out.len) == @as(u64, b.out.len)); // the saved row is the whole sum
+    @memcpy(b.moe_out, b.out); // the sum the routed experts left, before the shared one is added
     try shared_expert(b, s, ffn, input);
     for (b.out, b.down) |*sum, answer| sum.* += b.shared_gate[0] * answer;
     assert(@as(u64, b.out.len) == s.embd); // postcondition: the answer is one value per stream
@@ -430,8 +437,8 @@ comptime {
     assert(three.embd == 2 and three.expert_count == 4 and three.used == 3);
     assert(three.expert_ff == 3 and three.shared_ff == 2);
     assert(three.row_elements == 3); // the widest row read: an expert's down rows, 3 wide
-    assert(three.total_elements == 35);
-    assert(two.total_elements == 34 and four.total_elements == 36 and zero.total_elements == 32);
+    assert(three.total_elements == 37);
+    assert(two.total_elements == 36 and four.total_elements == 38 and zero.total_elements == 34);
     // The offsets `one_expert` prices, for the stacks of the tables above.
     assert(3 * three.expert_ff == 9); // expert 3, the last, starts at gate row 9 of 12
     assert(3 * three.embd == 6); // and at down row 6 of 8
@@ -450,7 +457,7 @@ test "the counts of the small model come from the config and the derived widths"
     try std.testing.expectEqual(@as(u64, 640), real.expert_ff);
     // The widest row read is a gate row: as wide as the token it is projected from.
     try std.testing.expectEqual(@as(u64, 2560), real.row_elements);
-    try std.testing.expectEqual(@as(u64, 12_556), real.total_elements);
+    try std.testing.expectEqual(@as(u64, 15_116), real.total_elements);
 }
 
 const real_config: model_config.Config = blk: {
