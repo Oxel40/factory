@@ -167,7 +167,7 @@ forward_check() {
 		printf '### Real model: `app forward --check` (advisory)\n\n```\n'
 		[ "$status" -eq 0 ] || printf 'exit status %s\n' "$status"
 		jq -r 'select(.checkpoint != "ffn" and (.missing | not))
-			| "\(.stage // .checkpoint)\(if .layer == null then "" else " \(.layer)" end) max_abs \(.max_abs) rel_l2 \(.rel_l2)"' \
+			| "\(.stage // .node // .checkpoint)\(if .layer == null then "" else " \(.layer)" end) max_abs \(.max_abs) rel_l2 \(.rel_l2)"' \
 			"$work/forward.records"
 		jq -s -r '[.[] | select(.checkpoint == "ffn")] |
 			"routes: \(length), matching the capture in order: \([.[] |

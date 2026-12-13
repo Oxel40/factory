@@ -2951,44 +2951,85 @@ asked for this split.
 - Each file holds one concern, and no function in either is over 55 lines.
 - The test count does not drop, and every gate passes.
 
-## T-156: Find and fix where block 1 leaves the tolerance
+## T-156: Compare every node of blocks 0 and 1 with the capture
 status: blocked
 
 Milestone M3. T-103 measured layer 0 at `rel_l2` 8e-8 and every PLE stage of block 1 at rounding
 size, but layer 1 at 1.19e-3 and layer 2 at 3.3e-3, over the M3 tolerance of `1e-3`
-(`fitness/holistic/m3/README.md`). Block 0 runs the same code and matches, so the cause is
-something only block 1 exercises. One lead, not a finding: block 1 reads weight formats block 0
-does not (`attn_qkv` Q5_K, `attn_gate` Q6_K, `ffn_down_exps` Q2_0, `ffn_gate_exps` and
-`ffn_up_exps` IQ2_S, `ffn_gate_shexp` IQ4_XS, `ffn_up_shexp` Q4_K; the README lists block 0's).
-
-The reference now holds every named node of blocks 0 and 1 in `nodes/`, in the order llama.cpp's
-graph computed them (the README lists them: the hyper-connection mixes, every delta-net stage, the
-combine, the router, the routed and shared experts, `ffn_out`).
+(`fitness/holistic/m3/README.md`). The reference holds every named node of blocks 0 and 1 in
+`nodes/`, in the order llama.cpp's graph computed them (the README lists them). This task builds
+the instrument that compares them; T-158 finds and fixes the cause with it (humans, 2026-12-13:
+the first attempt built the instrument in 5 rounds and never reached a fix, so the task is split).
 
 1. Make `app forward --check` compare each node of `nodes/` that the walk computes with its file,
-   one line per node and in `--json`, in the capture's order, each file checked against
-   `nodes/SHA256SUMS` (a list of its own: the top one stays flat). A node the walk has no buffer for
-   prints `missing`; the plan says which and why.
-2. Find the first node of block 1 that is over `rel_l2 <= 1e-3` while the nodes it reads are within
-   it, and fix the code that computes it. This task may change any merged code under `src/` the
-   cause is in (`ops`, `quant`, `model`), with a unit test or golden case that fails before the
-   fix and passes after.
-3. If the cause is a weight format's matvec or dot product, say in the plan which of the formats
-   the model uses the goldens cover at the model's row lengths, and add a case for any that the
-   cause shows to be uncovered.
+   one line per node and in `--json` (`"node"`), in the capture's order, each file checked against
+   `nodes/SHA256SUMS` (a list of its own: the top one stays flat). A node the walk has no buffer
+   for prints `missing`; the plan says which and why.
+2. A reference the reader refuses prints the file and the error before the exit status 1: today a
+   digest list with a path in it, or one over 32 KiB, exits 1 with no output at all.
 
 ### Acceptance
-- **`app forward --check` reports layers 0, 1 and 2 within the tolerance**, every PLE stage within
-  it, and the routes of blocks 0, 1 and 2 `match`. Paste the node lines of block 1 before the fix
-  and after it, and the whole output after.
-- The plan names the cause in one sentence, and the test that pins it.
-- A reference the reader refuses prints the file and the error before the exit status 1: today a
-  digest list with a path in it, or one over 32 KiB, exits 1 with no output at all (2026-12-12).
-- If every node of block 1 is within the tolerance and layer 1 still is not, or the first node
-  over it computes what ggml computes on its inputs, answer `NEEDS_GUIDANCE` with the node table.
+- `app forward --check` prints a line for each of the 106 nodes, compared or `missing`, and layers
+  0 to 2, the PLE stages and the routes of blocks 0 to 2 as before. Layers 1 and 2 are reported,
+  not judged. Paste the node lines of blocks 0 and 1.
+- A refused reference (a digest list over 32 KiB, a digest list naming a path, an empty
+  `nodes/index.tsv`) prints one line naming the file and the error, and exits 1; a test covers each.
+- No invalid capture reaches an assertion: every refusal is an error with a test.
+
+## T-159: Move the tests of `src/model/reference.zig` into their own file
+status: todo
+
+A refactoring task, with no change in behaviour. `src/model/reference.zig` is the top refactor
+hotspot with no split task (4 of the last 20 tasks, about 1,000 lines changed, complexity 71,
+coupled with `src/cli/forward.zig` in 4 tasks), and T-156 adds the node reader to it: about 350
+lines of readers sit above about 660 lines of tests and capture fixtures. Move the tests and
+their fixtures to `src/model/reference_test.zig`, as T-108 did for the config, registered in
+`src/model.zig` (T-157's retro, proposal 3).
+
+### Acceptance
+- No behaviour change: on the real model, `app forward --check` prints the same bytes before and
+  after. The plan pastes `cmp` of both.
+- `src/model/reference.zig` holds no `test` block and no fixture; the test count does not drop, and
+  every gate passes.
+
+## T-158: Match ggml bit for bit where block 1 drifts
+status: todo
+
+Milestone M3. T-156's node table (humans read it on 2026-12-13, from T-156's branch) shows block 0
+almost bit-exact: every matvec node equals the capture exactly, and the only nodes off, by about
+1e-7, are the elementwise ones: `conv_output_silu`, `q_conv`/`k_conv`, `gate`, `new_state`,
+`final_output`, `hc_combine`, `hc_norm`, `ffn_swiglu`. In block 1 the error grows by matvecs that
+round their input first: `hc_norm-1` is 1.1e-7 off and `hc_gate-1` (a BF16 matvec, its input
+rounded to bf16) 8.3e-6; `hc_mixed-1` is 2.4e-6 off and the shared expert's `ffn_gate-1` (IQ4_XS,
+its input quantized to Q8_K) 3.2e-4; `ffn_moe_out-1` 3.4e-3. A tiny difference in a matvec's input
+flips the rounding of some of its elements to the next quantization step, so each such matvec
+multiplies the error. The humans' reading, to be checked, not assumed: the ops are right and the
+seeds are the cause. The product's silu (`src/ops/hyper.zig`, `src/ops/swiglu.zig`) and softmaxes
+(`src/ops/router.zig`, `src/ops/attention.zig`) use Zig's `@exp`, where ggml's x86-64 baseline
+build takes `ggml_v_expf` and `ggml_v_silu` (`ggml-cpu/vec.h`), and a norm may sum in another
+order than ggml's.
+
+1. **Prove the ops.** For each op of block 1 whose output node is off while it computes on
+   quantized input (`hc_gate-1`, `ffn_moe_logits-1`, the shared expert's `ffn_gate-1` and
+   `ffn_up-1`, and the routed experts), run the product's op on the capture's own input node and
+   compare with the capture's output node. Equal bits mean the op is right. An op that is not equal
+   on the capture's own input is a bug: fix it, with a test that fails before.
+2. **Remove the seeds.** Port `ggml_v_expf` and `ggml_v_silu` (the SSE2 path the capture's build
+   takes; see `tests/golden/gen/run.sh` for the flags), and use them wherever the capture's graph
+   does. Make each norm sum the way ggml's does. Each change gets a unit test against values the
+   plan computes from ggml's code.
+3. Keep `ops/exp.zig`'s `expf`, the scalar `libm` port, where the graph calls `expf`.
+
+### Acceptance
+- **Every compared node of block 0 equals the capture bit for bit (`max_abs 0e0`)**, and
+  `app forward --check` reports layers 0, 1 and 2 within `rel_l2 <= 1e-3`. Paste the node lines of
+  blocks 0 and 1 before and after.
+- The plan's step 1 table: each op, its input node, and `max_abs` on the capture's own input.
+- If every op is bit-exact on the capture's own input and a node of block 0 still is not, or layers
+  1 and 2 stay over the tolerance with block 0 exact, answer `NEEDS_GUIDANCE` with the node table.
 
 ## T-139: `app forward` runs every layer: the attention mixer in the walk
-status: in-progress
+status: todo
 
 Milestone M3. Wire T-104's attention mixer into the layer (T-102) and into `app forward`'s
 walk, so every layer of the model runs for one token at position 0. Keep the KV cache in the
