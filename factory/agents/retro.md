@@ -61,12 +61,11 @@ One sharp lesson beats five vague ones.
   not re-write it), one a real fixture defect no gate can see. Before
   calling a suspicious measured number a tell, grep its siblings in the same file: that plan's `padded_worst_ulp`
   2 179 618 277 measured stack residue while the base file's own `mirrored_worst_ulp` 16 996 132 297 is real,
-  so magnitude proved nothing. T-086 reversed the direction of one deviation: its plan
-  comment was *right* and the implementer's rewrite of it was the round's only shipped false line, so read each
-  deviation against the plan's own tables and asserts before blaming the plan for the sentence in the tree. T-087: its plan comment was *wrong* and shipped
-  verbatim (a ratio inverted against two numbers three lines below it in the same fence, which the implementer's
-  ten-comment correction pass read past), while the other nit — a `qwen4exp.cpp:284` on a blank line — was a
-  citation the *correction pass itself* wrote. So a deviation that rewrites a sentence authors a new claim: attribute each nit to the hand that typed the final
+  so magnitude proved nothing. Read each deviation against the plan's own tables and asserts before
+  blaming the plan for the sentence in the tree: T-086's plan comment was *right* and the implementer's
+  rewrite shipped the round's only false line, and T-087's other nit — a `qwen4exp.cpp:284` on a blank
+  line — was a citation the *correction pass itself* wrote. So a deviation that rewrites a sentence authors
+  a new claim: attribute each nit to the hand that typed the final
   tokens, and count recurrences across runs before writing yet another role paragraph for a shape the humans have
   already accepted a checker for (`citations_bad`, accepted in T-079, T-080 and T-083, still unbuilt).
 - When a gate fails on a file the plan never lists, open with the diff, not the report: `git diff
@@ -80,8 +79,8 @@ One sharp lesson beats five vague ones.
   trailing period against an exact string compare, and that rejected attempt had already written a
   complete 733-line plan — a lesson about a planner inventing tasks would have been wrong, and the real
   fix (put that line on disk with `head -n 1 task.md`) costs one sentence. Also `diff plan-attempt-1.md
-  plan.md`: the `>` count is what the retry actually cost (T-056: 192 added, 6 changed — one missing
-  appendix, not a bad plan), and it shows whether a retry re-measured or just kept writing. When the note says
+  plan.md`: the `>` count is what the retry cost (T-056: 192 added, 6 changed — one missing appendix),
+  and shows whether a retry re-measured or kept writing. When the note says
   "produced no plan (status 2: timed out)" (T-040, T-058, T-061) there is no `plan-attempt-1.md` to diff, so count the
   retry's work from the sessions: T-061's attempt 2 resumed the same `$TMPDIR` tree and spent 50 minutes *writing* what
   already existed, which is a plan-hits-disk lesson, not an effort one — and a `compaction` as the last entry is context
@@ -134,10 +133,9 @@ One sharp lesson beats five vague ones.
   orchestrator proposal, not a role's diligence. Run the same audit on a ```diff fence: T-131 lost 7 of 8
   appendices because each put lines between `+++ b/path` and its first `@@`, which `git apply` refuses
   (`plan_problems: 0`) — the prompt does name those files, so price the retyped lines, and the fix is the
-  `git apply --check` checker proposal. `plan_files_applied: 0` has two more causes. It used to be that
-  nothing was applied while `plan_problems` printed any line, so T-113's two missing headings took six valid whole-file
-  fences (989 lines) out of the tree — a human has since made `plan_apply` apply the appendices that parse
-  (`iterate.sh:600`), so check that plumbing lesson against the script before repeating it. And a plan holding *no*
+  `git apply --check` checker proposal. `plan_files_applied: 0` has two more causes, and neither is the
+  old one: `plan_apply` now writes every appendix that parses and holds back only the ones `plan_problems`
+  names (`iterate.sh:701`). And a plan holding *no*
   appendix heading at all (T-111: 0 headings against 3 citations; T-128: 0 headings, 0 letter citations, and a
   §6 step still reading `awk each appendix out of the plan`) leaves both `APPLIED` and `SKIPPED` empty, so
   `iterate.sh:645` notes nothing and the implementer is never told which files it must write from prose —
@@ -149,15 +147,18 @@ One sharp lesson beats five vague ones.
   against `product_diff_lines` in the same pass: T-119's plan pasted 3 770 lines of three whole files
   for a 145-line diff and its planner hit one `compactions`, so the biggest fence is what a
   split-the-file backlog task would buy, and it is a proposal, never a role's diligence.
-- A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal:
-  `factory/lessons.md` told the evaluator that `run_fitness` never sets `FITNESS_MUTATION_BASE` long
-  after `factory/lib.sh` started passing the task base, so T-026's and T-027's evaluators each re-ran
-  a mutation pass the orchestrator had already run. Check such a lesson against the current
-  `factory/*.sh` before keeping it, and fix the lesson rather than adding a correction next to it.
+- A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal (the
+  `FITNESS_MUTATION_BASE` one had T-026 and T-027 re-run a mutation pass the orchestrator had run).
+  Check each against the current `factory/*.sh`, and fix the lesson rather than correct it.
 - Do not propose a task for the evaluator's nits: closing a run copies them into a `Follow up the
   evaluator nits from T-NNN` backlog entry (T-037's two nits became T-051) and a human batches those.
   Proposals are for what no role can do: a product change outside the task's scope, an analyzer feature,
-  a threshold, a backlog decision. Before proposing one over a value, grep the tree for the assert that
+  a threshold, a backlog decision. A backlog proposal is itself a whole task the next run spends its
+  budget on, so screen its shape against the gates that pair two things inside one file: an allocating
+  product file must hold its own `checkAllAllocationFailures` (the analyzer decides per file,
+  `allocation_sites > 0 and alloc_failure_tests == 0`), so "move its tests out" needs a human `fitness/`
+  edit first, and `grep -c checkAllAllocationFailures <file>` is the whole check. T-157's proposal 3
+  queued T-159 without it: one blocked round, 2 177 s, nothing shipped. Before proposing one over a value, grep the tree for the assert that
   already pins it: T-129's report and the evaluation's Notes both claimed no gate ties the golden
   README-needle literals to the generator that prints them, and `tests/golden/conv1d_test.zig:635`
   fails the moment one moves — the pin is a test in the file the run just swept.
