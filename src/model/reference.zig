@@ -1260,3 +1260,239 @@ test "every allocation of a routing read is reported, and none of them leaks" {
         .{&tmp},
     );
 }
+
+// --- A capture that recorded the nodes its graph computed -------------------------------------
+
+/// Test helper: the two lists of `nodes/` and one node file. `index` is the whole body of
+/// `nodes/index.tsv`, `node_sums` the whole body of `nodes/SHA256SUMS`, and `node_bytes` the file
+/// `nodes/<bare>` -- which that list is written for, or against, as the test below wants it.
+fn write_nodes(
+    io: std.Io,
+    tmp: *std.testing.TmpDir,
+    index: []const u8,
+    node_sums: []const u8,
+    bare: []const u8,
+    node_bytes: []const u8,
+) !void {
+    assert(@as(u64, node_bytes.len) > 0); // a node file of no values holds no row
+    assert(bare.len > 0); // a list row names a file, not the directory
+    try tmp.dir.createDirPath(io, node_dir_name);
+    try tmp.dir.writeFile(io, .{ .sub_path = node_index_name, .data = index });
+    try tmp.dir.writeFile(io, .{ .sub_path = node_checksum_list_name, .data = node_sums });
+    var buffer: [node_path_bytes_max]u8 = undefined;
+    const sub_path: []const u8 = std.fmt.bufPrint(
+        &buffer,
+        "{s}/{s}",
+        .{ node_dir_name, bare },
+    ) catch unreachable; // the bound above prices the longest name the index holds
+    try tmp.dir.writeFile(io, .{ .sub_path = sub_path, .data = node_bytes });
+}
+
+/// Test helper: one row of a digest list body -- the digest of `bytes`, two spaces, `./<bare>` --
+/// written into `into` at `at`, which the call moves past the row.
+fn append_sum(row: []u8, into: []u8, at: *u64, bare: []const u8, bytes: []const u8) void {
+    var digest: [Sha256.digest_length]u8 = undefined;
+    Sha256.hash(bytes, &digest, .{});
+    const text: []const u8 = std.fmt.bufPrint(
+        row,
+        "{x}  ./{s}\n",
+        .{ digest, bare },
+    ) catch unreachable; // the names below are shorter than the row buffer
+    assert(std.mem.count(u8, text, " ") == 2); // a digest row leaves two spaces before the path
+    assert(at.* + text.len <= into.len); // the list body fits the buffer the test declares
+    @memcpy(into[at.*..][0..text.len], text);
+    at.* += text.len;
+}
+
+/// Test helper: one row of `nodes/index.tsv` -- the file's name, the ggml type `f32`, and the four
+/// shape extents the graph wrote the tensor with -- written into `into` at `at`.
+fn append_index(row: []u8, into: []u8, at: *u64, bare: []const u8, extent: u64) void {
+    const text: []const u8 = std.fmt.bufPrint(
+        row,
+        "{s}\t{s}\t{d}\t1\t1\t1\n",
+        .{ bare, node_type_f32, extent },
+    ) catch unreachable; // a name of this length and four small extents
+    assert(std.mem.count(u8, text, "\t") == 5); // a row of six fields carries five tabs
+    assert(at.* + text.len <= into.len); // the index body fits the buffer the test declares
+    @memcpy(into[at.*..][0..text.len], text);
+    at.* += text.len;
+}
+
+/// The fixture's four node values.
+const fixture_nodes = [_]f32{ 5, 6, 7, 8 };
+
+/// Test helper: `values` as the file bytes ggml writes: little-endian f32, into `buffer`.
+fn node_file_bytes(buffer: []u8, values: []const f32) []const u8 {
+    assert(@as(u64, buffer.len) == values.len * f32_bytes); // one value per four bytes
+    for (values, 0..) |value, at| {
+        std.mem.writeInt(u32, buffer[@intCast(at * 4)..][0..4], @bitCast(value), .little);
+    }
+    assert(buffer[7] == 0x40); // 6.0's last byte, so a loop that stopped early fails here
+    return buffer;
+}
+
+test "the capture's node index is read as one row per line, in the file's own order" {
+    // Two rows of the shape the capture's own record spells. The second row's value count is the
+    // product of its four extents, not the first of them.
+    const index: []const u8 =
+        "0000-hc_norm-0.bin\tf32\t1280\t1\t1\t1\n" ++
+        "0026-hc_norm-0.bin\tf32\t1280\t8\t1\t1\n";
+    const rows: []Node = try parse_index(std.testing.allocator, index);
+    defer std.testing.allocator.free(rows); // the reader hands over a block of its own
+    try std.testing.expectEqual(@as(u64, 2), rows.len);
+    try std.testing.expectEqualStrings("0000-hc_norm-0.bin", rows[0].name);
+    try std.testing.expectEqual(@as(u64, 1280), rows[0].elements);
+    try std.testing.expectEqualStrings("0026-hc_norm-0.bin", rows[1].name);
+    try std.testing.expectEqual(@as(u64, 10240), rows[1].elements);
+
+    // Two rows at a bound, each one step inside it: a value count whose byte count is the largest
+    // a length holds (the floor of `maxInt(u64)` over four), and a name whose path under `nodes/`
+    // fills the node reader's buffer exactly (5 + 1 + 58).
+    const bounds: []const u8 =
+        "0000-hc_norm-0.bin\tf32\t3\t1537228672809129301\t1\t1\n" ++
+        "0000-shared_expert_gate_sigmoid_shared_expert_gate_x-0.bin\tf32\t1\t1\t1\t1\n"; // 58
+    const wide: []Node = try parse_index(std.testing.allocator, bounds);
+    defer std.testing.allocator.free(wide);
+    try std.testing.expectEqual(@as(u64, 2), wide.len);
+    try std.testing.expectEqual(@as(u64, 4611686018427387903), wide[0].elements);
+    try std.testing.expectEqual(@as(u64, 58), wide[1].name.len);
+}
+
+test "an index row that names no element count, or a type other than f32, is refused" {
+    // Each row is a shape a reader of another tool hands over. None of them names a file this
+    // reader could size, so the whole index is refused rather than the row dropped: a walk that
+    // silently printed one line short would report a capture it never compared.
+    const bad = [_][]const u8{
+        "0000-hc_norm-0.bin\tf32\t1280\t1\t1\n", // five fields: one shape extent is missing
+        "0000-hc_norm-0.bin\tf32\t1280\t1\t1\t1\t2\n", // a seventh field past the shape
+        "0000-hc_norm-0.bin\tf16\t1280\t1\t1\t1\n", // a node of another type
+        "0000-hc_norm-0.bin\tf32\t1280\tq\t1\t1\n", // a shape field that is no number
+        "0000-hc_norm-0.bin\tf32\t1280\t\t1\t1\n", // an empty field names no extent
+        "0000-hc_norm-0.bin\tf32\t0\t1\t1\t1\n", // a row of no values holds no file
+        "nodes/0000-hc_norm-0.bin\tf32\t1280\t1\t1\t1\n", // a path, not a name of `nodes/`
+        "0000-hc_norm-0.bin\tf32\t4\t1\t1\t1152921504606846976\n", // a byte count no length holds
+        "\tf32\t1280\t1\t1\t1\n", // a field of no bytes names no file
+    };
+    for (bad) |line| {
+        if (parse_index(std.testing.allocator, line)) |rows| {
+            std.testing.allocator.free(rows);
+            std.debug.print("index row accepted: {s}\n", .{line});
+            return error.TheRowWasAccepted;
+        } else |err| {
+            if (err != error.BadIndexList) { // the index says no, and says it this way
+                std.debug.print("index row refused another way: {s}: {t}\n", .{ line, err });
+                return error.WrongRefusalReason;
+            }
+        }
+    }
+}
+
+test "a node file is read whole, and one that does not match its list is refused by name" {
+    // One capture, four index rows: a node its list records correctly, one whose recorded digest
+    // is of other bytes, one whose file holds fewer values than its row counts, and one the node
+    // list holds no row for. That last name is in the capture's top-level list, where a node read
+    // has no business looking: each list is flat and covers its own directory only.
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+
+    var good_bytes: [fixture_nodes.len * f32_bytes]u8 = undefined;
+    const good: []const u8 = node_file_bytes(&good_bytes, &fixture_nodes);
+    var other_bytes: [fixture_nodes.len * f32_bytes]u8 = undefined;
+    const other: []const u8 = node_file_bytes(&other_bytes, &fixture_residual); // 1 2 3 4
+    var short_bytes: [2 * f32_bytes]u8 = undefined; // two values where the row counts four
+    const short: []const u8 = node_file_bytes(&short_bytes, fixture_nodes[0..2]);
+    var top_bytes: [fixture_residual.len * f32_bytes]u8 = undefined;
+    @memcpy(&top_bytes, &fixture_bytes()); // the capture's first checkpoint, unchanged
+
+    var row: [256]u8 = undefined; // one list row at a time
+    var index_body: [1024]u8 = undefined;
+    var node_body: [1024]u8 = undefined;
+    var top_body: [1024]u8 = undefined;
+    var index_at: u64 = 0; // units: bytes of each body written so far
+    var node_at: u64 = 0;
+    var top_at: u64 = 0;
+    // Every name of this capture's `nodes/`, in the order the index lists them.
+    const names: [4][]const u8 = .{
+        "0000-hc_norm-0.bin",
+        "0001-hc_gate-0.bin",
+        "0002-hc_mixed-0.bin",
+        "0077-hc_down-0.bin",
+    };
+    for (names) |name| append_index(&row, &index_body, &index_at, name, fixture_nodes.len);
+    append_sum(&row, &node_body, &node_at, names[0], good);
+    append_sum(&row, &node_body, &node_at, names[1], other); // not the bytes of that file
+    append_sum(&row, &node_body, &node_at, names[2], short);
+    // The node list holds no row for the last name, and no row for anything else.
+    assert(std.mem.indexOf(u8, node_body[0..node_at], names[3]) == null);
+
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    // The files: the first and last hold `good`, the second holds it under a digest of `other`, and
+    // the third is short of the four values its index row counts.
+    try write_nodes(io, &tmp, index_body[0..index_at], node_body[0..node_at], names[0], good);
+    try tmp.dir.writeFile(io, .{ .sub_path = "nodes/0001-hc_gate-0.bin", .data = good });
+    try tmp.dir.writeFile(io, .{ .sub_path = "nodes/0002-hc_mixed-0.bin", .data = short });
+    try tmp.dir.writeFile(io, .{ .sub_path = "nodes/0077-hc_down-0.bin", .data = good });
+
+    append_sum(&row, &top_body, &top_at, residual_first_name, &top_bytes);
+    append_sum(&row, &top_body, &top_at, token_list_name, "7\n");
+    append_sum(&row, &top_body, &top_at, names[3], good); // the node's right digest, wrong list
+    try tmp.dir.writeFile(io, .{ .sub_path = residual_first_name, .data = &top_bytes });
+    try tmp.dir.writeFile(io, .{ .sub_path = token_list_name, .data = "7\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = checksum_list_name, .data = top_body[0..top_at] });
+
+    const dir: std.Io.Dir = try tmp.dir.openDir(io, ".", .{});
+    var reference: Reference = try open(io, alloc, dir);
+    defer reference.deinit(alloc);
+    try std.testing.expectEqual(@as(u64, 4), reference.nodes.len); // one row per index line
+
+    var values: [fixture_nodes.len]f32 = @splat(0);
+    try reference.node_values(io, alloc, &reference.nodes[0], &values);
+    try std.testing.expectEqualSlices(f32, &fixture_nodes, &values);
+
+    try std.testing.expectError(
+        error.ChecksumMismatch,
+        reference.node_values(io, alloc, &reference.nodes[1], &values),
+    );
+    try std.testing.expectEqualStrings("nodes/0001-hc_gate-0.bin", reference.trace.name_of());
+    try std.testing.expectError(
+        error.SizeMismatch,
+        reference.node_values(io, alloc, &reference.nodes[2], &values),
+    );
+    try std.testing.expectEqualStrings("nodes/0002-hc_mixed-0.bin", reference.trace.name_of());
+    try std.testing.expectError(
+        error.MissingChecksum,
+        reference.node_values(io, alloc, &reference.nodes[3], &values),
+    );
+    // The list of `nodes/` records a file by bare name, so that is the name it refuses by.
+    try std.testing.expectEqualStrings("0077-hc_down-0.bin", reference.trace.name_of());
+    var residual: [fixture_residual.len]f32 = @splat(0);
+    try reference.residual(io, alloc, residual_first_name, &residual); // the top-level list reads
+    try std.testing.expectEqualSlices(f32, &fixture_residual, &residual);
+}
+
+test "a capture with one node list and not the other is refused" {
+    // `nodes/index.tsv` alone would compare node files against nothing, and `nodes/SHA256SUMS`
+    // alone names no order to print them in. Either half stops the walk before a line prints.
+    for ([_][]const u8{ node_index_name, node_checksum_list_name }) |held| {
+        var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        var top_buffer: [512]u8 = undefined;
+        const file_bytes: [fixture_residual.len * 4]u8 = fixture_bytes();
+        const list: []const u8 = digest_list(&top_buffer, &file_bytes, "7\n");
+        try write_capture(std.testing.io, &tmp, &file_bytes, "7\n", list);
+        try tmp.dir.createDirPath(std.testing.io, node_dir_name);
+        try tmp.dir.writeFile(std.testing.io, .{ .sub_path = held, .data = "x\n" });
+
+        const dir: std.Io.Dir = try tmp.dir.openDir(std.testing.io, ".", .{});
+        if (open(std.testing.io, std.testing.allocator, dir)) |_| {
+            std.debug.print("half a node list opened: {s}\n", .{held});
+            return error.HalfNodeListOpened;
+        } else |err| {
+            if (err != error.HalfNodeList) { // half a list is refused, and says so this way
+                std.debug.print("half a node list refused another way: {t}\n", .{err});
+                return error.WrongRefusalReason;
+            }
+        }
+    }
+}

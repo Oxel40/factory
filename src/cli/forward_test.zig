@@ -782,6 +782,66 @@ fn write_digest_list(io: std.Io, tmp: *std.testing.TmpDir, names: []const []cons
     });
 }
 
+/// Test helper: the `nodes/` directory of a capture that recorded the tensors its graph computed:
+/// one row of `nodes/index.tsv` per name of `names`, in that order, each node a file of `elements`
+/// f32 values, and `nodes/SHA256SUMS` holding the digest of each of those files under its bare
+/// name. A capture that recorded no nodes gets no directory at all.
+fn write_node_capture(
+    io: std.Io,
+    tmp: *std.testing.TmpDir,
+    names: []const []const u8,
+    elements: u64,
+) !void {
+    assert(names.len > 0); // a test that names no node writes no node directory
+    assert(names.len <= 8 and elements <= 8); // the buffers below are priced for eight of each
+    try tmp.dir.createDirPath(io, model_reference.node_dir_name);
+
+    var values: [8]f32 = .{ 1, 2, 3, 4, 5, 6, 7, 8 };
+    var bytes: [8 * 4]u8 = undefined;
+    const file_bytes: []const u8 = bytes[0..@intCast(elements * 4)]; // four bytes per value
+    for (values[0..@intCast(elements)], 0..) |value, at| {
+        std.mem.writeInt(u32, bytes[@intCast(at * 4)..][0..4], @bitCast(value), .little);
+    }
+
+    var index_buffer: [100 * 8]u8 = undefined; // one index row per name
+    var sums_buffer: [100 * 8]u8 = undefined; // one digest row per name
+    var index_end: u64 = 0;
+    var sums_end: u64 = 0;
+    for (names) |name| {
+        const index_row: []const u8 = std.fmt.bufPrint(
+            index_buffer[@intCast(index_end)..],
+            "{s}\tf32\t{d}\t1\t1\t1\n",
+            .{ name, elements },
+        ) catch unreachable; // a name of this length and four small extents
+        index_end += @intCast(index_row.len);
+
+        var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(file_bytes, &digest, .{});
+        const sum_row: []const u8 = std.fmt.bufPrint(
+            sums_buffer[@intCast(sums_end)..],
+            "{x}  ./{s}\n",
+            .{ digest, name },
+        ) catch unreachable; // the buffer above is priced for one row per name
+        sums_end += @intCast(sum_row.len);
+
+        var path: [64]u8 = undefined;
+        const sub_path: []const u8 = std.fmt.bufPrint(
+            &path,
+            "{s}/{s}",
+            .{ model_reference.node_dir_name, name },
+        ) catch unreachable; // the node names below are shorter than the buffer
+        try tmp.dir.writeFile(io, .{ .sub_path = sub_path, .data = file_bytes });
+    }
+    try tmp.dir.writeFile(io, .{
+        .sub_path = model_reference.node_index_name,
+        .data = index_buffer[0..@intCast(index_end)],
+    });
+    try tmp.dir.writeFile(io, .{
+        .sub_path = model_reference.node_checksum_list_name,
+        .data = sums_buffer[0..@intCast(sums_end)],
+    });
+}
+
 /// The counts of the mixer these fixtures build come from `model/testing.zig`: the same counts
 /// `cli/forward.zig`'s own allocation test runs a mixer over.
 const tiny_derived = model_testing.tiny_mixer;
@@ -1464,6 +1524,8 @@ fn write_image_capture(
     };
 }
 
+/// Test helper: the whole command over the image above, and the `nodes/` directory of `node_names`
+/// when the test wants a capture that recorded the tensors its graph computed.
 /// Test helper: the whole command over the image above, with a capture whose `l_last-0.bin` holds
 /// the residual block 0 leaves and whose `ffn_moe_topk-0.bin` holds `recorded` as the experts block
 /// 0's gate kept -- or, when `recorded` is null, no routing file at all, which is a capture that
@@ -1477,6 +1539,7 @@ fn walk_image_capture(
     refused: *Writer,
     recorded: ?[]const u32,
     kept: i32,
+    node_names: ?[]const []const u8,
 ) !void {
     var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
     defer captured_dir.cleanup();
@@ -1506,6 +1569,7 @@ fn walk_image_capture(
         try write_routing(io, &captured_dir, 0, ids);
         listed += 1;
     }
+    if (node_names) |nodes| try write_node_capture(io, &captured_dir, nodes, 2);
     try write_digest_list(io, &captured_dir, names[0..listed]);
 
     var file_buffer: [image_file_bytes_max]u8 = undefined;
@@ -1639,7 +1703,7 @@ test "a block this build runs a layer over, with no routing in the capture, says
     var refused_list: std.ArrayList(u8) = .empty;
     var refused: Writer = try capture(&refused_list);
 
-    try walk_image_capture(io, alloc, &out, &refused, null, 2);
+    try walk_image_capture(io, alloc, &out, &refused, null, 2, null);
 
     var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
     defer printed.deinit(alloc);
@@ -1676,7 +1740,7 @@ test "the command walks two blocks: the mixer prints numbers, the attention bloc
 
     // The capture records the same experts the gate keeps: the three router rows all answer zero
     // over the zero row the FFN reads, so the gate keeps the two lowest indices, in that order.
-    try walk_image_capture(io, alloc, &out, &refused, &[_]u32{ 0, 1 }, 2);
+    try walk_image_capture(io, alloc, &out, &refused, &[_]u32{ 0, 1 }, 2, null);
 
     var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
     defer printed.deinit(alloc);
@@ -1706,7 +1770,7 @@ test "a route the capture recorded in another order says reordered" {
     var refused_list: std.ArrayList(u8) = .empty;
     var refused: Writer = try capture(&refused_list);
 
-    try walk_image_capture(io, alloc, &out, &refused, &[_]u32{ 1, 0 }, 2);
+    try walk_image_capture(io, alloc, &out, &refused, &[_]u32{ 1, 0 }, 2, null);
 
     var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
     defer printed.deinit(alloc);
@@ -1736,7 +1800,7 @@ test "a route the capture recorded for other experts says differ" {
     var refused_list: std.ArrayList(u8) = .empty;
     var refused: Writer = try capture(&refused_list);
 
-    try walk_image_capture(io, alloc, &out, &refused, &[_]u32{ 0, 2 }, 2);
+    try walk_image_capture(io, alloc, &out, &refused, &[_]u32{ 0, 2 }, 2, null);
 
     var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
     defer printed.deinit(alloc);
@@ -1767,7 +1831,7 @@ test "a route the capture recorded with one expert twice says differ" {
     var refused_list: std.ArrayList(u8) = .empty;
     var refused: Writer = try capture(&refused_list);
 
-    try walk_image_capture(io, alloc, &out, &refused, &[_]u32{ 1, 1 }, 2);
+    try walk_image_capture(io, alloc, &out, &refused, &[_]u32{ 1, 1 }, 2, null);
 
     var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
     defer printed.deinit(alloc);
@@ -1798,7 +1862,7 @@ test "a block whose gate keeps no expert runs its layer and reads no routing fil
     var refused_list: std.ArrayList(u8) = .empty;
     var refused: Writer = try capture(&refused_list);
 
-    try walk_image_capture(io, alloc, &out, &refused, null, 0);
+    try walk_image_capture(io, alloc, &out, &refused, null, 0, null);
 
     var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
     defer printed.deinit(alloc);
@@ -1831,7 +1895,7 @@ test "a routing id the capture stores as negative stops the command, naming the 
 
     try std.testing.expectError(
         model_reference.Error.BadRoutingId,
-        walk_image_capture(io, alloc, &out, &refused, &[_]u32{ std.math.maxInt(u32), 1 }, 2),
+        walk_image_capture(io, alloc, &out, &refused, &[_]u32{ std.math.maxInt(u32), 1 }, 2, null),
     );
 
     var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
@@ -2403,3 +2467,42 @@ const ple_report_head: []const u8 =
 
 /// Test helper: the last line of the report, after the stage lines.
 const ple_report_tail: []const u8 = "logits missing\n";
+
+test "a capture that recorded nodes prints one line per row of its index, in that order" {
+    // The index of this capture names three nodes out of block order, and this build keeps no
+    // buffer for any of their stems: the report answers one `missing` line each, in the order the
+    // index lists them and nowhere else. The walk holds one comparison slot per index row from
+    // before its first block to after its last, so the list the walk allocates leaves with it.
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+
+    var out_list: std.ArrayList(u8) = .empty;
+    var out: Writer = try capture(&out_list);
+    var refused_list: std.ArrayList(u8) = .empty;
+    var refused: Writer = try capture(&refused_list);
+
+    const node_names: [3][]const u8 = .{
+        "0089-ffn_moe_weights-1.bin", // the line order is the index's, not the walk's
+        "0003-hc_perm-0.bin",
+        "0085-ffn_moe_probs-0.bin",
+    };
+    try walk_image_capture(io, alloc, &out, &refused, null, 2, &node_names);
+
+    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer printed.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "input max_abs 0e0 rel_l2 0e0\n" ++
+            "ffn 0 route 0x1 x 2 missing\n" ++ // the ids stand; no capture file names them
+            "ffn 1 route  x 0 missing\n" ++
+            "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
+            "layer 1 missing\n" ++
+            "node 0089-ffn_moe_weights-1.bin missing\n" ++
+            "node 0003-hc_perm-0.bin missing\n" ++
+            "node 0085-ffn_moe_probs-0.bin missing\n" ++
+            "logits missing\n",
+        printed.items,
+    );
+    var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
+    defer refused_written.deinit(alloc);
+    try std.testing.expectEqualStrings("", refused_written.items);
+}
