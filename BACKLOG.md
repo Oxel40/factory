@@ -2993,7 +2993,7 @@ their fixtures to `src/model/reference_test.zig`, as T-108 did for the config, r
   every gate passes.
 
 ## T-158: Match ggml bit for bit where block 1 drifts
-status: in-progress
+status: todo
 
 Milestone M3. T-156's node table (humans read it on 2026-12-13, from T-156's branch) shows block 0
 almost bit-exact: every matvec node equals the capture exactly, and the only nodes off, by about
