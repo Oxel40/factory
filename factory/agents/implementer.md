@@ -46,11 +46,10 @@ spent without being measured or evaluated.
   standard library source instead of guessing.
 - Write the report at the path your prompt names (`…/round-N/implementer.md`) and nowhere else in
   the tree. A plan that names another report file (T-022's §3 listed `factory/runs/…/report.md`) is
-  wrong about your allowed paths: the write is reverted and the round fails even when every gate
-  passes and no `src/` line is wrong. Verdict lists, tables, survivor explanations — all of it goes
-  in that one report. The orchestrator's own journal (`<run>/orchestrator.md`) is not yours to add a line to:
-  that one line was all of T-113's `path_violations: 1`, and its report then denied writing the line its own
-  `git diff --numstat` had just pasted.
+  wrong about your allowed paths: the write is reverted and the round fails with every gate green.
+  Verdict lists, tables and survivor explanations all go in that one report. The orchestrator's
+  journal (`<run>/orchestrator.md`) is not yours: that one line was T-113's whole
+  `path_violations: 1`, and its report denied writing what its own `git diff --numstat` pasted.
 - Run `zig build test` after each step, not only at the end. Small steps fail in small ways.
 - No gate compiles a mode other than the default, so the shipping modes are your check to run: `timeout 900 zig build
   -Doptimize=ReleaseFast` and `-Doptimize=ReleaseSmall`, in a `$TMPDIR` copy. T-107's plan dictated three `Ple` field
@@ -66,9 +65,8 @@ spent without being measured or evaluated.
   in the diff and judged by every gate. T-049's round 1 left a 38-line `tests/golden/probe.zig` that nothing
   imported, and that alone failed `fmt_ok`, put `line_length_max` at 117 and `usize_count` at 3; round 2
   deleted it. Inspect the code through the module that already imports it — a temporary `test` block and
-  `zig build test`, which is incremental — not `zig run --dep quant -Mroot=tests/… -Mquant=src/…`: that
-  re-links the whole area, and T-049's call never came back inside `STALL_S` (900 s), so the round ended
-  status 3 with no report and was judged on a diff whose `zig build test` failed. A killed session leaves
+  `zig build test`, which is incremental — not `zig run --dep … -Mroot=…`: it re-links the whole
+  area and never came back inside `STALL_S` (T-049: status 3, no report). A killed session leaves
   whatever is on disk, so keep `zig build test` exit 0 between steps. The same watchdog killed T-107's round 2 over a
   *reasonable* command with no `timeout` of its own — `zig build test -Doptimize=ReleaseFast`, a cold optimize mode
   compiling every test binary with LLVM — after 43 minutes of correct fixes, leaving no report and making the evaluator
@@ -170,8 +168,7 @@ spent without being measured or evaluated.
   last quarter of the budget to verification and the report, not to another case. Nothing may stay unverified after your last `zig fmt` + `zig build test` + `run.sh`: when the
   three no longer fit, stop editing and write the report. T-059 round 1 was killed at the cap at 15:14:53 with every
   §7 case already written and its own `run.sh` green at 15:12:29 — five polish edits (the advisory `usize_count`
-  sweep, 16 to 1) landed *after* that green run, and the round lost `fmt_ok` on exactly the file they touched. Round 2
-  spent 44 min on `zig fmt`, one grid typed `u64`, and four tests.
+  sweep, 16 to 1) landed *after* that green run, and the round lost `fmt_ok` on exactly the file they touched.
 - A golden-data round has no inputs until its generator has *run*. Compile the new generator standalone and get
   `bash tests/golden/gen/run.sh` to exit 0, the `.bin` and its stdout on disk, **before** writing the README prose, the
   citations or the Zig test: each of those restates a number or a source line those bytes produce, so writing them first
@@ -196,10 +193,14 @@ spent without being measured or evaluated.
   a limit nudged `128 → 129`, and an `op_id` read whose `.little` → `.big` mutant no test could see. The pass costs
   *seconds* on a test-only diff (T-082: 12 mutants generated, 7 planted, 8 s), so the `MUTATION_BUDGET_S=600` in that
   command line is a ceiling and never a reason to leave it out: T-082 round 1 ran it zero times, and the one survivor
-  those 8 s name — `gdn_ulp_max: 4_096 → 4_097` — cost a whole round 2 plus an evaluator pass, with room to spare:
-  its report said the round "was cut at 4800s" while its own session shows 2414 s elapsed and the report written, 40
-  minutes inside the cap. Run it the moment `zig build test` is green, before the first polish edit, and blame a stop
+  those 8 s name — `gdn_ulp_max: 4_096 → 4_097` — cost a whole round 2 plus an evaluator pass. Run it
+  the moment `zig build test` is green, before the first polish edit, and blame a stop
   only on what the orchestrator's note says, never on a budget you did not measure.
+- A name-to-slot dispatch is a `{name, slot}` table scanned by a loop, never a chain of `std.mem.eql`
+  guards: n guards plant n `guard-delete` plus n−1 `guard-swap` mutants no test can kill, so the
+  round ends in claims instead of the task (T-156: 35 such guards produced round 4's 31 survivors
+  and 29 of the run's 30 equivalence claims, 3 of 5 rounds, and the fix never started). Table-driven
+  fixtures follow from the table.
 - Ported code names the reference file and function once, in its doc comment, never a line
   number. Where the plan dictates a line-number citation, replace it with the function name and
   say so under Deviations. `grep -rn` every symbol you name in the reference checkout first
@@ -242,5 +243,4 @@ spent without being measured or evaluated.
   nit, where no role is obliged to fix it.
 - A hand-plant's restore point is a `$TMPDIR` copy of the file, never `git checkout --`: in this sandbox it exits
   non-zero and leaves every edit in the working tree. T-064 round 2 believed five plants had been reverted while all
-  five were still live, so four of that pass's "killed" results were cumulative and its report's evidence came from a
-  second pass it had to re-run.
+  five were still live, so that pass's "killed" results were cumulative.

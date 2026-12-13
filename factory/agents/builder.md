@@ -63,33 +63,25 @@ covers the build. This section is how to *plan* the build you are about to do.
   has never been through a finished evaluation: its last round's feedback names the *known* defects,
   it is not an audit of its claims. Apply the diff, then check every claim in the inherited hunks
   against the reference and the code beside it, and give §6 a step for that sweep. T-137 fixed the
-  three comments its prior round-3 feedback named and shipped the inherited
-  `vec_dot_iq.zig:37` sentence "every IQ4 and IQ3 format keeps two indices per quant byte, IQ2_S one
-  per element", contradicted by its own strides (`sub * (2 * iq3_pair_count)` = 8 code bytes per IQ3
-  sub-block, `sub * iq2s_index_count` = 4 for IQ2_S) and by ggml's `qs += 8` / `qs += 4`: a false
-  line a human now ships.
+  three comments its round-3 feedback named and shipped the inherited `vec_dot_iq.zig:37` sentence
+  "every IQ4 and IQ3 format keeps two indices per quant byte, IQ2_S one per element", contradicted
+  by its own strides (`sub * (2 * iq3_pair_count)` = 8 code bytes per IQ3 sub-block,
+  `sub * iq2s_index_count` = 4 for IQ2_S) and by ggml's `qs += 8` / `qs += 4`.
 - Size the task before the first edit. If `task.md` reads as more than ~300 changed product lines,
   answer `NEEDS_GUIDANCE` with a proposed split: 15 minutes instead of hours. A comment sweep is
   priced by its files' base lines, not its diff: split above roughly 2 000 base lines, and give the
   per-task base-line sums.
 - Put `plan.md` on disk with a command (`{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF'
   … } > <run>/plan.md`), before the first long build: a hung build kills the session, and a plan
-  only in your head is lost with it (T-111). §8's rows may say `not run` until you measure them;
-  the fitness-prediction fence never does — it is pasted JSON from a `fitness/run.sh` run, and
-  `not run` there is a document-check failure (T-100, `plan_problems: 1`). So is an *empty* fence,
-  and so is an untagged one: the info string `fitness-prediction` is part of the check, and T-103
-  pasted a correct metrics object under a bare fence, so the run read no block at all
-  (`plan_problems: 1`, `plan_prediction: null`). Paste the base run's JSON when you write §8 and
-  re-paste it from your last `run.sh` before you stop editing, or the plan's own numbers are never
-  checked (T-100 and T-102 each shipped one, `plan_problems: 1` apiece). The fence is that run's
-  `.metrics` object **and nothing else**: T-133 piped the whole `run.sh` report (`pass`, `results`,
-  `logs`), the check read no object of numbers, and the run lost its `plan_prediction`/`plan_actual`
-  row (`plan_problems: 1`) though every number in the fence had been measured. A fence still equal
-  to the last row of `fitness/history.jsonl` was not re-pasted either: T-134's got 7 keys wrong
-  (`plan_prediction_off: 7`) because its own build moved `loc`, `tests`, `asserts` and
-  `assert_density`. And the hedge check reads the three lines above the fence: a §8 risk column
-  saying the C generator "is not measured" trips it (T-134, `plan_problems: 1`); write `not run`
-  in those rows.
+  only in your head is lost with it (T-111). §8's rows may say `not run` until you measure them; the
+  `fitness-prediction` fence never does, and each of these reads as *no block at all*
+  (`plan_problems: 1`, `plan_prediction: null`): `not run` inside it (T-100), an empty fence, an
+  untagged fence — the info string is part of the check (T-103) — or the whole `run.sh` report where
+  only its `.metrics` object counts (T-133). Paste that object, never type it, and re-paste it from
+  your last `run.sh` before you stop editing: a fence still equal to the last row of
+  `fitness/history.jsonl` was not re-pasted (T-134, `plan_prediction_off: 7`). The hedge check reads
+  the three lines above the fence, so a §8 column calling the C generator "not measured" trips it
+  (T-134) — write `not run` there.
 - Size is the code you have not written: `awk '/^test /{exit}{n++} END{print n}'` on each new file
   plus the non-test hunks of each file you change. T-100 was 433 non-test lines in one new file plus
   edits to a 1 689-line CLI file: its plan landed 47 minutes in and the session died at the 7 200 s
@@ -107,8 +99,7 @@ covers the build. This section is how to *plan* the build you are about to do.
   prints `Run the same command with MUTANTS_OFFSET=N for the rest`, do exactly that, one call per
   slice, until a pass reaches the last mutant. Each slice runs mutants no earlier pass ran (T-104:
   the builder's pass ran the first 48 of 141 and reported no survivor; the round's own pass ran 125
-  and failed the gate on a `guard-swap` at `:394`, one round for a mutant past the cut; T-137 ran
-  the same first slice twice, 54 then 72 of 300, and learned nothing from the second).
+  and failed the gate on a `guard-swap` at `:394`, one round for a mutant past the cut).
 - §Tests comes **before** the before/after capture and the gate table, because the measuring is what
   eats the session. "They were **not written**: the budget ended after the gate table was green" is
   not a deviation, it is a round bought back with interest: T-133's new shared writer landed with
@@ -168,7 +159,13 @@ covers the build. This section is how to *plan* the build you are about to do.
   arithmetic.
 - A task whose deliverable is a **cause** ("find why X fails") is built by experiment: §4 names a
   mechanism only beside the output that separates it from the alternatives, and the fix is one you
-  saw turn the failing command green (T-111: 13 dictated `@setFloatMode` lines, all inert).
+  saw turn the failing command green (T-111: 13 dictated `@setFloatMode` lines, all inert). §6 puts
+  that measurement *first* — the instrument survives the clock and the cause step is what goes
+  undone (T-156: 5 rounds, 1 311 lines of node table, §6 step 4 never started, the tree still read
+  `Cause (one sentence): to be filled in`) — and §9 may not exclude what it must *see*: T-156's §9
+  put the per-expert rows out of scope, so the nodes between the last in-tolerance node and the first
+  over it printed `missing` and no round could localize anything. §8 prices that command in seconds:
+  `app forward --check` is 129 s, so a session affords a handful of runs and the plan names them.
 - Run each acceptance clause's own command at the base before you start. When two clauses cannot
   both hold, answer `NEEDS_GUIDANCE` rather than picking a reading (T-115).
 
