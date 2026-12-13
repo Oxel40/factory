@@ -101,6 +101,14 @@ pub const Buffers = struct {
     inject: []f32, // the inject projection: one value per stream, the combine's weight
     mixed: []f32, // the gated mean: the row the block between the two mixes reads
     input_row: []f32, // scratch for one matvec's quantized input row, four bytes an element
+    // The first mix's outputs, kept because the second mix writes the same views above: `hc_norm`,
+    // `hc_gate`, `hc_inject` and `hc_mixed` each name two nodes of one block. `attn_combined` is
+    // the wide row the first combine left, which the second combine overwrites in place.
+    attn_xn: []f32,
+    attn_gate: []f32,
+    attn_inject: []f32,
+    attn_mixed: []f32,
+    attn_combined: []f32,
 
     /// Carve this struct's buffers out of `memory`, in the order the fields are declared. The
     /// result borrows `memory`, which the caller owns and keeps alive for as long as the views
@@ -126,13 +134,26 @@ pub const Buffers = struct {
             .inject = cursor.take(s.streams),
             .mixed = cursor.take(s.embd),
             .input_row = cursor.take(s.row_elements),
+            .attn_xn = cursor.take(s.hc_dim),
+            .attn_gate = cursor.take(s.hc_dim),
+            .attn_inject = cursor.take(s.streams),
+            .attn_mixed = cursor.take(s.embd),
+            .attn_combined = cursor.take(s.hc_dim),
         };
         assert(cursor.at == memory.len); // postcondition: the carve used the whole buffer
-        for ([_]u64{ @intCast(b.xn.len), @intCast(b.mixed.len), @intCast(b.inject.len) }) |len| {
+        for ([_]u64{
+            @intCast(b.xn.len),
+            @intCast(b.mixed.len),
+            @intCast(b.inject.len),
+            @intCast(b.attn_mixed.len),
+        }) |len| {
             assert(len > 0); // postcondition: no view came out empty
         }
         assert(@as(u64, b.mixed.len) == s.embd); // the row a block reads is one stream wide
         assert(@as(u64, b.inject.len) == s.streams); // and the inject holds one value per stream
+        assert(@as(u64, b.attn_xn.len) == s.hc_dim); // the saved mix reads the whole wide row
+        assert(@as(u64, b.attn_inject.len) == s.streams); // and the saved injection one per stream
+        assert(@as(u64, b.attn_combined.len) == s.hc_dim); // as does the saved first combine
         return b;
     }
 };
@@ -143,7 +164,21 @@ const part_count = @typeInfo(Buffers).@"struct".field_names.len;
 
 /// The length of each field of `Buffers`, in the declaration order `from_slice` carves in.
 fn parts_of(s: *const Shape) [part_count]u64 {
-    return .{ s.hc_dim, s.hc_dim, s.hc_lr, s.hc_lr, s.hc_dim, s.streams, s.embd, s.row_elements };
+    return .{
+        s.hc_dim,
+        s.hc_dim,
+        s.hc_lr,
+        s.hc_lr,
+        s.hc_dim,
+        s.streams,
+        s.embd,
+        s.row_elements,
+        s.hc_dim,
+        s.hc_dim,
+        s.streams,
+        s.embd,
+        s.hc_dim,
+    };
 }
 
 /// A run of f32 values handed out in order, so `from_slice` cannot leave a gap or overlap two
@@ -172,8 +207,16 @@ pub const Blocks = struct {
 /// One hyper-connection mix, `build_hc_mix`: the four tensors of `hc` over the wide residual
 /// `wide`, leaving the row the block between the two mixes reads in `b.mixed` and one inject value
 /// per stream in `b.inject`. `eps` is the layer's `layer_norm_rms_epsilon`, the value the layer's
-/// own norms take.
-fn mix(b: *Buffers, s: *const Shape, hc: *const weights.Hc_mix, wide: []const f32, eps: f32) !void {
+/// own norms take. `keep` copies the four outputs to the `attn_*` views, which is how the walk
+/// reads the mix a block's attention ran after the mix the FFN ran overwrote the live views.
+fn mix(
+    b: *Buffers,
+    s: *const Shape,
+    hc: *const weights.Hc_mix,
+    wide: []const f32,
+    eps: f32,
+    keep: bool,
+) !void {
     assert(@as(u64, wide.len) == s.hc_dim); // the whole wide residual, every stream
     // The scratch carries an input row of four bytes an element, priced in the f32 slots the run of
     // memory is carved from: the widest row of any of the four projections fits it.
@@ -193,6 +236,13 @@ fn mix(b: *Buffers, s: *const Shape, hc: *const weights.Hc_mix, wide: []const f3
     // The inject projection reads the normed residual, not the mean: its weight is per stream.
     try ops_matvec.matvec(b.inject, hc.inject, 0, b.xn, std.mem.sliceAsBytes(b.input_row));
     assert(@as(u64, b.inject.len) == s.streams and @as(u64, b.mixed.len) == s.embd);
+    if (keep) { // the walk reads this mix once the next one has overwritten the views above
+        assert(@as(u64, b.attn_xn.len) == @as(u64, b.xn.len)); // each saved row holds its answer
+        @memcpy(b.attn_xn, b.xn);
+        @memcpy(b.attn_gate, b.gate);
+        @memcpy(b.attn_inject, b.inject);
+        @memcpy(b.attn_mixed, b.mixed);
+    }
 }
 
 /// One whole layer, in the order the layer loop builds it: a PLE injection on a block that injects,
@@ -225,14 +275,16 @@ pub fn step(
     // The injection comes first, before the block reads the wide row for its first mix.
     if (ple_run) |run| try model_ple.inject(run, &layer.ple.?, wide, eps);
 
-    try mix(b, s, &layer.hc_attn, wide, eps);
+    try mix(b, s, &layer.hc_attn, wide, eps, true); // the mix the mixer reads
     try model_delta_net.step(blocks.mixer, blocks.mixer_shape, recurrent, b.mixed, eps);
     var combined: u64 = 0; // units: combines this layer ran
     // Each combine reads `wide` at the index it writes, so writing back over it is in place.
     try ops_hyper.combine(wide, wide, blocks.mixer.out, b.inject, @intCast(s.streams));
     combined += 1;
+    assert(@as(u64, b.attn_combined.len) == @as(u64, wide.len)); // the row is the whole residual
+    @memcpy(b.attn_combined, wide); // the second combine writes over this row again
 
-    try mix(b, s, &layer.hc_ffn, wide, eps);
+    try mix(b, s, &layer.hc_ffn, wide, eps, false);
     try model_ffn.step(blocks.ffn, blocks.ffn_shape, &layer.ffn, b.mixed, ids);
     try ops_hyper.combine(wide, wide, blocks.ffn.out, b.inject, @intCast(s.streams));
     combined += 1;
@@ -544,7 +596,7 @@ test "the shape prices one layer: the wide row, the low rank, and one row of scr
     try expectEqual(@as(u64, 6), layer_shape.hc_dim); // the whole wide row
     try expectEqual(@as(u64, 3), layer_shape.hc_lr); // the low rank
     try expectEqual(@as(u64, 6), layer_shape.row_elements); // the wider of the two projections
-    try expectEqual(@as(u64, 35), layer_shape.total_elements); // the eight buffers summed
+    try expectEqual(@as(u64, 58), layer_shape.total_elements); // the thirteen buffers summed
 }
 
 test "one mix reads the whole wide row and answers a row of the mean and one weight per stream" {
@@ -552,7 +604,7 @@ test "one mix reads the whole wide row and answers a row of the mean and one wei
     const layer: weights.Layer = f.layer();
     var r: Run = .{};
     _ = try r.arm();
-    try mix(&r.buffers, &layer_shape, &layer.hc_attn, &r.wide, rms_epsilon);
+    try mix(&r.buffers, &layer_shape, &layer.hc_attn, &r.wide, rms_epsilon, false);
     // A norm of each stream on its own, then the down projection that reads it.
     const xn = [_]f32{ 0.22549379, 1.3529627, 4.7353697, 1.1313709, 3.5355341, 9.33381 };
     try expectEqualSlices(f32, &xn, r.buffers.xn);
@@ -570,6 +622,31 @@ test "one mix reads the whole wide row and answers a row of the mean and one wei
     try expectEqualSlices(f32, &inject, r.buffers.inject);
     try expect(r.buffers.inject[0] != r.buffers.inject[1]); // not one weight for both streams
     try expectEqualSlices(f32, &wide_in, &r.wide); // a mix reads the residual and never writes it
+}
+
+test "the mix the mixer reads survives the second mix that overwrites the live views" {
+    // A walk reads the first mix's four answers after the layer has run, so `step` copies them
+    // aside before the second mix writes over `xn`, `gate`, `inject` and `mixed`. The two mixes
+    // read different weight sets, so the saved row and the live one hold different numbers.
+    const f: Fixture = .{};
+    const layer: weights.Layer = f.layer();
+    var r: Run = .{};
+    var blocks: Blocks = try r.arm();
+    try step(&r.buffers, &layer_shape, &layer, &blocks, null, &r.wide, &r.ids, rms_epsilon);
+    // The four answers of a lone mix over `wide_in` with `hc_attn`'s weights, as the mix test above
+    // reads them out of the live views: the saved views hold the same numbers here.
+    const attn_xn = [_]f32{ 0.22549379, 1.3529627, 4.7353697, 1.1313709, 3.5355341, 9.33381 };
+    try expectEqualSlices(f32, &attn_xn, r.buffers.attn_xn);
+    const attn_gate = [_]f32{ 0.059548046, 2.1648445, 1.5099908, 2.2243927, 3.6748352, 1.5695388 };
+    try expectEqualSlices(f32, &attn_gate, r.buffers.attn_gate);
+    const attn_inject = [_]f32{ 0.22549379, 1.1313709 };
+    try expectEqualSlices(f32, &attn_inject, r.buffers.attn_inject);
+    const attn_mixed = [_]f32{ 0.5685365, 2.3308923, 5.8021564 };
+    try expectEqualSlices(f32, &attn_mixed, r.buffers.attn_mixed);
+    try expect(!std.mem.eql(f32, &attn_xn, r.buffers.xn)); // the second mix wrote over the live row
+    try expect(!std.mem.eql(f32, &attn_mixed, r.buffers.mixed)); // and over the row the FFN read
+    const combined = [_]f32{ 1.7512031, 3.9176044, 8.668807, 2.9071026, 6.108038, 13.015141 };
+    try expectEqualSlices(f32, &combined, r.buffers.attn_combined); // not the row of the last line
 }
 
 test "one whole layer runs mix, mixer, combine, mix, feed forward, combine" {
@@ -595,7 +672,7 @@ test "the feed forward routes the second mix's row, not the first mix's" {
     const layer: weights.Layer = f.layer();
     var r: Run = .{};
     var blocks: Blocks = try r.arm();
-    try mix(&r.buffers, &layer_shape, &layer.hc_attn, &r.wide, rms_epsilon);
+    try mix(&r.buffers, &layer_shape, &layer.hc_attn, &r.wide, rms_epsilon, false);
     var first_ids: [2]u32 = .{ 9, 9 };
     try model_ffn.route(&r.ffn, &ffn_shape, &layer.ffn, r.buffers.mixed, &first_ids);
     const first = [_]u32{ 2, 1 };
@@ -613,7 +690,7 @@ test "the combine weights each stream by its own inject value" {
         tensor_of("blk.0.hc_attn_inject.weight", .{ 6, 2, 1, 1 }, 2, &bytes_inj_ext);
     var r: Run = .{};
     _ = try r.arm();
-    try mix(&r.buffers, &layer_shape, &attn, &r.wide, rms_epsilon);
+    try mix(&r.buffers, &layer_shape, &attn, &r.wide, rms_epsilon, false);
     try model_delta_net.step(&r.mixer, &mixer_shape, &f.mixer, r.buffers.mixed, rms_epsilon);
     try ops_hyper.combine(&r.wide, &r.wide, r.mixer.out, r.buffers.inject, 2);
     // The two inject values are so far apart that the weights are exactly two and exactly zero.
@@ -759,7 +836,7 @@ test "a PLE block injects ahead of its first mix, and the sum walks the whole la
     var memory2: [ple_layer_shape.total_elements]f32 = @splat(0.0);
     var ple2: model_ple.Run = try ple_run_over(&memory2);
     try model_ple.inject(&ple2, &ple_mix, &r2.wide, rms_epsilon);
-    try mix(&r2.buffers, &layer_shape, &plain.hc_attn, &r2.wide, rms_epsilon);
+    try mix(&r2.buffers, &layer_shape, &plain.hc_attn, &r2.wide, rms_epsilon, false);
     try model_delta_net.step(
         blocks2.mixer,
         blocks2.mixer_shape,
@@ -774,7 +851,7 @@ test "a PLE block injects ahead of its first mix, and the sum walks the whole la
         r2.buffers.inject,
         layer_shape.streams,
     );
-    try mix(&r2.buffers, &layer_shape, &plain.hc_ffn, &r2.wide, rms_epsilon);
+    try mix(&r2.buffers, &layer_shape, &plain.hc_ffn, &r2.wide, rms_epsilon, false);
     try model_ffn.step(blocks2.ffn, blocks2.ffn_shape, &plain.ffn, r2.buffers.mixed, &r2.ids);
     try ops_hyper.combine(
         &r2.wide,
