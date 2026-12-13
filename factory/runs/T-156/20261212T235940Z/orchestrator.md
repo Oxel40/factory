@@ -8,3 +8,5 @@
 - 06:29:47Z round 4: implementer timed out
 - 06:53:08Z round 4: fitness gates failed
 - 08:13:18Z round 5: implementer timed out
+- 08:36:42Z round 5: fitness gates pass
+- 09:25:31Z round 5: evaluator verdict REVISE
