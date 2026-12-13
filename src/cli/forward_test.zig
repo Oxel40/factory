@@ -168,8 +168,15 @@ test "the report of a two-block model: input, two layers, logits" {
             fixture_checkpoint(1, null, &[_]u32{ 100, 42 }, &[_]u32{ 7, 8 }, .differ),
         },
         &[_]Stage{}, // no PLE stage of its own in this fixture
-        &[_]model_reference.Node{}, // no node index of its own in this fixture
-        &[_]?ops_compare.Diff{},
+        // Two rows of a node index: one this build has a buffer for, one it has none for.
+        &[_]model_reference.Node{
+            .{ .name = "0001-hc_norm-0.bin", .elements = 8 },
+            .{ .name = "0003-ple_gate-1.bin", .elements = 128 },
+        },
+        &[_]?ops_compare.Diff{
+            .{ .max_abs = 1, .rel_l2 = 0.5 }, // the first row's two numbers, in the order printed
+            null, // the second names a tensor this build computes nowhere
+        },
         expected_row,
         expected_row,
         &refused,
@@ -183,7 +190,10 @@ test "the report of a two-block model: input, two layers, logits" {
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 9x5 x 2 match\n" ++ // the first block's ids match the capture's
             "ffn 1 route 100x42 x 2 differ\n" ++ // the second's are not the ones it recorded
-            "layer 0 missing\nlayer 1 missing\nlogits missing\n",
+            "layer 0 missing\nlayer 1 missing\n" ++
+            "node 0001-hc_norm-0.bin max_abs 1e0 rel_l2 5e-1\n" ++ // the row it compares
+            "node 0003-ple_gate-1.bin missing\n" ++ // the row it has no buffer for
+            "logits missing\n",
         written,
     );
 }
@@ -224,8 +234,15 @@ test "the same report as one JSON object per line" {
             fixture_checkpoint(1, null, &[_]u32{ 100, 42 }, &[_]u32{ 7, 8 }, .differ),
         },
         &[_]Stage{}, // no PLE stage of its own in this fixture
-        &[_]model_reference.Node{}, // no node index of its own in this fixture
-        &[_]?ops_compare.Diff{},
+        // Two rows of a node index: one this build has a buffer for, one it has none for.
+        &[_]model_reference.Node{
+            .{ .name = "0001-hc_norm-0.bin", .elements = 8 },
+            .{ .name = "0003-ple_gate-1.bin", .elements = 128 },
+        },
+        &[_]?ops_compare.Diff{
+            .{ .max_abs = 2, .rel_l2 = 0.25 }, // the first row's two numbers, in the order printed
+            null, // the second names a tensor this build computes nowhere
+        },
         &given,
         &expected,
         &refused,
@@ -243,6 +260,10 @@ test "the same report as one JSON object per line" {
             "\"expected\":[7,8],\"verdict\":\"differ\"}\n" ++
             "{\"checkpoint\":\"layer\",\"layer\":0,\"missing\":true}\n" ++
             "{\"checkpoint\":\"layer\",\"layer\":1,\"missing\":true}\n" ++
+            "{\"checkpoint\":\"node\",\"node\":\"0001-hc_norm-0.bin\",\"elements\":8," ++
+            "\"max_abs\":2e0,\"rel_l2\":2.5e-1}\n" ++
+            "{\"checkpoint\":\"node\",\"node\":\"0003-ple_gate-1.bin\",\"elements\":128," ++
+            "\"missing\":true}\n" ++
             "{\"checkpoint\":\"logits\",\"missing\":true}\n",
         written,
     );

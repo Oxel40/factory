@@ -578,6 +578,20 @@ fn shared_answer(comptime gate_row: [2]f32) f32 {
     return b.out[0];
 }
 
+test "the routed experts' sum is saved before the shared expert is added to it" {
+    // The `moe_out` row is what the capture's `ffn_moe_out` node holds: the sum of the kept experts
+    // alone. With the shared gate open the answer on top of it is 156 + 104, so the two rows of
+    // this run hold different numbers and one cannot stand in for the other.
+    var f: Fixture = .{};
+    const ffn = f.ffn(.{ 0, 0, -1000, -1000 }, .{ 104, 208, 312, 416 }, gate_open);
+    var memory: [two.total_elements]f32 = @splat(unwritten);
+    var b: Buffers = try Buffers.from_slice(&memory, &two);
+    var ids: [two.used]u32 = undefined;
+    try step(&b, &two, &ffn, &token, &ids);
+    try std.testing.expectEqualSlices(f32, &[_]f32{ 156, 0 }, b.moe_out); // two experts, half each
+    try std.testing.expectEqualSlices(f32, &[_]f32{ 260, 0 }, b.out); // the shared row added once
+}
+
 test "the shared gate's exponential is the reference's expf, not the compiler's" {
     // The row's first value is the logit `sigmoid` is pinned at in `ops/delta_net_gates.zig`, and
     // the token `1, 2` projects this row to it unchanged. Put the compiler's `@exp` where

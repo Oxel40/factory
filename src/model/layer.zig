@@ -624,6 +624,31 @@ test "one mix reads the whole wide row and answers a row of the mean and one wei
     try expectEqualSlices(f32, &wide_in, &r.wide); // a mix reads the residual and never writes it
 }
 
+test "the mix the mixer reads survives the second mix that overwrites the live views" {
+    // A walk reads the first mix's four answers after the layer has run, so `step` copies them
+    // aside before the second mix writes over `xn`, `gate`, `inject` and `mixed`. The two mixes
+    // read different weight sets, so the saved row and the live one hold different numbers.
+    const f: Fixture = .{};
+    const layer: weights.Layer = f.layer();
+    var r: Run = .{};
+    var blocks: Blocks = try r.arm();
+    try step(&r.buffers, &layer_shape, &layer, &blocks, null, &r.wide, &r.ids, rms_epsilon);
+    // The four answers of a lone mix over `wide_in` with `hc_attn`'s weights, as the mix test above
+    // reads them out of the live views: the saved views hold the same numbers here.
+    const attn_xn = [_]f32{ 0.22549379, 1.3529627, 4.7353697, 1.1313709, 3.5355341, 9.33381 };
+    try expectEqualSlices(f32, &attn_xn, r.buffers.attn_xn);
+    const attn_gate = [_]f32{ 0.059548046, 2.1648445, 1.5099908, 2.2243927, 3.6748352, 1.5695388 };
+    try expectEqualSlices(f32, &attn_gate, r.buffers.attn_gate);
+    const attn_inject = [_]f32{ 0.22549379, 1.1313709 };
+    try expectEqualSlices(f32, &attn_inject, r.buffers.attn_inject);
+    const attn_mixed = [_]f32{ 0.5685365, 2.3308923, 5.8021564 };
+    try expectEqualSlices(f32, &attn_mixed, r.buffers.attn_mixed);
+    try expect(!std.mem.eql(f32, &attn_xn, r.buffers.xn)); // the second mix wrote over the live row
+    try expect(!std.mem.eql(f32, &attn_mixed, r.buffers.mixed)); // and over the row the FFN read
+    const combined = [_]f32{ 1.7512031, 3.9176044, 8.668807, 2.9071026, 6.108038, 13.015141 };
+    try expectEqualSlices(f32, &combined, r.buffers.attn_combined); // not the row of the last line
+}
+
 test "one whole layer runs mix, mixer, combine, mix, feed forward, combine" {
     const f: Fixture = .{};
     const layer: weights.Layer = f.layer();

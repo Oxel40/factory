@@ -907,3 +907,184 @@ test "every allocation of a mixer run failing is reported, and none of them leak
         .{ &model_testing.tiny_mixer, fixture_epsilon },
     );
 }
+
+test "a node name of the index says its block, and the index's order says which mix named it" {
+    // Five names of the shape the capture's index writes, in the order it lists them: block 0's two
+    // `hc_norm` rows are the mix its mixer read and the mix its feed-forward network read.
+    var rows: [5]model_reference.Node = .{
+        .{ .name = "0000-hc_norm-0.bin", .elements = 10240 },
+        .{ .name = "0004-linear_attn_qkv_mixed-0.bin", .elements = 10240 },
+        .{ .name = "0026-hc_norm-0.bin", .elements = 10240 },
+        .{ .name = "0054-ple_conv_out-1.bin", .elements = 2560 },
+        .{ .name = "0100-hc_norm-12.bin", .elements = 1 }, // a block number of two digits
+    };
+    var reference: model_reference.Reference = .{
+        .dir = std.Io.Dir.cwd(),
+        .sums = &.{},
+        .nodes = &rows,
+    };
+    const first: Node_name = node_name(rows[0].name) orelse return error.UnparsedNodeName;
+    const second: Node_name = node_name(rows[1].name) orelse return error.UnparsedNodeName;
+    const again: Node_name = node_name(rows[2].name) orelse return error.UnparsedNodeName;
+    const other: Node_name = node_name(rows[3].name) orelse return error.UnparsedNodeName;
+    assert(std.mem.eql(u8, first.stem, "hc_norm")); // the graph's own name, between the two dashes
+    assert(first.block == 0); // the block number, between the last dash and the dot
+    assert(second.block == 0 and other.block == 1);
+    const two_digit: Node_name = node_name(rows[4].name) orelse return error.UnparsedNodeName;
+    assert(two_digit.block == 12); // the digits are read as decimal, not in another radix
+    assert(node_occurrence(&reference, 0, &first) == 0); // nothing above the first row
+    assert(node_occurrence(&reference, 2, &again) == 1); // the row 0000 named this stem first
+    assert(node_occurrence(&reference, 1, &second) == 0); // a stem named once in its block
+    assert(node_occurrence(&reference, 3, &other) == 0); // a name of another block counts nothing
+    assert(node_occurrence(&reference, rows.len, &again) == 2); // past the list: all rows count
+    // A name whose two dashes are the same one places in no block, and so does one whose block
+    // number is not a number.
+    assert(node_name("0000-hc_norm.bin") == null); // one dash: no block number after it
+    assert(node_name("hc_norm-0.bin") == null); // one dash: no sequence number before it
+    assert(node_name("0000-hc_norm-x.bin") == null); // a block number that is not a number
+}
+
+test "each stem the capture's index names answers with the buffer that holds it" {
+    // One row per stem of `nodes/index.tsv` that this build keeps a buffer for, with the number of
+    // times that stem was named in its block before the row being asked about.
+    const Answer = struct { stem: []const u8, occurrence: u64, slot: ?Slot };
+    const answers: [41]Answer = .{
+        // The four stems of both mixes answer by which time the index named them; a third naming
+        // would be answered as the second, which is where the walk's second mix writes.
+        .{ .stem = "hc_norm", .occurrence = 0, .slot = .hc_norm_attn },
+        .{ .stem = "hc_norm", .occurrence = 1, .slot = .hc_norm_ffn },
+        .{ .stem = "hc_norm", .occurrence = 2, .slot = .hc_norm_ffn },
+        .{ .stem = "hc_gate", .occurrence = 0, .slot = .hc_gate_attn },
+        .{ .stem = "hc_gate", .occurrence = 1, .slot = .hc_gate_ffn },
+        .{ .stem = "hc_mixed", .occurrence = 0, .slot = .hc_mixed_attn },
+        .{ .stem = "hc_mixed", .occurrence = 1, .slot = .hc_mixed_ffn },
+        .{ .stem = "hc_mixed", .occurrence = 2, .slot = .hc_mixed_ffn },
+        .{ .stem = "hc_inject", .occurrence = 0, .slot = .hc_inject_attn },
+        .{ .stem = "hc_inject", .occurrence = 1, .slot = .hc_inject_ffn },
+        .{ .stem = "hc_combine", .occurrence = 0, .slot = .hc_combine },
+        .{ .stem = "l_last", .occurrence = 0, .slot = .l_last },
+        .{ .stem = "linear_attn_qkv_mixed", .occurrence = 0, .slot = .qkv },
+        .{ .stem = "conv_output_silu", .occurrence = 0, .slot = .conv_silu },
+        .{ .stem = "q_conv", .occurrence = 0, .slot = .q_conv },
+        .{ .stem = "q_conv_predelta", .occurrence = 0, .slot = .q_predelta },
+        .{ .stem = "k_conv", .occurrence = 0, .slot = .k_conv },
+        .{ .stem = "k_conv_predelta", .occurrence = 0, .slot = .k_predelta },
+        .{ .stem = "v_conv_predelta", .occurrence = 0, .slot = .v_predelta },
+        .{ .stem = "alpha", .occurrence = 0, .slot = .alpha },
+        .{ .stem = "gate", .occurrence = 0, .slot = .decay },
+        .{ .stem = "beta", .occurrence = 0, .slot = .beta },
+        .{ .stem = "beta_sigmoid", .occurrence = 0, .slot = .beta_sigmoid },
+        .{ .stem = "new_state", .occurrence = 0, .slot = .new_state },
+        .{ .stem = "attn_output", .occurrence = 0, .slot = .attn_output },
+        .{ .stem = "z", .occurrence = 0, .slot = .z },
+        .{ .stem = "final_output", .occurrence = 0, .slot = .final_output },
+        .{ .stem = "linear_attn_out", .occurrence = 0, .slot = .linear_attn_out },
+        .{ .stem = "ffn_moe_logits", .occurrence = 0, .slot = .moe_logits },
+        .{ .stem = "ffn_moe_weights_norm", .occurrence = 0, .slot = .moe_weights_norm },
+        .{ .stem = "ffn_moe_out", .occurrence = 0, .slot = .moe_out },
+        .{ .stem = "ffn_gate", .occurrence = 0, .slot = .ffn_gate },
+        .{ .stem = "ffn_up", .occurrence = 0, .slot = .ffn_up },
+        .{ .stem = "ffn_swiglu", .occurrence = 0, .slot = .ffn_swiglu },
+        .{ .stem = "ffn_shexp", .occurrence = 0, .slot = .ffn_shexp },
+        .{ .stem = "shared_expert_gate", .occurrence = 0, .slot = .shexp_gate },
+        .{ .stem = "shared_expert_gate_sigmoid", .occurrence = 0, .slot = .shexp_gate_sigmoid },
+        .{ .stem = "ffn_out", .occurrence = 0, .slot = .ffn_out },
+        .{ .stem = "ple_gate", .occurrence = 0, .slot = .ple_gate },
+        .{ .stem = "ple_gated_value", .occurrence = 0, .slot = .ple_gated_value },
+        .{ .stem = "ple_conv_out", .occurrence = 0, .slot = .ple_conv_out },
+    };
+    for (answers) |answer| {
+        const got: ?Slot = node_slot(answer.stem, answer.occurrence);
+        if (got != answer.slot) {
+            std.debug.print(
+                "node {s} named {d} time(s) before this row: answered {any}, want {any}\n",
+                .{ answer.stem, answer.occurrence, got, answer.slot },
+            );
+            return error.UnexpectedNodeSlot;
+        }
+    }
+    // Stems the index names and this build keeps no buffer for: they print `missing` and ask for
+    // nothing. A stem named twice is still no buffer at either occurrence.
+    for ([_][]const u8{
+        "conv_state_at",
+        "ffn_moe_weighted",
+        "ffn_moe_gate",
+        "state_predelta",
+        "no_such_stem",
+    }) |stem| {
+        assert(node_slot(stem, 0) == null);
+        assert(node_slot(stem, 1) == null);
+    }
+}
+
+test "a node is compared with its own block's buffer, not with one that does not match it" {
+    // Four rows of a node index of the shape `nodes/index.tsv` writes, and the one node file of
+    // `nodes/` that the walk reaches: the first row names this block and a buffer of its own count,
+    // and the three behind it each fail a check of that loop -- another block, another count, and a
+    // file the digest list does not record.
+    var threaded: std.Io.Threaded = std.Io.Threaded.init(std.testing.allocator, .{});
+    defer threaded.deinit();
+    const io: std.Io = threaded.io();
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, model_reference.node_dir_name);
+
+    const file_row: [4]f32 = .{ 1, 2, 3, 4 };
+    var file_bytes: [4 * 4]u8 = undefined;
+    for (file_row, 0..) |value, at| {
+        std.mem.writeInt(u32, file_bytes[@intCast(at * 4)..][0..4], @bitCast(value), .little);
+    }
+    assert(@as(u64, file_bytes.len) == file_row.len * 4); // a node file holds one f32 per element
+    try tmp.dir.writeFile(io, .{ .sub_path = "nodes/0055-hc_norm-1.bin", .data = &file_bytes });
+
+    var digest: [std.crypto.hash.sha2.Sha256.digest_length]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(&file_bytes, &digest, .{});
+    var sums: [512]u8 = undefined;
+    const sums_text: []const u8 = std.fmt.bufPrint(
+        &sums,
+        "{x}  ./{s}\n",
+        .{ digest, "0055-hc_norm-1.bin" }, // the list of `nodes/` records the bare name
+    ) catch unreachable; // a name of this length and one row fit the buffer above
+
+    var rows: [4]model_reference.Node = .{
+        .{ .name = "0055-hc_norm-1.bin", .elements = 4 }, // this block, and a buffer of 4 values
+        .{ .name = "0000-hc_norm-0.bin", .elements = 4 }, // another block's node
+        .{ .name = "0056-hc_gate-1.bin", .elements = 5 }, // its file holds another count
+        .{ .name = "0057-hc_mixed-1.bin", .elements = 4 }, // the digest list holds no row for it
+    };
+    var reference: model_reference.Reference = .{
+        .dir = tmp.dir,
+        .sums = &.{},
+        .node_sums = sums[0..sums_text.len],
+        .nodes = &rows,
+    };
+
+    var norm_view: [4]f32 = .{ 1, 2, 3, 5 }; // one value off the file's, so the diff is a number
+    var gate_view: [4]f32 = @splat(0);
+    var mixed_view: [4]f32 = @splat(0);
+    var views: Views = std.mem.zeroes(Views);
+    views.hc_norm_attn = &norm_view;
+    views.hc_gate_attn = &gate_view;
+    views.hc_mixed_attn = &mixed_view;
+
+    var captured: std.ArrayList(u8) = .empty;
+    try captured.ensureTotalCapacity(std.testing.allocator, 512); // room past the longest refusal
+    var refused: Writer = Writer.fromArrayList(&captured);
+    var diffs: [4]?ops_compare.Diff = .{ null, null, null, null };
+    var stopped: bool = false;
+    record_nodes(io, std.testing.allocator, &reference, 1, &views, &diffs, &refused) catch |err| {
+        stopped = true; // the row the digest list does not record stops the walk
+        if (err != error.MissingChecksum) return error.WrongStopReason;
+    };
+    if (!stopped) return error.TheWalkDidNotStop;
+    var refused_list: std.ArrayList(u8) = Writer.toArrayList(&refused);
+    defer refused_list.deinit(std.testing.allocator); // the refusal line the walk printed
+    try std.testing.expectEqualStrings(
+        "forward: 0057-hc_mixed-1.bin: MissingChecksum\n",
+        refused_list.items,
+    );
+    const compared: ops_compare.Diff = diffs[0] orelse return error.ThisBlocksNodeNotCompared;
+    try std.testing.expectEqual(@as(f64, 1), compared.max_abs); // the value the buffer got wrong
+    if (diffs[1] != null) return error.AnotherBlocksNodeCompared; // its own step records that one
+    if (diffs[2] != null) return error.AnotherCountCompared; // that file holds another count
+}
