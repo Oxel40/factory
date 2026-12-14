@@ -56,12 +56,12 @@ One sharp lesson beats five vague ones.
   still had a whole planner lesson in it — and its Notes named two mutation-pass blind spots only the analyzer can
   close, which go under Proposals, never in a role's prompt. T-062 was that shape twice over: its one nit was Appendix A's
   dictated `// four variants of it measured in the plan` (a provenance clause naming a document no reader has), and its
-  Notes' two false `Deviations` were the report crediting the plan with words only `task.md` holds. T-085: `## Nits` None and
-  *seven* deviations, six false sentences its appendices dictated (each a shape a lesson already covers — do
-  not re-write it), one a real fixture defect no gate can see. Before
+  Notes' two false `Deviations` were the report crediting the plan with words only `task.md` holds. T-085:
+  `## Nits` None and seven deviations, six dictated false sentences a lesson already covers, one real
+  fixture defect no gate can see. Before
   calling a suspicious measured number a tell, grep its siblings in the same file: that plan's `padded_worst_ulp`
-  2 179 618 277 measured stack residue while the base file's own `mirrored_worst_ulp` 16 996 132 297 is real,
-  so magnitude proved nothing. Read each deviation against the plan's own tables and asserts before
+  2 179 618 277 measured stack residue while the base file's own `mirrored_worst_ulp` 16 996 132 297 is
+  real. Read each deviation against the plan's own tables and asserts before
   blaming the plan for the sentence in the tree: T-086's plan comment was *right* and the implementer's
   rewrite shipped the round's only false line, and T-087's other nit — a `qwen4exp.cpp:284` on a blank
   line — was a citation the *correction pass itself* wrote. So a deviation that rewrites a sentence authors
@@ -71,8 +71,10 @@ One sharp lesson beats five vague ones.
 - When a gate fails on a file the plan never lists, open with the diff, not the report: `git diff
   --name-only <base>` against §3's file table. T-049's round 1 failed `fmt_ok`, `line-length` (117 columns)
   and `usize_count` on one file, a 38-line scratch probe the implementer wrote *in the worktree* — one
-  hygiene slip, three of the round's four gate/metric lines (the fourth, a 101-column line in the new file,
-  was real code), and no product line to blame.
+  hygiene slip, three of the round's four gate/metric lines, and no product line to blame. A whole row
+  printing `-` is the checker losing its input, not the product: T-158's model shards and
+  `Strata/third_party/` were both gone, so six rows printed `-` and passed on null while `symbols_bad`
+  went to 17 in 17 files no task touched — a Proposal, never a role paragraph.
 - When `planner_attempts` is 2 or the planner seconds jump, read the planner's own sessions under
   `$FACTORY_STATE/sessions/<id>/` before changing anything: the orchestrator's note names the symptom,
   not the cause. T-038's "planner attempt 1 planned another task" was a typed title line with a

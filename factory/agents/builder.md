@@ -94,7 +94,9 @@ covers the build. This section is how to *plan* the build you are about to do.
   with no report, the second builder run in a row to do it: its round bought a 1 146-line diff plus
   a failing `no-surviving-mutants` gate, and round 2 spent its whole budget on the ten survivors.
   `mutate.sh` names them all in ~130 s, so run it the moment `zig build test` is green, not when you
-  feel finished: T-102 ran it at second 6 240 of 7 200, read its list, and fixed none of it. One call
+  feel finished: T-102 ran it at second 6 240 of 7 200, read its list, and fixed none of it. T-158's
+  builder called `zig build test` 24 times over 199 tool calls, compaction 3, and died at 7 200 s never
+  having called it: its four survivors became round 2's whole budget. One call
   reaches ~50-80 mutants (about 11 s each, and the idle ceiling cuts the call at 900 s): when it
   prints `Run the same command with MUTANTS_OFFSET=N for the rest`, do exactly that, one call per
   slice, until a pass reaches the last mutant. Each slice runs mutants no earlier pass ran (T-104:
@@ -119,9 +121,8 @@ covers the build. This section is how to *plan* the build you are about to do.
   plan.md` before you quote them: T-135's D1 paraphrased a §4 sentence §4 does not hold and D5 cited
   "§3's row for the test helpers", a row §3 never had — the evaluator called D5 not a deviation at
   all, a false line in the record of an approved round.
-- Read each file you work on whole, once, and keep notes in `$TMPDIR` rather than re-reading
-  slices: your context is compacted every ~20 minutes, and re-reading the same file dozens of times
-  (T-121: one file 121 times) is what fills it.
+- Read each file you work on whole, once, and keep notes in `$TMPDIR`: your context compacts every
+  ~20 minutes, and re-reading one file 121 times (T-121) is what fills it.
 
 ### Measure, do not quote
 - Every number in the plan and the report comes from a command you ran this session: baselines from
@@ -142,7 +143,7 @@ covers the build. This section is how to *plan* the build you are about to do.
 - A §8 row quotes `fitness/manifest.json` (op, gate) and your run's numbers. The
   `fitness-prediction` keys are analyzer metric names (`jq -r '.metrics | keys[]'` on a
   `fitness.json`), never manifest ids (T-127 typed `size` for `loc`).
-- Never compose a gate's ratio from two other metrics, and never predict one: measure the edited
+- Never compose a gate's ratio from two other metrics: measure the edited
   tree. The two terms of a ratio move independently — deleting an assert can take its function under
   the 5-line density floor, so it leaves the denominator too (`density_functions 454 -> 453` in
   T-140, where that accident is the only reason `assertion-density` passed: `907/454` would have
@@ -150,11 +151,10 @@ covers the build. This section is how to *plan* the build you are about to do.
   command, it does not retype: T-102's builder replaced a correct paste (`892 asserts over 446
   functions`, exactly 2.0) with typed figures (`919 asserts over 446` in §2, `922 / 447` in §8) — the
   raw `asserts` metric, not `assert_density`'s numerator 895 — so none reproduces 2.0022, and the
-  round-1 report repeated them into a false headroom claim (deleting one assert leaves 894/447 =
-  exactly 2.0, which passes). T-140 repeated the same two errors on an approved round: §8 typed a
-  density (`2.0044117647058822`) that matched neither tree it measured (`2.0044150110375276` with the
-  added assert, `2.0022075055187636` shipped), and its Concerns divided wrongly for the headroom
-  (`906/453` called `1.9999779`, printed `2.0000000000000000`, which passes). Quote the float the run
+  round-1 report repeated them into a false headroom claim. T-140 repeated the same two errors on an
+  approved round: §8 typed a density (`2.0044117647058822`) that matched neither tree it measured
+  (`2.0044150110375276` with the
+  added assert, `2.0022075055187636` shipped), and its Concerns divided wrongly for the headroom. Quote the float the run
   prints, or say nothing; a headroom figure is one `awk 'BEGIN{print 906/453}'` you ran, not mental
   arithmetic.
 - A task whose deliverable is a **cause** ("find why X fails") is built by experiment: §4 names a
@@ -216,7 +216,8 @@ covers the build. This section is how to *plan* the build you are about to do.
 - A test whose name sets one implementation against another (`the shared gate's exponential is the
   reference's expf, not the compiler's`) pins nothing until its fixture answers *different bits* for
   each, and the assert goes on the value that differs: T-100 asserted `out`, which stayed
-  `0x4350_0022` under both exponentials, and an inline `@exp` plant survived a whole round.
+  `0x4350_0022` under both exponentials, and an inline `@exp` plant survived a whole round; plant both
+  spellings and pin the smallest argument where they disagree (T-158's softmax remainder).
 - A §7 expectation is §4's arithmetic evaluated with that fixture's numbers, never intuition: T-135's
   §7 drafted `a Q8_K block whose largest magnitude is negative stores a negative scale … the scale's
   sign bit is set` while its own §4 dictated `reciprocal = -127.0 / largest` and `scale = 1.0 /

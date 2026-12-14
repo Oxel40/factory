@@ -10,7 +10,7 @@ paragraph.
 
 ### Zig 0.17
 - When unsure of a std API, grep the standard library (`zig env` prints `std_dir`). Guessed
-  signatures cost whole rounds. Known traps:
+  signatures cost rounds. Known traps:
   - `**` array repeat is gone: use `@splat`. `std.BoundedArray` is gone: `std.fmt.bufPrint`
     returns the written slice.
   - `@typeInfo` tags are lowercase (`.int`); `@"struct"` and `@"enum"` give
@@ -24,8 +24,7 @@ paragraph.
     with the base: `tests` counts blocks statically (T-132).
 - Zig compiles only what is referenced: a declaration nothing calls is never compiled or tested
   (T-018), and every mutant planted on its lines survives (T-101: 18 of round 1's 27). Anchor code
-  whose caller comes later with `_ = &f;` in the file's `comptime` block, and delete it when the
-  caller lands.
+  whose caller comes later with `_ = &f;` in the file's `comptime` block.
 
 ### Comments
 - Fewer comments, each one true: a doc comment says what a declaration is for, a line comment the
@@ -51,7 +50,7 @@ paragraph.
 - An assert pins something independent: name the edit to the lines above that would make it
   fire, or delete it. Never write one to reach the 2.0 density.
 - The analyzer flags self-comparison, a restated assignment or guard, a comptime twin and a length
-  assert on `*const [N]T`; it misses a fact the loop bounds give and an unreachable precondition.
+  assert on `*const [N]T`; it misses what loop bounds give and an unreachable precondition.
   Put a relation between constants in `comptime { … }`.
 - An assert on a value a caller can hand over turns a documented error into a panic: a `pub fn`
   that re-checks what `parse` guaranteed returns an error, with a test (T-007).
@@ -63,25 +62,24 @@ paragraph.
 - Every claim needs an input that tells it apart from its mutant. For a bound: a value on each
   side and one *at* it, written as a literal, never `limit + 1` (a limit mutant moves both).
 - A chain of n guards needs n−1 inputs that each trip two adjacent guards and expect the earlier
-  one's error; the same for a validator answering an enum of verdicts (T-095).
+  one's error; likewise a validator answering an enum of verdicts (T-095).
 - Two same-typed arguments need a fixture where they differ, and one where *swapping* them answers
-  differently (T-102: a capture list that repeats an id). An equivalence claim about that swap covers
-  only what the code validates on each input. A first-winner scan needs a tie at the winner; zero
+  differently (T-102: a capture list that repeats an id). A first-winner scan needs a tie at the winner; zero
   and one get their own cases; every header field a non-zero, asymmetric value.
-- A tolerance is pinned to the measured worst by equality, not by a slack bound (T-082).
+- A tolerance is pinned to the measured worst by equality, not a slack bound (T-082).
 - An arithmetic order (association, where a scale applies) is pinned only by an input whose bits
   differ between the orders: find it by planting the other order. Powers of two hide it, and no
   mutant operator reassociates (T-087, T-098).
-- A value no input distinguishes pins nothing: perturb a fixture parameter, and if nothing moves,
+- A value no input distinguishes pins nothing: perturb a fixture parameter; if nothing moves,
   pin it to the artifact's own record. A sentinel that means "absent" (`head_count == 0`) needs a
   fixture that sets the fields it skips (T-119).
 - The tool plants nothing inside `test` bodies, `comptime` blocks, `/// Test helper` bodies,
   `assert(` lines, or a **string literal**. An index or threshold inside a test assert, a comparison
   helper every check routes through, and every literal the code only *reports* (a name per guard, a
   needle per message) need a pin of their own, so a green `27 of 27 killed` says nothing about them:
-  one input per entry that can reach it, and record the entries no input can (T-061, T-080). No operator
-  swaps one call for another or touches a float constant: reverting `expf(x)` to `@exp(x)` at 3 of 6
-  switched sites left 564 tests green (T-131).
+  one input per entry that can reach it, and record the entries no input can (T-061, T-080). `call-swap`
+  does revert `expf(x)` to `@exp(x)`, and it survived a softmax tail whose fixture answered the same
+  bits either way (T-131, T-158); no operator touches a float constant.
 - A harness proves nothing until an input is shown reaching what it guards; copy a harness's refusal
   tests along with its shape. A fuzz run pastes its `Coverage:` line and pins each unit with a counter
   asserted `> 0` (T-054: green at 1.19%). Break the input of a shell-computed number and show the run
@@ -91,7 +89,8 @@ paragraph.
 - A fact is measured in this session, never recalled: about this repo from `git ls-files` and the
   file at the task base; about the reference by grepping it; about the real model from
   `app inspect`; about a tool by running it. Write `not run` rather than report
-  an unmeasured number. What a compiler *does* at an optimize level is a tool fact
+  an unmeasured number: a gate row printing `-` is unmeasured, and the table's `previous` column is
+  not this round's value (T-158). What a compiler *does* at an optimize level is a tool fact
   too: plant the alternative and run it (T-111: LLVM constant-folds `@exp` of an `@embedFile`d load).
 - Reconcile the counts your own command printed: a read of a bounded window says nothing past it,
   and a negative from one is not a fact (T-114 round 2: an 8 MiB scan of an 83 GB shard, key at
@@ -105,11 +104,12 @@ paragraph.
 - Give each fact one owner: the code fence owns the code; §4 and §7 name it, not restate it.
   Dictate an index as arithmetic, not as a second literal.
 - Nothing declared may be inert: every constant, alias and `fn` in a fence is read by code below
-  it (`zig ast-check` parses, never compiles: T-101's fence held a fixture builder no test called —
-  18 of round 1's 27 survivors).
+  it (`zig ast-check` parses, never compiles: T-101's fence held a fixture builder no test called).
 - A §8 row that orders an existing test extended names the fixture that extension needs, grepped
-  for at the base (T-101 needed a tensor-bearing model image the tree did not have).
-- Never dictate text a gate's grep rejects (manifest patterns, §7's greps).
+  for at the base (T-101 needed a model image the tree lacked).
+- Never dictate text a gate's grep rejects (manifest patterns, §7's greps). A gate already failing at
+  the base is a §8 finding to name, not unrelated files to rewrite (T-158: 17 citation names, root
+  moved, 17 files de-backticked).
 - After the orchestrator applies the appendices, `HEAD` is the changed tree: every "before"
   command names the task base hash (T-067).
 - A sweep is defined by its class: run the gate's own grep over the whole tree and rule every hit;
@@ -135,12 +135,12 @@ paragraph.
   file, `pub` and the qualification stripped; paste what is left, those hunks are your Deviations
   (T-157: 380 lines moved, 2 changed). `Files changed` is `git diff --name-only <base>` plus new
   files, and every name in `Concerns` is grepped in the tree (T-157: a re-pointed file missing from
-  the table; four `const` called `pub`).
+  the table).
 
 ## Evaluator
 - Read the Mutation section of `round-N/fitness.json` first: test-only, declaration-only and move
-  diffs plant little, so plant what the tool cannot reach — a flipped golden byte, a deleted
-  comparison, a neutered comparison helper, swapped offsets.
+  diffs plant little, so plant what the tool cannot reach — a flipped golden byte, a neutered
+  comparison helper, swapped offsets.
 - Every survivor gets a verdict: a missing test (name the input that kills it) or an equivalent
   mutant (why no test can tell).
 - Judge comments by volume as well as truth: a line-number citation, narration of what the code
