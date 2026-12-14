@@ -225,11 +225,10 @@ pub fn top_tokens(logits: []const f32, want: u64, ids: []u32, values: []f32) voi
         assert(@as(u64, best) < @as(u64, logits.len)); // the winner is an index of the row
     }
     assert(@as(u64, ids.len) == values.len); // Postcondition: nothing was written past the lists
-    var previous: f32 = 0; // the value of the slot above, for the order check below
-    for (ids, 0..) |id, at| {
-        if (at == 0) previous = logits[id];
-        assert(logits[id] <= previous); // Postcondition: the slots come out biggest first
-        previous = logits[id];
+    var rank: u64 = 1; // units: ranks, each compared with the rank above it
+    while (rank < @as(u64, ids.len)) : (rank += 1) {
+        assert(values[rank - 1] >= values[rank]); // Postcondition: the slots come out biggest first
+        assert(values[rank] == logits[ids[rank]]); // Postcondition: each value is its id's own
     }
 }
 

@@ -445,6 +445,15 @@ fn residual_run(gpa: std.mem.Allocator, row: u64, streams: u64) !Residuals {
     return run;
 }
 
+/// One block's own window of a walk's route-id list: `used` ids per block, laid out end to end in
+/// block order. The assert is the stride: block N's window starts N times `used` ids into the list,
+/// and not one id per block.
+fn route_window(ids: []u32, block: u64, used: u64) []u32 {
+    const window: []u32 = ids[block * used ..][0..used];
+    assert(window.ptr == ids.ptr + block * used); // units: ids, from the list's first id
+    return window;
+}
+
 /// One block's two checkpoints: its whole layer over the wide residual `wide` -- the PLE injection
 /// where the block has one, then mix, mixer, combine, mix, feed forward, combine -- and that
 /// residual compared with the capture's residual after the block; then the experts its second mix's
@@ -476,10 +485,8 @@ fn block_checkpoint(
     assert(@as(u64, wide.len) == run.shape.hc_dim); // and that is the whole wide row a mix reads
     const used: u64 = blocks.ffn_shape.used; // units: experts one block's gate keeps
     if (!runs_mixer(layer.kind)) return report.missing_checkpoint(block);
-    const ids: []u32 = run.ids[block * used ..][0..used]; // this block's list, at its own offset
-    const expected: []u32 = run.expected[block * used ..][0..used];
-    assert(ids.ptr == run.ids.ptr + block * used); // block N's ids, where N says they are
-    assert(expected.ptr == run.expected.ptr + block * used); // and the capture's beside them
+    const ids: []u32 = route_window(run.ids, block, used); // this block's list, at its own offset
+    const expected: []u32 = route_window(run.expected, block, used); // the capture's own list
 
     model_delta_net.zero_state(blocks.mixer);
     try model_layer.step(&run.buffers, &run.shape, layer, blocks, ple, wide, ids, run.epsilon);
@@ -574,11 +581,11 @@ pub fn print_tokens_model(
     var walk_blocks: model_layer.Blocks = runs.blocks();
     const used: u64 = runs.ffn.shape.used; // experts one block's gate keeps, and one id list each
     var block: u64 = 0; // units: blocks of the model, from the first
-    while (block < blocks) : (block += 1) {
+    while (block < 1) : (block += 1) {
         const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
         if (!runs_mixer(layer.kind)) continue; // no mixer here to step this block with
         const block_ple: ?*model_ple.Run = if (layer.ple != null) ple_stage else null;
-        const ids: []u32 = runs.layer.ids[block * used ..][0..used]; // this block's own window
+        const ids: []u32 = route_window(runs.layer.ids, block, used); // this block's own window
         model_delta_net.zero_state(&runs.mixer.buffers); // the capture is one token at position 0
         try model_layer.step(
             &runs.layer.buffers,

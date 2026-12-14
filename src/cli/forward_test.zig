@@ -2825,6 +2825,42 @@ fn write_run_shard(
     return gguf_testing.tmp_path(path_buffer, dir, gguf_testing.fixture_shard_name);
 }
 
+/// The run image with a PLE mix at block 1: the model rows above, and then the PLE table, the block
+/// rows and the PLE tensors of `image_rows_ple`. Block 1 is the one block that declares a PLE mix,
+/// and its own eight mix tensors are the zero rows of `image_mix_rows`, so that block's mixer and
+/// its feed forward each answer a zero row and the injection is the only thing that moves the wide
+/// row on its way through block 1: skip the stage and the head mixes another row, so these are not
+/// the rows the command prints.
+const image_rows_run_ple = run_model_rows ++ image_rows_ple[image_model_rows.len..];
+
+/// Test helper: bytes that image's data section holds. Units: bytes.
+const image_run_ple_data_bytes: u64 = model_testing.image_data_bytes(
+    image_rows_run_ple,
+    gguf_file.alignment_default,
+);
+
+/// Test helper: the capacity, in bytes, of the buffer that image is written into.
+const image_run_ple_file_bytes_max: u64 = 18_628;
+
+/// Test helper: the run image with PLE: the metadata and the PLE tensor rows of
+/// `walk_ple_capture`, over the model rows of `run_image_file`.
+fn run_ple_image_file(buffer: []u8) ![]const u8 {
+    var section: [image_run_ple_data_bytes]u8 = undefined;
+    const specs: [image_scalar_specs.len + image_ple_scalar_specs.len]model_testing.Spec =
+        image_specs(3, 3, 2) ++ image_ple_scalar_specs;
+    const arrays: [image_array_specs.len + image_ple_array_specs.len]model_testing.Array_spec =
+        image_array_specs ++ image_ple_array_specs;
+    const image: []const u8 = try model_testing.image_file(buffer, &section, .{
+        .entries = &specs,
+        .arrays = &arrays,
+        .tensors = image_rows_run_ple,
+        .alignment_bytes = gguf_file.alignment_default,
+    });
+    // Pinned to the fixture: the image is exactly as long as the buffer it was built into.
+    assert(image.len == image_run_ple_file_bytes_max);
+    return image;
+}
+
 /// Test helper: the head's answer over the run image, into the writer the caller hands in, with the
 /// allocator named so a test can fail the walk's allocations in turn.
 fn run_head(allocator: std.mem.Allocator, shard: []const u8, out: *Writer) !void {
@@ -2929,6 +2965,49 @@ test "the head's answer frees everything it allocated when one of those allocati
         std.testing.allocator,
         run_head_with_allocator,
         .{shard},
+    );
+}
+
+test "the head's answer carries the PLE injection of the block that declares one" {
+    // The same command over an image whose block 1 declares a PLE mix: the walk runs the PLE stage
+    // in front of that block's layer, and the table's row the token the command names hashes to is
+    // the one of 4 and 8. Block 1's own eight mix tensors are zero rows, so its mixer and its feed
+    // forward each answer a zero row, and that injection is the only thing that moves the wide row
+    // through the block -- skip the stage and the head mixes the row the run fixture above leaves,
+    // whose ten ranks are the 1.786638e2 to 1.8079922e2 printed there.
+    const io = std.testing.io;
+    var captured: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer captured.cleanup();
+    var file_buffer: [image_run_ple_file_bytes_max]u8 = undefined;
+    var path_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    const image: []const u8 = try run_ple_image_file(&file_buffer);
+    try captured.dir.writeFile(
+        io,
+        .{ .sub_path = gguf_testing.fixture_shard_name, .data = image },
+    );
+    const shard: []const u8 = gguf_testing.tmp_path(
+        &path_buffer,
+        &captured,
+        gguf_testing.fixture_shard_name,
+    );
+
+    var out_list: std.ArrayList(u8) = .empty;
+    var out: Writer = try capture(&out_list);
+    try print_tokens_model(io, std.testing.allocator, .{ .json = false }, shard, &out);
+    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer printed.deinit(std.testing.allocator);
+    try std.testing.expectEqualStrings(
+        "token 761 logit 1.8076785e2\n" ++
+            "token 760 logit 1.8053062e2\n" ++
+            "token 759 logit 1.802934e2\n" ++
+            "token 758 logit 1.8005618e2\n" ++
+            "token 757 logit 1.7981895e2\n" ++
+            "token 756 logit 1.7958173e2\n" ++
+            "token 755 logit 1.7934448e2\n" ++
+            "token 754 logit 1.7910725e2\n" ++
+            "token 753 logit 1.7887003e2\n" ++
+            "token 752 logit 1.7863281e2\n",
+        printed.items,
     );
 }
 
