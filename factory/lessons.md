@@ -18,7 +18,6 @@ paragraph.
   - `+` and `*` trap on overflow. `for (a..b)` panics when `a > b`, and its capture is `usize`.
   - `extern "c" fn expf` binds to compiler_rt's musl port, not libm: prove which object a sweep's
     reference symbol lives in (`dladdr`), or it compares a function with itself (T-131).
-  - `zig fmt` wraps nothing: keep lines at 98 columns by hand.
   - `zig build test --summary all` prints `X/X tests passed` only when the tests ran; read the
     exit code, not the `failed command:` lines a green tree still prints. Across a move compare X
     with the base: `tests` counts blocks statically (T-132).
@@ -29,18 +28,16 @@ paragraph.
 ### Comments
 - Fewer comments, each one true: a doc comment says what a declaration is for, a line comment the
   non-obvious *why*; the cheapest true comment is the one not written.
-- Ported code names its source **file and function** once, in the doc comment. Never a line number
-  (`ops.cpp:3960`): line numbers go stale, the most common wrong fact in every review.
-  `grep -rn` each symbol name in the reference checkout first (T-098 shipped `ggml_sign`; it is
-  `ggml_sgn`).
+- Ported code names its source **file and function** once, in the doc comment, never a line number
+  (`ops.cpp:3960` goes stale: the most common wrong fact in every review). `grep -rn` each symbol
+  name in the reference checkout first (T-098 shipped `ggml_sign`; it is `ggml_sgn`).
 - A number, count, bit pattern, quantifier (`every`, `both`, `only`), order or comparison in a
   comment is pasted from a command that measured it, or left out. What a *variant* of the code would answer
   is measured by planting the variant and running it, never by arithmetic (T-098, T-128, T-135). A
   rewritten comment is a new claim, whether it keeps a base sentence true of only some inputs (T-114)
   or paraphrases a checked one (T-100: `the capture holds nothing from after a block`). A claim about
-  a *distant* function — what sign a producer stores, what a consumer uses a field for — is read from
-  that function's code; if it is not in the tree, the clause goes (T-135: `what a dot keeps its
-  partial results in`).
+  a *distant* function (what sign a producer stores, T-135) is read from that function's code; if it
+  is not in the tree, the clause goes.
 - A `path:N` inside a **string literal** is data, not a comment: the needle tables of
   `tests/golden/*_test.zig` pin the generated `ops/README.md` sentence by sentence, so deleting one
   is invisible to every gate (T-115, T-116), and one a generator stops printing fails the test
@@ -50,7 +47,7 @@ paragraph.
 - An assert pins something independent: name the edit to the lines above that would make it
   fire, or delete it. Never write one to reach the 2.0 density.
 - The analyzer flags self-comparison, a restated assignment or guard, a comptime twin and a length
-  assert on `*const [N]T`; it misses what loop bounds give and an unreachable precondition.
+  assert on `*const [N]T`; it misses loop bounds and an unreachable precondition.
   Put a relation between constants in `comptime { … }`.
 - An assert on a value a caller can hand over turns a documented error into a panic: a `pub fn`
   that re-checks what `parse` guaranteed returns an error, with a test (T-007).
@@ -71,8 +68,8 @@ paragraph.
   differ between the orders: find it by planting the other order. Powers of two hide it, and no
   mutant operator reassociates (T-087, T-098).
 - A value no input distinguishes pins nothing: perturb a fixture parameter; if nothing moves,
-  pin it to the artifact's own record. A sentinel that means "absent" (`head_count == 0`) needs a
-  fixture that sets the fields it skips (T-119).
+  pin it to the artifact's own record. An "absent" sentinel (`head_count == 0`) needs a fixture that
+  sets the fields it skips (T-119).
 - The tool plants nothing inside `test` bodies, `comptime` blocks, `/// Test helper` bodies,
   `assert(` lines, or a **string literal**. An index or threshold inside a test assert, a comparison
   helper every check routes through, and every literal the code only *reports* (a name per guard, a
@@ -86,15 +83,17 @@ paragraph.
   stop.
 
 ### Facts
-- A fact is measured in this session, never recalled: about this repo from `git ls-files` and the
-  file at the task base; about the reference by grepping it; about the real model from
-  `app inspect`; about a tool by running it. Write `not run` rather than report
-  an unmeasured number: a gate row printing `-` is unmeasured, and the table's `previous` column is
-  not this round's value (T-158). What a compiler *does* at an optimize level is a tool fact
-  too: plant the alternative and run it (T-111: LLVM constant-folds `@exp` of an `@embedFile`d load).
+- A fact is measured in this session, never recalled: this repo from `git ls-files` and the file at
+  the task base, the reference by grepping it, the real model from `app inspect`, a tool by running
+  it. Write `not run` rather than an unmeasured number; a gate row printing `-` is unmeasured and the
+  table's `previous` column is not this round's value (T-158). What a compiler *does* at an optimize
+  level is a tool fact too: plant the alternative and run it (T-111: LLVM folds `@exp` of a load).
 - Reconcile the counts your own command printed: a read of a bounded window says nothing past it,
   and a negative from one is not a fact (T-114 round 2: an 8 MiB scan of an 83 GB shard, key at
   byte 10 946 006).
+- A fix handed over by another role, a prior run's nit included, is a claim you now author: measure it
+  before it goes in the tree: T-139 blocked twice over a nit's "200 ulp vs the C libm's 800" on a
+  `@exp` path the next task measured at 100.
 
 ## Planner
 - Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,
@@ -120,14 +119,12 @@ paragraph.
   allow appending to `tests/equivalent_mutants.jsonl`.
 
 ## Implementer
-- Write every test §Tests names before reporting. Run the mutation pass your prompt shows once, as
-  one call over all named files against the task base. `analyzer --mutants <file>` gives one
-  file's reach in seconds.
+- Write every test §Tests names before reporting. Run the mutation pass your prompt shows once, over all named
+  files against the task base; `analyzer --mutants <file>` gives one file's reach in seconds.
 - Never background a long command and poll it with `sleep` (`nohup`, `tmux`, a `seq` loop): the
   idle watchdog stops you at 900 s with nothing reported. Run it in the foreground with a `timeout`
-  *under* that 900 s and a `$TMPDIR` cache dir that survives, so a cut build resumes where it
-  stopped. A longer `timeout` is self-inflicted (T-111). A pass that dies is re-run, not
-  wrapped (T-098).
+  *under* 900 s and a surviving `$TMPDIR` cache dir, so a cut build resumes. A longer `timeout` is
+  self-inflicted (T-111); a pass that dies is re-run, not wrapped (T-098).
 - Claim an equivalent mutant by appending to `tests/equivalent_mutants.jsonl` (`cat >>`), never by
   rewriting it (T-106). Every fact in the claim's reason, and every number in your Deviations,
   comes from a command you ran.
@@ -138,8 +135,8 @@ paragraph.
   the table).
 
 ## Evaluator
-- Read the Mutation section of `round-N/fitness.json` first: test-only, declaration-only and move
-  diffs plant little, so plant what the tool cannot reach — a flipped golden byte, a neutered
+- Read `round-N/fitness.json`'s Mutation section first: test-only, declaration-only and move diffs
+  plant little, so plant what the tool cannot reach — a flipped golden byte, a neutered
   comparison helper, swapped offsets.
 - Every survivor gets a verdict: a missing test (name the input that kills it) or an equivalent
   mutant (why no test can tell).
