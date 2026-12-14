@@ -205,7 +205,6 @@ pub fn write_report(
     expected: []f32,
     refused: *Writer,
 ) !void {
-    assert(checkpoints.len <= 48); // the capture's record: 48 blocks, one layer line each
     assert(given.len == expected.len); // both sides hold one wide residual, of one width
     assert(node_diffs.len == nodes.len); // one node line per row of the capture's index
     try read_residual(io, gpa, reference, model_reference.residual_first_name, expected, refused);

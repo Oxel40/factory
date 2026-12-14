@@ -23,10 +23,12 @@ const ops_hyper = @import("../ops/hyper.zig");
 const ops_matvec = @import("../ops/matvec.zig");
 
 const model_config = @import("config.zig");
+const model_attention = @import("attention.zig");
 const model_delta_net = @import("delta_net.zig");
 const model_ffn = @import("ffn.zig");
 const model_ple = @import("ple.zig");
 const weights = @import("weights.zig");
+const ops_rope = @import("../ops/rope.zig");
 
 const expect = std.testing.expect;
 const expectEqual = std.testing.expectEqual;
@@ -195,13 +197,31 @@ const Cursor = struct {
     }
 };
 
-/// The two blocks the layer runs between its mixes: the recurrent mixer's shape and buffers, and
-/// the feed-forward network's. Each block's `out` view is the row the combine after it adds.
+/// What one full-attention block's mixer needs beyond its weights, as the walk owns it: the views
+/// and counts `model/attention.zig` carves, the caller-owned KV cache, and the one token's rope
+/// parameters, positions, causal mask and score scale. `mask` holds one value per row of `cache` --
+/// the capture is one token at position 0, so one row, visible -- and `scale` is the reference's
+/// `1 / sqrt(key_length)`. The walk re-uses one run for every attention block.
+pub const Attention_run = struct {
+    buffers: *model_attention.Buffers,
+    shape: *const model_attention.Shape,
+    cache: *model_attention.Cache,
+    rope: ops_rope.Parameters,
+    positions: [4]i32,
+    mask: []const f32,
+    scale: f32,
+};
+
+/// The blocks the layer runs between its mixes: the recurrent mixer's shape and buffers, the
+/// feed-forward network's, and the full-attention run of a walk that builds one. Each block's `out`
+/// view is the row the combine after it adds. A full-attention block in a walk that hands no
+/// `attention` run is answered `MixerNotBuilt`.
 pub const Blocks = struct {
     mixer: *model_delta_net.Buffers,
     mixer_shape: *const model_delta_net.Shape,
     ffn: *model_ffn.Buffers,
     ffn_shape: *const model_ffn.Shape,
+    attention: ?Attention_run = null,
 };
 
 /// One hyper-connection mix, `build_hc_mix`: the four tensors of `hc` over the wide residual
@@ -246,12 +266,13 @@ fn mix(
 }
 
 /// One whole layer, in the order the layer loop builds it: a PLE injection on a block that injects,
-/// mix, mixer, combine, mix, FFN, combine.
+/// mix, mixer, combine, mix, FFN, combine. The mixer that runs is the one the block's kind names:
+/// the recurrent one of `Blocks.mixer`, or the full-attention run of `Blocks.attention`.
 /// The layer reads and writes `wide` in place. `ids` receives the experts the FFN's gating kept,
 /// `Blocks.ffn_shape.used` of them, in that gate's own order; `eps` is the layer's
-/// `layer_norm_rms_epsilon`. A block of the other kind answers `MixerNotBuilt` and writes nothing.
-/// `ple_run` is the scratch of a block that injects its PLE: it is present with `layer.ple` and
-/// absent without it, and `step` writes it and the wide row and nothing else.
+/// `layer_norm_rms_epsilon`. A block whose kind has no run in `blocks` answers `MixerNotBuilt` and
+/// writes nothing. `ple_run` is the scratch of a block that injects its PLE: it is present with
+/// `layer.ple` and absent without it, and `step` writes it and the wide row and nothing else.
 pub fn step(
     b: *Buffers,
     s: *const Shape,
@@ -262,24 +283,52 @@ pub fn step(
     ids: []u32,
     eps: f32,
 ) !void {
-    const recurrent: *const weights.Delta_net = switch (layer.mixer) {
-        .delta_net => |*mixer| mixer,
-        .attention => return error.MixerNotBuilt, // no attention mixer is built to run
-    };
     assert(@as(u64, wide.len) == s.hc_dim); // the whole wide residual, every stream
     assert(@as(u64, ids.len) == blocks.ffn_shape.used); // the id list holds the gate's own count
     assert(blocks.mixer.out.len == s.embd and blocks.ffn.out.len == s.embd); // one row per block
     // a block's PLE weights and its scratch travel together, one without the other is a caller bug
     assert((layer.ple != null) == (ple_run != null));
 
+    // A kind whose run `blocks` does not hold refuses here, before the layer writes anything: the
+    // PLE scratch and the wide row stay as they came.
+    switch (layer.mixer) {
+        .delta_net => {},
+        .attention => if (blocks.attention == null) return error.MixerNotBuilt,
+    }
+
     // The injection comes first, before the block reads the wide row for its first mix.
     if (ple_run) |run| try model_ple.inject(run, &layer.ple.?, wide, eps);
 
     try mix(b, s, &layer.hc_attn, wide, eps, true); // the mix the mixer reads
-    try model_delta_net.step(blocks.mixer, blocks.mixer_shape, recurrent, b.mixed, eps);
+    var block_out: []const f32 = undefined; // the answer row the first combine adds back
+    switch (layer.mixer) {
+        .delta_net => |*recurrent| {
+            try model_delta_net.step(blocks.mixer, blocks.mixer_shape, recurrent, b.mixed, eps);
+            block_out = blocks.mixer.out;
+        },
+        .attention => |*attention| {
+            const at: Attention_run = blocks.attention orelse return error.MixerNotBuilt;
+            // the run reads one mask value per cache row, over its own width
+            assert(at.shape.embd == s.embd and at.cache.rows == at.mask.len);
+            try model_attention.step(
+                at.buffers,
+                at.shape,
+                attention,
+                at.cache,
+                at.rope,
+                at.positions,
+                at.mask,
+                at.scale,
+                eps,
+                b.mixed,
+            );
+            block_out = at.buffers.out;
+        },
+    }
+    assert(block_out.len == s.embd); // whichever mixer ran, its answer is one stream wide
     var combined: u64 = 0; // units: combines this layer ran
     // Each combine reads `wide` at the index it writes, so writing back over it is in place.
-    try ops_hyper.combine(wide, wide, blocks.mixer.out, b.inject, @intCast(s.streams));
+    try ops_hyper.combine(wide, wide, block_out, b.inject, @intCast(s.streams));
     combined += 1;
     assert(@as(u64, b.attn_combined.len) == @as(u64, wide.len)); // the row is the whole residual
     @memcpy(b.attn_combined, wide); // the second combine writes over this row again

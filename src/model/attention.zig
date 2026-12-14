@@ -61,7 +61,8 @@ pub const Error = error{
     /// `memory` is not exactly `Shape.total_elements` f32 values long.
     BufferLengthMismatch,
 
-    /// `memory` is not exactly `cache_elements` f32 values long.
+    /// `memory` is not exactly `cache_elements` f32 values long, or `rows` is 0, which prices no
+    /// memory at all.
     CacheLengthMismatch,
 
     /// The cache has no row left for this token.
@@ -220,8 +221,7 @@ pub const Cache = struct {
     /// written is one the caller's mask hides.
     pub fn from_slice(memory: []f32, s: *const Shape, rows: u64) Error!Cache {
         if (memory.len == 0) return Error.NoMemory; // an empty run, before any count is read
-        if (rows == 0) return Error.CacheLengthMismatch; // no row prices no memory to carve
-        const want: u64 = cache_elements(s, rows);
+        const want: u64 = try cache_elements(s, rows); // 0 rows is refused here, before the length
         if (@as(u64, memory.len) != want) return Error.CacheLengthMismatch;
 
         var cursor: Cursor = .{ .memory = memory };
@@ -238,12 +238,21 @@ pub const Cache = struct {
         assert(@as(u64, c.scores.len) == rows); // one score slot per mask value
         return c;
     }
+
+    /// Start the cache empty again: the row the next token lands in is the first one. The rows
+    /// themselves need no clearing -- a row past `written` is one the caller's mask hides.
+    pub fn reset(self: *Cache) void {
+        assert(self.written <= self.rows); // never more rows written than the views hold
+        self.written = 0;
+    }
 };
 
 /// The f32 values a `Cache` of `rows` rows needs: the key block, the value block and the score
-/// scratch. `rows` is at least one, because a cache with no row has nothing to attend to.
-pub fn cache_elements(s: *const Shape, rows: u64) u64 {
-    assert(rows >= 1); // no row, no key
+/// scratch. `rows` is a caller's count -- the walk's is one row for one token -- and 0 is answered
+/// `CacheLengthMismatch`, because a cache with no row has nothing to attend to and no memory to
+/// carve.
+pub fn cache_elements(s: *const Shape, rows: u64) Error!u64 {
+    if (rows == 0) return Error.CacheLengthMismatch; // no row, no key
     const block: u64 = s.kv_heads * rows * s.head_elements; // one KV head's rows of one operand
     assert(block >= s.kv_heads and block >= rows); // the product did not wrap
     const total: u64 = 2 * block + rows;
@@ -286,7 +295,10 @@ fn project(out: []f32, tensor: Tensor, x: []const f32, row: []f32) !void {
 
 /// One norm tensor -- `attn_q_norm.weight`, `attn_k_norm.weight` -- dequantized whole into `dest`.
 fn dequantize_vector(tensor: Tensor, dest: []f32) !void {
-    assert(tensor.info.dimension_count == 2); // the shape the binder priced a norm off
+    // The row the binder priced a norm off: GGUF declares a rank of two to four, and the ones past
+    // the row's width and its one row are units, so `dimension_count` itself is not pinned.
+    assert(tensor.info.dimension_count >= 2); // the width and the one row
+    for (0..tensor.info.dimension_count - 2) |at| assert(tensor.info.dimensions[2 + at] == 1);
     assert(tensor.info.dimensions[1] == 1); // one row, read again by every head
     assert(@as(u64, tensor.info.dimensions[0]) == @as(u64, dest.len)); // exactly `dest`
     try quant_dequantize.dequantize_rows(tensor, 0, dest);
@@ -661,9 +673,12 @@ test "Buffers carves exactly the run it was given" {
 }
 
 test "cache_elements prices the two blocks and the score scratch" {
-    try expectEqual(@as(u64, 9), cache_elements(&small_shape, 1)); // 4 + 4 of one KV head, 1 score
-    try expectEqual(@as(u64, 18), cache_elements(&small_shape, 2));
-    try expectEqual(@as(u64, 18), cache_elements(&wide_shape, 2)); // 8 + 8 of two heads, 2 scores
+    try expectEqual(@as(u64, 9), try cache_elements(&small_shape, 1)); // 4 + 4 of one head, 1 score
+    try expectEqual(@as(u64, 18), try cache_elements(&small_shape, 2));
+    try expectEqual(@as(u64, 18), try cache_elements(&wide_shape, 2)); // 8 + 8, 2 scores
+    // A caller handing no row is refused, not asserted away: the count comes from a caller.
+    try expectError(error.CacheLengthMismatch, cache_elements(&small_shape, 0));
+    try expectError(error.CacheLengthMismatch, cache_elements(&wide_shape, 0));
 
     var memory: [9]f32 = std.mem.zeroes([9]f32);
     const c: Cache = try Cache.from_slice(&memory, &small_shape, 1);

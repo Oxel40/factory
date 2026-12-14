@@ -32,7 +32,6 @@ const mixer_run = forward_module.mixer_run;
 const ple_run = forward_module.ple_run;
 const print_route = report_module.print_route;
 const read_residual = report_module.read_residual;
-const runs_mixer = forward_module.runs_mixer;
 const write_report = report_module.write_report;
 /// Test helper: a captured directory in `tmp` -- `hc_init.bin` holding `row` repeated `streams`
 /// times, a `tokens.txt` holding `token`, and the digest list over those two files, written as
@@ -752,8 +751,8 @@ fn write_routing(
 fn write_digest_list(io: std.Io, tmp: *std.testing.TmpDir, names: []const []const u8) !void {
     // A row is 64 hex digits, two spaces, the name and a newline; the longest name these tests
     // write is `ple_query_normed-1.bin` at 22, so 100 bytes per row is a row and no half-row.
-    var list_buffer: [100 * 16]u8 = undefined;
-    assert(names.len <= 16); // the buffer above is priced for sixteen rows
+    var list_buffer: [100 * 17]u8 = undefined;
+    assert(names.len <= 17); // the buffer above is priced for the widest list these tests write
     var end: u64 = 0;
     for (names) |name| {
         // The widest residual the command reads at all, in bytes: no capture file these tests
@@ -1131,10 +1130,7 @@ test "the ids of the experts a gate kept, against the ids the capture recorded" 
     try std.testing.expect(!keeps_same_experts(&.{0}, &.{ 0, 1 })); // fewer kept here than there
 }
 
-test "no mixer runs over an attention block, and the run is the shape's own total" {
-    try std.testing.expect(runs_mixer(.delta_net));
-    try std.testing.expect(!runs_mixer(.attention));
-
+test "the mixer run is the shape's own total" {
     const alloc = std.testing.allocator;
     const run: Mixer_run = try mixer_run(alloc, &tiny_derived, fixture_epsilon);
     defer alloc.free(run.memory);
@@ -1236,15 +1232,15 @@ fn image_ffn_rows(comptime layer: []const u8, comptime logits: [3]f32) [8]Image_
 
 /// Test helper: the ten tensors of block `layer`'s full-attention mixer: `q` and its gate, `k`,
 /// `v`, the output projection, the two head norms, and the indexer's two projections and two
-/// norms. This build binds them and runs no mixer over them.
+/// norms. Every one of them is a zero row, so the mixer over them answers a zero row.
 fn image_attention_rows(comptime layer: []const u8) [10]Image_row {
     return .{
-        zero_row(image_name(layer, "attn_q.weight"), 2, 2),
-        zero_row(image_name(layer, "attn_k.weight"), 2, 1),
-        zero_row(image_name(layer, "attn_v.weight"), 2, 1),
-        zero_row(image_name(layer, "attn_output.weight"), 1, 2),
-        zero_row(image_name(layer, "attn_q_norm.weight"), 1, 1),
-        zero_row(image_name(layer, "attn_k_norm.weight"), 1, 1),
+        zero_row(image_name(layer, "attn_q.weight"), 2, 4),
+        zero_row(image_name(layer, "attn_k.weight"), 2, 2),
+        zero_row(image_name(layer, "attn_v.weight"), 2, 2),
+        zero_row(image_name(layer, "attn_output.weight"), 2, 2),
+        zero_row(image_name(layer, "attn_q_norm.weight"), 2, 1),
+        zero_row(image_name(layer, "attn_k_norm.weight"), 2, 1),
         zero_row(image_name(layer, "indexer.q_proj.weight"), 2, 1),
         zero_row(image_name(layer, "indexer.k_proj.weight"), 2, 1),
         zero_row(image_name(layer, "indexer.q_norm.weight"), 1, 1),
@@ -1416,8 +1412,8 @@ const image_scalar_specs = [_]model_testing.Spec{
     .{ .key = "qwen4exp.embedding_length", .value = .{ .int32 = 2 } },
     .{ .key = "qwen4exp.attention.head_count", .value = .{ .int32 = 1 } },
     .{ .key = "qwen4exp.attention.head_count_kv", .value = .{ .int32 = 1 } },
-    .{ .key = "qwen4exp.attention.key_length", .value = .{ .int32 = 1 } },
-    .{ .key = "qwen4exp.attention.value_length", .value = .{ .int32 = 1 } },
+    .{ .key = "qwen4exp.attention.key_length", .value = .{ .int32 = 2 } },
+    .{ .key = "qwen4exp.attention.value_length", .value = .{ .int32 = 2 } },
     .{
         .key = "qwen4exp.attention.layer_norm_rms_epsilon",
         .value = .{ .float32 = fixture_epsilon },
@@ -1445,7 +1441,7 @@ const image_scalar_specs = [_]model_testing.Spec{
 const image_array_specs = [_]model_testing.Array_spec{
     .{
         .key = "qwen4exp.rope.dimension_sections",
-        .elements = .{ .int32_array = &[_]i32{ 1, 1, 0, 0 } },
+        .elements = .{ .int32_array = &[_]i32{ 1, 0, 0, 0 } },
     },
 };
 
@@ -1558,13 +1554,18 @@ fn walk_image_capture(
     // streams, so the residual it hands the next block is that same one.
     const after: [8]f32 = .{ 1, 2, 1, 2, 1, 2, 1, 2 }; // 4 streams of the row 1 2
     try write_layer_residual(io, &captured_dir, 0, &after);
-    var names: [4][]const u8 = .{
+    // Block 1 is the model's full-attention block. Over the zero row the mixes leave, its mixer
+    // answers a zero row -- every one of its tensors is a zero row -- so the combine adds nothing
+    // and the residual it hands on is the one it took.
+    try write_layer_residual(io, &captured_dir, 1, &after);
+    var names: [5][]const u8 = .{
         model_reference.residual_first_name,
         model_reference.token_list_name,
         "l_last-0.bin",
+        "l_last-1.bin",
         "ffn_moe_topk-0.bin",
     };
-    var listed: u64 = 3; // units: capture files written, before any routing file
+    var listed: u64 = 4; // units: capture files written, before any routing file
     if (recorded) |ids| { // the capture's own record of the experts this block's gate kept
         try write_routing(io, &captured_dir, 0, ids);
         listed += 1;
@@ -1614,6 +1615,9 @@ fn walk_two_delta_capture(
     try write_capture(io, &captured_dir, &row, streams, 7);
     try write_layer_residual(io, &captured_dir, 0, &two_delta_after_0);
     try write_layer_residual(io, &captured_dir, 1, &two_delta_captured_1);
+    // Block 2 is this image's full-attention block, and its record is a copy of block 1's: over the
+    // zero row the mixes leave, its mixer answers a zero row and the layer hands it on.
+    try write_layer_residual(io, &captured_dir, 2, &two_delta_captured_1);
     try write_routing(io, &captured_dir, 0, &two_delta_ids_0);
     try write_routing(io, &captured_dir, 1, &two_delta_ids_1);
     try write_digest_list(io, &captured_dir, &[_][]const u8{
@@ -1621,6 +1625,7 @@ fn walk_two_delta_capture(
         model_reference.token_list_name,
         "l_last-0.bin",
         "l_last-1.bin",
+        "l_last-2.bin",
         "ffn_moe_topk-0.bin",
         "ffn_moe_topk-1.bin",
     });
@@ -1677,12 +1682,14 @@ test "two recurrent blocks walk, and each block's own ids meet its own capture" 
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 1x0 x 2 match\n" ++ // block 0's gate, and the capture's are the same pair
             "ffn 1 route 2x0 x 2 match\n" ++ // block 1's own gate kept a different pair
-            "ffn 2 route  x 0 missing\n" ++ // no FFN ran for the block this build skips
+            "ffn 2 route 0x1 x 2 missing\n" ++ // its gate kept a pair, the capture recorded none
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
             "layer 1 max_abs 1.0191696882247925e0 rel_l2 1.2252746520561811e-1\n" ++
             // block 1's capture record is one value off what its layer left, and that distance is
             // the norm over the capture's own eight values
-            "layer 2 missing\n" ++
+            "layer 2 max_abs 1.0191696882247925e0 rel_l2 1.2252746520561811e-1\n" ++
+            // the attention block's own layer line: it leaves the residual it was handed, and this
+            // block's record is block 1's, one value off that row
             "logits missing\n",
         printed.items,
     );
@@ -1710,9 +1717,9 @@ test "a block this build runs a layer over, with no routing in the capture, says
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 missing\n" ++ // the ids stand; no capture file names them
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -1747,9 +1754,9 @@ test "the command walks two blocks: the mixer prints numbers, the attention bloc
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 match\n" ++ // the gate's ids, and the capture's are the same
-            "ffn 1 route  x 0 missing\n" ++ // no FFN ran for the block this build skips
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -1777,9 +1784,9 @@ test "a route the capture recorded in another order says reordered" {
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 reordered\n" ++
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -1807,9 +1814,9 @@ test "a route the capture recorded for other experts says differ" {
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 differ\n" ++
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -1838,9 +1845,9 @@ test "a route the capture recorded with one expert twice says differ" {
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 differ\n" ++ // 0 is missing from the capture's two slots
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -1871,7 +1878,7 @@ test "a block whose gate keeps no expert runs its layer and reads no routing fil
             "ffn 0 route  x 0 missing\n" ++ // an empty route, and nothing to compare it with
             "ffn 1 route  x 0 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++ // the layer ran, so its numbers stand
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -1979,7 +1986,7 @@ test "the image declares the config numbers that price its tensors" {
     const config: model_config.Config = try model_config.from_metadata(&parsed);
     try std.testing.expectEqual(@as(u32, 32), config.context_length);
     try std.testing.expectEqual(@as(u32, 2), config.rope_dimension_count);
-    try std.testing.expectEqualSlices(i32, &[_]i32{ 1, 1, 0, 0 }, &config.rope_dimension_sections);
+    try std.testing.expectEqualSlices(i32, &[_]i32{ 1, 0, 0, 0 }, &config.rope_dimension_sections);
     try std.testing.expectEqual(@as(u32, 1), config.indexer_top_k);
 }
 
@@ -2015,10 +2022,15 @@ test "the command's walk frees everything it allocated when one of those allocat
     defer tmp.cleanup();
     try write_capture(std.testing.io, &tmp, &[_]f32{ 1, 2 }, 4, 7);
     try write_layer_residual(std.testing.io, &tmp, 0, &[_]f32{ 0, 0, 1, 2, 1, 2, 1, 2 });
+    // Block 1 is the image's full-attention block, and the walk reads a record for every block it
+    // runs. These values only have to be a residual of the right width: this test asks what the
+    // walk frees, not what it prints.
+    try write_layer_residual(std.testing.io, &tmp, 1, &[_]f32{ 0, 0, 1, 2, 1, 2, 1, 2 });
     try write_digest_list(std.testing.io, &tmp, &[_][]const u8{
         model_reference.residual_first_name,
         model_reference.token_list_name,
         "l_last-0.bin",
+        "l_last-1.bin",
     });
 
     var file_buffer: [image_file_bytes_max]u8 = undefined;
@@ -2222,18 +2234,22 @@ fn write_ple_capture(
     try write_capture(io, dir, &row, streams, 7);
     try write_layer_residual(io, dir, 0, &two_delta_after_0);
     try write_layer_residual(io, dir, 1, &ple_after_1);
+    // Block 2, the image's full-attention block, leaves the row it is handed: its mixer answers a
+    // zero row over the zero row the mixes leave, so its record is block 1's.
+    try write_layer_residual(io, dir, 2, &ple_after_1);
     try write_routing(io, dir, 0, &two_delta_ids_0);
     try write_routing(io, dir, 1, &ple_ids_1);
     // One name per stage, built by the reference's own name builder and kept in one run of bytes
     // that outlives the digest list written from them.
-    const fixed_names: u64 = 6; // the capture files this walk already wrote
+    const fixed_names: u64 = 7; // the capture files this walk already wrote
     var names: [fixed_names + model_reference.ple_stage_count][]const u8 = undefined;
     names[0] = model_reference.residual_first_name;
     names[1] = model_reference.token_list_name;
     names[2] = "l_last-0.bin";
     names[3] = "l_last-1.bin";
-    names[4] = "ffn_moe_topk-0.bin";
-    names[5] = "ffn_moe_topk-1.bin";
+    names[4] = "l_last-2.bin";
+    names[5] = "ffn_moe_topk-0.bin";
+    names[6] = "ffn_moe_topk-1.bin";
     var name_store: [
         (fixed_names + model_reference.ple_stage_count) *
             model_reference.ple_stage_name_bytes_max
@@ -2460,10 +2476,10 @@ const ple_report_head: []const u8 =
     "input max_abs 0e0 rel_l2 0e0\n" ++
     "ffn 0 route 1x0 x 2 match\n" ++ // block 0 normed its row, and kept its own pair
     "ffn 1 route 0x1 x 2 match\n" ++ // block 1's zero row ties every expert
-    "ffn 2 route  x 0 missing\n" ++ // no FFN ran for the block this build skips
+    "ffn 2 route 0x1 x 2 missing\n" ++ // its gate kept a pair; the capture recorded no route for it
     "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
     "layer 1 max_abs 0e0 rel_l2 0e0\n" ++ // the injected row, equal to the capture's
-    "layer 2 missing\n";
+    "layer 2 max_abs 0e0 rel_l2 0e0\n"; // the attention block's own layer line
 
 /// Test helper: the last line of the report, after the stage lines.
 const ple_report_tail: []const u8 = "logits missing\n";
@@ -2493,9 +2509,9 @@ test "a capture that recorded nodes prints one line per row of its index, in tha
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 missing\n" ++ // the ids stand; no capture file names them
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "node 0089-ffn_moe_weights-1.bin missing\n" ++
             "node 0003-hc_perm-0.bin missing\n" ++
             "node 0085-ffn_moe_probs-0.bin missing\n" ++

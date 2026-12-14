@@ -10,6 +10,8 @@ const assert = std.debug.assert;
 
 const gguf_model = @import("../gguf/model_files.zig");
 const model_config = @import("../model/config.zig");
+const model_attention = @import("../model/attention.zig");
+const ops_rope = @import("../ops/rope.zig");
 const model_delta_net = @import("../model/delta_net.zig");
 const model_ffn = @import("../model/ffn.zig");
 const model_forward = @import("../model/forward.zig");
@@ -38,11 +40,29 @@ pub const Request = struct {
     json: bool,
 };
 
-/// The blocks this build runs a mixer over: the recurrent ones. A full-attention block's mixer is
-/// not implemented in this build, and its line keeps saying `missing`.
-pub fn runs_mixer(kind: model_config.Layer_kind) bool {
-    return kind == .delta_net;
+/// The walk's own refusals: the ones that stop it before a block is stepped.
+pub const Error = error{
+    /// The model declares more blocks than the capture records residuals for, so the walk would
+    /// compare a block against a file the capture lacks. Both counts go to the error channel:
+    /// an error tag carries no payload, and the count at fault is the model file's `block_count`.
+    TooManyBlocks,
+};
+
+/// A model deeper than the capture is refused before any of it is walked: the model's own count and
+/// the capture's, both named, then the error.
+fn check_block_count(block_count: u64, refused: *Writer) Error!void {
+    if (block_count <= model_reference.captured_block_count) return;
+    refused.print(
+        "forward: {d} blocks, the capture records {d} blocks\n",
+        .{ block_count, model_reference.captured_block_count },
+    ) catch return Error.TooManyBlocks; // the counts are the finding, so flush before failing
+    refused.flush() catch return Error.TooManyBlocks;
+    return Error.TooManyBlocks;
 }
+
+/// Rows of the KV cache the walk carves: the capture is one token at position 0 and every block
+/// starts its cache empty, so one row is ever written. Units: rows of one KV head.
+const cache_rows: u64 = 1;
 
 /// What one block's step needs: the counts `delta_net.shape` priced from the binder's `Derived`,
 /// the views carved out of one caller-owned run of f32 values, and the epsilon the reference graph
@@ -206,6 +226,7 @@ const Runs = struct {
     layer: Layer_run,
     mixer: Mixer_run,
     ffn: Ffn_run,
+    attention: Attention_run,
     ple: ?Ple_run, // null when the config declares no PLE head, which is no stage to step
 
     /// The two blocks one layer runs between its mixes, pointed at the runs of this struct. The
@@ -214,11 +235,13 @@ const Runs = struct {
     fn blocks(self: *Runs) model_layer.Blocks {
         assert(self.layer.shape.hc_dim == self.residuals.width); // the layer steps this residual
         assert(self.ffn.shape.embd == self.mixer.shape.embd); // both blocks read one row of it
+        assert(self.attention.shape.embd == self.mixer.shape.embd); // and so does the attention one
         return .{
             .mixer = &self.mixer.buffers,
             .mixer_shape = &self.mixer.shape,
             .ffn = &self.ffn.buffers,
             .ffn_shape = &self.ffn.shape,
+            .attention = self.attention.layer_run(), // views that outlive every step
         };
     }
 
@@ -227,6 +250,7 @@ const Runs = struct {
         if (self.ple) |stage| gpa.free(stage.memory); // the stage's run, when the model has one
         self.layer.deinit(gpa);
         gpa.free(self.ffn.memory);
+        gpa.free(self.attention.memory); // the mixer's views and the cache, of one run
         gpa.free(self.mixer.memory);
         gpa.free(self.residuals.memory);
     }
@@ -250,6 +274,8 @@ fn walk_runs(
     errdefer gpa.free(mixer.memory); // the mixer's run is the caller's only once this returns
     const ffn: Ffn_run = try ffn_run(gpa, config, derived);
     errdefer gpa.free(ffn.memory); // and so is the gate's run
+    const attention: Attention_run = try attention_run(gpa, config, derived);
+    errdefer gpa.free(attention.memory); // and the attention mixer's run with its cache
     const layer: Layer_run = try layer_run(
         gpa,
         derived,
@@ -262,7 +288,16 @@ fn walk_runs(
     assert(ffn.shape.embd == row); // the router reads that same stream, the mixer's own row
     assert(layer.shape.hc_dim == residuals.width); // the layer steps over the whole wide residual
     assert(layer.ids.len == blocks * ffn.shape.used); // `used` route ids in each block's list
-    return .{ .residuals = residuals, .layer = layer, .mixer = mixer, .ffn = ffn, .ple = null };
+    const run: Runs = .{
+        .residuals = residuals,
+        .layer = layer,
+        .mixer = mixer,
+        .ffn = ffn,
+        .attention = attention,
+        .ple = null,
+    };
+    assert(run.attention.mask.len == run.attention.cache.rows); // one mask value per cache row
+    return run;
 }
 
 /// The three residuals, at the width `model_forward.residual_width` prices for a stream of `row`
@@ -288,15 +323,81 @@ fn residual_run(gpa: std.mem.Allocator, row: u64, streams: u64) !Residuals {
     return run;
 }
 
+/// What one full-attention block's mixer needs, as the walk owns it: the counts `model_attention`
+/// prices from the binder's `Derived`, the views and the caller-owned KV cache carved out of one
+/// f32 run, and the one token's rope parameters, positions, mask and score scale. The cache is
+/// one row of each KV head, the walk's own struct, re-used by every attention block.
+const Attention_run = struct {
+    shape: model_attention.Shape,
+    buffers: model_attention.Buffers,
+    cache: model_attention.Cache,
+    rope: ops_rope.Parameters,
+    scale: f32, // the reference's `kq_scale`: 1 / sqrt(key_length)
+    memory: []f32, // the mixer's views, then the cache's, from one run
+    mask: [cache_rows]f32 = .{0.0}, // one row, and the token attends to it
+
+    /// The run `model_layer.Blocks` hands the mixer: views of this struct, which lives in `Runs`
+    /// for the whole walk, and the one token's four position ids, all 0.
+    fn layer_run(self: *Attention_run) model_layer.Attention_run {
+        return .{
+            .buffers = &self.buffers,
+            .shape = &self.shape,
+            .cache = &self.cache,
+            .rope = self.rope,
+            .positions = .{ 0, 0, 0, 0 }, // one token, at position 0 on every axis
+            .mask = &self.mask,
+            .scale = self.scale,
+        };
+    }
+};
+
+/// The run of f32 values one full-attention block's mixer writes, with the KV cache appended to the
+/// same run: `total_elements` of mixer scratch, then `cache_elements` of cache. The one token at
+/// position 0 needs one cache row, and its score scale is the reference graph's.
+fn attention_run(
+    gpa: std.mem.Allocator,
+    config: *const Config,
+    derived: *const model_weights.Derived,
+) !Attention_run {
+    const shape: model_attention.Shape = model_attention.shape(derived);
+    const cache: u64 = try model_attention.cache_elements(&shape, cache_rows);
+    const total: u64 = shape.total_elements + cache; // units: f32 values of one run
+    assert(total > shape.total_elements); // the cache is added on, never into a wrap
+    const memory: []f32 = try gpa.alloc(f32, @intCast(total));
+    errdefer gpa.free(memory); // the carves are the last step, and nothing owns the run before them
+    const views: []f32 = memory[0..shape.total_elements]; // the mixer's scratch, then the cache's
+    const rest: []f32 = memory[shape.total_elements..];
+    assert(views.len + rest.len == memory.len); // the two carves are the whole run
+    const run: Attention_run = .{
+        .shape = shape,
+        .buffers = try model_attention.Buffers.from_slice(views, &shape),
+        .cache = try model_attention.Cache.from_slice(rest, &shape, cache_rows),
+        .rope = try model_attention.rope_parameters(config),
+        .scale = 1.0 / @sqrt(@as(f32, @floatFromInt(shape.head_elements))),
+        .memory = memory,
+    };
+    assert(run.cache.rows == run.mask.len); // one mask value per cache row, the layer's guard
+    assert(run.buffers.out.len == shape.embd); // the answer row is the width a mix leaves
+    return run;
+}
+
+/// The state each block starts from: the capture's graph built a recurrent block's convolution
+/// history and state matrices, and an attention block's cache, from zeros. The cache itself is the
+/// walk's one row; only its written count goes back to 0.
+fn reset_block_state(blocks: *const model_layer.Blocks, kind: model_config.Layer_kind) void {
+    switch (kind) {
+        .delta_net => model_delta_net.zero_state(blocks.mixer),
+        .attention => if (blocks.attention) |at| at.cache.reset(),
+    }
+}
+
 /// One block's two checkpoints: its whole layer over the wide residual `wide` -- the PLE injection
 /// where the block has one, then mix, mixer, combine, mix, feed forward, combine -- and that
 /// residual compared with the capture's residual after the block; then the experts its second mix's
-/// row routed to, compared with the routing the capture recorded for the block. A block this build
-/// runs no mixer over answers neither, and its two lines say `missing`.
+/// row routed to, compared with the routing the capture recorded for the block. The mixer that runs
+/// is the one of the block's own kind, and the state it starts from is zeros.
 ///
-/// The state starts at zero for every block: the capture is one token at position 0, and the graph
-/// that captured it built each block's convolution history and state matrices from zeros, so no
-/// block here has a predecessor to carry. `wide` comes back with the residual the layer left, every
+/// `wide` comes back with the residual the layer left, every
 /// stream of it, which is what the next block's mixes read. `captured` is scratch: it holds the
 /// residual read out of the capture, which is `compare`'s first operand, the side `rel_l2`
 /// divides by.
@@ -318,13 +419,12 @@ fn block_checkpoint(
     assert(captured.len == wide.len); // the comparison lines up one element of each operand
     assert(@as(u64, wide.len) == run.shape.hc_dim); // and that is the whole wide row a mix reads
     const used: u64 = blocks.ffn_shape.used; // units: experts one block's gate keeps
-    if (!runs_mixer(layer.kind)) return report.missing_checkpoint(block);
     const ids: []u32 = run.ids[block * used ..][0..used]; // this block's list, at its own offset
     const expected: []u32 = run.expected[block * used ..][0..used];
     assert(ids.ptr == run.ids.ptr + block * used); // block N's ids, where N says they are
     assert(expected.ptr == run.expected.ptr + block * used); // and the capture's beside them
 
-    model_delta_net.zero_state(blocks.mixer);
+    reset_block_state(blocks, layer.kind); // the state the capture's graph built from zeros
     try model_layer.step(&run.buffers, &run.shape, layer, blocks, ple, wide, ids, run.epsilon);
 
     var name_buffer: [model_reference.residual_name_bytes_max]u8 = undefined;
