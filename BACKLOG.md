@@ -3029,7 +3029,7 @@ order than ggml's.
   1 and 2 stay over the tolerance with block 0 exact, answer `NEEDS_GUIDANCE` with the node table.
 
 ## T-139: `app forward` runs every layer: the attention mixer in the walk
-status: todo
+status: in-progress
 
 Milestone M3. Wire T-104's attention mixer into the layer (T-102) and into `app forward`'s
 walk, so every layer of the model runs for one token at position 0. Keep the KV cache in the
