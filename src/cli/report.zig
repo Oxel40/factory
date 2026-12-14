@@ -217,7 +217,7 @@ fn print_logits(out: *Writer, json: bool, logits: ?Logits) !void {
             numbers.diff.rel_l2,
             numbers.kl,
         });
-        const tail = ",\"top1\":{d},\"reference_top1\":{d},\"verdict\":{s}}}";
+        const tail = ",\"top1\":{d},\"reference_top1\":{d},\"verdict\":\"{s}\"}}";
         const verdict: []const u8 = if (agrees) "match" else "differ"; // M3's one-token answer
         try out.print(tail, .{ numbers.top1, numbers.expected_top1, verdict });
         try out.writeAll("\n");

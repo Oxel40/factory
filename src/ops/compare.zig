@@ -222,6 +222,29 @@ test "a product probability of zero where the reference is not diverges to infin
     );
 }
 
+test "each softmax is shifted by its own largest value, never its smallest" {
+    // The rows below span more than `f64`'s exponential range. Shifted by the largest value of its
+    // own row, every exponential stays finite; shifted by the smallest, the largest exponential is
+    // an infinity, which turns the sum of that row into an infinity too and leaves a probability of
+    // 0 or a `NaN` where the other row holds a positive one. Each case below pins one of the three
+    // ways that shows up: an answer of its own, a `NaN` where the divergence must be a number, and
+    // a refusal where the row has an answer.
+    try std.testing.expectApproxEqAbs(
+        3.357635673132111e1, // the second row is the one that spans the range
+        try softmax_kl(&[_]f32{ 0, -3 }, &[_]f32{ 712, 0 }),
+        1.0e-9,
+    );
+    try std.testing.expectApproxEqAbs(
+        4.858735157374196e-2, // the first row spans it, and one term underflows to nothing
+        try softmax_kl(&[_]f32{ 712, -800 }, &[_]f32{ 0, -3 }),
+        1.0e-9,
+    );
+    try std.testing.expectError(
+        Error.NotFinite, // and a row that underflows to no probability at all is refused
+        softmax_kl(&[_]f32{ 0, -3 }, &[_]f32{ 0, -800 }),
+    );
+}
+
 test "a NaN, an infinity and a row of another length refuse the divergence" {
     const nan: f32 = std.math.nan(f32);
     try std.testing.expectError(error.NotFinite, softmax_kl(&[_]f32{ nan, 1 }, &[_]f32{ 0, 1 }));
