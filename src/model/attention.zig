@@ -294,13 +294,13 @@ fn project(out: []f32, tensor: Tensor, x: []const f32, row: []f32) !void {
 }
 
 /// One norm tensor -- `attn_q_norm.weight`, `attn_k_norm.weight` -- dequantized whole into `dest`.
+/// `model/weights.zig` binds both with `require`, which compares all four dimension slots, so the
+/// rank the file declares is not what this reads on: the one row is.
 fn dequantize_vector(tensor: Tensor, dest: []f32) !void {
-    // The row the binder priced a norm off: GGUF declares a rank of two to four, and the ones past
-    // the row's width and its one row are units, so `dimension_count` itself is not pinned.
-    assert(tensor.info.dimension_count >= 2); // the width and the one row
-    for (0..tensor.info.dimension_count - 2) |at| assert(tensor.info.dimensions[2 + at] == 1);
     assert(tensor.info.dimensions[1] == 1); // one row, read again by every head
     assert(@as(u64, tensor.info.dimensions[0]) == @as(u64, dest.len)); // exactly `dest`
+    assert(@as(u64, tensor.info.dimensions[2]) == 1); // and nothing past that row
+    assert(@as(u64, tensor.info.dimensions[3]) == 1); // in either of the two left-over slots
     try quant_dequantize.dequantize_rows(tensor, 0, dest);
     assert(dest.len > 0); // postcondition: a whole row went in, never an empty run
 }
@@ -792,6 +792,43 @@ test "one token through one query head and one KV head" {
     try expectEqualSlices(f32, &.{ 8.977747, 1.998178, 2.99963, 3.928055 }, b.attn);
     // The output projection, the last row summing two elements of the head.
     try expectEqualSlices(f32, &.{ 8.977747, 1.998178, 6.927685 }, b.out);
+}
+
+/// Test helper: the one token of the one-head fixture, at position 0, stepped over `cache` with the
+/// buffers in `b`.
+fn step_one_at_zero(b: *Buffers, cache: *Cache) !void {
+    const mixer: weights.Attention = small_mixer();
+    const mask: [1]f32 = .{0.0};
+    try step(
+        b,
+        &small_shape,
+        &mixer,
+        cache,
+        small_rope,
+        .{ 0, 0, 0, 0 },
+        &mask,
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    );
+}
+
+test "reset hands the next token row 0 again, which is what a walk between two blocks needs" {
+    var memory: [47]f32 = undefined;
+    var b: Buffers = try Buffers.from_slice(&memory, &small_shape);
+    var cache_memory: [9]f32 = std.mem.zeroes([9]f32);
+    var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 1);
+
+    try step_one_at_zero(&b, &cache);
+    try expectEqual(@as(u64, 1), cache.written);
+    // The one row is written, so a second token over it has nowhere to land.
+    try expectError(Error.CacheFull, step_one_at_zero(&b, &cache));
+
+    cache.reset();
+    try expectEqual(@as(u64, 0), cache.written);
+    cache.reset(); // an already empty cache: the guard reads `written <= rows` at written 0
+    try step_one_at_zero(&b, &cache);
+    try expectEqual(@as(u64, 1), cache.written); // row 0 again, and not a second row
 }
 
 /// One token through a fresh one-row cache of the one-head fixture, the mixer's answer in `answer`.

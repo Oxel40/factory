@@ -22,7 +22,7 @@ const checkpoint_ple: []const u8 = "ple";
 const checkpoint_node: []const u8 = "node";
 
 /// One checkpoint's line, in whichever shape was asked for: both numbers when a comparison ran,
-/// `missing` when the step that would produce this residual does not exist in this build. `block`
+/// `missing` when no comparison reached this line. `block`
 /// is the block number of a `layer` line and null for the two checkpoints that have none.
 fn print_checkpoint(
     out: *Writer,
@@ -186,7 +186,7 @@ fn print_ids(out: *Writer, comptime sep: []const u8, ids: []const u32) !void {
 /// The whole report: the input checkpoint compared against the residual the capture holds before
 /// block 0, then one route line per block of the model, then one layer line per block, then the
 /// logits line. A layer line carries the numbers of what this build's whole layer left in the wide
-/// residual, and says `missing` for a block this build runs no mixer over; a route line carries
+/// residual, and `missing` when the walk left no comparison for it; a route line carries
 /// the ids that block's gating kept, the ones the capture recorded, and the word for how the two
 /// came out -- `match`, `reordered` or `differ`, or `missing` when either side has no ids. The
 /// logits line says `missing`: the output norm, the hyper-connection combine that picks the last

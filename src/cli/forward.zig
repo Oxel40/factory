@@ -381,6 +381,94 @@ fn attention_run(
     return run;
 }
 
+/// Test helper: the derived counts `attention_run` prices a run from: one query head, one KV head,
+/// a head of four elements and an embedding of three. The run reads these counts and the config's
+/// rope metadata below, and no tensor table of its own.
+const fixture_attention_derived: model_weights.Derived = blk: {
+    var derived: model_weights.Derived = std.mem.zeroes(model_weights.Derived);
+    derived.n_embd = 3;
+    derived.key_len = 4;
+    derived.value_len = 4;
+    derived.attn_q_columns = 8;
+    derived.attn_kv_columns = 4;
+    derived.attn_v_columns = 4;
+    derived.attn_out_rows = 4;
+    break :blk derived;
+};
+
+/// Test helper: the rope metadata of that same fixture head: two of its four elements turned.
+const fixture_attention_config: model_config.Config = blk: {
+    var config: model_config.Config = std.mem.zeroes(model_config.Config);
+    config.attention_key_length = 4;
+    config.context_length = 32;
+    config.rope_dimension_count = 2;
+    config.rope_dimension_sections = .{ 1, 0, 0, 0 };
+    config.rope_freq_base = 10_000_000.0;
+    break :blk config;
+};
+
+test "the attention run carves its views and one cache row at the reference's score scale" {
+    const alloc = std.testing.allocator;
+    var run: Attention_run = try attention_run(
+        alloc,
+        &fixture_attention_config,
+        &fixture_attention_derived,
+    );
+    defer alloc.free(run.memory);
+
+    try std.testing.expectEqual(@as(f32, 0.5), run.scale); // 1 / sqrt(4) of a head of four elements
+    try std.testing.expectEqual(@as(u64, 1), run.cache.rows); // one token, at position 0
+    try std.testing.expectEqual(@as(u64, 1), run.mask.len); // one row, and the token sees it
+
+    // What the layer is handed: the run's own views, the one token's four positions, its scale.
+    const to_layer: model_layer.Attention_run = run.layer_run();
+    try std.testing.expectEqual(@as([4]i32, .{ 0, 0, 0, 0 }), to_layer.positions);
+    try std.testing.expectEqual(@as(u64, 1), to_layer.mask.len); // one mask value per cache row
+    try std.testing.expectEqual(@as(f32, 0.0), to_layer.mask[0]); // a visible row, not a hidden one
+    try std.testing.expectEqual(@as(f32, 0.5), to_layer.scale); // the run's scale, handed down
+    // 47 values of views for the fixture's one head, then 9 for its one cache row of four.
+    try std.testing.expectEqual(@as(u64, 47 + 9), run.memory.len);
+}
+
+test "an attention run whose rope metadata refuses frees the run it already carved" {
+    // `rope_parameters` runs after the one allocation, so this is the path with an owner only the
+    // `errdefer` above it: `std.testing.allocator` fails the test if the run outlives the error.
+    var config: model_config.Config = fixture_attention_config;
+    config.rope_dimension_count = 5; // two past the four elements of the fixture's head
+    try std.testing.expectError(
+        model_attention.Error.RopeBeyondHead,
+        attention_run(std.testing.allocator, &config, &fixture_attention_derived),
+    );
+}
+
+test "a model deeper than the capture records is refused, naming both counts in the file" {
+    var tmp: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file: std.Io.File = try tmp.dir.createFile(std.testing.io, "refused", .{});
+    defer file.close(std.testing.io);
+    var buffer: [128]u8 = undefined; // wider than the refusal, so only its own flush writes it
+    var refused: std.Io.File.Writer = .init(file, std.testing.io, &buffer);
+
+    // units: blocks the capture under `checkpoints/` records a residual for: the boundary sits here
+    try std.testing.expectEqual(@as(u64, 48), model_reference.captured_block_count);
+    try check_block_count(model_reference.captured_block_count, &refused.interface); // the count
+    // one block shallower than the capture's own count
+    try check_block_count(model_reference.captured_block_count - 1, &refused.interface);
+    try std.testing.expectError(Error.TooManyBlocks, check_block_count(49, &refused.interface));
+
+    const written: []u8 = try tmp.dir.readFileAlloc(
+        std.testing.io,
+        "refused",
+        std.testing.allocator,
+        .limited(4096),
+    );
+    defer std.testing.allocator.free(written);
+    try std.testing.expectEqualStrings(
+        "forward: 49 blocks, the capture records 48 blocks\n",
+        written,
+    ); // the count the file declares, then the count the capture's records hold
+}
+
 /// The state each block starts from: the capture's graph built a recurrent block's convolution
 /// history and state matrices, and an attention block's cache, from zeros. The cache itself is the
 /// walk's one row; only its written count goes back to 0.
@@ -516,6 +604,10 @@ pub fn check_model(
     assert(files.shard_count >= 1); // a model that opened has its first shard in slot 0
     const config: Config = try model_config.from_metadata(&files.files[0]);
 
+    // Deeper than the capture records is refused here, before a tensor is bound or a block stepped:
+    // the walk would run the blocks past the last residual the capture holds and print nothing.
+    try check_block_count(@intCast(config.block_count), refused);
+
     var binder: model_weights.Binder = model_weights.Binder.init(&files, &config);
     const bound: model_weights.Model = try binder.bind_model();
     const row: u64 = @intCast(config.embedding_length);
@@ -604,7 +696,7 @@ fn walk_and_report(
 
 /// What one walk leaves behind: one entry per block, in the order the blocks stepped, each holding
 /// the comparison of what this build's whole layer left in the wide residual with the capture's
-/// residual after that block -- null for a block whose mixer runs nowhere here -- and its route.
+/// residual after that block, and its route.
 const Walk = struct {
     checkpoints: std.ArrayList(report.Checkpoint),
     stages: std.ArrayList(report.Stage), // the PLE stages of the block that injects one

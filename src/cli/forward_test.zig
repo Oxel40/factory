@@ -930,7 +930,7 @@ fn fixture_mixer(out: []const u8) model_weights.Delta_net {
 /// residual.
 const open_mixer: model_weights.Delta_net = fixture_mixer(&open_bytes);
 
-test "a block's line carries its numbers, and a block this build skips says missing" {
+test "a block's line carries its numbers, and a block with no comparison says missing" {
     // The two diffs are built here, from two hand-picked residuals, so the numbers on the lines are
     // derived by hand: block 0's two sides are equal, and block 1's capture holds twice the row the
     // mixer left, which is a widest difference of 4 and a difference norm half the capture's own.
@@ -1330,12 +1330,21 @@ const image_block_one_row: u64 = image_model_rows.len + image_mix_rows("0").len 
 /// count `validate` insists divides `block_count`, so the first two blocks bind the recurrent mixer
 /// and the third binds full attention, and each of those two norms the wide row into both of its
 /// mixes. Two blocks that each run a whole layer is where the walk hands one block's ids and
-/// expected ids a window of their own, and the attention block after them is where a route line and
-/// a layer line carry nothing at all.
+/// expected ids a window of their own. The attention block after them runs the full-attention
+/// mixer, so its layer line carries numbers, and its route line says `missing` because the capture
+/// holds no routing for that block.
 const image_rows_two_delta = image_model_rows ++
     image_mix_rows_normed("0") ++ image_ffn_rows("0", block_zero_logits) ++ image_delta_rows("0") ++
     image_mix_rows_normed("1") ++ image_ffn_rows("1", block_one_logits) ++ image_delta_rows("1") ++
     image_mix_rows("2") ++ image_ffn_rows("2", block_one_logits) ++ image_attention_rows("2");
+
+/// A third table, walked by its own test below: two blocks with `full_attention_interval` 1, so
+/// *both* of them bind the full-attention mixer and the walk re-uses its one cache row for each --
+/// which is what starting that cache empty again between the two blocks buys. Every tensor of both
+/// mixers is a zero row, so both blocks hand on the residual they were given.
+const image_rows_attention_pair = image_model_rows ++
+    image_mix_rows("0") ++ image_ffn_rows("0", block_zero_logits) ++ image_attention_rows("0") ++
+    image_mix_rows("1") ++ image_ffn_rows("1", block_one_logits) ++ image_attention_rows("1");
 
 /// The image's router rows, three rows of two per block: the row of expert `e` holds `logits[e]`
 /// and a zero, so over a mean row whose first value is `v` the three logits are the elements of
@@ -1346,10 +1355,11 @@ const image_rows_two_delta = image_model_rows ++
 const block_zero_logits: [3]f32 = .{ 0, 1, 0 }; // the middle expert leads once the row is normed
 const block_one_logits: [3]f32 = .{ 0, 0, 1 }; // and the last one, once that row is normed
 
-/// Test helper: bytes the widest of the two images above holds in its data section. Units: bytes.
+/// Test helper: bytes the widest of the three images above holds in its data section. Units: bytes.
 const image_data_bytes_max: u64 = @max(
     model_testing.image_data_bytes(&image_rows, gguf_file.alignment_default),
     model_testing.image_data_bytes(&image_rows_two_delta, gguf_file.alignment_default),
+    model_testing.image_data_bytes(&image_rows_attention_pair, gguf_file.alignment_default),
 );
 /// Test helper: the capacity, in bytes, of the buffer the first of the two images above is written
 /// into: its metadata, its infos, the padding before its data section and the section itself.
@@ -1357,6 +1367,10 @@ const image_file_bytes_max: u64 = 8132;
 
 /// Test helper: bytes of the buffer the two-recurrent-block image is written into. Units: bytes.
 const image_two_delta_file_bytes_max: u64 = 11268;
+
+/// Test helper: bytes of the buffer the two-full-attention-block image is written into. Units:
+/// bytes of metadata, infos, padding and the data section of that table.
+const image_attention_pair_file_bytes_max: u64 = 8196;
 
 /// Test helper: the wide residual each recurrent block of that image leaves, and the experts each
 /// block's gate kept. The capture's `ffn_moe_topk-N.bin` holds the ids, so each of the two route
@@ -1658,6 +1672,70 @@ fn walk_two_delta_capture(
     );
 }
 
+/// Test helper: the whole command over the two-full-attention-block table, with a capture holding
+/// the wide residual each block's layer leaves and the experts each block's gate kept. Both blocks
+/// are full attention, so the walk's one cache row is written twice: once for each block, and each
+/// block starts the cache empty. The capture directory and the file buffers live here, and the walk
+/// is over before the helper returns.
+fn walk_attention_pair_capture(
+    io: std.Io,
+    alloc: std.mem.Allocator,
+    printed: *Writer,
+    refused: *Writer,
+) !void {
+    var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer captured_dir.cleanup();
+
+    const streams: u64 = 4; // the model's hyper-connection count, which the image declares
+    const row: [2]f32 = .{ 1, 2 }; // `token_embd.weight`'s row 7, the token the capture names
+    try write_capture(io, &captured_dir, &row, streams, 7);
+    // Neither block moves the residual: its mixes leave a zero row, its mixer runs over zero
+    // tensors and answers a zero row, and the combines add that row to the four streams it holds.
+    const after: [8]f32 = .{ 1, 2, 1, 2, 1, 2, 1, 2 }; // 4 streams of the row 1 2
+    try write_layer_residual(io, &captured_dir, 0, &after);
+    try write_layer_residual(io, &captured_dir, 1, &after);
+    // Every router logit ties over the zero row the gate reads, so each block's gate keeps the two
+    // lowest expert indices, in that order -- and the capture holds that pair for each block.
+    const ids: [2]u32 = .{ 0, 1 };
+    try write_routing(io, &captured_dir, 0, &ids);
+    try write_routing(io, &captured_dir, 1, &ids);
+    try write_digest_list(io, &captured_dir, &[_][]const u8{
+        model_reference.residual_first_name,
+        model_reference.token_list_name,
+        "l_last-0.bin",
+        "l_last-1.bin",
+        "ffn_moe_topk-0.bin",
+        "ffn_moe_topk-1.bin",
+    });
+
+    var file_buffer: [image_attention_pair_file_bytes_max]u8 = undefined;
+    var shard_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    var reference_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    const paths: image_paths = try write_image_capture(
+        io,
+        &captured_dir,
+        &file_buffer,
+        &shard_buffer,
+        &reference_buffer,
+        &image_rows_attention_pair,
+        2,
+        1,
+        2,
+    );
+    // Pinned to the fixture: the image this table builds is exactly as long as the buffer it was
+    // built into, so that constant is the table's size and not slack above it.
+    assert(paths.image_bytes == image_attention_pair_file_bytes_max);
+
+    try check_model(
+        io,
+        alloc,
+        .{ .reference = paths.reference, .json = false },
+        paths.shard,
+        printed,
+        refused,
+    );
+}
+
 test "two recurrent blocks walk, and each block's own ids meet its own capture" {
     // Block 1 is recurrent too here (`full_attention_interval` 3 over three blocks), and both
     // blocks norm the wide row into both of their mixes, so the walk runs a whole layer over each
@@ -1698,6 +1776,37 @@ test "two recurrent blocks walk, and each block's own ids meet its own capture" 
     try std.testing.expectEqualStrings("", refused_written.items);
 }
 
+test "two full-attention blocks run one after the other over the walk's one cache row" {
+    // `full_attention_interval` 1 over two blocks: both of them bind the full-attention mixer, and
+    // the walk carves one cache of `cache_rows` 1 row for the whole model. Each block starts that
+    // cache empty, so each writes its token into row 0; a block that found the row still written by
+    // the one before it would answer `CacheFull` and print no report at all.
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+
+    var out_list: std.ArrayList(u8) = .empty;
+    var out: Writer = try capture(&out_list);
+    var refused_list: std.ArrayList(u8) = .empty;
+    var refused: Writer = try capture(&refused_list);
+
+    try walk_attention_pair_capture(io, alloc, &out, &refused);
+
+    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer printed.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "input max_abs 0e0 rel_l2 0e0\n" ++
+            "ffn 0 route 0x1 x 2 match\n" ++ // each block's own gate, and the capture's same pair
+            "ffn 1 route 0x1 x 2 match\n" ++
+            "layer 0 max_abs 0e0 rel_l2 0e0\n" ++ // both mixers answer a zero row over zero tensors
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
+            "logits missing\n",
+        printed.items,
+    );
+    var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
+    defer refused_written.deinit(alloc);
+    try std.testing.expectEqualStrings("", refused_written.items);
+}
+
 test "a block this build runs a layer over, with no routing in the capture, says missing" {
     // The digest list of the two-block image's capture leaves `ffn_moe_topk-0.bin` out altogether:
     // the gate still kept its two experts, and there is nothing to compare them with, so the line
@@ -1728,15 +1837,15 @@ test "a block this build runs a layer over, with no routing in the capture, says
     try std.testing.expectEqualStrings("", refused_written.items);
 }
 
-test "the command walks two blocks: the mixer prints numbers, the attention block says missing" {
+test "the command walks two blocks: both mixers print numbers, and one route says missing" {
     // The image above is a whole qwen4exp model two blocks deep, and its metadata declares
-    // `block_count` 2 with `full_attention_interval` 2, so block 0 runs the DeltaNet mixer and
-    // block 1 binds a full-attention mixer this build runs nowhere. The report therefore prints one
-    // layer line per block: block 0 with the numbers of a layer the command really walked, block 1
-    // saying `missing`. Every block's route line comes before all of those, and block 1's says
-    // `missing` too: no FFN ran for it, so nothing was compared. The loop bound is what this test
-    // walks to: a bound that reached a third block would bind `blk.2.*`, which the file does not
-    // hold, and the call below would answer `MissingTensor`.
+    // `block_count` 2 with `full_attention_interval` 2, so block 0 binds the DeltaNet mixer and
+    // block 1 the full-attention mixer. Both layer lines carry numbers: each block's mixes leave a
+    // zero row, each mixer answers a zero row over its zero tensors, and the capture holds the
+    // embedding row in every stream after each of the two blocks. Block 1's route line says
+    // `missing`: its feed-forward network ran, and the capture holds no `ffn_moe_topk-1.bin`. The
+    // loop bound is what this test walks to: a bound that reached a third block would bind
+    // `blk.2.*`, which the file does not hold, and the call below would answer `MissingTensor`.
     const io = std.testing.io;
     const alloc = std.testing.allocator;
 
@@ -1970,6 +2079,64 @@ test "a model whose file stops short of a block frees the walk's list of checkpo
     defer refused_written.deinit(alloc);
     try std.testing.expectEqualStrings("", printed.items); // the report starts after the walk ends
     try std.testing.expectEqualStrings("", refused_written.items); // and it refuses without a line
+}
+
+test "a model deeper than the capture records is refused, naming both counts" {
+    // The image's metadata declares `block_count` 49 -- over `full_attention_interval` 7, the count
+    // `validate` insists divides it -- while the capture holds the input residual and nothing else.
+    // The command refuses at the config: no tensor of the deeper model is bound and no block is
+    // stepped, no report line is printed, and the error channel carries the model's count and the
+    // capture's. The tensor table stays two blocks deep because nothing of it is ever read.
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+    var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer captured_dir.cleanup();
+    try write_capture(io, &captured_dir, &[_]f32{ 1, 2 }, 4, 7);
+    try write_digest_list(io, &captured_dir, &[_][]const u8{
+        model_reference.residual_first_name,
+        model_reference.token_list_name,
+    });
+
+    var file_buffer: [image_file_bytes_max]u8 = undefined;
+    var shard_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    var reference_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    const paths: image_paths = try write_image_capture(
+        io,
+        &captured_dir,
+        &file_buffer,
+        &shard_buffer,
+        &reference_buffer,
+        &image_rows,
+        49, // `block_count`, one past the records the capture could hold
+        7, // `full_attention_interval`, which divides it
+        2,
+    );
+
+    var out_list: std.ArrayList(u8) = .empty;
+    var out: Writer = try capture(&out_list);
+    var refused_list: std.ArrayList(u8) = .empty;
+    var refused: Writer = try capture(&refused_list);
+
+    try std.testing.expectError(
+        forward_module.Error.TooManyBlocks,
+        check_model(
+            io,
+            alloc,
+            .{ .reference = paths.reference, .json = false },
+            paths.shard,
+            &out,
+            &refused,
+        ),
+    );
+    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer printed.deinit(alloc);
+    try std.testing.expectEqualStrings("", printed.items); // the report never started
+    var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
+    defer refused_written.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "forward: 49 blocks, the capture records 48 blocks\n",
+        refused_written.items,
+    );
 }
 
 test "the image declares the config numbers that price its tensors" {
@@ -2325,7 +2492,8 @@ fn walk_ple_capture(
 test "the walk gathers the token's PLE rows and injects them" {
     // Block 1 is the one block of this image that declares a PLE mix, so the walk hashes the
     // capture's one token into the table rows once and hands the stage to that block and to no
-    // other: block 0 carries no mix, and block 2 binds a mixer this build runs nowhere. The capture
+    // other: block 0 carries no mix, and block 2 binds the full-attention mixer with no PLE mix of
+    // its own. The capture
     // holds the row block 1's layer leaves, which is block 0's row with the gathered row added to
     // every stream, so that block's layer line prints a distance of zero -- and a stage that
     // gathered nothing, or injected nowhere, would leave a row the capture does not hold.
