@@ -2993,7 +2993,7 @@ their fixtures to `src/model/reference_test.zig`, as T-108 did for the config, r
   every gate passes.
 
 ## T-158: Match ggml bit for bit where block 1 drifts
-status: in-progress
+status: done
 
 Milestone M3. T-156's node table (humans read it on 2026-12-13, from T-156's branch) shows block 0
 almost bit-exact: every matvec node equals the capture exactly, and the only nodes off, by about
@@ -3821,7 +3821,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4740,6 +4740,35 @@ comment is right. Leave it as it is.)
 >   attached to; the occurrence rule it trails off about is stated whole twice over, on
 >   `node_occurrence` (`:654-657`) and on `layer_attn_slots` (`:688-691`). Delete `:672-673` and leave
 >   `Named_slot`'s own sentence at `:674-676` as its doc comment.
+
+### Nits from T-158 (Match ggml bit for bit where block 1 drifts)
+
+> - `src/ops/exp.zig:282` - the wide branch's factor order is unpinned. Hand-planting
+>   `(s2 * series + s2) * s1` -> `(s1 * series + s1) * s2` at `:182` leaves `936/936 tests passed`,
+>   and it is not equivalent: in the C build of `vec.h`'s `ggml_v_expf`, exchanging `s1` and `s2`
+>   differs at 3 464 inputs in `[-89, -87]` alone (sweep of 262 145), first at `0xC2AF_9D27` where the
+>   reference gives `0x004F_F804` and the exchange gives `0x004F_F805`; the shipped Zig answers
+>   `0x004F_F804` at that input (measured). Add one pin row, `.{ .x = 0xC2AF_9D27, .y = 0x004F_F804,
+>   .why = "-87.80694, n of -127, the wide path" }`, so the multiply order the reference writes is
+>   pinned by a bit pattern and not only by the sweep.
+> - `src/ops/exp.zig:295-297` - the comment "exp is never negative, so a scale whose sign bit leaked is
+>   caught here and not by the pairs above alone" is false: deleting the whole `for (pinned) ... assert(
+>   ... & 0x8000_0000 == 0)` loop leaves `936/936 tests passed`, because `:294` already asserts the full
+>   32 bits of every one of the same 18 inputs. Either delete the loop and its comment, or keep it and
+>   drop the "not by the pairs above alone" clause. If the loop goes, re-measure `assert_density`
+>   (2.007017543859649 against the floor 2); delete no other assert.
+> - `tests/golden/router_test.zig:695` - the test name says "within 2 ulps of its weights" while the
+>   bound it enforces is `router_ulp_max: u32 = 0` at `:579`, and `:717` asserts `router_ulp_max ==
+>   worst_of_both`. Rename the block to say what it now proves (the ids ggml chose, and its weights to
+>   the last bit); keep every assert and the bound-pinning rows at `:777-789`.
+> - `tests/golden/moe_route_test.zig:1-5` and `:26-27` - the header says `moe_route_hc_init_0.bin` holds
+>   "the weights it gives them" and the literals "are the numbers the `ffn 0 route` line of `app
+>   forward --check` prints". They disagree now: the file's slot 9 (`0x3DCB_3C49` =
+>   `0.09923607856035233`) is 2 ulps below the literal at `:32` (`0x3DCB_3C4B` = `0.09923609346151352`),
+>   which is the `soft_max` change; the test never reads that section as data, it only checksums it at
+>   `:82`. Reword the two comments to say what the file supplies to the test (the 512 logits and the ten
+>   ids, plus a checksum over the weights section), so no claim in the file is falsified by the ten
+>   literals at `:28-33`.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
