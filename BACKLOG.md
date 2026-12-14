@@ -3047,7 +3047,7 @@ struct T-104 gives the caller.
   error with a test; otherwise it loses `pub` and stays internal to `attention.zig` (T-104 retro).
 
 ## T-105: The output head: logits for the first token
-status: todo
+status: in-progress
 
 Milestone M3. Port the head (`qwen4exp.cpp:445-455`):
 1. The final hyper-connection mix with `hc_head_*`, which is also the output norm.
