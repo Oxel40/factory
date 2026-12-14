@@ -6,10 +6,13 @@
 //! was written by ggml doing exactly this: softmax over all the logits, the probabilities sorted
 //! descending by `ggml_argsort_top_k`, the kept ones read out, their sum clamped to
 //! `sum_minimum`, each weight divided by it. For this model there is no scale step and no group
-//! path (`tests/golden/ops/README.md`); `@exp` is not the `ggml_v_expf` polynomial the SIMD
-//! branches take, so that golden is compared within a bound on the ulp difference.
+//! path (`tests/golden/ops/README.md`). The exponentials are the two of the recorded build: the
+//! group of four `ggml_vec_soft_max_f32` of ggml-cpu/vec.cpp takes through `ggml_v_expf`, and the
+//! remainder it takes one at a time through `expf`.
 
 const std = @import("std");
+const expf = @import("exp.zig").expf;
+const vec_expf = @import("exp.zig").vec_expf;
 const assert = std.debug.assert;
 
 /// The smallest the sum of the kept weights may be before the division: the `min` of the
@@ -35,7 +38,9 @@ pub fn route(ids: []u32, weights: []f32, logits: []const f32, scratch: []f32) vo
 /// `ggml_compute_forward_soft_max_f32` of ggml-cpu/ops.cpp with no mask, no sink and a scale of
 /// 1: the largest logit, then `exp(logit - top)`, then every probability scaled by the
 /// reciprocal of their total. That total is a `ggml_float` each group of four exponentials
-/// reaches as an `f32` sum, as `ggml_vec_soft_max_f32`'s SSE2 branch adds them.
+/// reaches as an `f32` sum, as `ggml_vec_soft_max_f32`'s SSE2 branch adds them, and the
+/// exponentials are that branch's: the polynomial `ggml_v_expf` for a whole group of four, the
+/// library's `expf` for the elements left over.
 fn soft_max(logits: []const f32, scratch: []f32) void {
     assert(scratch.len == logits.len);
     var top: f32 = -std.math.inf(f32);
@@ -44,10 +49,10 @@ fn soft_max(logits: []const f32, scratch: []f32) void {
     const count: u64 = @intCast(logits.len); // the length both slices are asserted to share
     var index: u64 = 0;
     while (index + 3 < count) : (index += 4) {
-        const first = @exp(logits[index] - top);
-        const second = @exp(logits[index + 1] - top);
-        const third = @exp(logits[index + 2] - top);
-        const fourth = @exp(logits[index + 3] - top);
+        const first = vec_expf(logits[index] - top);
+        const second = vec_expf(logits[index + 1] - top);
+        const third = vec_expf(logits[index + 2] - top);
+        const fourth = vec_expf(logits[index + 3] - top);
         scratch[index] = first;
         scratch[index + 1] = second;
         scratch[index + 2] = third;
@@ -55,7 +60,7 @@ fn soft_max(logits: []const f32, scratch: []f32) void {
         total += @floatCast((first + second) + (third + fourth));
     }
     while (index < count) : (index += 1) {
-        const value = @exp(logits[index] - top);
+        const value = expf(logits[index] - top);
         scratch[index] = value;
         total += @as(f64, value);
     }
@@ -153,6 +158,21 @@ test "a group of four exponentials reaches the denominator as an f32 sum" {
     try std.testing.expectEqual(@as(f32, 0.17487772), probabilities[1]);
     try std.testing.expectEqual(@as(f32, 0.17487772), probabilities[2]);
     try std.testing.expectEqual(@as(f32, 0.47536692), probabilities[3]);
+}
+
+test "the logit left over the groups of four runs the tail's scalar expf, not the builtin" {
+    // Five logits: one group of four through `vec_expf`, then one element through the tail's
+    // `expf`. Its argument is -1.5 * 2^-24 -- `0xb3c0_0000`, the smallest-magnitude negative
+    // input on which that `expf` and Zig's `@exp` answer one ulp apart, `0x3f7fffff` and
+    // `0x3f7ffffe` -- so the five bits below say which of the two the tail ran.
+    const logits = [_]f32{ 0.0, -1.0, -1.0, -1.0, @bitCast(@as(u32, 0xB3C0_0000)) };
+    var probabilities: [5]f32 = @splat(unwritten);
+    soft_max(logits[0..], probabilities[0..]);
+    try std.testing.expectEqual(@as(u32, 0x3EA4_F7BA), @as(u32, @bitCast(probabilities[0])));
+    for (probabilities[1..4]) |probability| {
+        try std.testing.expectEqual(@as(u32, 0x3DF2_C0BD), @as(u32, @bitCast(probability)));
+    }
+    try std.testing.expectEqual(@as(u32, 0x3EA4_F7B9), @as(u32, @bitCast(probabilities[4])));
 }
 
 test "one dominant logit keeps its expert alone" {

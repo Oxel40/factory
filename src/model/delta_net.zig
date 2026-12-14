@@ -333,7 +333,7 @@ fn recurrence(b: *Buffers, s: *const Shape, v_in: []const f32) !void {
     assert(@as(u64, b.ssm_state.len) == s.ssm_elements); // postcondition: the state held its size
 }
 
-/// The gated RMSNorm of `build_norm_gated`: the mean square runs over one value head's row of
+/// The gated RMSNorm of build_norm_gated: the mean square runs over one value head's row of
 /// `head_size` elements, so `ssm_norm.weight` is read `Shape.value_heads` times, and the row is
 /// scaled element by element by `sigmoid(z)`.
 fn gate_norm(b: *Buffers, s: *const Shape, mixer: *const weights.Delta_net, eps: f32) !void {

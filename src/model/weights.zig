@@ -696,7 +696,7 @@ pub const Binder = struct {
 
 /// The least number of rows `per_layer_token_embd.weight` can hold: the highest
 /// `head_offsets[h] + head_vocab_sizes[h]` over the heads the config declares, the same maximum the
-/// reference takes in `load_arch_tensors`. Units: rows. It prices no error of its own: the caller
+/// reference takes in load_arch_tensors. Units: rows. It prices no error of its own: the caller
 /// has run `model/config.zig`'s `validate`, which bounds the walked arrays' length and the pair's
 /// sum by `model_config.ple_head_range_max` -- the `comptime` block below makes that bound
 /// sufficient for the addition.

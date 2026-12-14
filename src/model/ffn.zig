@@ -1,13 +1,13 @@
 //! The mixture-of-experts feed-forward network of one token, over the ops of M2.
 //!
-//! Ported from `build_layer_ffn` of `src/models/qwen4exp.cpp` and the `build_moe_ffn` of
+//! Ported from build_layer_ffn of `src/models/qwen4exp.cpp` and the `build_moe_ffn` of
 //! `src/llama-graph.cpp` it calls, in the order that graph runs the stages: the router's logits,
 //! the gating that keeps `expert_used_count` of `expert_count` experts and divides their weights
 //! by their own sum, one expert's gate and up rows, their `swiglu`, that expert's down rows, and
 //! its answer added to the running sum scaled by its weight. Then the shared expert -- its own
 //! three projections, scaled by the sigmoid of one more router projection -- is added to that sum.
 //! `qwen4exp` gives the gating no bias (`exp_probs_b` is null), weights the experts after their
-//! FFN and not before it (`weight_before_ffn` is the Llama 4 branch), and softmax gating.
+//! FFN and not before it (weight_before_ffn is the Llama 4 branch), and softmax gating.
 //!
 //! Only the selected experts' rows are read: expert `e` owns the `expert_feed_forward_length`
 //! gate and up rows the stack holds from row `e * expert_feed_forward_length`, and the `n_embd`
@@ -234,7 +234,7 @@ fn one_expert(
     assert(@as(u64, b.act.len) == s.expert_ff); // the activation is as wide as the expert's rows
 }
 
-/// The shared expert of `build_layer_ffn`: one projection gives the scalar its output is scaled by
+/// The shared expert of build_layer_ffn: one projection gives the scalar its output is scaled by
 /// -- `ggml_mul_mat` of `ffn_gate_inp_shexp.weight` over `ggml_sigmoid` -- and four more give the
 /// expert itself. Its answer lands in `down`, its gate in `shared_gate`.
 fn shared_expert(b: *Buffers, s: *const Shape, ffn: *const weights.Ffn, input: []const f32) !void {

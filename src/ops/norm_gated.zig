@@ -13,7 +13,7 @@ const assert = std.debug.assert;
 /// `x` normalized by its own root-mean-square, scaled element by element by `weight`, and gated
 /// by the `sigmoid` of `gate`, all written to `out`: the last step of one DeltaNet attention
 /// output row. Ported from build_norm_gated of src/models/qwen4exp.cpp -- build_norm with
-/// `LLM_NORM_RMS`, then `ggml_sigmoid(gate)`, then `ggml_mul(normalized, gated)` -- over the
+/// LLM_NORM_RMS, then `ggml_sigmoid(gate)`, then `ggml_mul(normalized, gated)` -- over the
 /// arithmetic of ggml_compute_forward_rms_norm_f32 of ggml-cpu/ops.cpp.
 ///
 /// One call is one row: the norm reduces over ne[0] alone, so `x`, `weight` and `gate` each hold

@@ -38,7 +38,7 @@ pub const ple_ngram_size_max: u32 = ple_rows.ngram_size_max;
 pub const ple_head_count_max: u32 = ple_rows.head_count_max;
 
 /// How many sections `qwen4exp.rope.dimension_sections` holds: the reference reads it into
-/// `rope_sections`, a `std::array<int, 4>` in `llama-hparams.h`. Units: sections.
+/// rope_sections, a `std::array<int, 4>` in `llama-hparams.h`. Units: sections.
 pub const rope_section_count: u32 = 4;
 
 /// The largest row index the PLE gather can address; the row index it computes is signed 32-bit.
@@ -77,7 +77,7 @@ comptime {
 }
 
 /// Which kind of mixer one layer runs -- the two kinds the reference sets per layer in its
-/// `is_recr_impl` bitset.
+/// is_recr_impl bitset.
 pub const Layer_kind = enum { delta_net, attention };
 
 /// The hyperparameters of `architecture_name`, one field per row of `key_reads`, in field order.
@@ -135,7 +135,7 @@ fn check_ple_head_ranges(ple: *const Ple) Error!void {
 }
 
 /// Does PLE inject at `layer`? Exactly the layer the `qwen4exp.ple.layers` array names, and no
-/// other. The reference aborts the process for an index at or past `n_layer_all`; here such an
+/// other. The reference aborts the process for an index at or past n_layer_all; here such an
 /// index answers false, because a file whose index is out of range never gets this far: `read_ple`
 /// refuses it with `PleLayerOutOfRange`. A `Config` can be assembled by hand, so nothing asserts.
 pub fn injects_ple(config: *const Config, layer: u32) bool {

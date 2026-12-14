@@ -1,4 +1,4 @@
-//! One token's PLE injection: the pair of graphs `build_inp_ple` and `build_ple` of
+//! One token's PLE injection: the pair of graphs build_inp_ple and `build_ple` of
 //! `src/models/qwen4exp.cpp` build. The token's n-gram heads gather rows of one shared embedding
 //! table, `per_layer_token_embd.weight`; key, value and gate come from that gather and the wide
 //! residual; three grouped RMSNorms scale them; a short causal convolution over the token's own
@@ -241,7 +241,7 @@ pub fn row_indices(config: *const model_config.Config, token: u64, rows: []u32) 
 }
 
 /// The gathered PLE embedding: `emb` receives row `rows[head]` of `table` at element
-/// `head * table.info.dimensions[0]`, which is how `ggml_get_rows` of `build_inp_ple` lays the head
+/// `head * table.info.dimensions[0]`, which is how `ggml_get_rows` of build_inp_ple lays the head
 /// dimension out slowest. Each row costs `row_bytes` of the table's bytes and no other byte of it
 /// is read, so one token reads `heads` rows of the table however long the table is. A row the
 /// tensor's own bytes do not hold is `error.RowOutOfRange` from the decoder, before anything is

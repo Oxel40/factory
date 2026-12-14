@@ -1,6 +1,6 @@
 //! The PLE n-gram row lookup of `tests/golden/ops/ple_rows.bin`, the only golden of that
 //! directory whose values no ggml graph made. Strata gathers the PLE rows with `ggml_get_rows`
-//! in `src/models/qwen4exp.cpp`, `build_inp_ple`, and computes their indices on the host, in
+//! in `src/models/qwen4exp.cpp`, build_inp_ple, and computes their indices on the host, in
 //! `llm_graph_input_ple::set_input` of the same file, "because ggml has no int64 and no xor".
 //! `tests/golden/gen/ple_rows.c` ports that loop and records its inputs; this file re-derives
 //! them in Zig from the metadata the file itself carries, hands them to the op of

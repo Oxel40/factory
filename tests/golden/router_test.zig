@@ -574,15 +574,17 @@ test "a router file with a case after the last one is refused" {
     assert(short_walk.rest.len == sample.op_header_bytes);
 }
 
-/// The largest difference this op is allowed against its golden cases, in f32 ulps per weight.
-const router_ulp_max: u32 = 2;
+/// The largest difference this op is allowed against its golden cases, in f32 ulps per weight: no
+/// step at all, because `soft_max` takes the reference's own exponential.
+const router_ulp_max: u32 = 0;
 
-/// The slots of a case whose weight the two exponentials disagree about, as a bit mask over slot
-/// numbers: the model case disagrees at slots 1, 3, 4, 7 and 9, the crafted case at slots 0, 1, 3,
-/// 4, 7 and 9. Every one of them is a weight `@exp` and `ggml_v_expf` put a step apart before the
-/// division; no slot of either case is further than `router_ulp_max`.
-const model_moved_slots: u16 = (1 << 1) | (1 << 3) | (1 << 4) | (1 << 7) | (1 << 9);
-const crafted_moved_slots: u16 = model_moved_slots | (1 << 0);
+/// The slots of a case whose weight differs from the golden's, as a bit mask over slot numbers.
+/// Neither case has one: the exponential `soft_max` takes is now the reference's own, so all ten
+/// weights of both cases are the golden's bytes and the mask that once named five and six slots is
+/// empty. `router_ulp_max` is the bound the comparison refuses at, and `worst_ulp` of both cases
+/// sits at 0 inside it.
+const model_moved_slots: u16 = 0;
+const crafted_moved_slots: u16 = 0;
 
 const unwritten = compare.unwritten;
 const ulp_difference = compare.ulp_difference; // the ulp distance of the whole golden area
@@ -692,12 +694,12 @@ fn gate_case(case: sample.OpCase) !Report {
 
 test "both cases of router.bin gate to the ids ggml chose and within 2 ulps of its weights" {
     const moved = [_]u16{ model_moved_slots, crafted_moved_slots };
-    const differing = [_]u32{ 5, 6 };
-    const worst_ulp = [_]u32{ 1, 2 };
-    const worst_slot = [_]u32{ 1, 1 };
+    const differing = [_]u32{ 0, 0 };
+    const worst_ulp = [_]u32{ 0, 0 };
+    const worst_slot = [_]u32{ 0, 0 };
     // The sum of the weights the op wrote, in the order the gating puts them: 1, because the gating
     // divides the kept weights by their own sum, and the two printed values are the measured sums.
-    const sums = [_]f64{ 1.000000015, 0.999999961 };
+    const sums = [_]f64{ 0.9999999701976776, 1.0000000353902578 };
     var walk = try sample.OpCases.init(router_bin, op_id_router);
     var walked: u32 = 0;
     var worst_of_both: u32 = 0;
@@ -763,7 +765,7 @@ test "the op's ids are the same ten experts whichever order its slots are asked 
     try std.testing.expectEqual(@as(f32, 1.0), one_weight[0]); // one expert divided by itself
 }
 
-test "the ulp distance counts f32 steps, and the bound sits between 2 and 3 of them" {
+test "the ulp distance counts f32 steps, and the bound admits no step at all" {
     const one: f32 = 1.0; // bits 0x3f80_0000, the ulp of this binade is 2^-23
     try std.testing.expectEqual(@as(u32, 0), ulp_difference(one, one));
     try std.testing.expectEqual(@as(u32, 1), ulp_difference(one, @bitCast(@as(u32, 0x3F80_0001))));
@@ -771,14 +773,15 @@ test "the ulp distance counts f32 steps, and the bound sits between 2 and 3 of t
     const up_3: f32 = @bitCast(@as(u32, 0x3F80_0003));
     try std.testing.expectEqual(@as(u32, 2), ulp_difference(one, up_2));
     try std.testing.expectEqual(@as(u32, 3), ulp_difference(one, up_3));
-    // The bound on both sides of itself, measured with the distance the weights are judged by: 2
-    // steps fit `router_ulp_max` and 3 do not, so the constant moved by one fails here.
-    try std.testing.expect(ulp_difference(one, up_2) <= router_ulp_max);
-    try std.testing.expect(!(ulp_difference(one, up_3) <= router_ulp_max));
+    // The bound on both sides of itself, measured with the distance the weights are judged by: the
+    // 0 steps of a weight that equals the golden's fit `router_ulp_max` and 1 step does not, so the
+    // constant moved by one fails here.
+    try std.testing.expect(ulp_difference(one, one) <= router_ulp_max);
+    try std.testing.expect(!(ulp_difference(one, up_2) <= router_ulp_max));
     const weight: f32 = 0.164161116; // the model case's first weight, bits 0x3E28_5107
     const weight_2: f32 = @bitCast(@as(u32, @bitCast(weight)) + 2);
     try std.testing.expectEqual(@as(u32, 2), ulp_difference(weight_2, weight));
-    try std.testing.expect(ulp_difference(weight_2, weight) <= router_ulp_max);
+    try std.testing.expect(!(ulp_difference(weight_2, weight) <= router_ulp_max));
     // The two orders of 1.0 sit 1 apart across zero, and an unwritten slot (a NaN) is billions of
     // steps away, so a weight the op never wrote is never inside the bound.
     try std.testing.expectEqual(@as(u32, 1), ulp_difference(0.0, -0.0));

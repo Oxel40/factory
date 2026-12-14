@@ -611,9 +611,9 @@ test "one mix reads the whole wide row and answers a row of the mean and one wei
     const low = [_]f32{ 0.22549379, 4.7353697, 3.5355341 };
     try expectEqualSlices(f32, &low, r.buffers.low);
     // silu of the low rank divided by the stream count, then the up projection of that.
-    const act = [_]f32{ 0.059548046, 2.1648445, 1.5099908 };
+    const act = [_]f32{ 0.05954805, 2.1648445, 1.5099908 };
     try expectEqualSlices(f32, &act, r.buffers.act);
-    const gate_up = [_]f32{ 0.059548046, 2.1648445, 1.5099908, 2.2243927, 3.6748352, 1.5695388 };
+    const gate_up = [_]f32{ 0.05954805, 2.1648445, 1.5099908, 2.2243927, 3.6748352, 1.5695388 };
     try expectEqualSlices(f32, &gate_up, r.buffers.gate);
     const mixed = [_]f32{ 0.5685365, 2.3308923, 5.8021564 };
     try expectEqualSlices(f32, &mixed, r.buffers.mixed);
@@ -637,7 +637,7 @@ test "the mix the mixer reads survives the second mix that overwrites the live v
     // reads them out of the live views: the saved views hold the same numbers here.
     const attn_xn = [_]f32{ 0.22549379, 1.3529627, 4.7353697, 1.1313709, 3.5355341, 9.33381 };
     try expectEqualSlices(f32, &attn_xn, r.buffers.attn_xn);
-    const attn_gate = [_]f32{ 0.059548046, 2.1648445, 1.5099908, 2.2243927, 3.6748352, 1.5695388 };
+    const attn_gate = [_]f32{ 0.05954805, 2.1648445, 1.5099908, 2.2243927, 3.6748352, 1.5695388 };
     try expectEqualSlices(f32, &attn_gate, r.buffers.attn_gate);
     const attn_inject = [_]f32{ 0.22549379, 1.1313709 };
     try expectEqualSlices(f32, &attn_inject, r.buffers.attn_inject);

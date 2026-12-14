@@ -6,8 +6,9 @@
 //! the compiler decides to fuse: the two fused multiply-adds that build `k` and its tail are
 //! written with `@mulAdd`, which is what the implementation this host's `libm` selects does.
 //!
-//! The op files whose reference path is a scalar `expf` call this; the ones whose reference
-//! path is `ggml_v_expf`, the SIMD polynomial, keep `@exp`.
+//! The op files whose reference path is a scalar `expf` call `expf`; the ones whose reference
+//! path is the SIMD branch call `vec_expf`, which is a different function: at an argument of 1.0
+//! `expf` answers 0x402d_f854 and `vec_expf` answers 0x402d_f855, one ulp apart.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -108,6 +109,78 @@ fn outside(x: f32, bits: u32, top12: u32) f32 {
     return poly(x);
 }
 
+/// The scale that puts an argument in units of log2, the `0x1.715476p+0f` of the reference.
+/// Units: log2 per unit of the argument.
+const vec_log2e: f32 = 0x1.715476p+0;
+/// The rounding bias, `0x1.8p23f` = 1.5 * 2^23: adding it to the scaled argument rounds the
+/// integer part into the low bits of `z`, and subtracting it again leaves that integer.
+/// Units: none.
+const vec_round_bias: f32 = 0x1.8p23;
+/// The range reduction takes ln 2 off the argument in two steps: `0x1.62e4p-1f` first, then the
+/// part of ln 2 the first left out, `0x1.7f7d1cp-20f`. Units: none.
+const vec_ln2_high: f32 = 0x1.62e4p-1;
+const vec_ln2_low: f32 = 0x1.7f7d1cp-20;
+/// The five coefficients of the reference's polynomial in `b`, named as the reference names them.
+const vec_c3: f32 = 0x1.0e4020p-7;
+const vec_c4: f32 = 0x1.573e2ep-5;
+const vec_c5: f32 = 0x1.555e66p-3;
+const vec_c6: f32 = 0x1.fffdb6p-2;
+const vec_c7: f32 = 0x1.ffffecp-1;
+/// The limit on `|n|`, in units of log2, past which `2^n` can no longer be read out of the bits
+/// of `z` and the answer is scaled instead: about 87.3 in the argument itself.
+const vec_wide_limit: f32 = 126.0;
+/// The limit on `|n|`, same units, past which the answer is a whole overflow or underflow:
+/// about 133.2 in the argument itself.
+const vec_huge_limit: f32 = 192.0;
+/// The exponent shift that moves the exponent field of `z` to the top of the word. Units: bits.
+const vec_exponent_shift: u5 = 23;
+/// The bits of `1.0f`, added to the shifted exponent field to make `2^n`.
+const vec_one_bits: u32 = 0x3F80_0000;
+/// The bits of `2^126`, the scale of the wide branch, and the bits of `2^128` as a mask, used as
+/// its sign: adding the two gives `2^-126` and so inverts the scale.
+const vec_scale_bits: u32 = 0x7F00_0000;
+const vec_sign_bits: u32 = 0x8200_0000;
+
+comptime {
+    assert(vec_round_bias == 12582912.0); // 1.5 * 2^23: the mantissa holds the scaled argument
+    assert(vec_wide_limit < vec_huge_limit); // the scaled branch is reached before the overflow
+    assert(vec_ln2_high > 0.69 and vec_ln2_high < 0.70); // ln 2, the range reduction's first step
+    assert(vec_scale_bits +% vec_sign_bits == 0x0100_0000); // 2^126 scaled by the mask is 2^-126
+}
+
+/// `e^x` with the polynomial the x86-64 baseline SIMD path uses: `ggml_v_expf` of ggml-cpu/vec.h,
+/// one `f32` lane at a time. Its `MADD128` and `NMADD128` are the plain multiply and add of the
+/// build that records the goldens -- no FMA, `-ffp-contract=off` -- so each step is written on its
+/// own here, and `@setFloatMode(.strict)` keeps the compiler from contracting them again. It is a
+/// different function from `expf`, not a faster spelling of it: the recorded `silu`, `swiglu` and
+/// `soft_max` bytes come from this one, and `softplus` and `sigmoid` from `expf`. Which SIMD branch
+/// the reference builds for is the CPU's choice; the recorded build is the SSE2 one, the
+/// `-msse2 -mfpmath=sse` of `tests/golden/gen/run.sh`, and this function answers that build's
+/// `ggml_v_expf` bit for bit over every one of the 2^32 f32 bit patterns.
+/// `+inf` gives `+inf`, `-inf` gives `+0`, and a NaN comes back a NaN.
+pub fn vec_expf(x: f32) f32 {
+    @setFloatMode(.strict);
+    const z: f32 = x * vec_log2e + vec_round_bias;
+    const n: f32 = z - vec_round_bias; // the integer part of x * log2(e)
+    var b: f32 = x - n * vec_ln2_high; // the argument left over the whole multiples of ln 2
+    b = b - n * vec_ln2_low; // and the part of ln 2 the first step left out
+    const e: u32 = @as(u32, @bitCast(z)) << vec_exponent_shift;
+    assert(e & 0x7F_FFFF == 0); // the shift leaves the mantissa clear, so `k` is a power of 2
+    const k: f32 = @bitCast(e +% vec_one_bits); // 2^n
+    const magnitude: f32 = @abs(n);
+    const wide: bool = magnitude > vec_wide_limit;
+    const u: f32 = b * b;
+    const j: f32 = (vec_c3 * b + vec_c4) * u + (vec_c5 * b + vec_c6); // the even part, in u
+    const series: f32 = j * u + vec_c7 * b; // the odd part folded in last
+    if (!wide) return series * k + k;
+    const sign: u32 = if (n <= 0.0) vec_sign_bits else 0; // at or below zero n, the reciprocal
+    const s1: f32 = @bitCast(vec_scale_bits +% sign); // 2^126, or 2^-126 for a negative n
+    const s2: f32 = @bitCast(e -% sign);
+    if (magnitude > vec_huge_limit) return s1 * s1; // the scale squared is inf, or 0 for n below 0
+    assert(@as(u32, @bitCast(s1)) & 0x7F_FFFF == 0); // the scale is a power of 2, not a rounded sum
+    return (s2 * series + s2) * s1;
+}
+
 // Test helpers referenced from src/ops.zig's test block.
 
 const expect = std.testing.expect;
@@ -116,8 +189,7 @@ const expect = std.testing.expect;
 /// Units: `x` and `y` are f32 bit patterns.
 const Pin = struct { x: u32, y: u32, why: []const u8 };
 
-/// Each expected bit pattern is what this host's `libm` `expf` returns; the sweep of the plan's
-/// §8 compares this function against it over all 2^32 inputs.
+/// Each expected bit pattern is what this host's `libm` `expf` returns for the input.
 const pins = [_]Pin{
     .{ .x = 0x0000_0000, .y = 0x3f80_0000, .why = "+0" },
     .{ .x = 0x8000_0000, .y = 0x3f80_0000, .why = "-0" },
@@ -191,4 +263,36 @@ test "a denormal result comes out of the polynomial path, not the out-of-range b
     try expect(made == 0x007f_ffe6); // 1.17549071e-38: the smallest normal, two ulps down
     const flushed: u32 = @bitCast(expf(@bitCast(@as(u32, 0xc2cf_f1b5))));
     try expect(flushed == 0); // one ulp further out and the reference flushes to +0
+}
+
+test "the vector exponential answers the reference at the pinned inputs" {
+    // Each pair is the SSE2 reference build's `ggml_v_expf` at that input, f32 bits in and f32
+    // bits out: the two zeros, the two infinities, the two signs of 1 and of 10, 0.942695, the
+    // two signs of 88 and of 87.3365, the two signs of 104 which is past the overflow, the first
+    // element of each recorded `conv_output_raw` node, and two inputs whose `n` is -126, the
+    // magnitude past which `vec_wide_limit` takes the wide path instead.
+    const pinned = [_]Pin{
+        .{ .x = 0x0000_0000, .y = 0x3F80_0000, .why = "+0 -> 1" },
+        .{ .x = 0x8000_0000, .y = 0x3F80_0000, .why = "-0 -> 1" },
+        .{ .x = 0x3F80_0000, .y = 0x402D_F855, .why = "1 -> e" },
+        .{ .x = 0xBF80_0000, .y = 0x3EBC_5AB2, .why = "-1 -> 1/e" },
+        .{ .x = 0x4120_0000, .y = 0x46AC_14F0, .why = "10" },
+        .{ .x = 0x3F71_5476, .y = 0x4024_47ED, .why = "0.942695" },
+        .{ .x = 0x42B0_0000, .y = 0x7EF8_82B7, .why = "88" },
+        .{ .x = 0xC2B0_0000, .y = 0x0041_EDC4, .why = "-88" },
+        .{ .x = 0x42AE_AC50, .y = 0x7E80_001A, .why = "87.3365" },
+        .{ .x = 0xC2AE_AC50, .y = 0x007F_FFE6, .why = "-87.3365, a denormal" },
+        .{ .x = 0xC2AE_AC7E, .y = 0x007F_F467, .why = "-87.3369, n of -126" },
+        .{ .x = 0xC2AF_3F64, .y = 0x0060_0A41, .why = "-87.6238, n of -126" },
+        .{ .x = 0x42D0_0000, .y = 0x7F80_0000, .why = "104, past the overflow" },
+        .{ .x = 0xC2D0_0000, .y = 0x0000_0000, .why = "-104, past the underflow" },
+        .{ .x = 0x7F80_0000, .y = 0x7F80_0000, .why = "+inf" },
+        .{ .x = 0xFF80_0000, .y = 0x0000_0000, .why = "-inf -> +0" },
+        .{ .x = 0x3C60_1D19, .y = 0x3F81_C34E, .why = "a recorded conv_output_raw element" },
+        .{ .x = 0xBCF4_EA9E, .y = 0x3F78_75AB, .why = "a recorded conv_output_raw element" },
+    };
+    for (pinned) |pair| try expect(@as(u32, @bitCast(vec_expf(@bitCast(pair.x)))) == pair.y);
+    // No input of any sign, infinity or zero leaves the sign bit set in the answer: exp is never
+    // negative, so a scale whose sign bit leaked is caught here and not by the pairs above alone.
+    for (pinned) |pair| assert(@as(u32, @bitCast(vec_expf(@bitCast(pair.x)))) & 0x8000_0000 == 0);
 }

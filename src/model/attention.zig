@@ -84,7 +84,7 @@ pub fn shape(derived: *const weights.Derived) Shape {
     const embd: u64 = derived.n_embd;
     const key_len: u64 = derived.key_len;
     const value_len: u64 = derived.value_len;
-    assert(key_len == value_len); // the reference's own assert on `n_embd_head_k` and `_v`
+    assert(key_len == value_len); // the reference asserts its head key and value lengths match
     const head_elements: u64 = key_len;
 
     const q_columns: u64 = derived.attn_q_columns;
@@ -297,7 +297,7 @@ fn dequantize_vector(tensor: Tensor, dest: []f32) !void {
 /// the strided `Qcur` view of it. Head `h`'s query is `q_full`'s elements
 /// `2 * head_elements * h .. 2 * head_elements * h + head_elements`, and its gate the
 /// `head_elements` after them. The gate is copied, not normalized: the reference norms `Qcur` and
-/// leaves the gate view of `Qcur_full` alone.
+/// leaves the gate view of Qcur_full alone.
 fn split_norm_query(b: *Buffers, s: *const Shape, epsilon: f32) void {
     const width: u64 = s.head_elements;
     assert(@as(u64, b.q_norm_weight.len) == width); // precondition: one weight per head element

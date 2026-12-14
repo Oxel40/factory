@@ -1,0 +1,7 @@
+- 21:55:19Z started T-158: Match ggml bit for bit where block 1 drifts (branch factory/T-158-20261213T215512Z, base e16780be8209)
+- 23:55:30Z round 1: builder timed out
+- 23:55:30Z round 1: the plan is not for T-158: ## 1. Goal
+- 23:55:31Z round 1: plan.md fails 1 document check(s): the ```fitness-prediction block is not a JSON object of numbers
+- 00:13:58Z round 1: fitness gates failed
+- 01:39:44Z round 2: fitness gates pass
+- 02:29:20Z round 2: evaluator verdict APPROVE

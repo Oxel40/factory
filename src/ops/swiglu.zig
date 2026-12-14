@@ -2,16 +2,16 @@
 //! block applies to its activations. Which activations are the gate half and which the up
 //! half is `src/model/`'s decision, as much as the epsilon `src/ops/rms_norm.zig` is handed.
 //!
-//! Ported from ggml-cpu/vec.cpp, ggml_vec_swiglu_f32 through ggml_silu_f32 of ggml-cpu/vec.h,
-//! the two functions ggml_compute_forward_swiglu_f32 of ggml-cpu/ops.cpp runs on the case of
-//! `tests/golden/ops/swiglu.bin`: its scalar tail writes `y[i] = ggml_silu_f32(x[i]) * g[i]`
-//! with `ggml_silu_f32(x)` the expression `x/(1.0f + expf(-x))`, so one element is the silu
-//! of the gate multiplied by the up value after. That is the order this file keeps.
-//!
-//! `@exp` here is Zig's, not the polynomial `ggml_v_expf` that computed the golden, so that
-//! golden is compared within a bound on the ulp difference per element, not bit for bit.
+//! Ported from ggml-cpu/vec.cpp, ggml_vec_swiglu_f32 through ggml_v_silu of ggml-cpu/vec.h, the
+//! two functions ggml_compute_forward_swiglu_f32 of ggml-cpu/ops.cpp runs on the case of
+//! `tests/golden/ops/swiglu.bin`: its SIMD branch writes the silu of the gate multiplied by the up
+//! value after, with the silu's `exp` the `ggml_v_expf` polynomial, and its scalar tail writes
+//! `y[i] = ggml_silu_f32(x[i]) * g[i]`, the same expression with the library's `expf`. One element
+//! is therefore the silu of the gate multiplied by the up value after, and that is the order this
+//! file keeps; the silu it uses is `src/ops/hyper.zig`'s, the one port of `ggml_v_silu`.
 
 const std = @import("std");
+const silu = @import("hyper.zig").silu;
 const assert = std.debug.assert;
 
 /// `silu(gate) * up` element by element into `out`: one row of the gated linear unit. Every
@@ -26,7 +26,7 @@ pub fn swiglu(out: []f32, gate: []const f32, up: []const f32) void {
     assert(up.len == gate.len); // and every gate has an up value to be gated by
 
     for (gate, up, 0..) |gate_value, up_value, index| {
-        out[index] = (gate_value / (1.0 + @exp(-gate_value))) * up_value;
+        out[index] = silu(gate_value) * up_value;
     }
 }
 
@@ -63,7 +63,23 @@ test "a gate of 1 and a gate of -1 are the two halves of silu, to the last bit" 
     var out: [2]f32 = @splat(unwritten);
     swiglu(&out, &[_]f32{ 1.0, -1.0 }, &[_]f32{ 1.0, 1.0 });
     try std.testing.expectEqual(@as(u32, 0x3f3b_26a8), @as(u32, @bitCast(out[0]))); // 0.7310586
-    try std.testing.expectEqual(@as(u32, 0xbe89_b2b1), @as(u32, @bitCast(out[1]))); // -0.26894143
+    try std.testing.expectEqual(@as(u32, 0xbe89_b2b0), @as(u32, @bitCast(out[1]))); // -0.2689414
+}
+
+test "the op answers the first element of a recorded ffn_swiglu node, both blocks" {
+    // The first element of `ffn_gate` and `ffn_up` over the first element of the `ffn_swiglu` node
+    // they feed, the f32 bits of the capture itself: the reference's answer, not a regression line.
+    const recorded = [_]struct { gate: u32, up: u32, output: u32 }{
+        .{ .gate = 0xbe44_862e, .up = 0x3d62_0009, .output = 0xbb9c_e58b },
+        .{ .gate = 0xbe8d_1a73, .up = 0x3ea8_6a5b, .output = 0xbd20_3bed },
+    };
+    for (recorded) |case| {
+        var out: [1]f32 = @splat(unwritten);
+        const gate = [_]f32{@bitCast(case.gate)};
+        const up = [_]f32{@bitCast(case.up)};
+        swiglu(&out, &gate, &up);
+        try std.testing.expectEqual(case.output, @as(u32, @bitCast(out[0])));
+    }
 }
 
 test "an empty row is legal, and the op writes nothing around it" {

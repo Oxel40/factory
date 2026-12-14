@@ -5,14 +5,14 @@
 //! whose generated document tests/golden/ops/README.md states the widths -- 4 streams of
 //! 2 560 elements, low rank of 320.
 //!
-//! The arithmetic is the recorded graph's, and its `exp` is the one step that could differ from
-//! the recorded bytes: `sigmoid` takes the `expf` of `src/ops/exp.zig`, the one op_sigmoid of
-//! ggml-cpu/unary-ops.cpp calls, while `silu` keeps `@exp`, because the recorded `silu` comes
-//! from ggml_vec_silu_f32 of ggml-cpu/vec.cpp, which answers with the `ggml_v_expf` polynomial
-//! rather than the library's `expf`.
+//! The arithmetic is the recorded graph's, and its `exp` is the reference's own two exponentials:
+//! `sigmoid` takes the `expf` of `src/ops/exp.zig`, the one op_sigmoid of ggml-cpu/unary-ops.cpp
+//! calls, while `silu` takes `vec_expf`, the `ggml_v_expf` polynomial that ggml_vec_silu_f32 of
+//! ggml-cpu/vec.cpp answers with on the path that recorded `tests/golden/ops/hc_mix.bin`.
 
 const std = @import("std");
 const expf = @import("exp.zig").expf;
+const vec_expf = @import("exp.zig").vec_expf;
 const assert = std.debug.assert;
 const expect = std.testing.expect;
 const expectError = std.testing.expectError;
@@ -34,10 +34,11 @@ fn sigmoid(x: f32) f32 {
     return 1.0 / (1.0 + expf(-x));
 }
 
-/// `silu(x)`: `x/(1.0f + expf(-x))` of ggml_silu_f32 of ggml-cpu/vec.h, whose `__SSE2__` form
-/// ggml_vec_silu_f32 of ggml-cpu/vec.cpp answers with the `ggml_v_expf` polynomial instead.
+/// `silu(x)`: `ggml_v_silu` of ggml-cpu/vec.h, `x / (1 + exp(0 - x))` with the `ggml_v_expf`
+/// polynomial as its `exp`, which is what ggml_vec_silu_f32 of ggml-cpu/vec.cpp answers with on
+/// the recorded path. The negation is spelled as the reference spells it, `0.0 - x`.
 pub fn silu(x: f32) f32 {
-    return x / (1.0 + @exp(-x));
+    return x / (1.0 + vec_expf(0.0 - x));
 }
 
 /// One RMSNorm per stream, each scaled by its own gamma: the normed streams the mix starts
@@ -259,10 +260,28 @@ test "the activation divides by the stream count before its silu" {
     const lo: [3]f32 = .{ 4, -4, 0 };
     var out: [3]f32 = @splat(unwritten);
     try low_rank_activation(&out, &lo, streams_model);
-    const expected = [_]u32{ 0x3F3B_26A8, 0xBE89_B2B1, 0x0000_0000 };
+    const expected = [_]u32{ 0x3F3B_26A8, 0xBE89_B2B0, 0x0000_0000 };
     for (out, 0..) |value, index| try expectEqual(expected[index], @as(u32, @bitCast(value)));
     try expectEqual(@as(f32, 0), out[2]);
     try expect(out[1] > -1 and out[1] < 0);
+}
+
+test "the silu answers the recorded conv_output_silu nodes bit for bit, at both signs of zero" {
+    // The first element of each recorded `conv_output_silu` node over the element of the
+    // `conv_output_raw` node before it: the bits the capture itself reads, so the pair is the
+    // reference's and not a regression line this file carries.
+    const recorded = [_]struct { input: u32, output: u32 }{
+        .{ .input = 0x3C60_1D19, .output = 0x3BE1_A57D },
+        .{ .input = 0xBCF4_EA9E, .output = 0xBC71_4171 },
+    };
+    for (recorded) |case| {
+        try expectEqual(case.output, @as(u32, @bitCast(silu(@bitCast(case.input)))));
+    }
+    // The quotient keeps the sign of its input at zero: -0.0 in, -0.0 out.
+    try expectEqual(@as(u32, 0x8000_0000), @as(u32, @bitCast(silu(-0.0))));
+    try expectEqual(@as(u32, 0x0000_0000), @as(u32, @bitCast(silu(0.0))));
+    // And the two halves of the denominator: exp(-1) is 0.36787944, so silu(-1) is -1/1.3678794.
+    try expectEqual(@as(u32, 0xBE89_B2B0), @as(u32, @bitCast(silu(-1.0))));
 }
 
 test "a zero stream count is refused by the activation, and it writes nothing" {

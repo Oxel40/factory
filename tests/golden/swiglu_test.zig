@@ -64,9 +64,9 @@ test "the SwiGLU op reproduces the output of its golden case within the pinned u
             file.bytes[output_start..][0..one.output_bytes],
         );
         assert(report.worst_ulp <= swiglu_ulp_max);
-        try std.testing.expectEqual(@as(u32, 3), report.worst_ulp);
-        try std.testing.expectEqual(@as(u32, 12), report.differing_elements);
-        try std.testing.expectEqual(@as(u32, 585), report.worst_index);
+        try std.testing.expectEqual(@as(u32, 0), report.worst_ulp);
+        try std.testing.expectEqual(@as(u32, 0), report.differing_elements);
+        try std.testing.expectEqual(@as(u32, 0), report.worst_index); // no element has a worst
         const consumed: u64 = sample.case_header_bytes + one.tensor_bytes + one.vector_bytes +
             one.vec_dot_bytes + one.output_bytes;
         position += consumed;

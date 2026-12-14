@@ -565,16 +565,16 @@ const gamma_not_one: u32 = 10_240;
 /// Each case's worst ulp difference per op of `src/ops/hyper.zig`, as this run measures it: the
 /// grouped norm, the low-rank activation, the gated mean and, for case 0, the combine. Units: ulps.
 const hyper_measured_ulp = [_][4]u32{
-    .{ 0, 2, 0, 0 }, // case 0: the attn mix and its combine
-    .{ 0, 2, 0, 0 }, // case 1: the final mixer, which has no combine
+    .{ 0, 0, 0, 0 }, // case 0: the attn mix and its combine
+    .{ 0, 0, 0, 0 }, // case 1: the final mixer, which has no combine
 };
 const hyper_worst_index = [_][4]u32{
-    .{ 0, 8, 0, 0 },
-    .{ 0, 27, 0, 0 },
+    .{ 0, 0, 0, 0 },
+    .{ 0, 0, 0, 0 },
 };
 const hyper_differing = [_][4]u32{
-    .{ 0, 90, 0, 0 },
-    .{ 0, 87, 0, 0 },
+    .{ 0, 0, 0, 0 },
+    .{ 0, 0, 0, 0 },
 };
 
 /// Test helper: one recorded stage against the answer the product op of the same name wrote, with

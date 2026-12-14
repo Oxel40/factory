@@ -519,7 +519,7 @@ const Walk = struct {
 
 /// The PLE table rows the token's n-gram hashes select, gathered into the stage's buffer: the row
 /// list is `llm_graph_input_ple::set_input` of `src/models/qwen4exp.cpp` and the gather is
-/// `build_inp_ple` of that file. That fills a whole batch at once; this walk takes one token.
+/// build_inp_ple of that file. That fills a whole batch at once; this walk takes one token.
 fn gather_ple(
     config: *const model_config.Config,
     bound: *const model_weights.Model,
@@ -818,7 +818,7 @@ fn block_views(
     const m: *const model_delta_net.Buffers = blocks.mixer;
     const f: *const model_ffn.Buffers = blocks.ffn;
     const ms: *const model_delta_net.Shape = blocks.mixer_shape;
-    // The convolved row split the way `build_delta_net` views it: q, then k, then v.
+    // The convolved row split the way the reference's mixer build views it: q, then k, then v.
     const two_key_rows: u64 = 2 * ms.key_dim; // units: channels of the q and k rows
     assert(two_key_rows <= m.conv_out.len); // the row holds both key rows and v's after them
     assert(@as(u64, l.attn_combined.len) == @as(u64, wide.len)); // the saved combine, the residual

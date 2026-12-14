@@ -105,7 +105,7 @@ const table_bytes: [30 * 2 * 4]u8 = tensor_bytes(&[_]f32{
 });
 
 /// The gathered embedding those two rows come to, head first: `gather` puts row `rows[head]` at
-/// element `head * 2`, which is the order `ggml_get_rows` of `build_inp_ple` lays out.
+/// element `head * 2`, which is the order `ggml_get_rows` of build_inp_ple lays out.
 const want_emb = [_]f32{ 1, 2, 4, 8 };
 
 /// The table above as the `Tensor` a walk hands the gather: 30 rows of two f32 values.
