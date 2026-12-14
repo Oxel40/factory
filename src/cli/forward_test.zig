@@ -179,6 +179,7 @@ test "the report of a two-block model: input, two layers, logits" {
         },
         expected_row,
         expected_row,
+        null, // this fixture of the report holds no logits row
         &refused,
     );
     var list: std.ArrayList(u8) = Writer.toArrayList(&out);
@@ -245,6 +246,7 @@ test "the same report as one JSON object per line" {
         },
         &given,
         &expected,
+        null, // this fixture of the report holds no logits row
         &refused,
     );
     var list: std.ArrayList(u8) = Writer.toArrayList(&out);
@@ -311,6 +313,7 @@ test "a capture file of the wrong size names the file it refused, and prints no 
             &[_]?ops_compare.Diff{},
             &given,
             &expected,
+            null, // this fixture of the report holds no logits row
             &refused,
         ),
     );
@@ -377,6 +380,7 @@ test "the report reaches a file, and a match writes nothing to the error channel
         &[_]?ops_compare.Diff{},
         &given,
         &expected,
+        null, // this fixture of the report holds no logits row
         &refused_writer.interface,
     );
 
@@ -463,6 +467,7 @@ test "a capture edited after it was opened is refused by name, after no report l
             &[_]?ops_compare.Diff{},
             &given,
             &expected,
+            null, // this fixture of the report holds no logits row
             &refused_writer.interface,
         ),
     );
@@ -617,6 +622,7 @@ fn write_report_with_allocator(allocator: std.mem.Allocator, tmp: *std.testing.T
         &[_]?ops_compare.Diff{},
         &given,
         &expected,
+        null, // this fixture of the report holds no logits row
         &refused.writer,
     );
 }
@@ -971,6 +977,7 @@ test "a block's line carries its numbers, and a block this build skips says miss
         &[_]?ops_compare.Diff{},
         &given,
         &expected_row,
+        null, // this fixture of the report holds no logits row
         &refused,
     );
     var list: std.ArrayList(u8) = Writer.toArrayList(&out);
@@ -1006,6 +1013,7 @@ test "a block's line carries its numbers, and a block this build skips says miss
         &[_]?ops_compare.Diff{},
         &given,
         &expected_row,
+        null, // this fixture of the report holds no logits row
         &refused,
     );
     var json_list: std.ArrayList(u8) = Writer.toArrayList(&json);

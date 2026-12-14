@@ -20,6 +20,10 @@ pub const token_list_name: []const u8 = "tokens.txt";
 /// The wide residual before block 0: `hc` copies of the first token's embedding row.
 pub const residual_first_name: []const u8 = "hc_init.bin";
 
+/// The logits of the token the captured pass ended on: one f32 per vocabulary row, under the name
+/// its own `index.tsv` row gives it -- `result_output.bin`, `f32`, 248320 values.
+pub const logits_name: []const u8 = "result_output.bin";
+
 /// Bytes of the longest residual name this reader builds: `l_last-`, the block number, `.bin`.
 /// The reference holds 48 blocks, so two digits is all the number ever is. Units: bytes.
 pub const residual_name_bytes_max: u64 = 16;

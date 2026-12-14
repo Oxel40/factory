@@ -6,6 +6,7 @@ test {
     _ = @import("model/config.zig");
     _ = @import("model/attention.zig");
     _ = @import("model/ffn.zig");
+    _ = @import("model/output_head.zig");
     _ = @import("model/layer.zig");
     _ = @import("model/ple.zig");
     _ = @import("model/ple_test.zig");

@@ -2,8 +2,10 @@
 //! with the reference of `fitness/holistic/m3/README.md`, one line per checkpoint. The comparison
 //! and the printing are `cli/report.zig`; this file is the walk. The command names the reference
 //! directory and no model, so `model_path` says which model the report is about -- the same shard
-//! `fitness/holistic/m3/capture.sh` ran the reference on. Position 0 only: one token, no state, and
-//! the residual before block 0.
+//! `fitness/holistic/m3/capture.sh` ran the reference on. Position 0 only: one token, no state. The
+//! walk ends at the output head: the final hyper-connection mix, which is also the output norm, and
+//! the projection to one logit per vocabulary row. `app forward` with no `--check` prints that
+//! head's top tokens and their logits and compares nothing.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -14,6 +16,7 @@ const model_delta_net = @import("../model/delta_net.zig");
 const model_ffn = @import("../model/ffn.zig");
 const model_forward = @import("../model/forward.zig");
 const model_layer = @import("../model/layer.zig");
+const model_output_head = @import("../model/output_head.zig");
 const model_ple = @import("../model/ple.zig");
 const model_reference = @import("../model/reference.zig");
 const model_testing = @import("../model/testing.zig"); // test-only: the tiny mixer's counts
@@ -28,13 +31,25 @@ const Writer = std.Io.Writer;
 /// The first shard of the model the reference was captured on. The command line names the reference
 /// directory and no model, so this is where the report's model comes from, and it is the path
 /// `fitness/holistic/m3/capture.sh` runs the reference on.
-pub const model_path: []const u8 = "/home/erik/Documents/gits/Strata-data/models/IQ3_S/" ++
+pub const model_path: []const u8 = "/home/erik/Documents/gits/Strata/data/models/IQ3_S/" ++
     "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
+
+/// The token the capture's `hc_init.bin` is the embedding of, and the token `app forward` prints
+/// the head's answer for: the M3 reference's own `tokens.tsv` holds this id and no other.
+pub const reference_token: u64 = 760;
+
+/// How many logits `app forward` prints: the ranks of the head's largest values. Units: rows.
+pub const top_count: u64 = 10;
 
 /// The command's two arguments after its name: the reference directory, and in the last slot the
 /// flag that asks for one JSON object per line instead of the text line.
 pub const Request = struct {
     reference: []const u8,
+    json: bool,
+};
+
+/// What `app forward` with no `--check` takes: the same JSON flag and no directory.
+pub const Tokens_request = struct {
     json: bool,
 };
 
@@ -186,6 +201,135 @@ pub fn ple_run(
     return run;
 }
 
+/// What the output head needs: the counts `model/output_head.zig` prices from the binder's
+/// `Derived`, the views it carves out of one caller-owned run of f32 values, the logit row the
+/// projection writes, the capture's row read beside it, the ranks the command prints, and the
+/// scratch for one projection's quantized input row. The caller frees all of it through `deinit`.
+const Head_run = struct {
+    shape: model_output_head.Shape,
+    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
+    buffers: model_output_head.Buffers,
+    logits: []f32, // one logit per row of the model's output tensor
+    expected: []f32, // and the same width read out of the capture, `compare`'s first operand
+    ids: []u32, // the vocabulary ids of the `top_count` largest logits, biggest first
+    values: []f32, // and those logits
+    scratch: []u8, // one input row of the output tensor's own quantized format
+    ranks: u64, // how many of the row's logits the command prints: `top_count`, or the row's own
+    epsilon: f32, // the value the reference graph hands the head's norm
+
+    fn deinit(self: *Head_run, gpa: std.mem.Allocator) void {
+        gpa.free(self.memory);
+        gpa.free(self.logits);
+        gpa.free(self.expected);
+        gpa.free(self.ids);
+        gpa.free(self.values);
+        gpa.free(self.scratch);
+    }
+};
+
+/// The run of f32 values one head pass writes, allocated and carved, with the two logit rows of the
+/// comparison and the ranks the command prints. `total_elements` is the shape's own sum of the
+/// parts, so `from_slice` takes it.
+fn head_run(
+    gpa: std.mem.Allocator,
+    derived: *const model_weights.Derived,
+    bound: *const model_weights.Model,
+    epsilon: f32,
+) !Head_run {
+    const shape: model_output_head.Shape = model_output_head.shape(derived);
+    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
+    errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
+    // One logit per row of the output tensor: its second dimension is the vocabulary the config
+    // counts, whether the checkpoint stores `output.weight` or ties it to the embedding.
+    const rows: u64 = bound.output.info.dimensions[1];
+    assert(rows >= 1); // a model projects at least one logit
+    const ranks: u64 = @min(top_count, rows); // the ranks to print, of the row the model has
+    const logits: []f32 = try gpa.alloc(f32, @intCast(rows));
+    errdefer gpa.free(logits);
+    const expected: []f32 = try gpa.alloc(f32, @intCast(rows));
+    errdefer gpa.free(expected);
+    const ids: []u32 = try gpa.alloc(u32, @intCast(ranks));
+    errdefer gpa.free(ids);
+    const values: []f32 = try gpa.alloc(f32, @intCast(ranks));
+    errdefer gpa.free(values);
+    const scratch: []u8 = try gpa.alloc(
+        u8,
+        @intCast(model_output_head.project_scratch_elements(bound.output) * 4),
+    );
+    errdefer gpa.free(scratch);
+    const run: Head_run = .{
+        .shape = shape,
+        .memory = memory,
+        .buffers = try model_output_head.Buffers.from_slice(memory, &shape),
+        .logits = logits,
+        .expected = expected,
+        .ids = ids,
+        .values = values,
+        .scratch = scratch,
+        .ranks = ranks,
+        .epsilon = epsilon,
+    };
+    // The row the projection reads is the head's one stream, and its width is the number of columns
+    // the output tensor's rows are that wide -- the embedding length the config declares.
+    assert(run.buffers.mixed.len == bound.output.info.dimensions[0]);
+    assert(run.logits.len == rows and run.expected.len == rows);
+    return run;
+}
+
+/// The head over the wide residual `wide`: the final hyper-connection mix, which is also the output
+/// norm, and the projection of the row it leaves to one logit per vocabulary row. `logits` comes
+/// back with that row and `ids` and `values` with its `top_count` largest values.
+fn head_pass(
+    bound: *const model_weights.Model,
+    run: *Head_run,
+    wide: []f32,
+) !void {
+    assert(wide.len == run.shape.hc_dim); // the head mixes the whole wide residual, every stream
+    try model_output_head.mix(
+        &run.buffers,
+        &run.shape,
+        bound.hc_head_norm,
+        bound.hc_head_down,
+        bound.hc_head_up,
+        wide,
+        run.epsilon,
+    );
+    try model_output_head.project(run.logits, bound.output, run.buffers.mixed, run.scratch);
+    model_output_head.top_tokens(run.logits, run.ranks, run.ids, run.values);
+}
+
+/// The logits line: the head run over the residual the last block left, and the capture's own
+/// `result_output.bin` read beside it. A capture whose digest list names no logits file answers
+/// null, which the report prints as `missing` like every other checkpoint it does not record; each
+/// other refusal of the read prints the name it stopped at and returns.
+fn logits_checkpoint(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    reference: *model_reference.Reference,
+    bound: *const model_weights.Model,
+    run: *Head_run,
+    wide: []f32,
+    refused: *Writer,
+) !?report.Logits {
+    try head_pass(bound, run, wide);
+    reference.residual(io, gpa, model_reference.logits_name, run.expected) catch |err| {
+        if (err == model_reference.Error.MissingChecksum) return null; // no logits in this capture
+        print_refusal(refused, reference, err) catch return err;
+        return err;
+    };
+    const diff: ops_compare.Diff = try ops_compare.compare(run.expected, run.logits);
+    const kl: f64 = try ops_compare.softmax_kl(run.expected, run.logits);
+    var expected_ids: [1]u32 = undefined; // the capture's top rank, the one `top1` is compared with
+    var expected_values: [1]f32 = undefined;
+    model_output_head.top_tokens(run.expected, 1, expected_ids[0..], expected_values[0..]);
+    return .{
+        .diff = diff,
+        .kl = kl,
+        .top1 = run.ids[0],
+        .expected_top1 = expected_ids[0],
+    };
+}
+
 /// The three wide residuals of the walk, carved out of one run of f32 values: `given` is what the
 /// token embedding writes and the input line compares, `residual` is the copy the blocks step
 /// over, and `captured` is the scratch each checkpoint read decodes into.
@@ -199,13 +343,14 @@ const Residuals = struct {
 
 /// Everything one walk of the model allocates and re-uses for every block: the three wide
 /// residuals, the layer's run of f32 scratch with the two id lists of every route, the mixer's run,
-/// the FFN gate's run, and the PLE stage's run for a model that declares PLE heads. They are freed
-/// together, in the reverse of the order they were taken.
+/// the FFN gate's run, the head's run with its two logit rows, and the PLE stage's run for a model
+/// that declares PLE heads. They are freed together, in the reverse of the order they were taken.
 const Runs = struct {
     residuals: Residuals,
     layer: Layer_run,
     mixer: Mixer_run,
     ffn: Ffn_run,
+    head: Head_run, // the walk ends by mixing and projecting this residual
     ple: ?Ple_run, // null when the config declares no PLE head, which is no stage to step
 
     /// The two blocks one layer runs between its mixes, pointed at the runs of this struct. The
@@ -226,6 +371,7 @@ const Runs = struct {
         assert(self.residuals.memory.len == 3 * self.residuals.width); // three views of one run
         if (self.ple) |stage| gpa.free(stage.memory); // the stage's run, when the model has one
         self.layer.deinit(gpa);
+        self.head.deinit(gpa); // the head's run with its two logit rows and its three rank lists
         gpa.free(self.ffn.memory);
         gpa.free(self.mixer.memory);
         gpa.free(self.residuals.memory);
@@ -240,6 +386,7 @@ fn walk_runs(
     gpa: std.mem.Allocator,
     config: *const Config,
     derived: *const model_weights.Derived,
+    bound: *const model_weights.Model,
     row: u64,
     streams: u64,
     blocks: u64,
@@ -250,6 +397,8 @@ fn walk_runs(
     errdefer gpa.free(mixer.memory); // the mixer's run is the caller's only once this returns
     const ffn: Ffn_run = try ffn_run(gpa, config, derived);
     errdefer gpa.free(ffn.memory); // and so is the gate's run
+    var head: Head_run = try head_run(gpa, derived, bound, config.layer_norm_rms_epsilon);
+    errdefer head.deinit(gpa); // and the head's run with its two logit rows
     const layer: Layer_run = try layer_run(
         gpa,
         derived,
@@ -262,7 +411,15 @@ fn walk_runs(
     assert(ffn.shape.embd == row); // the router reads that same stream, the mixer's own row
     assert(layer.shape.hc_dim == residuals.width); // the layer steps over the whole wide residual
     assert(layer.ids.len == blocks * ffn.shape.used); // `used` route ids in each block's list
-    return .{ .residuals = residuals, .layer = layer, .mixer = mixer, .ffn = ffn, .ple = null };
+    assert(head.shape.hc_dim == residuals.width); // and the head mixes that same wide residual
+    return .{
+        .residuals = residuals,
+        .layer = layer,
+        .mixer = mixer,
+        .ffn = ffn,
+        .head = head,
+        .ple = null,
+    };
 }
 
 /// The three residuals, at the width `model_forward.residual_width` prices for a stream of `row`
@@ -368,6 +525,87 @@ pub fn check(io: std.Io, gpa: std.mem.Allocator, request: Request) !void {
     try check_model(io, gpa, request, model_path, &stdout.interface, &stderr_file.interface);
 }
 
+/// `app forward`: the top-token rows on standard output, over the model `model_path`.
+pub fn print_tokens(io: std.Io, gpa: std.mem.Allocator, request: Tokens_request) !void {
+    var buffer: [4096]u8 = undefined;
+    var stdout: std.Io.File.Writer = .init(.stdout(), io, &buffer);
+    try print_tokens_model(io, gpa, request, model_path, &stdout.interface);
+}
+
+/// `app forward`: the model's own answer for `reference_token` -- the walk of the blocks, the head
+/// over what the last one left, and the `top_count` largest logits of the projection with the
+/// vocabulary id of each, biggest first, one row per rank. No capture is opened and nothing is
+/// compared: this is the row the logits line of `app forward --check` measures.
+pub fn print_tokens_model(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    request: Tokens_request,
+    model: []const u8,
+    out: *Writer,
+) !void {
+    var files: ModelFiles = try gguf_model.open(io, gpa, model);
+    defer gguf_model.close(&files, io);
+    assert(files.shard_count >= 1); // a model that opened has its first shard in slot 0
+    const config: Config = try model_config.from_metadata(&files.files[0]);
+
+    var binder: model_weights.Binder = model_weights.Binder.init(&files, &config);
+    const bound: model_weights.Model = try binder.bind_model();
+    const row: u64 = @intCast(config.embedding_length);
+    const streams: u64 = @intCast(config.hyper_connection_count);
+    const blocks: u64 = @intCast(config.block_count);
+    const derived: model_weights.Derived = try binder.derived();
+
+    var runs: Runs = try walk_runs(gpa, &config, &derived, &bound, row, streams, blocks);
+    defer runs.deinit(gpa); // the PLE stage's run joins this list just below, and leaves with it
+    if (derived.ple_dim != 0) runs.ple = try ple_run(gpa, &config, &derived);
+    try model_forward.init_wide_residual(
+        bound.token_embd,
+        reference_token,
+        streams,
+        runs.residuals.given,
+    );
+    @memcpy(runs.residuals.residual, runs.residuals.given); // block 0 reads the input line's row
+    if (runs.ple) |*stage| try gather_ple(&config, &bound, reference_token, &stage.run.buffers);
+    const ple_stage: ?*model_ple.Run = if (runs.ple) |*stage| &stage.run else null;
+
+    // The blocks in the order the model declares them, each over the residual the one before it
+    // left. A block this build runs no mixer over is stepped nowhere: its two mixes and its mixer
+    // are the whole of what is missing from the walk, exactly as the `--check` report says.
+    var walk_blocks: model_layer.Blocks = runs.blocks();
+    const used: u64 = runs.ffn.shape.used; // experts one block's gate keeps, and one id list each
+    var block: u64 = 0; // units: blocks of the model, from the first
+    while (block < blocks) : (block += 1) {
+        const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
+        if (!runs_mixer(layer.kind)) continue; // no mixer here to step this block with
+        const block_ple: ?*model_ple.Run = if (layer.ple != null) ple_stage else null;
+        const ids: []u32 = runs.layer.ids[block * used ..][0..used]; // this block's own window
+        model_delta_net.zero_state(&runs.mixer.buffers); // the capture is one token at position 0
+        try model_layer.step(
+            &runs.layer.buffers,
+            &runs.layer.shape,
+            &layer,
+            &walk_blocks,
+            block_ple,
+            runs.residuals.residual,
+            ids,
+            runs.layer.epsilon,
+        );
+    }
+
+    try head_pass(&bound, &runs.head, runs.residuals.residual);
+    var rank: u64 = 0; // units: ranks of the head's row, biggest first
+    while (rank < runs.head.ranks) : (rank += 1) {
+        if (request.json) {
+            const row_json = "{{\"rank\":{d},\"token\":{d},\"logit\":{e}}}\n";
+            try out.print(row_json, .{ rank, runs.head.ids[rank], runs.head.values[rank] });
+        } else {
+            const row_text = "token {d} logit {e}\n";
+            try out.print(row_text, .{ runs.head.ids[rank], runs.head.values[rank] });
+        }
+    }
+    try out.flush(); // the rows are the command's whole answer, so they leave before the exit does
+}
+
 /// The line the command prints for a capture file the reader refused: the name it stopped at and
 /// the error tag, flushed -- a process that exits on the error prints nothing still in the buffer.
 fn print_refusal(
@@ -425,7 +663,7 @@ pub fn check_model(
     assert(bound.token_embd.info.dimensions[0] == row);
 
     const derived: model_weights.Derived = try binder.derived();
-    var runs: Runs = try walk_runs(gpa, &config, &derived, row, streams, blocks);
+    var runs: Runs = try walk_runs(gpa, &config, &derived, &bound, row, streams, blocks);
     defer runs.deinit(gpa); // the PLE stage's run joins this list just below, and leaves with it
     if (derived.ple_dim != 0) runs.ple = try ple_run(gpa, &config, &derived);
     try model_forward.init_wide_residual(bound.token_embd, token, streams, runs.residuals.given);
@@ -441,6 +679,7 @@ pub fn check_model(
         gpa,
         &reference,
         &binder,
+        &bound,
         blocks,
         &runs,
         ple_stage,
@@ -458,6 +697,7 @@ fn walk_and_report(
     gpa: std.mem.Allocator,
     reference: *model_reference.Reference,
     binder: *model_weights.Binder,
+    bound: *const model_weights.Model,
     blocks: u64,
     runs: *Runs,
     ple_stage: ?*model_ple.Run,
@@ -484,6 +724,18 @@ fn walk_and_report(
     defer walk.deinit(gpa); // the checkpoint lines and the stage lines the walk recorded
     assert(@as(u64, walk.checkpoints.items.len) == blocks); // one checkpoint line per block
 
+    // The head over what the last block left: the walk's residual is the wide row the final mix
+    // reads, and the capture's logits row is compared with the head's answer.
+    const logits: ?report.Logits = try logits_checkpoint(
+        io,
+        gpa,
+        reference,
+        bound,
+        &runs.head,
+        runs.residuals.residual,
+        refused,
+    );
+
     // `write_report` flushes what it prints, and names the capture file it refused:
     // a buffered writer keeps its bytes in the process, and the command's exit does not.
     try report.write_report(
@@ -498,6 +750,7 @@ fn walk_and_report(
         walk.nodes.items,
         runs.residuals.given,
         runs.residuals.captured,
+        logits,
         refused,
     );
 }

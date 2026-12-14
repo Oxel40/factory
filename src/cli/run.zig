@@ -40,12 +40,18 @@ const argument_count_forward: u8 = 3;
 /// Those three plus the flag that asks for JSON. Units: arguments.
 const argument_count_forward_json: u8 = 4;
 
+/// Arguments `forward` takes when it asks for no comparison: just its name. Units: arguments.
+const argument_count_tokens: u8 = 1;
+
+/// That one plus the flag that asks for JSON. Units: arguments.
+const argument_count_tokens_json: u8 = 2;
+
 /// The one argument this CLI reads for its content rather than its position: it follows the path,
 /// and it makes `inspect` print the first shard's metadata as well as its config.
 const flag_metadata: []const u8 = "--metadata";
 
-/// The mode `forward` runs, and the only one this build has: a `forward` line that does not ask for
-/// a comparison asks for something this program does not do.
+/// The mode `forward` runs when it names a capture: the comparison of the walk with that capture. A
+/// `forward` line without it asks for the model's own answer, the head's top tokens.
 const flag_check: []const u8 = "--check";
 
 /// The flag that makes the comparison report one JSON object per line instead of one text line.
@@ -63,7 +69,8 @@ const exit_status_failure: u8 = 1;
 const usage_message: []const u8 =
     "usage: app inspect <path-to-first-shard.gguf> [--metadata]\n" ++
     "       app dequantize <path-to-first-shard.gguf> <tensor> <row>\n" ++
-    "       app forward --check <path-to-reference-dir> [--json]\n";
+    "       app forward --check <path-to-reference-dir> [--json]\n" ++
+    "       app forward [--json]\n";
 
 comptime {
     assert(usage_message[usage_message.len - 1] == '\n'); // the last line ends in a newline
@@ -88,6 +95,7 @@ const Action = union(enum) {
     inspect: cli_inspect.Request, // the path, and whether to dump the first shard's metadata
     dequantize: Request, // the model, the tensor and the row of one row to print
     forward: cli_forward.Request, // the reference directory, and the shape of the report
+    tokens: cli_forward.Tokens_request, // the head's answer, with no capture to compare
     usage, // anything else at all
 };
 
@@ -117,6 +125,9 @@ pub fn run(io: std.Io, gpa: std.mem.Allocator, argv: []const []const u8) !u8 {
         // So this command answers the status instead of the error.
         .forward => |request| {
             cli_forward.check(io, gpa, request) catch return exit_status_failure;
+        },
+        .tokens => |request| {
+            cli_forward.print_tokens(io, gpa, request) catch return exit_status_failure;
         },
     }
     return 0; // the command ran, and wrote its own answer to standard output
@@ -177,12 +188,18 @@ fn parse_dequantize(arguments: []const []const u8) Action {
     return .{ .dequantize = .{ .path = arguments[1], .name = arguments[2], .row = row } };
 }
 
-/// The `forward` request for a list of 3 or 4 entries: the command's name, the `--check` mode, the
-/// reference directory, and in the last slot the JSON flag when the list has room for one. The mode
-/// is required and spelled itself, so `forward --json --check dir` — the flag in the mode's place —
-/// is usage, and so is an empty directory. No model is on the line: `cli/forward.zig` names the one
-/// the reference was captured on.
+/// The `forward` request. A line of one or two entries asks for the head's answer and names no
+/// capture. A line of 3 or 4 is the comparison: the command's name, the `--check` mode, the
+/// reference directory, and in the last slot the JSON flag when the list has room. There the
+/// mode is required and spelled itself, so `forward --json --check dir` — the flag in the mode's
+/// place — is usage, and so is an empty directory. No model is on the line: `cli/forward.zig` names
+/// the one the reference was captured on.
 fn parse_forward(arguments: []const []const u8) Action {
+    if (arguments.len == argument_count_tokens) return .{ .tokens = .{ .json = false } };
+    if (arguments.len == argument_count_tokens_json) {
+        if (!std.mem.eql(u8, arguments[1], flag_json)) return .usage; // the flag spells itself
+        return .{ .tokens = .{ .json = true } };
+    }
     if (arguments.len != argument_count_forward and
         arguments.len != argument_count_forward_json) return .usage; // 2 or 5 entries spell nothing
     if (!std.mem.eql(u8, arguments[1], flag_check)) return .usage; // the mode, or another word
@@ -234,7 +251,8 @@ test "the usage answer is every command line, in full" {
     try std.testing.expectEqualStrings(
         "usage: app inspect <path-to-first-shard.gguf> [--metadata]\n" ++
             "       app dequantize <path-to-first-shard.gguf> <tensor> <row>\n" ++
-            "       app forward --check <path-to-reference-dir> [--json]\n",
+            "       app forward --check <path-to-reference-dir> [--json]\n" ++
+            "       app forward [--json]\n",
         written.items,
     );
     written.deinit(std.testing.allocator);
@@ -268,9 +286,9 @@ test "the usage lines are in the file they are written to, not still in the buff
     );
     defer std.testing.allocator.free(written);
 
-    // The fixture's own shape, counted in the file rather than in the constant: all three lines,
+    // The fixture's own shape, counted in the file rather than in the constant: all four lines,
     // whole.
-    try std.testing.expectEqual(@as(u64, 183), @as(u64, written.len));
+    try std.testing.expectEqual(@as(u64, 211), @as(u64, written.len));
     try std.testing.expectEqualStrings(usage_message, written);
 }
 
@@ -448,6 +466,27 @@ test "the metadata flag is read for its content, and anything else in its slot i
     // whose third entry is a path is not `inspect --metadata`, so the whole list is usage.
     const leading: []const []const u8 = &.{ "inspect", "--metadata", "m.gguf" };
     try std.testing.expectEqual(Action.usage, parse_args(leading));
+}
+
+test "a forward line with no mode asks for the head's top tokens, with or without the JSON flag" {
+    switch (parse_args(&.{"forward"})) {
+        .tokens => |request| try std.testing.expectEqual(false, request.json),
+        else => return std.testing.expectEqualStrings("forward alone", "not a tokens answer"),
+    }
+    switch (parse_args(&.{ "forward", "--json" })) {
+        .tokens => |request| try std.testing.expectEqual(true, request.json),
+        else => return std.testing.expectEqualStrings("forward --json", "not a tokens answer"),
+    }
+    // A second word that is not the flag, and a mode word with no directory, spell nothing.
+    try std.testing.expectEqualStrings("usage", switch (parse_args(&.{ "forward", "--check" })) {
+        .usage => "usage",
+        else => "not usage",
+    });
+    const with_mode: Action = parse_args(&.{ "forward", "--json", "--check" });
+    try std.testing.expectEqualStrings("usage", switch (with_mode) {
+        .usage => "usage",
+        else => "not usage",
+    });
 }
 
 test "a forward line asks for the comparison, with the directory it names" {
