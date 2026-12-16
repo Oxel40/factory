@@ -28,7 +28,7 @@ const Writer = std.Io.Writer;
 /// The first shard of the model the reference was captured on. The command line names the reference
 /// directory and no model, so this is where the report's model comes from, and it is the path
 /// `fitness/holistic/m3/capture.sh` runs the reference on.
-pub const model_path: []const u8 = "/home/erik/Documents/gits/Strata-data/models/IQ3_S/" ++
+pub const model_path: []const u8 = "/home/erik/Documents/gits/Strata/data/models/IQ3_S/" ++
     "Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf";
 
 /// The command's two arguments after its name: the reference directory, and in the last slot the

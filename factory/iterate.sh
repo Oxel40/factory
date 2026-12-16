@@ -19,7 +19,7 @@ preflight() {
 	fi
 	scratch_clean
 	disk_check
-	if ! curl -fsS -m 10 "$STRATA_URL/models" >/dev/null; then
+	if ! strata_curl -fsS -m 10 "$STRATA_URL/models" >/dev/null; then
 		log "Strata is not reachable at $STRATA_URL"
 		return 75
 	fi

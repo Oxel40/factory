@@ -68,12 +68,12 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 state=${FACTORY_STATE:-$HOME/.local/state/factory}
 step_timeout_s=${FITNESS_STEP_TIMEOUT_S:-900}
 log_tail_lines=60
-model_dir=/home/erik/Documents/gits/Strata-data/models/IQ3_S
+model_dir=/home/erik/Documents/gits/Strata/data/models/IQ3_S
 model=${FITNESS_MODEL:-$model_dir/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf}
 fuzz_limit=${FITNESS_FUZZ_LIMIT:-50K}
-ggml_dir=${FITNESS_GGML_DIR:-/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml}
+ggml_dir=${FITNESS_GGML_DIR:-/home/erik/Documents/gits/Strata/source/engine/third_party/strata-ggml/ggml}
 golden_timeout_s=${FITNESS_GOLDEN_TIMEOUT_S:-300}
-strata_dir=${FITNESS_STRATA_DIR:-/home/erik/Documents/gits/Strata}
+strata_dir=${FITNESS_STRATA_DIR:-/home/erik/Documents/gits/Strata/source}
 m3_reference=${FITNESS_M3_REFERENCE:-/home/erik/.local/share/factory/reference/m3}
 forward_timeout_s=${FITNESS_FORWARD_TIMEOUT_S:-600}
 

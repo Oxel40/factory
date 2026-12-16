@@ -15,9 +15,13 @@ MODEL_BUILDER=${MODEL_BUILDER:-$MODEL_IMPLEMENTER}
 MODEL_EVALUATOR=${MODEL_EVALUATOR:-strata/strata}
 MODEL_RETRO=${MODEL_RETRO:-strata/strata}
 STRATA_URL=${STRATA_URL:-http://127.0.0.1:8080/v1}
+# Strata's API key, a STRATA_API_KEY=... line (strata.service's EnvironmentFile). Every request to
+# Strata needs it, /unload too; pi reads the same file through ~/.pi/agent/models.json. Absent,
+# requests go without a key.
+STRATA_KEY_FILE=${STRATA_KEY_FILE:-$HOME/.config/strata/api-key.env}
 # The ggml checkout tests/golden/gen/run.sh compiles against, for the plan checker's C appendix
 # check. Absent, C appendices are not checked.
-GGML_DIR=${GGML_DIR:-/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml}
+GGML_DIR=${GGML_DIR:-/home/erik/Documents/gits/Strata/source/engine/third_party/strata-ggml/ggml}
 
 # 1: before round 1, the orchestrator writes the plan's whole-file appendices and applies its
 # appendix diffs (plan_apply), so the implementer edits them instead of typing them out again.

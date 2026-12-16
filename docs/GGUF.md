@@ -2,7 +2,7 @@
 
 Condensed from the [GGUF spec](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md), with
 the facts of our model file. Reference implementation:
-`/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml/src/gguf.cpp`.
+`/home/erik/Documents/gits/Strata/source/engine/third_party/strata-ggml/ggml/src/gguf.cpp`.
 
 ## Layout
 

@@ -83,10 +83,10 @@ covers the model's architecture, the milestones, and how testing works under res
 `docs/GGUF.md` describes the model file format, with exact type sizes.
 
 - **The model files** (read-only, 83.6 GB, never copy them):
-  `/home/erik/Documents/gits/Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf`
+  `/home/erik/Documents/gits/Strata/data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf`
 - **Reference implementations** to read and port from (MIT, never a build dependency):
-  Strata at `/home/erik/Documents/gits/Strata`, and its ggml at
-  `/home/erik/Documents/gits/Strata/third_party/llama.cpp/ggml/src` (`gguf.cpp`,
+  Strata at `/home/erik/Documents/gits/Strata/source`, and its ggml (llama.cpp's, frozen) at
+  `/home/erik/Documents/gits/Strata/source/engine/third_party/strata-ggml/ggml/src` (`gguf.cpp`,
   `ggml-quants.c`, `ggml-cpu/`). When you port code, cite the source file and function once, in
   its doc comment, and never a line number (`docs/TIGER_STYLE.md`).
 - **Tests never read the real model.** They build small synthetic inputs in memory, or use

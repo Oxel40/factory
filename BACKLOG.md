@@ -3047,7 +3047,7 @@ struct T-104 gives the caller.
   error with a test; otherwise it loses `pub` and stays internal to `attention.zig` (T-104 retro).
 
 ## T-105: The output head: logits for the first token
-status: in-progress
+status: todo
 
 Milestone M3. Port the head (`qwen4exp.cpp:445-455`):
 1. The final hyper-connection mix with `hc_head_*`, which is also the output norm.
@@ -3395,7 +3395,7 @@ Files:
 In each file:
 - Replace every `path:N` and `path:N-M` citation with the reference file and function, written
   once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
-  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata/source`
   before writing it.
 - Delete comments that narrate what the code plainly does, restate the reference line by line, or
   restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
@@ -3439,7 +3439,7 @@ Files:
 In each file:
 - Replace every `path:N` and `path:N-M` citation with the reference file and function, written
   once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
-  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata/source`
   before writing it.
 - Delete comments that narrate what the code plainly does, restate the reference line by line, or
   restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
@@ -3479,7 +3479,7 @@ Files:
 In each file:
 - Replace every `path:N` and `path:N-M` citation with the reference file and function, written
   once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
-  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata/source`
   before writing it.
 - Delete comments that narrate what the code plainly does, restate the reference line by line, or
   restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
@@ -3523,7 +3523,7 @@ Files:
 In each file:
 - Replace every `path:N` and `path:N-M` citation with the reference file and function, written
   once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
-  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata/source`
   before writing it.
 - Delete comments that narrate what the code plainly does, restate the reference line by line, or
   restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
@@ -3564,7 +3564,7 @@ Files:
 In each file:
 - Replace every `path:N` and `path:N-M` citation with the reference file and function, written
   once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
-  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata/source`
   before writing it.
 - Delete comments that narrate what the code plainly does, restate the reference line by line, or
   restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its
@@ -3606,7 +3606,7 @@ Files:
 In each file:
 - Replace every `path:N` and `path:N-M` citation with the reference file and function, written
   once, in the doc comment of the function that ports it: `Ported from ggml-cpu/ops.cpp,
-  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata`
+  ggml_compute_forward_rms_norm_f32.` `grep -rn` each name in `/home/erik/Documents/gits/Strata/source`
   before writing it.
 - Delete comments that narrate what the code plainly does, restate the reference line by line, or
   restate the line they sit on. Keep a doc comment on each public declaration (what it is for, its

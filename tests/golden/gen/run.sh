@@ -20,9 +20,9 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-strata=/home/erik/Documents/gits/Strata
-ggml=$strata/third_party/llama.cpp/ggml
-model_dir=/home/erik/Documents/gits/Strata-data/models/IQ3_S
+strata=/home/erik/Documents/gits/Strata/source
+ggml=$strata/engine/third_party/strata-ggml/ggml
+model_dir=/home/erik/Documents/gits/Strata/data/models/IQ3_S
 dest=$root/tests/golden # the tree this run copies its generated files into
 build=${TMPDIR:-/tmp}/golden-gen # objects and the binary, never inside the tree
 gen='' # the phase this run is in; empty before the first one and after the last

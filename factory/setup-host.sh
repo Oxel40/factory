@@ -73,7 +73,7 @@ main() {
 	ensure_key
 	configure_git
 	ensure_ntfy
-	curl -fsS -m 10 "$STRATA_URL/models" | jq -r '"strata: ok, serving " + (.data[0].id)'
+	strata_curl -fsS -m 10 "$STRATA_URL/models" | jq -r '"strata: ok, serving " + (.data[0].id)'
 	build_analyzer && echo "analyzer: ok"
 	run_fitness "$FACTORY_HOME" "$FACTORY_STATE/tmp/setup-fitness" &&
 		echo "fitness on main: all gates pass"

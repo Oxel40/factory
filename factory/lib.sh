@@ -46,9 +46,21 @@ online() { [ "$FACTORY_OFFLINE" != 1 ]; }
 
 paused() { [ -f "$FACTORY_STATE/pause" ]; }
 
+# strata_curl ARGS...: curl with Strata's API key from STRATA_KEY_FILE, when it has one. The header
+# goes through a file descriptor, so the key is never in a process's arguments.
+strata_curl() {
+	local key=
+	[ -r "$STRATA_KEY_FILE" ] && key=$(sed -n 's/^STRATA_API_KEY=//p' "$STRATA_KEY_FILE")
+	if [ -n "$key" ]; then
+		curl -H @<(printf 'Authorization: Bearer %s\n' "$key") "$@"
+	else
+		curl "$@"
+	fi
+}
+
 # strata_unload: free the model's memory. Strata loads it again on the next request.
 strata_unload() {
-	curl -fsS -m 300 -X POST -H 'Content-Type: application/json' -d '{}' "$STRATA_UNLOAD_URL" \
+	strata_curl -fsS -m 300 -X POST -H 'Content-Type: application/json' -d '{}' "$STRATA_UNLOAD_URL" \
 		>/dev/null 2>&1
 }
 
@@ -466,7 +478,7 @@ engine_fault() {
 
 # engine_probe: Strata answers a one-line request with some text. It may load the model first.
 engine_probe() {
-	curl -fsS -m "$ENGINE_PROBE_TIMEOUT_S" "$STRATA_URL/chat/completions" \
+	strata_curl -fsS -m "$ENGINE_PROBE_TIMEOUT_S" "$STRATA_URL/chat/completions" \
 		-H 'Content-Type: application/json' \
 		-d '{"model":"strata","max_tokens":256,"messages":[{"role":"user","content":"Reply with OK."}]}' |
 		jq -e '.choices[0].message | ((.content // "") + (.reasoning_content // "")) | length > 0' \

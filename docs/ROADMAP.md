@@ -22,7 +22,7 @@ design problem: hot weights in VRAM, all experts in RAM, the n-gram table on dis
 
 ## The model (from the GGUF metadata)
 
-`/home/erik/Documents/gits/Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf`
+`/home/erik/Documents/gits/Strata/data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-0000{1,2}-of-00002.gguf`
 
 - **48 blocks**, hidden size 2560, vocabulary 248,320, trained context 262,144.
 - **Mixers:** 36 Gated DeltaNet (linear attention) layers and 12 full-attention layers, every

@@ -15,7 +15,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-model=/home/erik/Documents/gits/Strata-data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf
+model=/home/erik/Documents/gits/Strata/data/models/IQ3_S/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S-00001-of-00002.gguf
 llama=/home/erik/Documents/gits/Strata/third_party/llama.cpp
 build=${M4_DUMP_BUILD:-$HOME/.cache/factory/m4-dump-build}
 out=${1:-$HOME/.local/share/factory/reference/m4}
