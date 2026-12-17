@@ -141,6 +141,12 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   file; the implementer's `edit` there failed only because its remembered text did not match, and the
   false line still went into the approved record while every gate and every real deviation passed. "I
   checked each deviation" covers only the ones you grepped, so grep all of them and say which you did.
+  Your *finding* about a deviation is quoted from the report too: give the `implementer.md:NN` line and the
+  item's own words, and take the count from `grep -c '^[0-9]+\.'` under that heading. T-144's evaluation
+  refuted a "§4.C.2 sweep table" Deviation 5 never cited and a "past it" misquote no item made, in a
+  **seven**-item report it called "all six grepped", and it credited the second to a comment the tree
+  reworded differently again — two fictions in the approved record of a one-round run whose one real nit
+  was sound. A plan-vs-tree difference you found is your finding, never a `Deviation N`.
 - Quote `plan.md` from the file, never from memory: re-grep it for the section id and the literal
   before citing either. T-027's evaluation "verified" two plan errors with numbers that appear
   nowhere in the plan it judged — `file_bytes_max = 600_000`, "§4.3's literals are wrong for 10 of

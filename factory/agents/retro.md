@@ -231,6 +231,11 @@ One sharp lesson beats five vague ones.
   mechanism ever carries it. And never accept "the next sweep edits that file" as the carrier without grepping it across the tasks still `todo`
   (`grep -n '<file>' BACKLOG.md`): T-115's and T-129's proposals named Notes lines in `sample.zig`, `ops_table.zig`, `gdn_step_test.zig` and `ops_test.zig`
   on that promise, and the very sweep each one cited had already taken those files — four named lines still sit in the tree with nothing to carry them.
+- A finding about **another role's report** is quoted from that report: `grep -nF` the words it credits and count its
+  items. T-144's evaluation refuted a "§4.C.2 sweep table" and a "past it" misquote credited to Deviations 4 and 5 of a
+  report holding neither, and called seven items "all six grepped" — two fictions in the approved record of a run whose
+  gates, plan prediction (off 0) and 44/44 mutants were otherwise clean. Its one real nit was a plan fiction no checker
+  sees: a §4 fence's doc-comment reason, refuted by the plan's own §7 refusal case and shipped verbatim.
 - A plan claim about **what the mutation tool will catch** is read off the tool, not the report: the operators are the list at
   the head of `fitness/analyzer/src/mutants.zig`, and it moves no `switch` prong and nothing inside a `test` body (T-096's §4
   promised "the mutation tool moves a prong (`=> 4` -> `=> 2`)"; only the evaluator's hand plant did). Same for a §6 `Check:`

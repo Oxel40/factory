@@ -18,9 +18,8 @@ paragraph.
   - `+` and `*` trap on overflow. `for (a..b)` panics when `a > b`, and its capture is `usize`.
   - `extern "c" fn expf` binds to compiler_rt's musl port, not libm: prove which object a sweep's
     reference symbol lives in (`dladdr`), or it compares a function with itself (T-131).
-  - `zig build test --summary all` prints `X/X tests passed` only when the tests ran; read the
-    exit code, not the `failed command:` lines a green tree prints. Across a move compare X
-    with the base; `tests` counts blocks statically (T-132).
+  - `zig build test --summary all` prints `X/X tests passed` only when the tests ran: read the exit
+    code, and compare X with the base across a move (`tests` counts blocks statically, T-132).
 - Zig compiles only what is referenced: a declaration nothing calls is never compiled or tested
   (T-018), and every mutant planted on its lines survives (T-101: 18 of round 1's 27). Anchor code
   whose caller comes later with `_ = &f;` in the file's `comptime` block.
@@ -32,12 +31,13 @@ paragraph.
   (`ops.cpp:3960` goes stale: the most common wrong fact in every review). `grep -rn` each symbol
   name in the reference checkout first (T-098 shipped `ggml_sign`; it is `ggml_sgn`).
 - A number, count, bit pattern, quantifier (`every`, `both`, `only`), order or comparison in a
-  comment is pasted from a command that measured it, or left out. What a *variant* of the code would answer
-  is measured by planting the variant, never by arithmetic (T-098, T-128, T-135). A
+  comment is pasted from a command that measured it, or left out. What a *variant* would answer comes
+  from planting it, never from arithmetic (T-098, T-128, T-135). A
   rewritten comment is a new claim, whether it keeps a base sentence true of only some inputs (T-114)
-  or paraphrases a checked one (T-100: `the capture holds nothing from after a block`). A claim about
-  a *distant* function (T-135) is read from that function's code; if it
-  is not in the tree, the clause goes.
+  or paraphrases a checked one (T-100). A claim about a *distant* function is read from its code, or
+  goes (T-135). A refusal's stated reason must hold for every input that reaches it; the plan's own
+  cases routed to that error are the list (T-144's `PositionOutOfOrder` reason, false for
+  the rewind, was the run's only nit).
 - A `path:N` inside a **string literal** is data, not a comment: the needle tables of
   `tests/golden/*_test.zig` pin the generated `ops/README.md`, so deleting one
   is invisible to every gate (T-115, T-116), and one a generator stops printing fails the test
