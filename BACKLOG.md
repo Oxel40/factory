@@ -3047,7 +3047,7 @@ struct T-104 gives the caller.
   error with a test; otherwise it loses `pub` and stays internal to `attention.zig` (T-104 retro).
 
 ## T-105: The output head: logits for the first token
-status: in-progress
+status: done
 
 Milestone M3. Port the head (`qwen4exp.cpp:445-455`):
 1. The final hyper-connection mix with `hc_head_*`, which is also the output norm.
@@ -3821,7 +3821,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4769,6 +4769,21 @@ comment is right. Leave it as it is.)
 >   `:82`. Reword the two comments to say what the file supplies to the test (the 512 logits and the ten
 >   ids, plus a checksum over the weights section), so no claim in the file is falsified by the ten
 >   literals at `:28-33`.
+
+### Nits from T-105 (The output head: logits for the first token)
+
+> - `src/model/output_head.zig:378` — the test comment says "a head row of 2 and 3: the logits are
+>   4, 8, 11", and the assertion three lines below pins `{5, 10, 11}`, which is what the fixture's
+>   rows give: rows `{1,1}`, `{2,2}`, `{1,3}` against `{2,3}` are `1*2+1*3=5`, `2*2+2*3=10`,
+>   `1*2+3*3=11`, and plan §7 says `{5, 10, 11}`. Restate the comment as `{5, 10, 11}` or drop the
+>   numbers and keep the sentence about the fixture.
+> - `src/model/output_head.zig:58` — `total += part; // 32 000 for the real model, nowhere near
+>   maxInt(u64)`. Measured on this tree: `app inspect <shard1> --metadata` prints
+>   `embedding_length = 2560`, `hyper_connection_count = 4`, `hyper_connection_low_rank = 320`, so
+>   `hc_dim = 10240`, `row_elements = 10240`, and `parts_of` (`gamma, xn, low, act, gate, mixed,
+>   input_row`) sums `10240+10240+320+320+10240+2560+10240` = `44160` (`python3` printed `44160`),
+>   not `32 000`. Write `44 160` or delete the figure — the sentence's point (nowhere near
+>   `maxInt(u64)`) needs no number.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
