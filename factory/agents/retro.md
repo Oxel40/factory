@@ -44,6 +44,11 @@ One sharp lesson beats five vague ones.
 
 ## Guidance (the retro improves this section)
 
+- `pipeline: builder` in `metrics.jsonl` is the default (`factory/config.sh`): round 1's builder wrote
+  `plan.md`, every `planner_*` metric is 0 or null, and a plan defect there is an edit to
+  `factory/agents/builder.md`, never to `planner.md`.
+- A `no-surviving-mutants` row printed under `Only the first 69 of 121 ran` is a budget, not a result;
+  looping `MUTANTS_OFFSET` over the `mutants_generated` denominator is a Proposal, not a role line.
 - Look at the trend in `factory/metrics.jsonl`, not only this run. A problem that recurs across
   tasks deserves a lesson or a fitness function; a one-off may deserve nothing.
 - Prefer fixing the role that caused a problem over the role that suffered it: an unclear plan
@@ -107,7 +112,7 @@ One sharp lesson beats five vague ones.
 - Read the plan the orchestrator committed before believing any report about it. Four shapes make a plan a
   fiction, not a role's character. Three are cut-off writes: bodies of `- draft` (T-040, 34 lines,
   `plan_prediction: {"tests": 0}`), a 2-line stub of `PLAN` plus the title (T-053), and §1–§9 citing
-  `Appendix A`/`Appendix B` the file never contains (T-054, T-049 — the implementer then wrote the measured
+  `Appendix A`/`Appendix B` the file never contains (T-054, T-049 — the implementer wrote that
   292-line file itself and a round went on inputs §7 never specified). `agent_watch` now arms no grace at all
   while `plan_problems` says the plan is unfinished (T-050's planner was stopped mid-work by the 600 s grace
   that came before), and `plan_problems` reports all three, the appendix case included: T-113's note reads
@@ -123,32 +128,25 @@ One sharp lesson beats five vague ones.
   taken before the generator's last patch, and §4.6's "measured" checksums hashed an earlier build, so the
   implementer copied a file cut mid-function and literals no `.bin` matches. Its tell is a plan literal no
   artifact matches: hash the plan's own checksums against the generated files, and diff its stated line counts
-  against `wc -l`. When a run predates that commit (T-049's planner died at 946 s under the old 45 s grace),
-  say so and change no prompt for it.
+  against `wc -l`. When a run predates that commit (T-049, the old 45 s grace), say so and change no
+  prompt for it.
   The planner's half is durable: the seed write is the head of §1–§9, never its own write, and a lost paste
   is reported as a gap, not papered over.
-- Audit `plan_files_applied` in `metrics.jsonl` against the plan's appendix count, and when it is smaller, run
-  `appendix_extract`'s awk (it lives in `factory/iterate.sh`) over the committed `plan.md`: a heading that awk cannot
-  parse is *never* applied, and the implementer then types that file out again. T-107 wrote `## Appendix C.
-  src/model/config.zig, the whole file …` — a period after the letter, path unquoted — so 1 of 3 appendices landed and
-  2 906 lines of its implementer's 6 431 s were decode. That is a heading-grammar lesson for the planner plus an
-  orchestrator proposal, not a role's diligence. Run the same audit on a ```diff fence: T-131 lost 7 of 8
-  appendices because each put lines between `+++ b/path` and its first `@@`, which `git apply` refuses
-  (`plan_problems: 0`) — the prompt does name those files, so price the retyped lines, and the fix is the
-  `git apply --check` checker proposal. `plan_files_applied: 0` has two more causes, and neither is the
-  old one: `plan_apply` now writes every appendix that parses and holds back only the ones `plan_problems`
-  names (`iterate.sh:701`). And a plan holding *no*
-  appendix heading at all (T-111: 0 headings against 3 citations; T-128: 0 headings, 0 letter citations, and a
-  §6 step still reading `awk each appendix out of the plan`) leaves both `APPLIED` and `SKIPPED` empty, so
-  `iterate.sh:645` notes nothing and the implementer is never told which files it must write from prose —
-  price it by the diff: T-128's 276 lines from §4's prose cost no round. Same awk, other direction: when a report calls one of the plan's
-  counts wrong, count it in the fence yourself. For a whole-file appendix that fence *is* the tree for a
-  `grep -c`/`wc -l`, and T-109's three `wc -l` predictions matched their fences exactly (609/1520/1533) while its §6
-  hand-computed `grep -c '^test ' … -> 42` for a fence holding 53 — a plan-side error no `plan_problems` rule sees,
-  so it goes under Proposals as that comparison, not as a lesson. Weigh the appendices' total lines
-  against `product_diff_lines` in the same pass: T-119's plan pasted 3 770 lines of three whole files
-  for a 145-line diff and its planner hit one `compactions`, so the biggest fence is what a
-  split-the-file backlog task would buy, and it is a proposal, never a role's diligence.
+- Audit `plan_files_applied` against the plan's appendix count, and when it is smaller run
+  `appendix_extract`'s awk (in `factory/iterate.sh`) over the committed `plan.md`: a heading awk cannot
+  parse is *never* applied and the implementer retypes that file — T-107 wrote `## Appendix C.
+  src/model/config.zig, the whole file …` (a period after the letter, path unquoted) so 1 of 3 landed
+  and 2 906 lines were decode; T-131 lost 7 of 8 ```diff fences to lines between `+++ b/path` and the
+  first `@@`, which `git apply` refuses (`plan_problems: 0`) — price the retyped lines, and the fix is
+  the `git apply --check` proposal. `plan_apply` now writes every appendix that parses and holds back
+  only the ones `plan_problems` names (`iterate.sh:701`); and a plan with *no* appendix heading
+  (T-111: 0 against 3 citations; T-128: 0, with a §6 step still reading `awk each appendix out of the
+  plan`) leaves APPLIED and SKIPPED empty, so the implementer is never told which files come from
+  prose — price it by the diff (T-128's 276 lines cost no round). Count the fences yourself before
+  believing a report that calls a plan count wrong: T-109's §6 said 42 for a fence holding 53, a
+  plan-side error no `plan_problems` rule sees, so a Proposal not a lesson. Weigh the appendices'
+  total lines against `product_diff_lines`: T-119's 3 770 pasted lines for a 145-line diff is what a
+  split-the-file backlog task would buy, also a Proposal.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal (the
   `FITNESS_MUTATION_BASE` one had T-026 and T-027 re-run a mutation pass the orchestrator had run).
   Check each against the current `factory/*.sh`, and fix the lesson rather than correct it.
@@ -222,11 +220,11 @@ One sharp lesson beats five vague ones.
   ship. Measure a number-bearing nit yourself before you file it: re-run the plan's own measurement command (Appendix D
   prints it) across every build mode and backend the claim spans. T-083's second nit ordered "restore 102" for Zig
   `@exp` against glibc `expf`, overruling the plan's printed `zig_f32_exp_vs_glibc_expf=100` and the implementer's
-  re-measurement; measured here, the plan's whole table reproduced in Debug, ReleaseSafe, ReleaseFast and ReleaseSmall,
-  with LLVM and the self-hosted backend, and C at `-O0`, `-O2` and `-O3`. So the merged file was right and the nit was
+  re-measurement; measured here, the plan's whole table reproduced in every build mode, both backends
+  and three C `-O` levels. So the merged file was right and the nit was
   the false line — put the commands under Proposals, because `nits_followup` otherwise hands a human a task whose whole
-  job is to insert a wrong sentence. Which side is wrong is not guessable from the report: T-083's first nit (an
-  off-by-one `qwen4exp.cpp:916` the implementer introduced in its own rewrite) reproduced exactly, one nit true and one
+  job is to insert a wrong sentence. Which side is wrong is not guessable from the report: T-083's first
+  nit (an off-by-one `qwen4exp.cpp:916` the implementer introduced) reproduced exactly, one true and one
   false in the same section. And a citation lesson written three times (T-059, T-080, T-083) is the checker proposal,
   not a fourth paragraph. A `## Notes` bullet that names a false line and then *declines* to nit it (T-067: a new `//!` header sentence, one word
   wrong, weighed and kept) is still a line in the tree, and `nits_followup` reads only `## Nits` — so its exact one-word fix goes under Proposals, or no
