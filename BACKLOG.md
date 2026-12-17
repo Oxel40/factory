@@ -3088,7 +3088,7 @@ capacity above 2051 with an error that names M7, and refuse a position at or pas
   after. Paste both.
 
 ## T-145: PLE across tokens: the n-gram predecessors and the conv history
-status: in-progress
+status: todo
 
 Milestone M4. T-103 injects PLE for one token at position 0, with no predecessors and a zero conv
 history. From position 1 on, both come from the tokens before it. Port the rules of
