@@ -1,0 +1,3 @@
+- 05:13:22Z started T-144: The attention mixer at any position: a KV cache that grows (branch factory/T-144-20261217T051317Z, base 2a098a0869db)
+- 06:44:31Z round 1: fitness gates pass
+- 07:18:18Z round 1: evaluator verdict APPROVE

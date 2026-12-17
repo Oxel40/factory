@@ -10,11 +10,12 @@
 //! `Shape.q_columns` is twice `Shape.out_rows`.
 //!
 //! The cached keys and values live in a `Cache` the caller owns, laid out the way `ops.attention`
-//! reads them -- one block per KV head, `Cache.rows` rows of `head_elements` elements each. One
-//! step appends its token as row `Cache.written`, so the caller hands the cache once and reuses it
-//! for the next token. The mask has one value per cache row, and a row the mixer has not written
-//! yet is hidden there with `-inf`: a hidden row's weight comes out exactly 0, so it cannot move
-//! the answer.
+//! reads them -- one block per KV head, `Cache.rows` rows of `head_elements` elements each.
+//! `Cache.rows` is the capacity, fixed when the cache is carved: the token at position `p` writes
+//! row `p` and attends rows `0..p`, so the caller allocates it once and hands the same cache to
+//! every step. The mask has one value per cache row and the mixer reads the first `position + 1`
+//! of them; a row the mask hides with `-inf` gets a weight of exactly 0, so it cannot move the
+//! answer.
 //!
 //! The layer around the mixer is not here: the hyper-connection mix, the combine and the
 //! feed-forward network come later, so this ends at the mixer's own output vector.
@@ -64,8 +65,17 @@ pub const Error = error{
     /// `memory` is not exactly `cache_elements` f32 values long.
     CacheLengthMismatch,
 
-    /// The cache has no row left for this token.
+    /// The cache holds no row at this position: it is at or past the capacity the cache was carved
+    /// with.
     CacheFull,
+
+    /// The position is not the next row the cache offers, so a row inside the range this token
+    /// attends would hold nothing any token wrote.
+    PositionOutOfOrder,
+
+    /// The capacity is past `cache_positions_max`, where the model stops keeping every token: above
+    /// it the indexer of M7 selects a subset and this mixer reads every row it holds.
+    CapacityBeyondSelection,
 
     /// `mask` does not hold one value per row of the cache.
     MaskLengthMismatch,
@@ -205,6 +215,12 @@ const Cursor = struct {
     }
 };
 
+/// The largest cache capacity this mixer accepts, in rows. At or below it the model keeps every
+/// token: `qsa_parity.cpp` of Strata's kernels keeps `min(n_kv, top_k + REF_R - 1)` of them, and
+/// this model's `top_k` of 2048 over a 4-token block is 2051 rows. Above it the indexer selects a
+/// subset, which arrives with M7. Units: cache rows.
+pub const cache_positions_max: u64 = 2051;
+
 /// The keys and values one token attends over, in the layout `ops.attention` reads: one block of
 /// `rows` rows per KV head, each row `head_elements` elements. `written` counts the rows the mixer
 /// has appended, and `scores` is the scratch the attention op prices one slot per row.
@@ -212,15 +228,17 @@ pub const Cache = struct {
     keys: []f32, // `kv_heads` blocks of `rows` rows of the key head
     values: []f32, // the same shape, the value rows those keys read
     scores: []f32, // one slot per cache row, the attention's weights of the last query head
-    rows: u64, // rows per KV head the views hold
-    written: u64, // rows appended so far, the row the next token lands in
+    rows: u64, // the capacity: rows per KV head the views hold, fixed at the carve
+    written: u64, // rows written in order so far, the position the next token must carry
 
     /// Carve a cache of `rows` rows out of `memory`, which the caller owns and keeps alive for as
-    /// long as the mixer reads the views. Nothing here is zeroed: every row the mixer has not
-    /// written is one the caller's mask hides.
+    /// long as the mixer reads the views. Nothing here is zeroed: the mixer reads only rows a token
+    /// wrote, and every other row is one the caller's mask hides.
     pub fn from_slice(memory: []f32, s: *const Shape, rows: u64) Error!Cache {
         if (memory.len == 0) return Error.NoMemory; // an empty run, before any count is read
         if (rows == 0) return Error.CacheLengthMismatch; // no row prices no memory to carve
+        // Above the capacity the model's attention is no longer dense: M7's indexer selects.
+        if (rows > cache_positions_max) return Error.CapacityBeyondSelection;
         const want: u64 = cache_elements(s, rows);
         if (@as(u64, memory.len) != want) return Error.CacheLengthMismatch;
 
@@ -337,23 +355,24 @@ fn norm_key(b: *Buffers, s: *const Shape, epsilon: f32) void {
 }
 
 /// This token's row in the cache, for every KV head: the key mRoPE writes there, and the projected
-/// value. The row is `(head, written)`, so head `h`'s block is `rows` rows wide and the next token
-/// lands one `head_elements` further in. One rope call per head, because a head's cache row is
-/// contiguous while `k`'s heads are strided by the cache's own row count.
+/// value. The row is `(head, position)`, so head `h`'s block is `rows` rows wide and the token at
+/// the next position lands one `head_elements` further in. One rope call per head, because a head's
+/// cache row is contiguous while `k`'s heads are strided by the cache's own row count.
 fn cache_token(
     b: *Buffers,
     s: *const Shape,
     cache: *Cache,
+    position: u64,
     positions: [4]i32,
     rope: ops_rope.Parameters,
 ) void {
     const width: u64 = s.head_elements;
-    assert(cache.rows >= 1 and cache.written < cache.rows); // precondition: a row is free
+    assert(cache.rows >= 1 and position < cache.rows); // precondition: the cache holds that row
     assert(cache.keys.len == s.kv_heads * cache.rows * width); // the length `cache_elements` priced
     // a partial rope, the op's own guard: it turns pairs inside `n_rot` and copies the rest
     assert(width <= std.math.maxInt(u32) and rope.n_rot <= @as(u32, @intCast(width)));
     for (0..s.kv_heads) |head| {
-        const at: u64 = (head * cache.rows + cache.written) * width;
+        const at: u64 = (head * cache.rows + position) * width;
         assert(at + width <= cache.keys.len and at + width <= cache.values.len);
         ops_rope.mrope(
             cache.keys[at .. at + width],
@@ -366,9 +385,10 @@ fn cache_token(
     }
 }
 
-/// One token at position `positions`, through the attention mixer. `input` is the `Shape.embd`
-/// the layer reads and `b.out` with its `Shape.embd` values; `cache` comes back with this token
-/// appended as one more row per KV head. `rope` is the model's `rope_parameters`,
+/// One token at position `position`, through the attention mixer. `input` is the `Shape.embd`
+/// the layer reads and `b.out` with its `Shape.embd` values; `cache` comes back with this token in
+/// row `position` of every KV head, and the token attends the rows `0..position` of the cache.
+/// `rope` is the model's `rope_parameters`,
 /// `mask` one value per row of `cache` -- `0.0` where the token may attend, `-inf` where it may not
 /// -- and `scale` the `kq_scale` of the reference, `1 / sqrt(head_elements)` unless the model
 /// overrides it. `epsilon` is the config's `layer_norm_rms_epsilon`, what both norms divide by.
@@ -378,7 +398,7 @@ pub fn step(
     mixer: *const weights.Attention,
     cache: *Cache,
     rope: ops_rope.Parameters,
-    positions: [4]i32,
+    position: u64,
     mask: []const f32,
     scale: f32,
     epsilon: f32,
@@ -390,8 +410,10 @@ pub fn step(
     assert(scale > 0.0 and std.math.isFinite(scale)); // the scores are scaled, never flipped
 
     if (@as(u64, mask.len) != cache.rows) return Error.MaskLengthMismatch; // one value per key
-    if (cache.written >= cache.rows) return Error.CacheFull; // and one row per token
+    if (position >= cache.rows) return Error.CacheFull; // no row of the cache holds this position
+    if (position != cache.written) return Error.PositionOutOfOrder; // rows land in position order
 
+    const positions: [4]i32 = @splat(@intCast(position)); // text: one position, every section
     try project(b.q_full, mixer.q, input, b.input_row); // the query and gate projection
     try project(b.k, mixer.k, input, b.input_row); // the key projection
     try project(b.v, mixer.v, input, b.input_row); // and the value projection
@@ -405,20 +427,34 @@ pub fn step(
     // The key is turned as it lands in the cache, by `cache_token`: a head's cache row is one
     // contiguous run and `mrope` refuses an `out` that aliases its `x`.
     ops_rope.mrope(b.q_turned, b.q, width, positions, rope);
-    cache_token(b, s, cache, positions, rope);
+    cache_token(b, s, cache, position, positions, rope);
     cache.written += 1; // this token is now one of the keys the next token reads
 
-    try ops_attention.attention(
-        b.attn,
-        b.q_turned,
-        b.gate,
-        cache.keys,
-        cache.values,
-        mask,
-        cache.scores,
-        scale,
-        width,
-    );
+    // `ops.attention` reads `mask.len` rows for every KV head, so the mixer hands it one KV head at
+    // a time: that head's rows `0..position`, contiguous at the head's own stride, and the query
+    // heads that read them. The op works one query head at a time, so this answers what one call
+    // over the whole cache answers, and no row past `position` is read at all.
+    const group: u64 = s.query_heads / s.kv_heads; // query heads sharing one KV head
+    const rows_visible: u64 = position + 1; // rows 0..position
+    const head_block: u64 = cache.rows * s.head_elements; // one KV head inside the block
+    const visible: u64 = rows_visible * s.head_elements; // the prefix of it this token reads
+    assert(rows_visible <= cache.rows and visible <= cache.keys.len); // the prefix is inside a view
+    assert(@as(u64, cache.scores.len) == cache.rows); // one scratch slot per row of the cache
+    for (0..s.kv_heads) |head| {
+        const q_at: u64 = head * group * s.head_elements; // this group's query heads
+        const k_at: u64 = head * head_block; // and the block of the KV head they read
+        try ops_attention.attention(
+            b.attn[q_at .. q_at + group * s.head_elements],
+            b.q_turned[q_at .. q_at + group * s.head_elements],
+            b.gate[q_at .. q_at + group * s.head_elements],
+            cache.keys[k_at .. k_at + visible],
+            cache.values[k_at .. k_at + visible],
+            mask[0..rows_visible],
+            cache.scores[0..rows_visible],
+            scale,
+            width,
+        );
+    }
     try project(b.out, mixer.out, b.attn, b.input_row);
     assert(@as(u64, b.attn.len) == s.out_rows); // postcondition: one value per query element
 }
@@ -749,7 +785,7 @@ test "one token through one query head and one KV head" {
         &mixer,
         &cache,
         small_rope,
-        .{ 0, 0, 0, 0 },
+        0,
         &mask,
         scale_of_four,
         rms_epsilon,
@@ -779,22 +815,41 @@ test "one token through one query head and one KV head" {
     try expectEqualSlices(f32, &.{ 8.977747, 1.998178, 6.927685 }, b.out);
 }
 
-/// One token through a fresh one-row cache of the one-head fixture, the mixer's answer in `answer`.
-fn one_token(t: []const f32, answer: []f32) !void {
+/// Test helper: one token at `position` through a fresh two-row cache of the one-head fixture, the
+/// rows before it filled by a filler token and the mask leaving only its own row visible, the
+/// mixer's answer in `answer`.
+fn one_token(t: []const f32, position: u64, answer: []f32) !void {
     assert(t.len == 3 and answer.len == 3); // the fixture's `n_embd`, in and out
     var memory: [47]f32 = undefined;
     var b: Buffers = try Buffers.from_slice(&memory, &small_shape);
-    var cache_memory: [9]f32 = std.mem.zeroes([9]f32);
-    var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 1);
+    var cache_memory: [18]f32 = std.mem.zeroes([18]f32);
+    var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 2);
     const mixer: weights.Attention = small_mixer();
-    const mask: [1]f32 = .{0.0};
+    var mask: [2]f32 = undefined;
+    var filler: [3]f32 = .{ 1, 1, 1 };
+    for (0..position) |row| { // the rows the cache must already hold, each with a mask of its own
+        for (0..2) |seen| mask[seen] = if (seen <= row) 0.0 else -std.math.inf(f32);
+        try step(
+            &b,
+            &small_shape,
+            &mixer,
+            &cache,
+            small_rope,
+            row,
+            &mask,
+            scale_of_four,
+            rms_epsilon,
+            &filler,
+        );
+    }
+    for (0..2) |seen| mask[seen] = if (seen == position) 0.0 else -std.math.inf(f32);
     try step(
         &b,
         &small_shape,
         &mixer,
         &cache,
         small_rope,
-        .{ 0, 0, 0, 0 },
+        position,
         &mask,
         scale_of_four,
         rms_epsilon,
@@ -806,47 +861,54 @@ fn one_token(t: []const f32, answer: []f32) !void {
 test "a position past zero turns the query and the key the cache holds" {
     var memory: [47]f32 = undefined;
     var b: Buffers = try Buffers.from_slice(&memory, &small_shape);
-    var cache_memory: [9]f32 = std.mem.zeroes([9]f32);
-    var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 1);
+    var cache_memory: [36]f32 = std.mem.zeroes([36]f32); // four rows: keys, values, scores
+    var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 4);
     const mixer: weights.Attention = small_mixer();
-    const mask: [1]f32 = .{0.0};
-    const positions: [4]i32 = .{ 3, 0, 0, 0 };
 
-    try step(
-        &b,
-        &small_shape,
-        &mixer,
-        &cache,
-        small_rope,
-        positions,
-        &mask,
-        scale_of_four,
-        rms_epsilon,
-        &token,
-    );
+    // The same token at positions 0 to 3: each step writes the row its position names, and the mask
+    // of each step hides the rows that position has not reached.
+    var mask: [4]f32 = undefined;
+    for (0..4) |position| {
+        for (0..4) |row| mask[row] = if (row <= position) 0.0 else -std.math.inf(f32);
+        try step(
+            &b,
+            &small_shape,
+            &mixer,
+            &cache,
+            small_rope,
+            position,
+            &mask,
+            scale_of_four,
+            rms_epsilon,
+            &token,
+        );
+    }
+    try expectEqual(@as(u64, 4), cache.written);
 
     // The op of the same name, run by hand over the normalized vectors: one pair of dimensions of
-    // each head, turned by the angle the first position drives.
+    // each head, turned by the angle the last position drives.
+    const at_three: [4]i32 = @splat(3);
     var turned_q: [4]f32 = undefined;
     var normed_q: [4]f32 = undefined;
     ops_rms_norm.rms_norm(&normed_q, b.q_full[0..4], &q_norm_values, rms_epsilon);
-    ops_rope.mrope(&turned_q, &normed_q, 4, positions, small_rope);
+    ops_rope.mrope(&turned_q, &normed_q, 4, at_three, small_rope);
     try expectEqualSlices(f32, &turned_q, b.q_turned);
 
-    // The key the same way: projection, norm, turn. `b.k` holds the normed key already, so the
-    // the projection is taken again for the oracle to start from.
+    // The key the same way: projection, norm, turn, landed in the row its position names.
     var scratch: [16]u8 = undefined; // matvec's input-row scratch, four bytes an element
     var raw_k: [4]f32 = undefined;
     try ops_matvec.matvec(&raw_k, mixer.k, 0, &token, &scratch);
     var turned_k: [4]f32 = undefined;
     var normed_k: [4]f32 = undefined;
     ops_rms_norm.rms_norm(&normed_k, &raw_k, &k_norm_values, rms_epsilon);
-    ops_rope.mrope(&turned_k, &normed_k, 4, positions, small_rope);
-    try expectEqualSlices(f32, &turned_k, cache.keys);
+    ops_rope.mrope(&turned_k, &normed_k, 4, at_three, small_rope);
+    try expectEqualSlices(f32, &turned_k, cache.keys[12..16]);
 
     // The turn moved both vectors: at position 0 they are the normalized ones the test above pins.
     try expect(@abs(turned_q[0] - 0.5443311) > 0.0001);
     try expect(@abs(turned_k[0] - 0.7427813) > 0.0001);
+    // Row 0 is the first of those four steps, whose position turned nothing.
+    try expect(!std.mem.eql(f32, &turned_k, cache.keys[0..4]));
 }
 
 test "four query heads and two KV heads, normed, turned, cached and attended" {
@@ -856,7 +918,6 @@ test "four query heads and two KV heads, normed, turned, cached and attended" {
     var cache: Cache = try Cache.from_slice(&cache_memory, &wide_shape, 1);
     const mixer: weights.Attention = wide_mixer();
     const mask: [1]f32 = .{0.0};
-    const positions: [4]i32 = .{ 3, 0, 0, 0 };
 
     try step(
         &b,
@@ -864,7 +925,7 @@ test "four query heads and two KV heads, normed, turned, cached and attended" {
         &mixer,
         &cache,
         small_rope,
-        positions,
+        0,
         &mask,
         scale_of_two,
         rms_epsilon,
@@ -902,8 +963,8 @@ test "four query heads and two KV heads, normed, turned, cached and attended" {
 
     var turned_q: [8]f32 = undefined;
     var turned_k: [4]f32 = undefined;
-    ops_rope.mrope(&turned_q, &normed_q, 2, positions, small_rope);
-    ops_rope.mrope(&turned_k, &normed_k, 2, positions, small_rope);
+    ops_rope.mrope(&turned_q, &normed_q, 2, @splat(0), small_rope);
+    ops_rope.mrope(&turned_k, &normed_k, 2, @splat(0), small_rope);
     try expectEqualSlices(f32, &turned_q, b.q_turned);
     // One row per KV head in the order the cache lays its blocks out: head 0's two elements, then
     // head 1's, and each one is that head's key turned.
@@ -941,7 +1002,7 @@ fn two_steps(b: *Buffers, cache: *Cache, second_mask: []const f32) !void {
         &mixer,
         cache,
         small_rope,
-        .{ 0, 0, 0, 0 },
+        0,
         &.{ 0.0, -std.math.inf(f32) },
         scale_of_four,
         rms_epsilon,
@@ -953,7 +1014,7 @@ fn two_steps(b: *Buffers, cache: *Cache, second_mask: []const f32) !void {
         &mixer,
         cache,
         small_rope,
-        .{ 0, 0, 0, 0 },
+        1,
         second_mask,
         scale_of_four,
         rms_epsilon,
@@ -998,7 +1059,7 @@ test "the mask reads the cache in row order, and -inf hides a row" {
     var other_cache: Cache = try Cache.from_slice(&other_cache_memory, &small_shape, 2);
     try two_steps(&ob, &other_cache, &.{ -std.math.inf(f32), 0.0 });
     var alone: [3]f32 = undefined;
-    try one_token(&.{ 4, 4, 4 }, &alone);
+    try one_token(&.{ 4, 4, 4 }, 1, &alone);
     try expectEqualSlices(f32, &alone, ob.out);
 
     // The two masks answer differently: a mask read in the other order, or a hidden row left in the
@@ -1012,7 +1073,6 @@ test "the turned query is the one the attention scores, over two visible rows" {
     var cache_memory: [18]f32 = std.mem.zeroes([18]f32);
     var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 2);
     const mixer: weights.Attention = small_mixer();
-    const positions: [4]i32 = .{ 3, 0, 0, 0 }; // a position mRoPE turns, at both tokens
     const second_token: [3]f32 = .{ 4, 4, 4 };
 
     try step(
@@ -1021,7 +1081,7 @@ test "the turned query is the one the attention scores, over two visible rows" {
         &mixer,
         &cache,
         small_rope,
-        positions,
+        0,
         &.{ 0.0, -std.math.inf(f32) },
         scale_of_four,
         rms_epsilon,
@@ -1033,7 +1093,7 @@ test "the turned query is the one the attention scores, over two visible rows" {
         &mixer,
         &cache,
         small_rope,
-        positions,
+        1,
         &.{ 0.0, 0.0 }, // both rows this time, so the two softmax weights are not both 1
         scale_of_four,
         rms_epsilon,
@@ -1086,7 +1146,7 @@ test "a full cache, a mask of the wrong length and a short buffer refuse the tok
         &mixer,
         &cache,
         small_rope,
-        .{ 0, 0, 0, 0 },
+        0,
         &.{0.0},
         scale_of_four,
         rms_epsilon,
@@ -1099,22 +1159,22 @@ test "a full cache, a mask of the wrong length and a short buffer refuse the tok
         &mixer,
         &cache,
         small_rope,
-        .{ 0, 0, 0, 0 },
+        1,
         &.{0.0},
         scale_of_four,
         rms_epsilon,
         &token,
     ));
 
-    // Both guards apply to this one call: the cache is full and the mask holds a value too many.
-    // The mask is the guard the mixer reads first, so the answer is the mask's error.
+    // Both guards apply to this one call: the position is past the one row the cache holds and the
+    // mask holds a value too many. The mask is the guard the mixer reads first.
     try expectError(Error.MaskLengthMismatch, step(
         &b,
         &small_shape,
         &mixer,
         &cache,
         small_rope,
-        .{ 0, 0, 0, 0 },
+        1,
         &.{ 0.0, -std.math.inf(f32) },
         scale_of_four,
         rms_epsilon,
@@ -1131,7 +1191,7 @@ test "a full cache, a mask of the wrong length and a short buffer refuse the tok
         &mixer,
         &fresh,
         small_rope,
-        .{ 0, 0, 0, 0 },
+        0,
         &.{ 0.0, -std.math.inf(f32) },
         scale_of_four,
         rms_epsilon,
@@ -1143,7 +1203,7 @@ test "a full cache, a mask of the wrong length and a short buffer refuse the tok
         &mixer,
         &fresh,
         small_rope,
-        .{ 0, 0, 0, 0 },
+        0,
         &.{},
         scale_of_four,
         rms_epsilon,
@@ -1170,7 +1230,7 @@ test "two tokens fill a two-head cache, one row per head" {
         &mixer,
         &cache,
         small_rope,
-        .{ 5, 0, 0, 0 },
+        0,
         &.{ 0.0, -std.math.inf(f32) },
         scale_of_two,
         rms_epsilon,
@@ -1182,7 +1242,7 @@ test "two tokens fill a two-head cache, one row per head" {
         &mixer,
         &cache,
         small_rope,
-        .{ 5, 0, 0, 0 },
+        1,
         &.{ -std.math.inf(f32), 0.0 },
         scale_of_two,
         rms_epsilon,
@@ -1198,14 +1258,14 @@ test "two tokens fill a two-head cache, one row per head" {
     ops_rms_norm.rms_norm(normed_first[0..2], k_oracle[0..2], &wide_norm_values, rms_epsilon);
     ops_rms_norm.rms_norm(normed_first[2..4], k_oracle[2..4], &wide_norm_values, rms_epsilon);
     var turned_first: [4]f32 = undefined;
-    ops_rope.mrope(&turned_first, &normed_first, 2, .{ 5, 0, 0, 0 }, small_rope);
+    ops_rope.mrope(&turned_first, &normed_first, 2, @splat(0), small_rope);
     var k_second: [4]f32 = undefined;
     try ops_matvec.matvec(&k_second, mixer.k, 0, &second_token, &scratch);
     var normed_second: [4]f32 = undefined;
     ops_rms_norm.rms_norm(normed_second[0..2], k_second[0..2], &wide_norm_values, rms_epsilon);
     ops_rms_norm.rms_norm(normed_second[2..4], k_second[2..4], &wide_norm_values, rms_epsilon);
     var turned_second: [4]f32 = undefined;
-    ops_rope.mrope(&turned_second, &normed_second, 2, .{ 5, 0, 0, 0 }, small_rope);
+    ops_rope.mrope(&turned_second, &normed_second, 2, @splat(1), small_rope);
     try expectEqualSlices(f32, turned_first[0..2], cache.keys[0..2]); // head 0, row 0
     try expectEqualSlices(f32, turned_first[2..4], cache.keys[4..6]); // head 1, row 0
     try expectEqualSlices(f32, turned_second[0..2], cache.keys[2..4]); // head 0, row 1
@@ -1219,4 +1279,288 @@ test "two tokens fill a two-head cache, one row per head" {
     try expectEqualSlices(f32, v_first[2..4], cache.values[4..6]);
     try expectEqualSlices(f32, v_second[0..2], cache.values[2..4]);
     try expectEqualSlices(f32, v_second[2..4], cache.values[6..8]);
+
+    // The second token's answer, head by head: query heads 0 and 1 read KV head 0's two rows and
+    // query heads 2 and 3 read KV head 1's, each group from its own head's block of the cache.
+    const k_head0: [4]f32 = turned_first[0..2].* ++ turned_second[0..2].*;
+    const k_head1: [4]f32 = turned_first[2..4].* ++ turned_second[2..4].*;
+    const v_head0: [4]f32 = v_first[0..2].* ++ v_second[0..2].*;
+    const v_head1: [4]f32 = v_first[2..4].* ++ v_second[2..4].*;
+    const both_rows: [2]f32 = .{ -std.math.inf(f32), 0.0 }; // the mask the step was handed
+    var attn_oracle: [8]f32 = undefined;
+    var scores0: [2]f32 = undefined;
+    var scores1: [2]f32 = undefined;
+    try ops_attention.attention(
+        attn_oracle[0..4],
+        b.q_turned[0..4],
+        b.gate[0..4],
+        &k_head0,
+        &v_head0,
+        &both_rows,
+        &scores0,
+        scale_of_two,
+        2,
+    );
+    try ops_attention.attention(
+        attn_oracle[4..8],
+        b.q_turned[4..8],
+        b.gate[4..8],
+        &k_head1,
+        &v_head1,
+        &both_rows,
+        &scores1,
+        scale_of_two,
+        2,
+    );
+    try expectEqualSlices(f32, &attn_oracle, b.attn);
+}
+
+test "a cache of more rows than the model keeps every token at is refused" {
+    // `top_k` of 2048 and a 4-token index block: below this the selection keeps every token.
+    try expectEqual(@as(u64, 2048 + 4 - 1), cache_positions_max);
+
+    var big: [18459]f32 = undefined; // two blocks of 2051 rows of four, plus 2051 score slots
+    try expectEqual(@as(u64, big.len), cache_elements(&small_shape, cache_positions_max));
+    const at_limit: Cache = try Cache.from_slice(&big, &small_shape, cache_positions_max);
+    try expectEqual(cache_positions_max, at_limit.rows);
+    try expectEqual(@as(u64, cache_positions_max), at_limit.scores.len);
+
+    var less: [18450]f32 = undefined; // one row fewer: two blocks of 2050 and 2050 slots
+    const below: Cache = try Cache.from_slice(&less, &small_shape, cache_positions_max - 1);
+    try expectEqual(cache_positions_max - 1, below.rows);
+
+    // One row past the limit, handed a buffer of the limit's own length: the capacity is the guard
+    // the cache reads before it compares any length.
+    try expectError(Error.CapacityBeyondSelection, Cache.from_slice(
+        &big,
+        &small_shape,
+        cache_positions_max + 1,
+    ));
+    // No row at all is still the length guard, not the capacity one.
+    try expectError(Error.CacheLengthMismatch, Cache.from_slice(&big, &small_shape, 0));
+    try expectError(Error.CacheLengthMismatch, Cache.from_slice(
+        big[0..18458],
+        &small_shape,
+        cache_positions_max,
+    ));
+}
+
+test "a token at each of four positions attends the rows written so far" {
+    var memory: [47]f32 = undefined;
+    var b: Buffers = try Buffers.from_slice(&memory, &small_shape);
+    var cache_memory: [36]f32 = std.mem.zeroes([36]f32); // four rows: keys, values, scores
+    var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 4);
+    const mixer: weights.Attention = small_mixer();
+    const tokens: [4][3]f32 = .{ .{ 2, 3, 4 }, .{ 1, 0, 2 }, .{ 5, 1, 1 }, .{ 0, 7, 3 } };
+
+    // The four keys, values and turned queries by hand: projection, norm, and the turn of the
+    // position each token carries. They are the rows the cache must hold, in the order a token at
+    // each position must read them.
+    var hand_k: [16]f32 = undefined;
+    var hand_v: [16]f32 = undefined;
+    var hand_q: [4][4]f32 = undefined;
+    var scratch: [16]u8 = undefined;
+    for (0..4) |position| {
+        var raw: [16]f32 = undefined; // q_full, then this token's key row and value row
+        try ops_matvec.matvec(raw[0..8], mixer.q, 0, &tokens[position], &scratch);
+        try ops_matvec.matvec(raw[8..12], mixer.k, 0, &tokens[position], &scratch);
+        try ops_matvec.matvec(raw[12..16], mixer.v, 0, &tokens[position], &scratch);
+        var normed_q: [4]f32 = undefined;
+        var normed_k: [4]f32 = undefined;
+        ops_rms_norm.rms_norm(normed_q[0..], raw[0..4], &q_norm_values, rms_epsilon);
+        ops_rms_norm.rms_norm(normed_k[0..], raw[8..12], &k_norm_values, rms_epsilon);
+        const turn: [4]i32 = @splat(@intCast(position));
+        ops_rope.mrope(hand_q[position][0..], normed_q[0..], 4, turn, small_rope);
+        ops_rope.mrope(hand_k[position * 4 ..][0..4], normed_k[0..], 4, turn, small_rope);
+        @memcpy(hand_v[position * 4 ..][0..4], raw[12..16]);
+    }
+
+    var mask: [4]f32 = undefined;
+    var answers: [4][4]f32 = undefined;
+    for (0..4) |position| {
+        for (0..4) |row| mask[row] = if (row <= position) 0.0 else -std.math.inf(f32);
+        try step(
+            &b,
+            &small_shape,
+            &mixer,
+            &cache,
+            small_rope,
+            position,
+            &mask,
+            scale_of_four,
+            rms_epsilon,
+            &tokens[position],
+        );
+        @memcpy(&answers[position], b.attn);
+
+        // The op run by hand over exactly the rows this position has reached: the hand rows, not
+        // the cache, so the answer pins which rows the mixer read as well as what it wrote.
+        var oracle: [4]f32 = undefined;
+        var scores: [4]f32 = undefined;
+        try ops_attention.attention(
+            &oracle,
+            hand_q[position][0..],
+            b.gate,
+            hand_k[0 .. (position + 1) * 4],
+            hand_v[0 .. (position + 1) * 4],
+            mask[0 .. position + 1],
+            &scores,
+            scale_of_four,
+            4,
+        );
+        try expectEqualSlices(f32, &oracle, b.attn);
+        const at = position * 4; // this token's row of the one-head cache
+        try expectEqualSlices(f32, hand_k[at..][0..4], cache.keys[at..][0..4]);
+        try expectEqualSlices(f32, hand_v[at..][0..4], cache.values[at..][0..4]);
+        try expectEqual(@as(u64, position + 1), cache.written);
+    }
+
+    // Four positions, four answers: the turn moved the query every step of the walk.
+    try expect(!std.mem.eql(f32, &answers[0], &answers[3]));
+    try expect(!std.mem.eql(f32, &answers[1], &answers[2]));
+}
+
+test "the token attends the rows up to its position and no further" {
+    var memory: [47]f32 = undefined;
+    var b: Buffers = try Buffers.from_slice(&memory, &small_shape);
+    var cache_memory: [18]f32 = std.mem.zeroes([18]f32); // two rows, and only row 0 is written
+    var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 2);
+    const mixer: weights.Attention = small_mixer();
+
+    // The mask leaves both rows visible; the token sits at position 0, so row 1 is out of reach.
+    try step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        0,
+        &.{ 0.0, 0.0 },
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    );
+    // Row 0 alone, one visible row, weight exactly 1: the answer of the one-row cache above.
+    try expectEqualSlices(f32, &.{ 8.977747, 1.998178, 2.99963, 3.928055 }, b.attn);
+
+    // Row 1 is zeroed and unmasked, so a mixer that read the whole capacity would split the softmax
+    // weight over two rows and answer a fraction of the value above.
+    var both: [4]f32 = undefined;
+    var scores: [2]f32 = undefined;
+    try ops_attention.attention(
+        &both,
+        b.q_turned,
+        b.gate,
+        cache.keys,
+        cache.values,
+        &.{ 0.0, 0.0 },
+        &scores,
+        scale_of_four,
+        4,
+    );
+    try expect(!std.mem.eql(f32, &both, b.attn));
+    try expect(@abs(both[0] - b.attn[0]) > 0.0001);
+}
+
+test "a position at the capacity, a position with a hole, and a rewind are refused" {
+    var memory: [47]f32 = undefined;
+    var b: Buffers = try Buffers.from_slice(&memory, &small_shape);
+    var cache_memory: [18]f32 = std.mem.zeroes([18]f32);
+    var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 2);
+    const mixer: weights.Attention = small_mixer();
+    const both_visible: [2]f32 = .{ 0.0, 0.0 };
+
+    // Row 1 asked for while row 0 holds nothing: the attended range would include an unwritten row.
+    try expectError(Error.PositionOutOfOrder, step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        1,
+        &both_visible,
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    ));
+    try expectEqual(@as(u64, 0), cache.written);
+
+    // Past the capacity, at a cache that has written nothing and at one that has written a row: the
+    // capacity answers both, ahead of the order guard.
+    try expectError(Error.CacheFull, step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        2,
+        &both_visible,
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    ));
+    try step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        0,
+        &.{ 0.0, -std.math.inf(f32) },
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    );
+    try expectEqual(@as(u64, 1), cache.written); // none of the refusals above wrote a row
+    try expectError(Error.CacheFull, step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        2,
+        &both_visible,
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    ));
+    // The last row the capacity holds is the one that is accepted, and then the cache is full.
+    try step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        1,
+        &.{ 0.0, 0.0 },
+        scale_of_four,
+        rms_epsilon,
+        &.{ 4, 4, 4 },
+    );
+    try expectEqual(@as(u64, 2), cache.written);
+    try expectError(Error.PositionOutOfOrder, step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        0,
+        &both_visible,
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    )); // a row already written is not written twice
+    try expectError(Error.MaskLengthMismatch, step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        2,
+        &.{ 0.0, 0.0, 0.0 },
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    )); // the mask keeps its guard ahead of the capacity one
+    try expectEqual(@as(u64, 2), cache.written);
 }
