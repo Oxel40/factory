@@ -183,14 +183,67 @@ fn print_ids(out: *Writer, comptime sep: []const u8, ids: []const u32) !void {
     }
 }
 
+/// The logits of the whole pass, measured against the logits the capture holds: the two distances
+/// of `ops/compare.zig`, the Kullback-Leibler divergence of the two softmaxes, and the token id
+/// each side puts first. `top1` is the product's and `expected_top1` the capture's.
+pub const Logits = struct {
+    diff: ops_compare.Diff,
+    kl: f64, // units: nats, the divergence of the capture's softmax over the product's
+    top1: u32, // the vocabulary id of the largest logit this build answered
+    expected_top1: u32, // and the one the capture's row answers
+};
+
+/// The logits line: the two distances, the divergence, the two top ids and the word for how they
+/// came out. A null says the capture holds no logits file, which prints `missing` like any other
+/// checkpoint the capture does not record.
+fn print_logits(out: *Writer, json: bool, logits: ?Logits) !void {
+    if (logits == null) {
+        if (json) {
+            try out.print("{{\"checkpoint\":\"{s}\",\"missing\":true}}\n", .{checkpoint_logits});
+        } else {
+            try out.print("{s} missing\n", .{checkpoint_logits});
+        }
+        return;
+    }
+    const numbers: Logits = logits.?;
+    assert(numbers.kl >= 0); // a divergence is never negative
+    assert(numbers.diff.max_abs >= 0); // and neither is a distance
+    const agrees: bool = numbers.top1 == numbers.expected_top1; // M3's done-criterion
+    if (json) {
+        const head = "{{\"checkpoint\":\"{s}\",\"max_abs\":{e},\"rel_l2\":{e},\"kl\":{e}";
+        try out.print(head, .{
+            checkpoint_logits,
+            numbers.diff.max_abs,
+            numbers.diff.rel_l2,
+            numbers.kl,
+        });
+        const tail = ",\"top1\":{d},\"reference_top1\":{d},\"verdict\":\"{s}\"}}";
+        const verdict: []const u8 = if (agrees) "match" else "differ"; // M3's one-token answer
+        try out.print(tail, .{ numbers.top1, numbers.expected_top1, verdict });
+        try out.writeAll("\n");
+        return;
+    }
+    const head = "{s} max_abs {e} rel_l2 {e} kl {e} top1 {d} reference_top1 {d} ";
+    try out.print(head, .{
+        checkpoint_logits,
+        numbers.diff.max_abs,
+        numbers.diff.rel_l2,
+        numbers.kl,
+        numbers.top1,
+        numbers.expected_top1,
+    });
+    try out.writeAll(if (agrees) "match\n" else "differ\n");
+}
+
 /// The whole report: the input checkpoint compared against the residual the capture holds before
 /// block 0, then one route line per block of the model, then one layer line per block, then the
 /// logits line. A layer line carries the numbers of what this build's whole layer left in the wide
 /// residual, and says `missing` for a block this build runs no mixer over; a route line carries
 /// the ids that block's gating kept, the ones the capture recorded, and the word for how the two
 /// came out -- `match`, `reordered` or `differ`, or `missing` when either side has no ids. The
-/// logits line says `missing`: the output norm, the hyper-connection combine that picks the last
-/// stream and the output projection are tasks after this one.
+/// logits line carries the head's answer against the capture's `result_output.bin`: the two
+/// distances, the divergence of the two softmaxes, and the two top token ids with the word for how
+/// they came out; it says `missing` when the capture records no logits file.
 pub fn write_report(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -203,6 +256,7 @@ pub fn write_report(
     node_diffs: []const ?ops_compare.Diff,
     given: []const f32,
     expected: []f32,
+    logits: ?Logits,
     refused: *Writer,
 ) !void {
     assert(checkpoints.len <= 48); // the capture's record: 48 blocks, one layer line each
@@ -234,7 +288,7 @@ pub fn write_report(
     // One line per node of `nodes/index.tsv`, in that file's own order: the sequence number the
     // graph computed the tensor at is the front of its name, so the lines come out in that order.
     for (nodes, node_diffs) |node, distance| try print_node(out, json, &node, distance);
-    try print_checkpoint(out, json, checkpoint_logits, null, null);
+    try print_logits(out, json, logits);
     // Printed here, and flushed here: a line still in the buffer when the command exits is lost.
     try out.flush();
 }
