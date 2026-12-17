@@ -3063,7 +3063,7 @@ Milestone M3. Port the head (`qwen4exp.cpp:445-455`):
 - The plan states the wall time and peak memory of one forward pass, cold and warm.
 
 ## T-144: The attention mixer at any position: a KV cache that grows
-status: todo
+status: in-progress
 
 Milestone M4. T-104 runs the attention mixer at position 0 over one cached token. Generation runs
 it at every position `p`, so the mixer must:
