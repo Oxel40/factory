@@ -29,17 +29,14 @@ paragraph.
   non-obvious *why*; the cheapest true comment is the one not written.
 - Ported code names its source **file and function** once, in the doc comment, never a line number
   (`ops.cpp:3960` goes stale: the most common wrong fact in reviews). `grep -rn` each symbol
-  name **and its file** there first (T-098's `ggml_sign` is `ggml_sgn`; T-145 cited
-  `build_conv_state_at` of `qwen4exp.cpp`, absent from that checkout).
+  name **and its file** there first (T-098's `ggml_sign` is `ggml_sgn`).
 - A number, count, bit pattern, quantifier (`every`, `both`, `only`), order or comparison in a
   comment is pasted from a command that measured it, or left out. What a *variant* would answer comes
   from planting it, never from arithmetic (T-098, T-128, T-135). A
   rewritten comment is a new claim, keeping a base sentence true of only some inputs (T-114) or
   paraphrasing a checked one (T-100). A claim about a *distant* function, or a doc comment naming a
-  caller, is read from `grep -rn <fn> src/`, or goes (T-135; T-145's only nit: a `zero_state` sentence
-  naming a caller its own deviation deleted). A refusal's reason must hold for every input that
-  reaches it; the plan's own cases routed to that error are the list (T-144's `PositionOutOfOrder`
-  reason, false for the rewind).
+  caller, is read from `grep -rn <fn> src/`, or goes (T-135, T-145). A refusal's reason must hold
+  for every input that reaches it; the plan's own cases routed to that error are the list (T-144).
 - A `path:N` in a **string literal** is data, not a comment: the needle tables of
   `tests/golden/*_test.zig` pin the generated `ops/README.md`, deleting one
   is invisible to every gate (T-115, T-116), and one a generator stops printing fails the test
@@ -123,8 +120,10 @@ paragraph.
   allow appending to `tests/equivalent_mutants.jsonl`.
 
 ## Implementer
-- Write every test §Tests names before reporting. Run the mutation pass your prompt shows once, over
-  every named file against the task base; `analyzer --mutants <file>` gives one file's reach.
+- Write every test §Tests names before reporting. Slice the mutation pass with `MUTANTS_OFFSET`
+  until a pass reaches the last mutant: T-146 r1's round-failing survivor sat past its slice.
+  Report fitness only from a `run.sh` run after your **last** edit: T-146 r2 claimed its numbers
+  "can only grow" and failed `line-length` on a line it had just added.
 - Never background a long command and poll it with `sleep`: the idle watchdog stops you at 900 s
   with nothing reported. Run it in the foreground with a `timeout`
   *under* 900 s and a surviving `$TMPDIR` cache dir, so a cut build resumes. A longer `timeout` is
