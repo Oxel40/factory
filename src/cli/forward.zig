@@ -20,6 +20,7 @@ const model_layer = @import("../model/layer.zig");
 const model_output_head = @import("../model/output_head.zig");
 const model_ple = @import("../model/ple.zig");
 const model_reference = @import("../model/reference.zig");
+const model_session = @import("../model/session.zig"); // the sequence state a walk steps on
 const model_weights = @import("../model/weights.zig");
 const ops_compare = @import("../ops/compare.zig");
 const report = @import("report.zig");
@@ -39,7 +40,21 @@ pub const model_path: []const u8 = "/home/erik/Documents/gits/Strata/data/models
 pub const reference_token: u64 = 760;
 
 /// How many logits `app forward` prints: the ranks of the head's largest values. Units: rows.
-pub const top_count: u64 = 10;
+pub const top_count = model_session.top_count;
+
+/// The parts of a `Session` this file's report reads: the runs it steps on, and the windows
+/// of its state it compares.
+pub const runs_mixer = model_session.runs_mixer;
+const Residuals = model_session.Residuals;
+const Layer_run = model_session.Layer_run;
+pub const Mixer_run = model_session.Mixer_run;
+const Ffn_run = model_session.Ffn_run;
+const Head_run = model_session.Head_run;
+pub const Ple_run = model_session.Ple_run;
+const route_window = model_session.route_window;
+const head_pass = model_session.head_pass;
+const gather_ple = model_session.gather_ple;
+const mixer_run = model_session.mixer_run;
 
 /// The command's two arguments after its name: the reference directory, and in the last slot the
 /// flag that asks for one JSON object per line instead of the text line.
@@ -52,252 +67,6 @@ pub const Request = struct {
 pub const Tokens_request = struct {
     json: bool,
 };
-
-/// The blocks this build runs a mixer over: the recurrent ones. A full-attention block's mixer is
-/// not implemented in this build, and its line keeps saying `missing`.
-pub fn runs_mixer(kind: model_config.Layer_kind) bool {
-    return kind == .delta_net;
-}
-
-/// What one block's step needs: the counts `delta_net.shape` priced from the binder's `Derived`,
-/// the views carved out of one caller-owned run of f32 values, and the epsilon the reference graph
-/// hands both of the mixer's norms.
-pub const Mixer_run = struct {
-    shape: model_delta_net.Shape,
-    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
-    buffers: model_delta_net.Buffers,
-    epsilon: f32,
-};
-
-/// The run of f32 values one block's step writes, allocated and carved. `total_elements` is the
-/// shape's own sum of the parts, so `from_slice` takes it; the caller frees `memory`.
-pub fn mixer_run(
-    gpa: std.mem.Allocator,
-    derived: *const model_weights.Derived,
-    epsilon: f32,
-) !Mixer_run {
-    const shape: model_delta_net.Shape = model_delta_net.shape(derived);
-    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
-    errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
-    const run: Mixer_run = .{
-        .shape = shape,
-        .memory = memory,
-        .buffers = try model_delta_net.Buffers.from_slice(memory, &shape),
-        .epsilon = epsilon,
-    };
-    assert(run.buffers.out.len == shape.embd); // the answer view is one row of the wide residual
-    assert(run.buffers.qkv.len == shape.conv_columns); // and the projection view is the whole qkv
-    return run;
-}
-
-/// What one block's FFN gating needs: the counts `model_ffn.shape` priced from the binder's
-/// `Derived` and the config's expert counts, and the views carved from one run of f32 values the
-/// caller owns. The run is re-used by every block, as the mixer's is.
-const Ffn_run = struct {
-    shape: model_ffn.Shape,
-    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
-    buffers: model_ffn.Buffers,
-};
-
-/// The run of f32 values one block's FFN gating writes, allocated and carved. `total_elements` is
-/// the shape's own sum of the parts, so `from_slice` takes it; the caller frees it.
-fn ffn_run(
-    gpa: std.mem.Allocator,
-    config: *const Config,
-    derived: *const model_weights.Derived,
-) !Ffn_run {
-    const shape: model_ffn.Shape = model_ffn.shape(config, derived);
-    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
-    errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
-    const run: Ffn_run = .{
-        .shape = shape,
-        .memory = memory,
-        .buffers = try model_ffn.Buffers.from_slice(memory, &shape),
-    };
-    assert(run.buffers.logits.len == shape.expert_count); // one logit per expert of the model
-    assert(run.buffers.out.len == shape.embd); // one answer row, the width the mixer's row has
-    return run;
-}
-
-/// What one block's whole layer needs: the counts `model_layer.shape` priced from the binder's
-/// `Derived`, the views it carves out of one caller-owned run of f32 values, the two blocks the
-/// layer runs between its two mixes, and the two id lists of that block's route. The two blocks'
-/// runs are the walk's, re-used by every block as the mixer's and the FFN's are, and this run
-/// borrows them: they outlive it, and it is freed first.
-const Layer_run = struct {
-    shape: model_layer.Shape,
-    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
-    buffers: model_layer.Buffers,
-    epsilon: f32, // the value the reference graph hands both of a mix's norms
-    ids: []u32, // this block's gate kept these: `used` of them per block, in its order
-    expected: []u32, // the ones the capture recorded for each block, the same count per block
-
-    fn deinit(self: *Layer_run, gpa: std.mem.Allocator) void {
-        assert(self.ids.len == self.expected.len); // the two windows `layer_run` allocated together
-        gpa.free(self.memory);
-        gpa.free(self.ids);
-        gpa.free(self.expected);
-    }
-};
-
-/// The run of f32 values one whole layer writes, allocated and carved, with the two id lists the
-/// walk compares -- `used` of each per block, the count the FFN's own gate keeps, so the report
-/// of the last block still reads the ids of the first. The caller frees all three through
-/// `Layer_run.deinit`.
-fn layer_run(
-    gpa: std.mem.Allocator,
-    derived: *const model_weights.Derived,
-    used: u64,
-    blocks: u64,
-    epsilon: f32,
-) !Layer_run {
-    const shape: model_layer.Shape = model_layer.shape(derived);
-    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
-    errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
-    const slots: u64 = blocks * used; // one id list per block of the model
-    const ids: []u32 = try gpa.alloc(u32, @intCast(slots)); // zero wide when none are kept
-    errdefer gpa.free(ids);
-    const expected: []u32 = try gpa.alloc(u32, @intCast(slots));
-    errdefer gpa.free(expected);
-    const run: Layer_run = .{
-        .shape = shape,
-        .memory = memory,
-        .buffers = try model_layer.Buffers.from_slice(memory, &shape),
-        .epsilon = epsilon,
-        .ids = ids,
-        .expected = expected,
-    };
-    assert(run.buffers.mixed.len == derived.n_embd); // one row feeds both of the layer's blocks
-    assert(run.buffers.inject.len == shape.streams); // one combine weight per stream
-    return run;
-}
-
-/// What one PLE stage needs: the counts `model_ple.shape` priced from the binder's `Derived` and
-/// the config's PLE group, and the views it carves out of one caller-owned run of f32 values. Only
-/// a model that declares PLE heads has one, and the walk re-uses it for every block that injects.
-pub const Ple_run = struct {
-    run: model_ple.Run,
-    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
-    history: model_ple.History = .{}, // the tokens walked so far, this sequence's own
-};
-
-/// The run of f32 values one block's PLE injection writes, allocated and carved. Its two
-/// projections multiply the gathered embedding rows, so the head count the config declares prices
-/// the run alongside the widths the binder priced.
-pub fn ple_run(
-    gpa: std.mem.Allocator,
-    config: *const Config,
-    derived: *const model_weights.Derived,
-) !Ple_run {
-    const shape: model_ple.Shape = model_ple.shape(derived, config);
-    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
-    errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
-    const run: Ple_run = .{
-        .run = .{
-            .shape = shape,
-            .buffers = try model_ple.Buffers.from_slice(memory, &shape),
-        },
-        .memory = memory,
-    };
-    return run;
-}
-
-/// What the output head needs: the counts `model/output_head.zig` prices from the binder's
-/// `Derived`, the views it carves out of one caller-owned run of f32 values, the logit row the
-/// projection writes, the capture's row read beside it, the ranks the command prints, and the
-/// scratch for one projection's quantized input row. The caller frees all of it through `deinit`.
-const Head_run = struct {
-    shape: model_output_head.Shape,
-    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
-    buffers: model_output_head.Buffers,
-    logits: []f32, // one logit per row of the model's output tensor
-    expected: []f32, // and the same width read out of the capture, `compare`'s first operand
-    ids: []u32, // the vocabulary ids of the `top_count` largest logits, biggest first
-    values: []f32, // and those logits
-    scratch: []u8, // one input row of the output tensor's own quantized format
-    ranks: u64, // how many of the row's logits the command prints: `top_count`, or the row's own
-    epsilon: f32, // the value the reference graph hands the head's norm
-
-    fn deinit(self: *Head_run, gpa: std.mem.Allocator) void {
-        gpa.free(self.memory);
-        gpa.free(self.logits);
-        gpa.free(self.expected);
-        gpa.free(self.ids);
-        gpa.free(self.values);
-        gpa.free(self.scratch);
-    }
-};
-
-/// The run of f32 values one head pass writes, allocated and carved, with the two logit rows of the
-/// comparison and the ranks the command prints. `total_elements` is the shape's own sum of the
-/// parts, so `from_slice` takes it.
-fn head_run(
-    gpa: std.mem.Allocator,
-    derived: *const model_weights.Derived,
-    bound: *const model_weights.Model,
-    epsilon: f32,
-) !Head_run {
-    const shape: model_output_head.Shape = model_output_head.shape(derived);
-    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
-    errdefer gpa.free(memory); // the carve is the last step, and nothing owns the run before it
-    // One logit per row of the output tensor: its second dimension is the vocabulary the config
-    // counts, whether the checkpoint stores `output.weight` or ties it to the embedding.
-    const rows: u64 = bound.output.info.dimensions[1];
-    assert(rows >= 1); // a model projects at least one logit
-    const ranks: u64 = @min(top_count, rows); // the ranks to print, of the row the model has
-    const logits: []f32 = try gpa.alloc(f32, @intCast(rows));
-    errdefer gpa.free(logits);
-    const expected: []f32 = try gpa.alloc(f32, @intCast(rows));
-    errdefer gpa.free(expected);
-    const ids: []u32 = try gpa.alloc(u32, @intCast(ranks));
-    errdefer gpa.free(ids);
-    const values: []f32 = try gpa.alloc(f32, @intCast(ranks));
-    errdefer gpa.free(values);
-    const scratch: []u8 = try gpa.alloc(
-        u8,
-        @intCast(model_output_head.project_scratch_elements(bound.output) * 4),
-    );
-    errdefer gpa.free(scratch);
-    const run: Head_run = .{
-        .shape = shape,
-        .memory = memory,
-        .buffers = try model_output_head.Buffers.from_slice(memory, &shape),
-        .logits = logits,
-        .expected = expected,
-        .ids = ids,
-        .values = values,
-        .scratch = scratch,
-        .ranks = ranks,
-        .epsilon = epsilon,
-    };
-    // The row the projection reads is the head's one stream, and its width is the number of columns
-    // the output tensor's rows are that wide -- the embedding length the config declares.
-    assert(run.buffers.mixed.len == bound.output.info.dimensions[0]);
-    assert(run.logits.len == rows and run.expected.len == rows);
-    return run;
-}
-
-/// The head over the wide residual `wide`: the final hyper-connection mix, which is also the output
-/// norm, and the projection of the row it leaves to one logit per vocabulary row. `logits` comes
-/// back with that row and `ids` and `values` with its `top_count` largest values.
-fn head_pass(
-    bound: *const model_weights.Model,
-    run: *Head_run,
-    wide: []f32,
-) !void {
-    assert(wide.len == run.shape.hc_dim); // the head mixes the whole wide residual, every stream
-    try model_output_head.mix(
-        &run.buffers,
-        &run.shape,
-        bound.hc_head_norm,
-        bound.hc_head_down,
-        bound.hc_head_up,
-        wide,
-        run.epsilon,
-    );
-    try model_output_head.project(run.logits, bound.output, run.buffers.mixed, run.scratch);
-    model_output_head.top_tokens(run.logits, run.ranks, run.ids, run.values);
-}
 
 /// The logits line: the head run over the residual the last block left, and the capture's own
 /// `result_output.bin` read beside it. A capture whose digest list names no logits file answers
@@ -331,32 +100,25 @@ fn logits_checkpoint(
     };
 }
 
-/// The three wide residuals of the walk, carved out of one run of f32 values: `given` is what the
-/// token embedding writes and the input line compares, `residual` is the copy the blocks step
-/// over, and `captured` is the scratch each checkpoint read decodes into.
-const Residuals = struct {
-    memory: []f32, // three runs of `width` values, carved in the order of the fields
-    width: u64,
-    given: []f32,
-    residual: []f32,
-    captured: []f32,
-};
-
 /// Everything one walk of the model allocates and re-uses for every block: the three wide
 /// residuals, the layer's run of f32 scratch with the two id lists of every route, the mixer's run,
 /// the FFN gate's run, the head's run with its two logit rows, and the PLE stage's run for a model
 /// that declares PLE heads. They are freed together, in the reverse of the order they were taken.
+/// The runs one walk of the model steps on, borrowed from the `Session` that owns them: the three
+/// wide residuals, the layer's run of f32 scratch with the two id lists of every route, the mixer's
+/// run of the block the walk has reached, the FFN gate's run, the head's run with its two logit
+/// rows, and the PLE stage for a model that declares PLE heads. The session frees all of them;
+/// this struct only points at them, and `mixer` follows the walk from block to block.
 const Runs = struct {
-    residuals: Residuals,
-    layer: Layer_run,
-    mixer: Mixer_run,
-    ffn: Ffn_run,
-    head: Head_run, // the walk ends by mixing and projecting this residual
-    ple: ?Ple_run, // null when the config declares no PLE head, which is no stage to step
+    residuals: *Residuals,
+    layer: *Layer_run,
+    mixer: *Mixer_run, // the block the walk is at, whose state slot this run is
+    ffn: *Ffn_run,
+    head: *Head_run, // the walk ends by mixing and projecting this residual
+    ple: ?*Ple_run, // null when the config declares no PLE head, which is no stage to step
 
     /// The two blocks one layer runs between its mixes, pointed at the runs of this struct. The
-    /// struct they come from outlives every step the walk takes with them, so the pointers stay the
-    /// buffers of the runs that own them.
+    /// session that owns them outlives every step the walk takes with them.
     fn blocks(self: *Runs) model_layer.Blocks {
         assert(self.layer.shape.hc_dim == self.residuals.width); // the layer steps this residual
         assert(self.ffn.shape.embd == self.mixer.shape.embd); // both blocks read one row of it
@@ -367,106 +129,32 @@ const Runs = struct {
             .ffn_shape = &self.ffn.shape,
         };
     }
-
-    fn deinit(self: *Runs, gpa: std.mem.Allocator) void {
-        assert(self.residuals.memory.len == 3 * self.residuals.width); // three views of one run
-        if (self.ple) |stage| gpa.free(stage.memory); // the stage's run, when the model has one
-        self.layer.deinit(gpa);
-        self.head.deinit(gpa); // the head's run with its two logit rows and its three rank lists
-        gpa.free(self.ffn.memory);
-        gpa.free(self.mixer.memory);
-        gpa.free(self.residuals.memory);
-    }
 };
 
-/// The runs above, each handed over only after its own allocation and its own carve succeed, so a
-/// failure part-way through frees what came before it and leaves nothing half-owned. None of them
-/// is the PLE stage's run: `check_model` takes that one after this returns, and `Runs.deinit`
-/// frees it with the rest.
-fn walk_runs(
-    gpa: std.mem.Allocator,
-    config: *const Config,
-    derived: *const model_weights.Derived,
-    bound: *const model_weights.Model,
-    row: u64,
-    streams: u64,
-    blocks: u64,
-) !Runs {
-    const residuals: Residuals = try residual_run(gpa, row, streams);
-    errdefer gpa.free(residuals.memory);
-    const mixer: Mixer_run = try mixer_run(gpa, derived, config.layer_norm_rms_epsilon);
-    errdefer gpa.free(mixer.memory); // the mixer's run is the caller's only once this returns
-    const ffn: Ffn_run = try ffn_run(gpa, config, derived);
-    errdefer gpa.free(ffn.memory); // and so is the gate's run
-    var head: Head_run = try head_run(gpa, derived, bound, config.layer_norm_rms_epsilon);
-    errdefer head.deinit(gpa); // and the head's run with its two logit rows
-    const layer: Layer_run = try layer_run(
-        gpa,
-        derived,
-        ffn.shape.used,
-        blocks,
-        config.layer_norm_rms_epsilon,
-    );
-    errdefer layer.deinit(gpa); // and the layer's run with its two id lists
-    assert(mixer.shape.embd == row); // the mixer reads one stream of the wide residual
-    assert(ffn.shape.embd == row); // the router reads that same stream, the mixer's own row
-    assert(layer.shape.hc_dim == residuals.width); // the layer steps over the whole wide residual
-    assert(layer.ids.len == blocks * ffn.shape.used); // `used` route ids in each block's list
-    assert(head.shape.hc_dim == residuals.width); // and the head mixes that same wide residual
+/// The runs of a walk, pointed at the session `session` owns, started at the state slot of the
+/// first recurrent block: the reads beside each step follow `mixer` to the block the walk reached.
+fn session_runs(session: *model_session.Session) Runs {
+    assert(session.delta.len >= 1); // a walk with no recurrent block has no mixer to point at
+    assert(session.delta.len <= session.config.block_count); // at most one state slot per block
     return .{
-        .residuals = residuals,
-        .layer = layer,
-        .mixer = mixer,
-        .ffn = ffn,
-        .head = head,
-        .ple = null,
+        .residuals = &session.residuals,
+        .layer = &session.layer,
+        .mixer = &session.delta[0],
+        .ffn = &session.ffn,
+        .head = &session.head,
+        .ple = if (session.ple) |*stage| stage else null,
     };
 }
 
-/// The three residuals, at the width `model_forward.residual_width` prices for a stream of `row`
-/// values over `streams` of them. Each view is one third of the run, so a `width` that does not
-/// divide evenly into it is refused here rather than overlapping two of them.
-fn residual_run(gpa: std.mem.Allocator, row: u64, streams: u64) !Residuals {
-    const width: u64 = try model_forward.residual_width(row, streams);
-    const total: u64 = width * 3; // three residuals, each `width` values wide
-    assert(total >= width); // the three lengths are priced, not added into a wrap
-    assert(width >= row); // each view is wide enough for the row a block's mixer reads
-    const memory: []f32 = try gpa.alloc(f32, @intCast(total));
-    errdefer gpa.free(memory); // no view of the run is the caller's until this returns
-    const run: Residuals = .{
-        .memory = memory,
-        .width = width,
-        .given = memory[0..width],
-        .residual = memory[width .. 2 * width],
-        .captured = memory[2 * width ..][0..width],
-    };
-    // three views of one allocation, in order: each starts where the one before it ends
-    assert(run.residual.ptr == run.given.ptr + width);
-    assert(run.captured.ptr == run.residual.ptr + width);
-    return run;
+/// How many positions a walk of this model holds: the largest capacity that is still dense for the
+/// attention of this runtime, and the context length the model declares, whichever is smaller.
+/// How many positions a command's session holds: the model's own context, no further than the
+/// cache the model's attention stays dense to.
+pub fn capacity_for(context_length: u64) u64 {
+    assert(context_length >= 1); // a model with no position at all is refused by `validate`
+    return @min(model_session.capacity_max, context_length); // units: positions
 }
 
-/// One block's own window of a walk's route-id list: `used` ids per block, laid out end to end in
-/// block order. The assert is the stride: block N's window starts N times `used` ids into the list,
-/// and not one id per block.
-fn route_window(ids: []u32, block: u64, used: u64) []u32 {
-    const window: []u32 = ids[block * used ..][0..used];
-    assert(window.ptr == ids.ptr + block * used); // units: ids, from the list's first id
-    return window;
-}
-
-/// One block's two checkpoints: its whole layer over the wide residual `wide` -- the PLE injection
-/// where the block has one, then mix, mixer, combine, mix, feed forward, combine -- and that
-/// residual compared with the capture's residual after the block; then the experts its second mix's
-/// row routed to, compared with the routing the capture recorded for the block. A block this build
-/// runs no mixer over answers neither, and its two lines say `missing`.
-///
-/// The state starts at zero for every block: the capture is one token at position 0, and the graph
-/// that captured it built each block's convolution history and state matrices from zeros, so no
-/// block here has a predecessor to carry. `wide` comes back with the residual the layer left, every
-/// stream of it, which is what the next block's mixes read. `captured` is scratch: it holds the
-/// residual read out of the capture, which is `compare`'s first operand, the side `rel_l2`
-/// divides by.
 fn block_checkpoint(
     io: std.Io,
     gpa: std.mem.Allocator,
@@ -489,7 +177,6 @@ fn block_checkpoint(
     const ids: []u32 = route_window(run.ids, block, used); // this block's list, at its own offset
     const expected: []u32 = route_window(run.expected, block, used); // the capture's own list
 
-    model_delta_net.zero_state(blocks.mixer);
     try model_layer.step(&run.buffers, &run.shape, layer, blocks, ple, wide, ids, run.epsilon);
 
     var name_buffer: [model_reference.residual_name_bytes_max]u8 = undefined;
@@ -558,58 +245,43 @@ pub fn print_tokens_model(
 
     var binder: model_weights.Binder = model_weights.Binder.init(&files, &config);
     const bound: model_weights.Model = try binder.bind_model();
-    const row: u64 = @intCast(config.embedding_length);
-    const streams: u64 = @intCast(config.hyper_connection_count);
     const blocks: u64 = @intCast(config.block_count);
     const derived: model_weights.Derived = try binder.derived();
 
-    var runs: Runs = try walk_runs(gpa, &config, &derived, &bound, row, streams, blocks);
-    defer runs.deinit(gpa); // the PLE stage's run joins this list just below, and leaves with it
-    if (derived.ple_dim != 0) runs.ple = try ple_run(gpa, &config, &derived);
-    try model_forward.init_wide_residual(
-        bound.token_embd,
-        reference_token,
-        streams,
-        runs.residuals.given,
+    var session: model_session.Session = try model_session.Session.init(
+        gpa,
+        &config,
+        &binder,
+        &derived,
+        &bound,
+        capacity_for(config.context_length),
     );
-    @memcpy(runs.residuals.residual, runs.residuals.given); // block 0 reads the input line's row
-    if (runs.ple) |*stage|
-        try gather_ple(&config, &bound, reference_token, &stage.history, &stage.run.buffers);
-    const ple_stage: ?*model_ple.Run = if (runs.ple) |*stage| &stage.run else null;
+    defer session.deinit(gpa); // every run of the walk and every block's state leaves with it
+    try session.begin_token(reference_token); // the embedding row and the PLE rows of that token
 
     // The blocks in the order the model declares them, each over the residual the one before it
-    // left. A block this build runs no mixer over is stepped nowhere: its two mixes and its mixer
-    // are the whole of what is missing from the walk, exactly as the `--check` report says.
-    var walk_blocks: model_layer.Blocks = runs.blocks();
-    const used: u64 = runs.ffn.shape.used; // experts one block's gate keeps, and one id list each
+    // left and on the state its own slot carries. A block this build runs no mixer over is stepped
+    // nowhere: its two mixes and its mixer are the whole of what is missing from the walk, exactly
+    // as the `--check` report says.
+    var stepped: u64 = 0; // units: blocks this build stepped a mixer over
     var block: u64 = 0; // units: blocks of the model, from the first
     while (block < blocks) : (block += 1) {
         const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
         if (!runs_mixer(layer.kind)) continue; // no mixer here to step this block with
-        const block_ple: ?*model_ple.Run = if (layer.ple != null) ple_stage else null;
-        const ids: []u32 = route_window(runs.layer.ids, block, used); // this block's own window
-        model_delta_net.zero_state(&runs.mixer.buffers); // the capture is one token at position 0
-        try model_layer.step(
-            &runs.layer.buffers,
-            &runs.layer.shape,
-            &layer,
-            &walk_blocks,
-            block_ple,
-            runs.residuals.residual,
-            ids,
-            runs.layer.epsilon,
-        );
+        try session.step_block(block, &layer);
+        stepped += 1;
     }
+    assert(stepped == session.delta.len); // every recurrent state slot took its turn
 
-    try head_pass(&bound, &runs.head, runs.residuals.residual);
+    try session.run_head();
     var rank: u64 = 0; // units: ranks of the head's row, biggest first
-    while (rank < runs.head.ranks) : (rank += 1) {
+    while (rank < session.head.ranks) : (rank += 1) {
         if (request.json) {
             const row_json = "{{\"rank\":{d},\"token\":{d},\"logit\":{e}}}\n";
-            try out.print(row_json, .{ rank, runs.head.ids[rank], runs.head.values[rank] });
+            try out.print(row_json, .{ rank, session.head.ids[rank], session.head.values[rank] });
         } else {
             const row_text = "token {d} logit {e}\n";
-            try out.print(row_text, .{ runs.head.ids[rank], runs.head.values[rank] });
+            try out.print(row_text, .{ session.head.ids[rank], session.head.values[rank] });
         }
     }
     try out.flush(); // the rows are the command's whole answer, so they leave before the exit does
@@ -666,23 +338,24 @@ pub fn check_model(
     var binder: model_weights.Binder = model_weights.Binder.init(&files, &config);
     const bound: model_weights.Model = try binder.bind_model();
     const row: u64 = @intCast(config.embedding_length);
-    const streams: u64 = @intCast(config.hyper_connection_count);
     const blocks: u64 = @intCast(config.block_count); // the blocks the walk steps, one line each
     // the binder priced the embedding on the config, so the row it reads is the row of `hc_init`
     assert(bound.token_embd.info.dimensions[0] == row);
 
     const derived: model_weights.Derived = try binder.derived();
-    var runs: Runs = try walk_runs(gpa, &config, &derived, &bound, row, streams, blocks);
-    defer runs.deinit(gpa); // the PLE stage's run joins this list just below, and leaves with it
-    if (derived.ple_dim != 0) runs.ple = try ple_run(gpa, &config, &derived);
-    try model_forward.init_wide_residual(bound.token_embd, token, streams, runs.residuals.given);
-    @memcpy(runs.residuals.residual, runs.residuals.given); // block 0 reads the input line's row
-
-    // The PLE rows of the one token the capture holds, hashed from that id and gathered into the
-    // stage's own buffer for the injecting block; no PLE head means no stage and no gather.
-    if (runs.ple) |*stage|
-        try gather_ple(&config, &bound, token, &stage.history, &stage.run.buffers);
-    const ple_stage: ?*model_ple.Run = if (runs.ple) |*stage| &stage.run else null;
+    var session: model_session.Session = try model_session.Session.init(
+        gpa,
+        &config,
+        &binder,
+        &derived,
+        &bound,
+        capacity_for(config.context_length),
+    );
+    defer session.deinit(gpa); // every run of the walk and every block's state leaves with it
+    // The capture is one token at position 0, and `init` left the session at that start.
+    // The embedding row the capture's `hc_init.bin` holds, and the PLE rows that one token hashes
+    // to, gathered into the stage's own buffer for the block that injects.
+    try session.begin_token(token);
 
     try walk_and_report(
         io,
@@ -691,8 +364,7 @@ pub fn check_model(
         &binder,
         &bound,
         blocks,
-        &runs,
-        ple_stage,
+        &session,
         request.json,
         out,
         refused,
@@ -709,24 +381,22 @@ fn walk_and_report(
     binder: *model_weights.Binder,
     bound: *const model_weights.Model,
     blocks: u64,
-    runs: *Runs,
-    ple_stage: ?*model_ple.Run,
+    session: *model_session.Session,
     json: bool,
     out: *Writer,
     refused: *Writer,
 ) !void {
+    var runs: Runs = session_runs(session); // the runs of the walk, owned by the session
     assert(runs.residuals.residual.len == runs.residuals.captured.len);
-    // the two sides of every layer line, one wide residual each
-    var walk_blocks: model_layer.Blocks = runs.blocks(); // the layer's two blocks
     var walk: Walk = try block_diffs(
         io,
         gpa,
         reference,
         binder,
         blocks,
-        &runs.layer,
-        &walk_blocks,
-        ple_stage,
+        session,
+        &runs,
+        if (runs.ple) |stage| &stage.run else null,
         runs.residuals.residual,
         runs.residuals.captured,
         refused,
@@ -741,7 +411,7 @@ fn walk_and_report(
         gpa,
         reference,
         bound,
-        &runs.head,
+        runs.head,
         runs.residuals.residual,
         refused,
     );
@@ -780,24 +450,6 @@ const Walk = struct {
     }
 };
 
-/// The PLE table rows the token's n-gram hashes select, gathered into the stage's buffer: the row
-/// list is `llm_graph_input_ple::set_input` of `src/models/qwen4exp.cpp` and the gather is
-/// build_inp_ple of that file. That fills a whole batch at once; this walk takes one token. The
-/// stage's `history` holds the tokens this walk stepped before `token`, and `row_indices` steps it
-/// past `token`: a token is never one of its own predecessors.
-fn gather_ple(
-    config: *const model_config.Config,
-    bound: *const model_weights.Model,
-    token: u64,
-    history: *model_ple.History,
-    buffers: *model_ple.Buffers,
-) !void {
-    var rows: [model_config.ple_head_count_max]u32 = undefined; // the cap `validate` bounds by
-    const heads: []u32 = rows[0..config.ple.head_count]; // one row per head, and no more
-    try model_ple.row_indices(config, token, history, heads);
-    try model_ple.gather(bound.per_layer_token_embd.?, heads, buffers.emb);
-}
-
 /// The walk of the blocks, in order, each over the wide residual the one before it left. Each block
 /// routes over the row its own second mix produced, inside its own layer, so the ids the report
 /// prints are the ones that gate was given. The checkpoints go to the returned list, in the order
@@ -808,8 +460,8 @@ fn block_diffs(
     reference: *model_reference.Reference,
     binder: *model_weights.Binder,
     blocks: u64,
-    run: *Layer_run,
-    layer_blocks: *const model_layer.Blocks,
+    session: *model_session.Session,
+    runs: *Runs,
     ple: ?*model_ple.Run,
     wide: []f32,
     captured: []f32,
@@ -825,6 +477,14 @@ fn block_diffs(
     var block: u64 = 0; // units: blocks of the model, from the first
     while (block < blocks) : (block += 1) {
         const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
+        // The state of the block the walk has reached: only a recurrent block has a slot of its own
+        // to step on, and an attention block's two lines stay `missing` wherever the walk points.
+        if (runs_mixer(layer.kind)) {
+            const slot = model_session.Session.state_slot(session.config, block);
+            runs.mixer = &session.delta[slot.slot];
+        }
+        var layer_blocks: model_layer.Blocks = runs.blocks();
+
         // Only a block whose weights carry a PLE mix is handed the stage: the binder binds one
         // exactly where `injects_ple` says the block injects, and `layer.step` refuses a stage at a
         // block that injects nowhere, or a mix with no stage to write it in.
@@ -835,8 +495,8 @@ fn block_diffs(
             reference,
             block,
             &layer,
-            run,
-            layer_blocks,
+            runs.layer,
+            &layer_blocks,
             block_ple,
             wide,
             captured,

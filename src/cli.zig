@@ -11,6 +11,7 @@ test {
     _ = @import("cli/forward_head_test.zig");
     _ = @import("cli/forward_image.zig");
     _ = @import("cli/forward_ple_test.zig");
+    _ = @import("cli/forward_session_test.zig");
     _ = @import("cli/forward_test.zig");
     _ = @import("cli/forward_walk_test.zig");
     _ = @import("cli/inspect.zig");

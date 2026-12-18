@@ -135,7 +135,7 @@ const image_embd_bytes: [64]u8 = tensor_bytes(&image_embd_values);
 /// Test helper: the model-level tensors: the embedding, and the three output hyper-connection
 /// tensors. `output.weight` is absent on purpose: the file declares no output vocabulary of its
 /// own, so the binder ties it to the embedding, which is what the reference model does too.
-const image_model_rows: [4]Image_row = .{
+pub const image_model_rows: [4]Image_row = .{
     .{
         .name = "token_embd.weight",
         .dims = .{ 2, 8, 1, 1 },
