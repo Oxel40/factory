@@ -29,13 +29,17 @@ paragraph.
   non-obvious *why*; the cheapest true comment is the one not written.
 - Ported code names its source **file and function** once, in the doc comment, never a line number
   (`ops.cpp:3960` goes stale: the most common wrong fact in reviews). `grep -rn` each symbol
-  name **and its file** there first (T-098's `ggml_sign` is `ggml_sgn`).
+  name **and its file** there first (T-098's `ggml_sign` is `ggml_sgn`), and a behaviour credited
+  to that source must be in *that* function: only `quantize_row_q8_K_ref` caps with
+  `MIN(127, …)`, so copying q8_K's cap comment into `q8_0.zig` named a cap its reference never
+  had (T-160).
 - A number, count, bit pattern, quantifier (`every`, `both`, `only`), order or comparison in a
   comment is pasted from a command that measured it, or left out. What a *variant* would answer comes
   from planting it, never from arithmetic (T-098, T-128, T-135). A
   rewritten comment is a new claim, keeping a base sentence true of only some inputs (T-114) or
-  paraphrasing a checked one (T-100). A claim about a *distant* function, or a doc comment naming a
-  caller, is read from `grep -rn <fn> src/`, or goes (T-135, T-145). A refusal's reason must hold
+  paraphrasing a checked one (T-100). A comment about your **own** fixture reads its indices off
+  the loop: `case * 15` reaches 0, 15, 30, not "the last element" of 32 (T-160). A claim about a
+  *distant* function, or a doc comment naming a caller, is read from `grep -rn <fn> src/`, or goes (T-135, T-145). A refusal's reason must hold
   for every input that reaches it; the plan's own cases routed to that error are the list (T-144).
 - A `path:N` in a **string literal** is data, not a comment: the needle tables of
   `tests/golden/*_test.zig` pin the generated `ops/README.md`, deleting one
@@ -55,12 +59,13 @@ paragraph.
 
 ### Tests that kill mutants
 - Every claim needs an input that tells it apart from its mutant. For a bound: a value on each
-  side and one *at* it, written as a literal, never `limit + 1` (a limit mutant moves both).
+  side and one *at* it, written as a literal, never `limit + 1` (a limit mutant moves both). A
+  condition that ORs two comparisons needs a straddling pair for **each**: T-160 tested only the
+  small side and its evaluator's `>= 0x6400` plant passed 1007 tests.
 - A chain of n guards needs n−1 inputs each tripping two adjacent guards and expecting the earlier
   one's error; likewise a validator answering an enum of verdicts (T-095).
 - Two same-typed arguments need a fixture where they differ and one where *swapping* them answers
-  differently (T-102: a capture list repeating an id). A first-winner scan needs a tie at the winner;
-  zero and one their own cases; every header field a non-zero, asymmetric value.
+  differently (T-102: a capture list repeating an id). A first-winner scan needs a tie at the winner.
 - A tolerance is pinned to the measured worst by equality, not slack (T-082).
 - An arithmetic order (association, where a scale applies) is pinned only by an input whose bits
   differ between the orders: find it by planting the other order. Powers of two hide it, and no
@@ -104,8 +109,6 @@ paragraph.
 - Give each fact one owner: the code owns itself; §4 and §7 name it, not restate it.
 - Nothing declared may be inert: every constant, alias and `fn` you add is read by code below it
   (T-101 added a fixture builder no test called).
-- A §8 row that extends an existing test names the fixture that extension needs, grepped for at
-  the base (T-101 needed a model image the tree lacked).
 - A gate already failing at the base is a §8 finding to name, not unrelated files to rewrite
   (T-158: 17 citation names, root moved).
 - A sweep is defined by its class: run the gate's own grep over the whole tree, and rule every number,
