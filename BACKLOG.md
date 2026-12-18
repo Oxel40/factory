@@ -3135,7 +3135,7 @@ for this split.
 - The test count does not drop, and every gate passes.
 
 ## T-142: Split `src/cli/forward_test.zig` by concern
-status: todo
+status: in-progress
 
 A refactoring task, with no change in behaviour. `src/cli/forward_test.zig` is 1,911 lines with
 three concerns (T-133's round-2 Concerns named them): the report and capture-file tests with
