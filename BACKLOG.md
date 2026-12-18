@@ -3155,7 +3155,7 @@ before this runs, and T-147 adds more after it.
 - Every gate passes.
 
 ## T-146: A session: the whole model for one token at the next position
-status: todo
+status: in-progress
 
 Milestone M4. Gather every piece of per-sequence state into one struct the caller owns: the
 DeltaNet conv and recurrent state of the 36 DeltaNet layers, the KV cache of the 12 attention
