@@ -3206,7 +3206,7 @@ Do what ggml means, and never assert on a data value:
 - `app forward --check` on the real model prints the same output as before. Paste it.
 
 ## T-161: The attention mixer refuses a step before it changes the cache
-status: todo
+status: in-progress
 
 From the 2026-12-18 review. `step` in `src/model/attention.zig` writes the token's key and value
 row into the cache and increments `cache.written` before it calls `ops_attention.attention`,
