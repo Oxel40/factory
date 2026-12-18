@@ -45,9 +45,8 @@ One sharp lesson beats five vague ones.
 
 ## Guidance (the retro improves this section)
 
-- `pipeline: builder` in `metrics.jsonl` is the default (`factory/config.sh`): round 1's builder wrote
-  `plan.md`, every `planner_*` metric is 0 or null, and a plan defect there is an edit to
-  `factory/agents/builder.md`, never to `planner.md`.
+- Round 1's builder writes `plan.md` and then builds, so a plan defect is an edit to
+  `factory/agents/builder.md`.
 - A `no-surviving-mutants` row printed under `Only the first 69 of 121 ran` is a budget, not a result;
   looping `MUTANTS_OFFSET` over the `mutants_generated` denominator is a Proposal, not a role line.
 - Look at the trend in `factory/metrics.jsonl`, not only this run. A problem that recurs across
@@ -108,46 +107,13 @@ One sharp lesson beats five vague ones.
   the timestamp of the role's last `run.sh` / `zig build test` against the **last** writes in its session. T-059 round
   1 was green at 15:12:29, edited `mrope_test.zig` five more times (the advisory `usize_count` sweep, 16 → 1) and was
   killed at the cap at 15:14:53 with no report — `fmt_ok` failed on exactly that file, so the timeout and the gate
-  failure were one event. Then check whether the role's prompt tells it the cap at all (the planner's prints it,
-  `iterate.sh:127`; the implementer's does not) and put *that* under Proposals rather than blaming the role.
-- Read the plan the orchestrator committed before believing any report about it. Four shapes make a plan a
-  fiction, not a role's character. Three are cut-off writes: bodies of `- draft` (T-040, 34 lines,
-  `plan_prediction: {"tests": 0}`), a 2-line stub of `PLAN` plus the title (T-053), and §1–§9 citing
-  `Appendix A`/`Appendix B` the file never contains (T-054, T-049 — the implementer wrote that
-  292-line file itself and a round went on inputs §7 never specified). `agent_watch` now arms no grace at all
-  while `plan_problems` says the plan is unfinished (T-050's planner was stopped mid-work by the 600 s grace
-  that came before), and `plan_problems` reports all three, the appendix case included: T-113's note reads
-  `cites Appendix G, but no heading has it; cites Appendix H, but no heading has it`, and `plan_problems: 2` is in
-  its metrics line. So when the note already names the gap, do not re-detect it — price it: which §3 rows lost their
-  fence, what the implementer wrote instead, and what the retry cost (`diff plan-attempt-1.md plan.md`). When that diff
-  is empty the retry rewrote nothing (T-111: two attempts, 6 652 s, the same 3 problems), so price the missing fences
-  by what the implementer wrote from §4's prose, not by a rewrite that never happened. Count
-  `grep -c '^## Appendix' plan.md` beside `grep -o 'Appendix [A-Z0-9]+' plan.md | sort -u`, and re-run the checker
-  on the committed plan (`awk` the
-  checker out of `factory/iterate.sh` over `plan.md`) when the note names nothing. The fourth it cannot see is a
-  section that exists but is a *stale* paste: T-050's Appendix A is `sed -n '431,602p'` of a 716-line `ops.c`
-  taken before the generator's last patch, and §4.6's "measured" checksums hashed an earlier build, so the
-  implementer copied a file cut mid-function and literals no `.bin` matches. Its tell is a plan literal no
-  artifact matches: hash the plan's own checksums against the generated files, and diff its stated line counts
-  against `wc -l`. When a run predates that commit (T-049, the old 45 s grace), say so and change no
-  prompt for it.
-  The planner's half is durable: the seed write is the head of §1–§9, never its own write, and a lost paste
-  is reported as a gap, not papered over.
-- Audit `plan_files_applied` against the plan's appendix count, and when it is smaller run
-  `appendix_extract`'s awk (in `factory/iterate.sh`) over the committed `plan.md`: a heading awk cannot
-  parse is *never* applied and the implementer retypes that file — T-107 wrote `## Appendix C.
-  src/model/config.zig, the whole file …` (a period after the letter, path unquoted) so 1 of 3 landed
-  and 2 906 lines were decode; T-131 lost 7 of 8 ```diff fences to lines between `+++ b/path` and the
-  first `@@`, which `git apply` refuses (`plan_problems: 0`) — price the retyped lines, and the fix is
-  the `git apply --check` proposal. `plan_apply` now writes every appendix that parses and holds back
-  only the ones `plan_problems` names (`iterate.sh:701`); and a plan with *no* appendix heading
-  (T-111: 0 against 3 citations; T-128: 0, with a §6 step still reading `awk each appendix out of the
-  plan`) leaves APPLIED and SKIPPED empty, so the implementer is never told which files come from
-  prose — price it by the diff (T-128's 276 lines cost no round). Count the fences yourself before
-  believing a report that calls a plan count wrong: T-109's §6 said 42 for a fence holding 53, a
-  plan-side error no `plan_problems` rule sees, so a Proposal not a lesson. Weigh the appendices'
-  total lines against `product_diff_lines`: T-119's 3 770 pasted lines for a 145-line diff is what a
-  split-the-file backlog task would buy, also a Proposal.
+  failure were one event. Then check whether the role's prompt tells it the cap (`prompt_checks` in `factory/iterate.sh`)
+  and put a missing one under Proposals rather than blaming the role.
+- Read the committed `plan.md` before believing any report about it. A plan cut off mid-write, or one whose
+  measured literals no artifact matches, is the builder's habit to fix in `builder.md`: T-050's checksums hashed an
+  earlier build, so hash the plan's own checksums against the generated files and diff its stated line counts
+  against `wc -l`. A run before 2026-12-01 had a read-only planner with code appendices (`pipeline: planner`,
+  `planner_*` metrics), removed on 2026-12-18: a lesson from one of those changes no prompt.
 - A lesson about the factory's own plumbing goes stale when a human implements an earlier proposal (the
   `FITNESS_MUTATION_BASE` one had T-026 and T-027 re-run a mutation pass the orchestrator had run).
   Check each against the current `factory/*.sh`, and fix the lesson rather than correct it.

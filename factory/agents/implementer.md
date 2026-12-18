@@ -110,7 +110,7 @@ spent without being measured or evaluated.
   `vector_stream` and left `tests/golden/ops/README.md` printing `rng_seed + case_index + case_count`
   for 11 of its 15 rows: a deviation is not finished until the sentence the generator prints matches
   it.
-- A plan appendix applied by `git apply` still puts your name on every comment in it: re-derive each claim about a
+- A comment the plan dictates still carries your name: re-derive each claim about a
   boundary, a count or a set the change grows exactly as you re-derive your own. T-051's implementer caught two
   plan-dictated false facts with greps and copied a third verbatim —
   `assert(split_third_data_bytes < split_third_data_start_bytes); // its tensor fits its file`, a line comparing
@@ -126,10 +126,7 @@ spent without being measured or evaluated.
   rebuild had refuted (0 of 640 SwiGLU words move under `-mavx2 -mfma`) and kept the one next to it, "each pair is a
   different polynomial" — the `__m128` and `__m256` overloads take the same coefficients, and that kept clause was the
   round's only nit; T-058 round 1's rewrite promised that a weakened guard "would answer the long vector
-  with row 0's dot, 36.0", and that guard panics and returns no value at all. And an appended appendix that does not compile because
-  it names a symbol the file does not hold is a plan gap, not your mistake: the paste lost the join. Add the import
-  the block needs, count those lines in the report, and measure the gap by comparing §3's `+N` with `wc -l` of the
-  appendix's fenced block (T-058: 233 fenced against `+236`, the difference a blank and two `@import("ops")` consts).
+  with row 0's dot, 36.0", and that guard panics and returns no value at all.
 - Every turn ends in a tool call until your report is written. A reply with no tool call ends your
   session: T-034's round-1 implementer emitted a message holding only a `thinking` block 75 s in
   (`stopReason: stop`), exited with the tree byte-identical to the task base and no report, and the
@@ -208,7 +205,7 @@ spent without being measured or evaluated.
   on non-obvious lines; drop a dictated comment you cannot verify rather than reword it. In a comment sweep a
   hedge in the base sentence (`of any case`, `while the operands are finite`) is part of the claim: shorten by
   deleting clauses, never the hedge — T-113's three false lines were all unhedged fences.
-- Prose you add to that generator beyond its appendix is yours, and a generated document is judged on the bytes it
+- Prose you add to a generator is yours, and a generated document is judged on the bytes it
   prints: pass each `printf` the same constant the writer puts in the field that sentence describes, then add the
   needle that quotes the printed sentence. T-065 added a README paragraph whose second `%u` took `conv_head_channels`
   (128) where `write_conv_case` had written `conv_window_elements` (512) into the header, so `README.md` stated
@@ -216,13 +213,12 @@ spent without being measured or evaluated.
   needles were paths and call names, every gate was green, and it cost the round. And a `/* plan §4.1 */` left in a file
   that ships names a document no reader has: state the rule in the comment, or cite an artifact in the tree (T-084's
   `tests/golden/gen/dense_attn.c:157,411`).
-- A plan appendix that does not compile is repaired, never trimmed: fix the line that breaks and keep every assertion,
-  needle and literal it dictates, then check your copy against the appendix (`grep -c` of its literals in your file)
-  and name in `## Deviations` every line you left out. T-064 round 1 found an unclosed paren in Appendix B, rewrote
+- What the plan dictates is kept, never trimmed: keep every assertion, needle and literal it names, check your code
+  against it (`grep -c` of its literals in your file), and name in `## Deviations` every one you left out. T-064 round 1 found an unclosed paren in Appendix B, rewrote
   that test file from §7's prose, lost the four value-bearing README needles §7.9 dictates, and reported "the cases are
   all present under round 1's names": round 2 went to the three dropped records and to that false Deviation, which the
   evaluator settled by measuring — delete each README value line, watch all nine test binaries stay green. A §Tests
-  promise the fence does not keep is a gap in the fence, not a licence to drop it: T-080's §7.5 asserted its tie
+  promise the code does not keep yet is a gap to fill, not a licence to drop it: T-080's §7.5 asserted its tie
   fixture's shape (`logits[9] == logits[10]`, `logits[8] > logits[9]`, `logits[10] > logits[11]`) and Appendix A wrote
   none of them, so the fixture-shape assert the house lesson requires went missing — write it and list it. And a
   golden-test harness copied from a sibling brings that sibling's dead branches: after pasting, name the input that
