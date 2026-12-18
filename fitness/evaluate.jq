@@ -59,8 +59,12 @@ def offenders($metric; $threshold):
   elif $metric == "mutants_survived" then
     [$mutation[0].survivors[]? | "\(.file):\(.line) \(.operator) survives (Mutation section below)"]
   elif $metric == "alloc_untested_files" then
-    [$analysis[0].files[] | select(.allocation_sites > 0 and .alloc_failure_tests == 0)
-      | "\(.path | rel) allocates, and no test fails its allocations (checkAllAllocationFailures)"]
+    [$analysis[0].files[] | select(.alloc_untested)
+      | "\(.path | rel) allocates, and no test of it or of its \(.path | rel | rtrimstr(".zig"))" +
+        "_test.zig sibling fails its allocations (checkAllAllocationFailures)"]
+  elif $metric == "dead_declarations" then
+    [$analysis[0].dead[] | "\(.file | rel):\(.line) `\(.name)` is declared and never used: " +
+      "delete it, or use it"]
   elif $metric == "layer_violations" then
     [$analysis[0].layering.violations[] | "\(.file | rel):\(.line) imports \(.target | rel): " +
       (if .kind == "upward" then "an area above its own (layers are listed in layers.zig)"

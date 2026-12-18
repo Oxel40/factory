@@ -20,6 +20,10 @@
 //!   stays, so the values it reads stay used and the mutant still compiles.
 //! - `guard-swap`: two adjacent guard lines in the other order.
 //! - `limit`: `const name: T = N;` or `const name = N;`, `pub` or not, becomes N + 1.
+//! - `string`: `const name = "text";` or `const name: []const u8 = "text";`, `pub` or not,
+//!   becomes `"text_"`. A test that writes the product's own constant cannot see a misspelt file
+//!   name or key, and the survivor says so: T-105's fixture wrote `logits_name` itself, and only a
+//!   hand plant found that a renamed `"result_output.bin"` passed every test.
 //!
 //! And the bit-level bugs the quant ports risk, which evaluators planted by hand from T-030 to
 //! T-034 because none of the above reaches them:
@@ -88,6 +92,7 @@ pub fn generate(
     }
     try guard_mutants(arena, source, &mutants);
     try limit_mutants(arena, tree, line_starts, wanted, &mutants);
+    try string_mutants(arena, tree, line_starts, wanted, &mutants);
     if (mutants.items.len > mutants_max) return error.TooManyMutants;
     try statement_mutants(arena, source, &mutants);
     if (mutants.items.len > mutants_max) return error.TooManyMutants;
@@ -437,6 +442,53 @@ fn limit_mutants(
     }
 }
 
+/// `const name = "text";` and `const name: []const u8 = "text";`, `pub` or not, on a wanted line
+/// outside test and comptime blocks, becomes `"text_"`: a file name or a key one character off.
+fn string_mutants(
+    arena: std.mem.Allocator,
+    tree: *const Ast,
+    line_starts: []const u32,
+    wanted: []const bool,
+    mutants: *std.ArrayList(Mutant),
+) !void {
+    assert(wanted.len == line_starts.len);
+    const typed = [_]Tag{
+        .keyword_const, .identifier, .colon, .l_bracket,      .r_bracket,
+        .keyword_const, .identifier, .equal, .string_literal, .semicolon,
+    };
+    const untyped = [_]Tag{ .keyword_const, .identifier, .equal, .string_literal, .semicolon };
+    const allowed = try arena.dupe(bool, wanted);
+    exclude(tree, line_starts, allowed);
+    const source: Source = .{ .tree = tree, .line_starts = line_starts, .eligible = allowed };
+    var token: Ast.TokenIndex = 0;
+    while (token + untyped.len <= tree.tokens.len) : (token += 1) {
+        const literal = if (token + typed.len <= tree.tokens.len and
+            tags_match(tree, token, &typed) and
+            std.mem.eql(u8, tree.tokenSlice(token + 6), "u8"))
+            token + 8
+        else if (tags_match(tree, token, &untyped) and !in_type(tree, token))
+            token + 3
+        else
+            continue;
+        assert(tree.tokenTag(literal) == .string_literal);
+        if (!allowed[line_of_token(source, literal)]) continue;
+        const text = tree.tokenSlice(literal);
+        assert(text.len >= 2 and text[text.len - 1] == '"');
+        const with = try std.mem.concat(arena, u8, &.{ text[0 .. text.len - 1], "_\"" });
+        const start = tree.tokenStart(literal);
+        const end = start + @as(u32, @intCast(text.len));
+        try mutants.append(arena, try replaced(arena, source, start, end, with, "string"));
+    }
+}
+
+/// Whether the `const` at `token` qualifies a pointer type, `[]const u8`, rather than opening a
+/// declaration: the `const u8 = "x";` inside `name: []const u8 = "x";` is no constant of its own.
+fn in_type(tree: *const Ast, token: Ast.TokenIndex) bool {
+    assert(tree.tokenTag(token) == .keyword_const);
+    assert(token < tree.tokens.len);
+    return token > 0 and tree.tokenTag(token - 1) == .r_bracket;
+}
+
 /// Each deletable statement of every block on eligible lines, deleted one at a time. Its lines
 /// become one empty line, which `fitness/mutate.sh` reports as "(line deleted)".
 fn statement_mutants(
@@ -722,6 +774,34 @@ test "shifts, masks, endianness, products and private limits each produce their 
         .{ 7, "arithmetic", "    return block / stride;" },
         .{ 7, "operand", "    return block;" },
         .{ 1, "limit", "const stride = 35;" },
+    };
+    try std.testing.expectEqual(expected.len, mutants.len);
+    for (expected, mutants) |want, mutant| {
+        try std.testing.expectEqual(want[0], mutant.line);
+        try std.testing.expectEqualStrings(want[1], mutant.operator);
+        try std.testing.expectEqualStrings(want[2], mutant.text);
+    }
+}
+
+test "a string constant's value gains a character; a string elsewhere does not" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\pub const logits_name = "result_output.bin";
+        \\const separator: []const u8 = "  ";
+        \\const raw: [:0]const u8 = "kept";
+        \\fn open(dir: Dir) !File {
+        \\    return dir.open("nodes/index.tsv");
+        \\}
+        \\test "names" {
+        \\    const name = "fixture.bin";
+        \\    _ = name;
+        \\}
+    ;
+    const mutants = try mutants_of(arena_state.allocator(), source);
+    const expected = [_]struct { u32, []const u8, []const u8 }{
+        .{ 1, "string", "pub const logits_name = \"result_output.bin_\";" },
+        .{ 2, "string", "const separator: []const u8 = \"  _\";" },
     };
     try std.testing.expectEqual(expected.len, mutants.len);
     for (expected, mutants) |want, mutant| {

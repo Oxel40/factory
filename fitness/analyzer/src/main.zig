@@ -16,6 +16,11 @@
 //!
 //! Vacuous assertions (asserts that compare a value with itself) are found by `vacuous.zig`,
 //! and imports that break the product's layering by `layers.zig`.
+//!
+//! A file's allocation-failure test may live in its `<name>_test.zig` sibling, where a file's
+//! tests move when they outgrow it (T-108, T-159). Dead declarations are the non-`pub` file-scope
+//! names no other token of their file holds: Zig analyzes only what is referenced, so neither the
+//! compiler nor a test ever sees them (T-101, T-141).
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -43,14 +48,24 @@ const density_lines_min = 5;
 /// loop), which TigerStyle allows when it says so. Every other one is counted.
 const unbounded_marker = "unbounded:";
 
-/// Methods that allocate. Counted outside tests as an advisory trend: TigerStyle allocates at
-/// startup only, and whether a site is startup is the evaluator's judgment.
+/// Methods that allocate, counted outside tests when the call takes an allocator, as an advisory
+/// trend: TigerStyle allocates at startup only, and whether a site is startup is the evaluator's
+/// judgment. A method of this name that takes none allocates nothing: T-145 renamed a fixed
+/// ring's `append` to `push` only to keep the count down.
 const allocating_methods = [_][]const u8{
     "alloc",        "alignedAlloc",        "allocWithOptions",     "create",
     "dupe",         "dupeZ",               "realloc",              "append",
     "appendSlice",  "ensureTotalCapacity", "ensureUnusedCapacity", "initCapacity",
     "toOwnedSlice", "allocPrint",          "readFileAlloc",        "readFileAllocOptions",
 };
+
+/// Names that hold an allocator wherever they appear: `init.gpa`, `std.testing.allocator`.
+/// `allocator_names` adds the ones a file declares.
+const allocator_names_default = [_][]const u8{ "gpa", "allocator" };
+const allocator_names_max = 256;
+
+/// How far back from `.allocator()` the `const name =` it binds may start.
+const binding_tokens_max = 64;
 
 const Function = struct {
     file: []const u8,
@@ -83,6 +98,11 @@ const FileStats = struct {
     guarded_asserts: u32,
     /// Calls of `checkAllAllocationFailures(`: tests that fail every allocation in turn.
     alloc_failure_tests: u32,
+    /// Allocates outside tests, and neither the file nor its `<name>_test.zig` sibling holds an
+    /// allocation-failure test. Set by `mark_alloc_untested` once every file is read.
+    alloc_untested: bool,
+    /// Non-`pub` file-scope declarations that no other token of the file names.
+    dead_declarations: u32,
     /// Calls of `testing.fuzz(`: fuzz tests, which `zig build fuzz --fuzz=N` runs.
     fuzz_tests: u32,
     /// The sum of its functions' complexity, and the largest. Test blocks are not functions, so a
@@ -117,8 +137,10 @@ const Summary = struct {
     layer_violations: u32,
     import_cycles: u32,
     unlisted_areas: u32,
-    /// Files that allocate outside tests and have no allocation-failure test.
+    /// Files that allocate outside tests and have no allocation-failure test, of their own or in
+    /// their `<name>_test.zig` sibling.
     alloc_untested_files: u32,
+    dead_declarations: u32,
     fuzz_tests: u32,
     /// Files no `build.zig` root reaches; null without `--build`.
     unreferenced_files: ?u32,
@@ -131,6 +153,7 @@ const Report = struct {
     files: []const FileStats,
     functions: []const Function,
     vacuous: []const Vacuous,
+    dead: []const Dead,
     layering: layers.Result,
     reach: reach.Result,
 };
@@ -140,6 +163,13 @@ const Vacuous = struct {
     file: []const u8,
     line: u32,
     shape: vacuous.Shape,
+};
+
+/// A file-scope declaration that nothing in its file names, for the evaluator to see by line.
+const Dead = struct {
+    file: []const u8,
+    line: u32,
+    name: []const u8,
 };
 
 /// A call site, resolved to functions once every file is parsed.
@@ -172,6 +202,7 @@ const Collection = struct {
     functions: std.ArrayList(Function) = .empty,
     calls: std.ArrayList(Call) = .empty,
     vacuous: std.ArrayList(Vacuous) = .empty,
+    dead: std.ArrayList(Dead) = .empty,
     imports: std.ArrayList(layers.Import) = .empty,
 };
 
@@ -210,6 +241,7 @@ pub fn main(init: std.process.Init) !void {
     }
     assert(collection.files.items.len == args.len - sources_first);
     try mark_recursion(arena, &collection);
+    mark_alloc_untested(&collection);
     const layering = try layers.check(arena, collection.imports.items);
     const resolved = try arena.alloc([]const u8, collection.units.items.len);
     for (collection.units.items, resolved) |unit, *path| path.* = unit.resolved;
@@ -226,6 +258,7 @@ pub fn main(init: std.process.Init) !void {
         .files = collection.files.items,
         .functions = collection.functions.items,
         .vacuous = collection.vacuous.items,
+        .dead = collection.dead.items,
         .layering = layering,
         .reach = reached,
     };
@@ -322,8 +355,12 @@ fn analyze_source(
     stats.tests = @intCast(test_spans.len);
     stats.alloc_failure_tests = count_calls(&tree, null, "checkAllAllocationFailures");
     stats.fuzz_tests = count_calls(&tree, "testing", "fuzz");
-    scan_tokens(&tree, line_starts, test_spans, &stats);
+    const allocators = try allocator_names(arena, &tree);
+    scan_tokens(&tree, line_starts, test_spans, allocators, &stats);
     if (tree.errors.len == 0) {
+        const dead_first = collection.dead.items.len;
+        try find_dead(arena, &tree, line_starts, path, &collection.dead);
+        stats.dead_declarations = @intCast(collection.dead.items.len - dead_first);
         for (try vacuous.find(arena, &tree)) |hit| {
             const line = line_of(line_starts, tree.tokenStart(hit.token)) + 1;
             const found: Vacuous = .{ .file = path, .line = line, .shape = hit.shape };
@@ -550,11 +587,12 @@ fn tags_match(tree: *const Ast, start: Ast.TokenIndex, pattern: []const Tag) boo
 }
 
 /// Counts, outside test blocks: `while (true)` loops without the unbounded marker, swallowed
-/// errors (`catch {}`, `catch |_| {}`), and calls to allocating methods.
+/// errors (`catch {}`, `catch |_| {}`), and calls to allocating methods that take an allocator.
 fn scan_tokens(
     tree: *const Ast,
     line_starts: []const u32,
     test_spans: []const Span,
+    allocators: []const []const u8,
     stats: *FileStats,
 ) void {
     assert(stats.unbounded_loops == 0);
@@ -578,23 +616,193 @@ fn scan_tokens(
         {
             stats.swallowed_errors += 1;
         }
-        if (is_allocation(tree, token)) stats.allocation_sites += 1;
+        if (is_allocation(tree, token, allocators)) stats.allocation_sites += 1;
     }
     assert(stats.unbounded_loops <= tree.tokens.len);
     assert(stats.allocation_sites <= tree.tokens.len);
 }
 
-/// A call `x.method(` where `method` is in `allocating_methods`.
-fn is_allocation(tree: *const Ast, token: Ast.TokenIndex) bool {
+/// A call `x.method(` where `method` is in `allocating_methods` and an allocator is `x`
+/// (`gpa.alloc(u8, n)`) or an argument (`list.append(gpa, item)`, `dir.readFileAlloc(io, path,
+/// gpa, limit)`).
+fn is_allocation(tree: *const Ast, token: Ast.TokenIndex, allocators: []const []const u8) bool {
     assert(token < tree.tokens.len);
-    if (token == 0 or token + 1 == tree.tokens.len) return false;
+    assert(allocators.len >= allocator_names_default.len);
+    if (token < 2 or token + 1 == tree.tokens.len) return false;
     if (tree.tokenTag(token) != .identifier) return false;
     if (tree.tokenTag(token - 1) != .period) return false;
     if (tree.tokenTag(token + 1) != .l_paren) return false;
-    const name = tree.tokenSlice(token);
-    for (allocating_methods) |method| {
-        assert(method.len > 0);
-        if (std.mem.eql(u8, name, method)) return true;
+    if (!is_listed(&allocating_methods, tree.tokenSlice(token))) return false;
+    const receiver = token - 2;
+    if (tree.tokenTag(receiver) == .identifier and
+        is_listed(allocators, tree.tokenSlice(receiver))) return true;
+    return takes_allocator(tree, token + 1, allocators);
+}
+
+/// Whether an identifier at the top level of the arguments of the call that opens at `open`
+/// names an allocator: `gpa`, `self.gpa` and `std.testing.allocator` do, `size(gpa)` does not.
+fn takes_allocator(
+    tree: *const Ast,
+    open: Ast.TokenIndex,
+    allocators: []const []const u8,
+) bool {
+    assert(tree.tokenTag(open) == .l_paren);
+    assert(allocators.len > 0);
+    var depth: u32 = 0;
+    var token = open;
+    while (token < tree.tokens.len) : (token += 1) {
+        switch (tree.tokenTag(token)) {
+            .l_paren, .l_bracket, .l_brace => depth += 1,
+            .r_paren, .r_bracket, .r_brace => {
+                assert(depth > 0); // The scan starts on the opening parenthesis.
+                depth -= 1;
+                if (depth == 0) return false;
+            },
+            .identifier => if (depth == 1 and is_listed(allocators, tree.tokenSlice(token))) {
+                return true;
+            },
+            else => {},
+        }
+    }
+    return false; // Unbalanced: the file does not parse, and its parse error is counted.
+}
+
+fn is_listed(names: []const []const u8, name: []const u8) bool {
+    assert(name.len > 0);
+    for (names) |listed| {
+        assert(listed.len > 0);
+        if (std.mem.eql(u8, listed, name)) return true;
+    }
+    return false;
+}
+
+/// The names that hold an allocator in `tree`: `allocator_names_default`, the names declared
+/// with the type `Allocator` or `std.mem.Allocator` (parameters, fields, typed constants), and
+/// those bound to an `.allocator()` call (`const arena = arena_state.allocator();`).
+fn allocator_names(arena: std.mem.Allocator, tree: *const Ast) ![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    try names.appendSlice(arena, &allocator_names_default);
+    const typed_long = [_]Tag{
+        .identifier, .colon, .identifier, .period, .identifier, .period, .identifier,
+    };
+    const typed_short = [_]Tag{ .identifier, .colon, .identifier };
+    const bound = [_]Tag{ .period, .identifier, .l_paren, .r_paren, .semicolon };
+    var token: Ast.TokenIndex = 0;
+    while (token < tree.tokens.len) : (token += 1) {
+        const name: ?Ast.TokenIndex = if (tags_match(tree, token, &typed_long) and
+            std.mem.eql(u8, tree.tokenSlice(token + 2), "std") and
+            std.mem.eql(u8, tree.tokenSlice(token + 4), "mem") and
+            std.mem.eql(u8, tree.tokenSlice(token + 6), "Allocator"))
+            token
+        else if (tags_match(tree, token, &typed_short) and
+            std.mem.eql(u8, tree.tokenSlice(token + 2), "Allocator"))
+            token
+        else if (tags_match(tree, token, &bound) and
+            std.mem.eql(u8, tree.tokenSlice(token + 1), "allocator"))
+            bound_name(tree, token)
+        else
+            null;
+        const found = tree.tokenSlice(name orelse continue);
+        if (is_listed(names.items, found)) continue;
+        if (names.items.len == allocator_names_max) return error.TooManyAllocatorNames;
+        try names.append(arena, found);
+    }
+    assert(names.items.len >= allocator_names_default.len);
+    assert(names.items.len <= allocator_names_max);
+    return names.items;
+}
+
+/// The name that `const name = ... .allocator();` binds, where `period` is the `.` before
+/// `allocator`, or null when the call is not a declaration's whole value.
+fn bound_name(tree: *const Ast, period: Ast.TokenIndex) ?Ast.TokenIndex {
+    assert(tree.tokenTag(period) == .period);
+    assert(period + 1 < tree.tokens.len); // `allocator` follows.
+    var token = period;
+    var steps: u32 = 0;
+    while (token >= 2 and steps < binding_tokens_max) : (steps += 1) {
+        token -= 1;
+        switch (tree.tokenTag(token)) {
+            .semicolon, .l_brace, .r_brace, .comma => return null,
+            .equal => {
+                if (tree.tokenTag(token - 1) != .identifier) return null;
+                const keyword = tree.tokenTag(token - 2);
+                if (keyword != .keyword_const and keyword != .keyword_var) return null;
+                return token - 1;
+            },
+            else => {},
+        }
+    }
+    return null;
+}
+
+/// Adds to `dead` each non-`pub`, non-`export` file-scope `const`, `var` or `fn` of `tree` whose
+/// name is held by no other identifier token of the file. A field access or an enum literal of
+/// the same name counts as a use, so a name this misses is one no rule could prove dead.
+fn find_dead(
+    arena: std.mem.Allocator,
+    tree: *const Ast,
+    line_starts: []const u32,
+    path: []const u8,
+    dead: *std.ArrayList(Dead),
+) !void {
+    assert(tree.errors.len == 0);
+    assert(path.len > 0);
+    var uses: std.StringHashMapUnmanaged(u32) = .empty;
+    var token: Ast.TokenIndex = 0;
+    while (token < tree.tokens.len) : (token += 1) {
+        if (tree.tokenTag(token) != .identifier) continue;
+        const entry = try uses.getOrPut(arena, tree.tokenSlice(token));
+        entry.value_ptr.* = if (entry.found_existing) entry.value_ptr.* + 1 else 1;
+    }
+    var buffer: [1]Ast.Node.Index = undefined;
+    for (tree.rootDecls()) |node| {
+        const name: Ast.TokenIndex = if (tree.fullVarDecl(node)) |decl| name: {
+            if (decl.visib_token != null or decl.extern_export_token != null) continue;
+            break :name decl.ast.mut_token + 1;
+        } else if (tree.nodeTag(node) == .fn_decl) name: {
+            const proto = tree.fullFnProto(&buffer, node).?;
+            if (proto.visib_token != null or proto.extern_export_inline_token != null) continue;
+            break :name proto.name_token orelse continue;
+        } else continue;
+        assert(tree.tokenTag(name) == .identifier);
+        const count = uses.get(tree.tokenSlice(name)).?;
+        assert(count >= 1); // The declaration's own name.
+        if (count > 1) continue;
+        const line = line_of(line_starts, tree.tokenStart(name)) + 1;
+        try dead.append(arena, .{ .file = path, .line = line, .name = tree.tokenSlice(name) });
+    }
+}
+
+/// Sets `alloc_untested` on every file that allocates outside tests and holds no
+/// allocation-failure test of its own, unless its `<name>_test.zig` sibling holds one.
+fn mark_alloc_untested(collection: *Collection) void {
+    const files = collection.files.items;
+    const units = collection.units.items;
+    assert(files.len == units.len);
+    for (files, units) |*file, unit| {
+        assert(unit.resolved.len > 0);
+        file.alloc_untested = file.allocation_sites > 0 and file.alloc_failure_tests == 0 and
+            !sibling_tests_allocations(files, units, unit.resolved);
+    }
+}
+
+/// Whether the file at `resolved`, `dir/name.zig`, has a sibling `dir/name_test.zig` among the
+/// analyzed files that holds an allocation-failure test.
+fn sibling_tests_allocations(
+    files: []const FileStats,
+    units: []const Unit,
+    resolved: []const u8,
+) bool {
+    assert(files.len == units.len);
+    assert(resolved.len > 0);
+    if (!std.mem.endsWith(u8, resolved, ".zig")) return false;
+    const stem = resolved[0 .. resolved.len - ".zig".len];
+    for (files, units) |file, unit| {
+        const name = unit.resolved;
+        if (name.len != stem.len + "_test.zig".len) continue;
+        if (!std.mem.startsWith(u8, name, stem)) continue;
+        if (!std.mem.endsWith(u8, name, "_test.zig")) continue;
+        if (file.alloc_failure_tests > 0) return true;
     }
     return false;
 }
@@ -917,9 +1125,8 @@ fn summarize(files: []const FileStats, functions: []const Function) Summary {
         summary.vacuous_asserts += file.vacuous_asserts;
         summary.guarded_asserts += file.guarded_asserts;
         summary.fuzz_tests += file.fuzz_tests;
-        if (file.allocation_sites > 0 and file.alloc_failure_tests == 0) {
-            summary.alloc_untested_files += 1;
-        }
+        summary.dead_declarations += file.dead_declarations;
+        if (file.alloc_untested) summary.alloc_untested_files += 1;
     }
     for (functions) |function| {
         summary.fn_lines_max = @max(summary.fn_lines_max, function.lines);
@@ -951,6 +1158,7 @@ fn analyze_for_test(
     var collection: Collection = .{};
     for (paths, sources) |path, source| try analyze_source(arena, path, source, &collection);
     try mark_recursion(arena, &collection);
+    mark_alloc_untested(&collection);
     assert(collection.files.items.len == paths.len);
     return collection;
 }
@@ -1188,6 +1396,102 @@ test "allocation-failure and fuzz tests are counted, and cover a file that alloc
     const summary = summarize(collection.files.items, collection.functions.items);
     try std.testing.expectEqual(@as(u32, 0), summary.alloc_untested_files);
     try std.testing.expectEqual(@as(u32, 1), summary.fuzz_tests);
+}
+
+test "an allocating method counts only when it takes an allocator" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\const Ring = struct {
+        \\    store: std.mem.Allocator,
+        \\    fn fill(self: *Ring, history: *History, token: u32) !void {
+        \\        history.append(token);
+        \\        try self.items.append(self.store, token);
+        \\        const arena = self.state.allocator();
+        \\        _ = try std.fmt.allocPrint(arena, "{d}", .{token});
+        \\        _ = try std.ArrayList(u8).initCapacity(std.testing.allocator, 4);
+        \\        _ = try self.items.toOwnedSlice(size_of(arena));
+        \\        const items = try self.pool.create(Node);
+        \\        _ = items;
+        \\    }
+        \\};
+    ;
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"x.zig"}, &.{source});
+    // `self.store`, the bound `arena` and `std.testing.allocator`; not the ring's `append`, an
+    // allocator nested in another call, or a `create` on a value that is no allocator.
+    try std.testing.expectEqual(@as(u32, 3), collection.files.items[0].allocation_sites);
+}
+
+test "a test sibling's allocation-failure test covers the file it tests, and only that file" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const allocates =
+        \\fn copy(gpa: Allocator, bytes: []const u8) ![]u8 {
+        \\    return gpa.dupe(u8, bytes);
+        \\}
+    ;
+    const covers =
+        \\test "every allocation can fail" {
+        \\    try std.testing.checkAllAllocationFailures(std.testing.allocator, copy_one, .{});
+        \\}
+    ;
+    const covers_nothing =
+        \\test "copies" {
+        \\    try std.testing.expect(true);
+        \\}
+    ;
+    const paths = [_][]const u8{
+        "src/model/reference.zig", "src/model/reference_test.zig", // covered by its sibling
+        "src/model/weights.zig", "src/model/weights_test.zig", // a sibling with no such test
+        "src/cli/forward.zig", "src/model/forward_test.zig", // a test file in another directory
+    };
+    const sources = [_][:0]const u8{
+        allocates, covers, allocates, covers_nothing, allocates, covers,
+    };
+    const collection = try analyze_for_test(arena_state.allocator(), &paths, &sources);
+    const files = collection.files.items;
+    try std.testing.expect(!files[0].alloc_untested);
+    try std.testing.expect(files[2].alloc_untested);
+    try std.testing.expect(files[4].alloc_untested);
+    const summary = summarize(files, collection.functions.items);
+    try std.testing.expectEqual(@as(u32, 2), summary.alloc_untested_files);
+}
+
+test "dead declarations are the private file-scope names nothing else in the file holds" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const source =
+        \\const std = @import("std");
+        \\const unused_alias = std.mem;
+        \\const used = 4;
+        \\pub const exported = 5;
+        \\fn helper() u32 {
+        \\    return used;
+        \\}
+        \\fn orphan() void {}
+        \\pub fn run() u32 {
+        \\    return helper();
+        \\}
+        \\var counter: u32 = 0;
+        \\const width = 2;
+        \\fn area(self: Shape) u32 {
+        \\    return self.width;
+        \\}
+        \\export fn entry() void {}
+    ;
+    const collection = try analyze_for_test(arena_state.allocator(), &.{"x.zig"}, &.{source});
+    // `width` is held by a field access too, so it counts as used; `area` is dead.
+    const expected = [_]struct { u32, []const u8 }{
+        .{ 2, "unused_alias" }, .{ 8, "orphan" }, .{ 12, "counter" }, .{ 14, "area" },
+    };
+    try std.testing.expectEqual(expected.len, collection.dead.items.len);
+    for (expected, collection.dead.items) |want, dead| {
+        try std.testing.expectEqual(want[0], dead.line);
+        try std.testing.expectEqualStrings(want[1], dead.name);
+    }
+    try std.testing.expectEqual(@as(u32, 4), collection.files.items[0].dead_declarations);
+    const summary = summarize(collection.files.items, collection.functions.items);
+    try std.testing.expectEqual(@as(u32, 4), summary.dead_declarations);
 }
 
 test "vacuous asserts are counted per file, by line" {

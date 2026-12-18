@@ -154,7 +154,7 @@
     },
     {
       "id": "allocation-sites",
-      "description": "TigerStyle: static allocation, at startup only. Calls to allocating methods outside tests, tracked as a trend: whether a site runs at startup is the evaluator's judgment.",
+      "description": "TigerStyle: static allocation, at startup only. Calls to allocating methods outside tests that take an allocator, as receiver or argument (since 2026-12-18: T-145 renamed a fixed ring's `append` that allocated nothing only to keep this count down), tracked as a trend: whether a site runs at startup is the evaluator's judgment.",
       "kind": ["atomic", "continual", "static", "automated"],
       "metric": "allocation_sites",
       "op": "track",
@@ -312,12 +312,20 @@
     },
     {
       "id": "allocation-failure-tests",
-      "description": "TigerStyle: handle every error, including out of memory. Counts product files that allocate outside tests (allocation_sites) and have no std.testing.checkAllAllocationFailures test, which fails each allocation in turn. T-053 closed the last one, so the gate is a hard zero: a new allocating file comes with such a test.",
+      "description": "TigerStyle: handle every error, including out of memory. Counts product files that allocate outside tests (allocation_sites) and have no std.testing.checkAllAllocationFailures test, which fails each allocation in turn, of their own or in their `<name>_test.zig` sibling in the same directory (since 2026-12-18, so a file's tests can move out: T-159). T-053 closed the last one, so the gate is a hard zero: a new allocating file comes with such a test.",
       "kind": ["atomic", "temporal", "static", "automated"],
       "metric": "alloc_untested_files",
       "op": "<=",
       "threshold": 0,
       "gate": true
+    },
+    {
+      "id": "dead-declarations",
+      "description": "Nothing declared may be inert: non-`pub` file-scope `const`, `var` and `fn` declarations whose name no other token of their file holds (the analyzer lists them under `dead`). Zig analyzes only what is referenced, so neither the compiler nor any test sees them: T-101 added a fixture builder no test called, T-141 an alias no code read, T-142 five more. Added 2026-12-18 at 5; tracked until a sweep reaches 0, then a hard-zero gate.",
+      "kind": ["atomic", "continual", "static", "automated"],
+      "metric": "dead_declarations",
+      "op": "track",
+      "gate": false
     },
     {
       "id": "fuzz-tests-never-shrink",
@@ -476,6 +484,14 @@
       "description": "Mutants of `mutants_generated` that the run did not reach in its budget (MUTATION_BUDGET_S, MUTANTS_MAX). Since 2026-12-18 they run in an order shuffled by the revision under test, so each round reaches a different sample and no file is always left out: in file order, T-105 ran the same first 69 of 121 in all three rounds. Tracked, not gated, as for `mutants_generated`.",
       "kind": ["atomic", "triggered", "dynamic", "automated"],
       "metric": "mutants_unrun",
+      "op": "track",
+      "gate": false
+    },
+    {
+      "id": "mutants-skipped-lines",
+      "description": "Changed lines inside `/// Test helper` functions, where no mutant is planted. A green no-surviving-mutants row says nothing about them: T-142's 785 of 4,914 changed lines, T-156's 179. Tracked, so the table shows how much of a round's diff the mutation pass could not reach.",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "mutants_skipped_lines",
       "op": "track",
       "gate": false
     },
