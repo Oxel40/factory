@@ -239,12 +239,18 @@ equivalents() {
 }
 
 # shuffled: stdin's lines in the order of MUTATION_SEED, or of the project's HEAD commit. The
-# random source is a keystream of the seed, so the order is the same on every pass.
+# random source is a keystream of the seed, so the order is the same on every pass. It is a file
+# of a fixed size, written before shuf starts: `openssl enc` ignores SIGPIPE, so one encrypting
+# /dev/zero into a pipe spins at full CPU on EPIPE forever once shuf has read enough. 1 MiB is
+# ample: shuf reads a few bytes per line.
 shuffled() {
 	local seed=${MUTATION_SEED:-}
 	[ -n "$seed" ] || seed=$(git -C "$project" rev-parse HEAD 2>/dev/null || echo none)
-	shuf --random-source=<(openssl enc -aes-256-ctr -pass "pass:$seed" -nosalt -pbkdf2 \
-		</dev/zero 2>/dev/null)
+	head -c 1048576 /dev/zero | openssl enc -aes-256-ctr -pass "pass:$seed" -nosalt -pbkdf2 \
+		-out "$work/shuffle-key" 2>/dev/null
+	[ "$(stat -c %s "$work/shuffle-key")" -eq 1048576 ] ||
+		die "no keystream for the mutant order (openssl enc failed)"
+	shuf --random-source="$work/shuffle-key"
 }
 
 named_json() {
