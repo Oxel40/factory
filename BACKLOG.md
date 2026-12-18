@@ -3135,7 +3135,7 @@ for this split.
 - The test count does not drop, and every gate passes.
 
 ## T-142: Split `src/cli/forward_test.zig` by concern
-status: in-progress
+status: done
 
 A refactoring task, with no change in behaviour. `src/cli/forward_test.zig` is 1,911 lines with
 three concerns (T-133's round-2 Concerns named them): the report and capture-file tests with
@@ -3821,7 +3821,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145, T-141
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145, T-141, T-142
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4830,6 +4830,21 @@ comment is right. Leave it as it is.)
 >   `ple_one_head` in `src/cli/forward_test.zig:2060`. False at the base too (the same sentence named
 >   nothing below it in `testing.zig`), but this round put it in a file whose body it misdescribes.
 >   Name the file (`cli/forward_test.zig`'s PLE walk fixture) or drop the positional word.
+
+### Nits from T-142 (Split `src/cli/forward_test.zig` by concern)
+
+> - `src/cli/forward_image.zig:17,18` (`const check_model = forward_module.check_model;`,
+>   `const print_tokens_model = forward_module.print_tokens_model;`),
+>   `src/cli/forward_fixture.zig:15` (`const write_report = report_module.write_report;`, whose only
+>   other mention is the doc comment at `:96`), and `src/cli/forward_walk_test.zig:20`
+>   (`const mixer_run = forward_module.mixer_run;`) are import aliases with no use in their file —
+>   each name appears only in prose (`forward_image.zig:112,469,676`,
+>   `forward_walk_test.zig:507`), and `forward_fixture.zig:12`'s `report_module` import exists only
+>   to feed `:15`. I deleted all five lines in the scratch copy and `zig build test` reported
+>   `649/649 tests passed` (exit 0): they are dead, and they mislead about what each file does — a
+>   reader of `forward_image.zig` (which holds no test block) is told by `:15` that "the command every
+>   test below runs" is used there. Delete the four aliases and `report_module`, and re-comment
+>   `forward_image.zig:15` to say what that import supplies (`reference_token`, `top_count`).
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
