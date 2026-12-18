@@ -178,15 +178,15 @@ earlier_attempts() {
 # plan_problems PLAN: what makes a plan incomplete as a document, one problem per line; empty when
 # it is whole. The tail of a plan is generated last and dies first at an output limit: T-032 lost
 # §5.2-§9, T-034 ended at an empty appendix heading, and T-036 filed its appendix under the next
-# heading and never wrote the §11.2-§11.4 that it cites. T-035 predicted metrics under names the
-# analyzer does not measure, which records null.
+# heading and never wrote the §11.2-§11.4 that it cites.
 # A plan cut off at its end is reported as such, with every section it cites but never wrote on
 # one line: T-052's three separate "cites §10.N" lines read as citation typos, and its retry went
 # off to re-measure instead of writing the missing sections.
 # The builder's contract allows no code appendices (the planner pipeline's, retired 2026-12-18), so
-# an Appendix heading is a problem of its own.
+# an Appendix heading is a problem of its own. The `fitness-prediction` fence is not checked: it was
+# retired the same day, since a builder writes it after the build it would predict.
 plan_problems() {
-	local plan=$1 prediction known unknown first
+	local plan=$1 first
 	first=$(grep -m 1 -v '^[[:space:]]*$' "$plan" || true)
 	# A NEEDS_GUIDANCE file is a list of questions, not a plan.
 	[[ $first == *NEEDS_GUIDANCE* ]] && return 0
@@ -243,78 +243,6 @@ plan_problems() {
 		/^missing §/ { missing = missing (missing == "" ? "" : ", ") substr($0, 9); next }
 		{ print }
 		END { if (missing != "") print "sections that have no heading: " missing }'
-	if ! grep -q '^```fitness-prediction' "$plan"; then
-		printf 'no ```fitness-prediction block\n'
-		return 0
-	fi
-	prediction=$(plan_prediction "$plan")
-	if [ "$prediction" = null ] || [ "$prediction" = '{}' ]; then
-		printf 'the ```fitness-prediction block is not a JSON object of numbers\n'
-		return 0
-	fi
-	prediction_problems "$plan" "$prediction"
-	# A metric the manifest has just gained is not in the history until a task merges with it: T-115
-	# lost a whole plan over `pub_undocumented`. Nor is one the analyzer has just gained, which no
-	# manifest function reads yet: T-135's one plan problem was `density_asserts`, a field of the
-	# analyzer's `Summary` that the round's own fitness.json held. So that struct's fields count too.
-	known=$( { tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics | keys'
-		jq -c '[.functions[].metric]' "$WT/fitness/manifest.json"
-		awk '/^const Summary = struct/ { inside = 1; next } inside && /^};/ { exit }
-			inside && match($0, /^[ \t]+[a-z_0-9]+:/) {
-				name = substr($0, RSTART, RLENGTH - 1); gsub(/[ \t]/, "", name); print name }' \
-			"$WT/fitness/analyzer/src/main.zig" | jq -Rsc 'split("\n") | map(select(. != ""))'
-		} 2>/dev/null | jq -sc 'add | unique' 2>/dev/null || true)
-	[ -n "$known" ] && [ "$known" != null ] || return 0
-	unknown=$(jq -r --argjson known "$known" 'keys - $known | join(", ")' <<<"$prediction")
-	[ -z "$unknown" ] && return 0
-	printf 'fitness-prediction keys that the analyzer does not measure: %s ' "$unknown"
-	printf '(it measures: %s)\n' "$(jq -r 'join(", ")' <<<"$known")"
-}
-
-# prediction_problems PLAN PREDICTION: a `fitness-prediction` block that was not measured. The
-# base tree's metrics are the last row of fitness/history.jsonl (every merge appends one), and one
-# task moves a count by far less than a quarter of it. T-098's block predicted `loc` 7199 for a
-# 27,735-line base, remembered from another task; T-111's predicted `functions` 690 and `asserts`
-# 143 against 406 and 684, and the plan-vs-actual signal for both tasks became noise. The slack
-# of 20 leaves small counts and the 0/1 and ratio metrics alone. A metric of the task's diff
-# (`doc_lines_deleted`, the mutation counts) is the previous task's number in the history, not a
-# state of the tree, so it is left out (T-102's one plan problem was such a false alarm).
-#
-# A block whose every number equals the base tree's predicts no change at all: T-134's builder
-# answered a hedge warning by pasting the base row, and no single number was far enough off to show.
-prediction_problems() {
-	local plan=$1 prediction=$2 base metric predicted actual
-	base=$(tail -n 1 "$WT/fitness/history.jsonl" | jq -c '.metrics' 2>/dev/null || true)
-	if [ -n "$base" ] && [ "$base" != null ]; then
-		if jq -e --argjson base "$base" '[to_entries[] | select(($base[.key] | type) == "number")]
-			| length >= 5 and all(.value == $base[.key])' <<<"$prediction" >/dev/null; then
-			printf 'every number in the fitness-prediction block equals the base tree'"'"'s (the last '
-			printf 'row of fitness/history.jsonl): run fitness/run.sh on your change, and paste what it '
-			printf 'prints\n'
-		fi
-		jq -r --argjson base "$base" 'to_entries[] | .key as $k | .value as $p
-			| select($k | test("^(doc_lines_deleted|mutants_|mutation_)") | not)
-			| ($base[$k]) as $a | select(($a | type) == "number")
-			| select(($p - $a | fabs) > ([$a / 4, 20] | max))
-			| "\($k)\t\($p)\t\($a)"' <<<"$prediction" |
-			while IFS=$'\t' read -r metric predicted actual; do
-				printf 'fitness-prediction `%s` %s is far from the base tree'"'"'s %s: ' \
-					"$metric" "$predicted" "$actual"
-				printf 'paste it from the fitness/run.sh JSON of your change\n'
-			done
-	fi
-	# The hedge sits on the block's own lines or the three above it; elsewhere in §8 a line may
-	# fairly say a metric such as `fuzz_edges` is not measured, and so may a table row above the
-	# block (T-134's §8 risk column: "the C generator is not measured").
-	if awk '/^```fitness-prediction/ { if (recent ~ /not measured/) found = 1; inside = 1; next }
-		inside && /^```/ { inside = 0 }
-		inside && tolower($0) ~ /not measured/ { found = 1 }
-		{ line = ($0 ~ /^[[:space:]]*\|/) ? "" : tolower($0)
-		  recent = previous2 " " previous1 " " line; previous2 = previous1; previous1 = line }
-		END { exit !found }' "$plan"; then
-		printf 'the fitness-prediction block says it is "not measured": run fitness/run.sh on your '
-		printf 'change, and paste the numbers\n'
-	fi
 }
 
 # plan_named_line PLAN: the plan's second non-blank line, where it copies task.md's first line.
@@ -971,36 +899,6 @@ finish_unapproved() {
 # ---------------------------------------------------------------------------------------------
 # Retro: always. The only phase that changes the factory itself, under the ratchet rule.
 
-# plan_prediction [PLAN]: the planner's predicted fitness metrics (a JSON object), or null. A key
-# that is a manifest id and no metric's name is read as that id's metric: T-127 lost a finished
-# plan over `size` for `loc`. Metrics that differ between two runs of one tree are dropped, since
-# no plan can predict them: `fuzz_edges` (T-129 predicted 868, measured 843) and the mutation
-# counts.
-plan_prediction() {
-	local plan=${1:-$WT/$RUN_REL/plan.md} prediction manifest=$WT/fitness/manifest.json ids='{}'
-	[ -s "$plan" ] || { echo null; return 0; }
-	[ -f "$manifest" ] && ids=$(jq -c '[.functions[].metric] as $metrics
-		| [.functions[] | select(.id as $id | $metrics | index($id) | not)
-			| {key: .id, value: .metric}] | from_entries' "$manifest" 2>/dev/null || echo '{}')
-	# Slurped, so two blocks make one object, not two lines that record_metrics' --argjson refuses
-	# (which lost the metrics row and the retro of the attempt).
-	prediction=$(awk '/^```fitness-prediction/ { on = 1; next } /^```/ { on = 0 } on' "$plan" |
-		jq -s -c --argjson ids "$ids" 'map(objects) | add // empty
-			| with_entries(select(.value | type == "number")
-			| .key = ($ids[.key] // .key)
-			| select(.key | test("^(fuzz_edges|mutants_|mutation_score)") | not))' \
-			2>/dev/null || true)
-	printf '%s\n' "${prediction:-null}"
-}
-
-# plan_actual PREDICTION: the measured values of the predicted metrics, from the last round.
-plan_actual() {
-	local fitness
-	fitness=$(ls "$WT/$RUN_REL"/round-*/fitness.json 2>/dev/null | tail -n 1 || true)
-	if [ "$1" = null ] || [ -z "$fitness" ]; then echo null; return 0; fi
-	jq -c --argjson p "$1" '.metrics as $m | $p | with_entries(.value = $m[.key])' "$fitness"
-}
-
 # last_mutation: the last round's mutation counts ({planted, killed, survived, skipped_lines}), or
 # null where mutation did not apply: no mutable src/ line changed. T-048's `planted: 0,
 # survived: 0` read as a clean sweep while its evaluator found three survivors by hand.
@@ -1040,14 +938,12 @@ change_locality() {
 }
 
 record_metrics() {
-	local file=$1 predicted actual mutation diff_lines locality claimed
-	predicted=$(plan_prediction)
-	actual=$(plan_actual "$predicted")
+	local file=$1 mutation diff_lines locality claimed
 	mutation=$(last_mutation)
 	diff_lines=$(product_diff_lines)
 	locality=$(change_locality)
 	claimed=$(claims_added | grep -c . || true)
-	jq -nc --argjson predicted "$predicted" --argjson actual "$actual" --arg task "$ID" --arg attempt "$STAMP" --arg title "$TITLE" --arg outcome "$OUTCOME" \
+	jq -nc --arg task "$ID" --arg attempt "$STAMP" --arg title "$TITLE" --arg outcome "$OUTCOME" \
 		--argjson mutation "$mutation" --argjson diff_lines "$diff_lines" \
 		--argjson locality "$locality" --argjson claimed "$claimed" \
 		--arg reason "$REASON" --argjson rounds "$ROUNDS" --arg date "$(date -u +%FT%TZ)" \
@@ -1074,11 +970,6 @@ record_metrics() {
 			implementer_retries: $implementer_retries, empty_rounds: $empty,
 			product_diff_lines: $diff_lines, change_locality: $locality,
 			equivalents_claimed: $claimed,
-			plan_prediction: $predicted, plan_actual: $actual,
-			plan_prediction_off: (if ($predicted | type) == "object" and
-				($actual | type) == "object" then [$predicted | to_entries[]
-				| select($actual[.key] != null and $actual[.key] != .value)] | length
-				else null end),
 			mutation: $mutation,
 			models: {builder: $mb, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"

@@ -201,7 +201,7 @@ One sharp lesson beats five vague ones.
 - A finding about **another role's report** is quoted from that report: `grep -nF` the words it credits and count its
   items. T-144's evaluation refuted a "§4.C.2 sweep table" and a "past it" misquote credited to Deviations 4 and 5 of a
   report holding neither, and called seven items "all six grepped" — two fictions in the approved record of a run whose
-  gates, plan prediction (off 0) and 44/44 mutants were otherwise clean. Its one real nit was a plan fiction no checker
+  gates and 44/44 mutants were otherwise clean. Its one real nit was a plan fiction no checker
   sees: a §4 fence's doc-comment reason, refuted by the plan's own §7 refusal case and shipped verbatim.
 - A plan claim about **what the mutation tool will catch** is read off the tool, not the report: the operators are the list at
   the head of `fitness/analyzer/src/mutants.zig`, and it moves no `switch` prong and nothing inside a `test` body (T-096's §4
@@ -216,8 +216,3 @@ One sharp lesson beats five vague ones.
   twelve §7 items, T-129, and T-128's §3's `the 27 call sites` over the 28 names its own §4 lists — a
   contradiction checkable inside `plan.md`, no base tree), so it is the checker proposal, never a fifth
   planner paragraph.
-- Compare `plan_prediction` with `plan_actual` in one `jq`: it is the plan-honesty check beyond
-  `plan_problems`'s copy-of-`history.jsonl` rule (T-145: that note fired and the plan shipped the same
-  fence, off 9 — price it, never re-detect it), and a typed key is a wrong key — T-127's block, `plan_problems: 0`, named
-  `size` (a manifest `id`, whose metric is `loc`), which rejected the whole attempt, plus four typed
-  values, two impossible (`asserts` 2118 against 691).

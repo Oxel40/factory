@@ -21,8 +21,8 @@ functions, answers to its questions, and changes to the orchestrator itself.
      session runs on the factory host; do not ssh)
      and `git ls-remote origin 'refs/heads/factory/*'`.
 3. **Report** briefly: what the factory is doing now, what got merged since last time, the
-   factory's own fitness (approval rate, rounds to approval, stalls and timeouts, plan
-   prediction drift), the product fitness trend (chart it when there are several data points),
+   factory's own fitness (approval rate, rounds to approval, stalls and timeouts, time near the
+   builder's cap), the product fitness trend (chart it when there are several data points),
    evolvability (a new hotspot or coupled pair, with the churn-versus-complexity scatter
    charted from the report, and tasks that reached across more areas than
    their concern needs: those are refactoring tasks to queue), and then every open question and

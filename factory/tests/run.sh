@@ -148,17 +148,6 @@ test_guidance_file_drops_the_contract() {
 	grep -q '^## Guidance' "$file"
 }
 
-test_plan_prediction_merges_two_blocks() {
-	fixture prediction
-	WT=$FIX_WT
-	local plan=$scratch/prediction/plan.md
-	printf '```fitness-prediction\n{"tests": 5}\n```\n\n```fitness-prediction\n{"loc": 9}\n```\n' \
-		>"$plan"
-	[ "$(plan_prediction "$plan")" = '{"tests":5,"loc":9}' ]
-	printf '```fitness-prediction\nnot json\n```\n' >"$plan"
-	[ "$(plan_prediction "$plan")" = null ]
-}
-
 test_iterate_exit_maps_an_accidental_status() {
 	fixture exit
 	local status=0

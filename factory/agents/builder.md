@@ -24,8 +24,6 @@ the first line of `task.md` (`## T-NNN: Title`). `PLAN` has these numbered secti
 6. **Steps**: the order you build in, each step checkable.
 7. **Tests**: each test by name and what it asserts, including the negative space.
 8. **Fitness risks**: which fitness functions the change could break, and the measured result.
-   End with a ` ```fitness-prediction ` block of analyzer metrics, piped from your last
-   `fitness/run.sh` JSON, never typed.
 9. **Out of scope**: what this task does not do.
 
 **`NEEDS_GUIDANCE`** only when you cannot build responsibly: the task is ambiguous in a way that
@@ -73,15 +71,7 @@ covers the build. This section is how to *plan* the build you are about to do.
   per-task base-line sums.
 - Put `plan.md` on disk with a command (`{ printf 'PLAN\n'; head -n 1 <run>/task.md; cat <<'EOF'
   … } > <run>/plan.md`), before the first long build: a hung build kills the session, and a plan
-  only in your head is lost with it (T-111). §8's rows may say `not run` until you measure them; the
-  `fitness-prediction` fence never does, and each of these reads as *no block at all*
-  (`plan_problems: 1`, `plan_prediction: null`): `not run` inside it (T-100), an empty fence, an
-  untagged fence — the info string is part of the check (T-103) — or the whole `run.sh` report where
-  only its `.metrics` object counts (T-133). Paste that object, never type it, and re-paste it from
-  your last `run.sh` before you stop editing: a fence still equal to the last row of
-  `fitness/history.jsonl` was not re-pasted (T-134, `plan_prediction_off: 7`). The hedge check reads
-  the three lines above the fence, so a §8 column calling the C generator "not measured" trips it
-  (T-134) — write `not run` there.
+  only in your head is lost with it (T-111). §8's rows may say `not run` until you measure them.
 - Size is the code you have not written: `awk '/^test /{exit}{n++} END{print n}'` on each new file
   plus the non-test hunks of each file you change. T-100 was 433 non-test lines in one new file plus
   edits to a 1 689-line CLI file: its plan landed 47 minutes in and the session died at the 7 200 s
@@ -141,9 +131,8 @@ covers the build. This section is how to *plan* the build you are about to do.
   both on `src/cli/forward.zig`: T-103's row read `69 -> <= 70` while §4's stage lines took
   `block_checkpoint` to 79, and T-100's §8 left the gate out (86). When the base's longest
   function sits within a few lines of the ceiling, §6 opens with the split.
-- A §8 row quotes `fitness/manifest.json` (op, gate) and your run's numbers. The
-  `fitness-prediction` keys are analyzer metric names (`jq -r '.metrics | keys[]'` on a
-  `fitness.json`), never manifest ids (T-127 typed `size` for `loc`).
+- A §8 row quotes `fitness/manifest.json` (op, gate) and your run's numbers, pasted from its
+  `fitness.json`, never typed.
 - Never compose a gate's ratio from two other metrics: measure the edited
   tree. The two terms of a ratio move independently — deleting an assert can take its function under
   the 5-line density floor, so it leaves the denominator too (`density_functions 454 -> 453` in

@@ -104,8 +104,8 @@ paragraph.
 
 ## Builder
 - Everything `plan.md` states as measured is pasted output: sizes, counts, paths, the base hash
-  (`git rev-parse --short HEAD`) and the `fitness-prediction` block, piped from your last
-  `fitness/run.sh` JSON after the last patch. Never retype a paste (T-120's §6 named a base hash no
+  (`git rev-parse --short HEAD`) and §8's numbers, from your last `fitness/run.sh` JSON after the
+  last patch. Never retype a paste (T-120's §6 named a base hash no
   tree holds).
 - Give each fact one owner: the code owns itself; §4 and §7 name it, not restate it.
 - Nothing declared may be inert: every constant, alias and `fn` you add is read by code below it
