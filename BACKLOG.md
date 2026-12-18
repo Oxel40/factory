@@ -3088,7 +3088,7 @@ capacity above 2051 with an error that names M7, and refuse a position at or pas
   after. Paste both.
 
 ## T-145: PLE across tokens: the n-gram predecessors and the conv history
-status: in-progress
+status: done
 
 Milestone M4. T-103 injects PLE for one token at position 0, with no predecessors and a zero conv
 history. From position 1 on, both come from the tokens before it. Port the rules of
@@ -3821,7 +3821,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4796,6 +4796,18 @@ comment is right. Leave it as it is.)
 >   not the next row the cache offers: a step there either attends a row nothing wrote or writes a row
 >   twice." (The sentence is carried from plan.md's §4 fence, so the follow-up plan should own the
 >   rewording rather than treat it as implementer drift.)
+
+### Nits from T-145 (PLE across tokens: the n-gram predecessors and the conv history)
+
+> - `src/model/ple.zig:319-320`: the `zero_state` doc comment says "`Buffers.from_slice` calls this on
+>   the stage it carves, and the walk that starts a new sequence calls it again". No walk calls it:
+>   `grep -rn zero_state src/` shows one product caller, `Buffers.from_slice` at
+>   `src/model/ple.zig:249`; every other hit is in `src/model/ple_test.zig`. (`src/cli/forward.zig:492`
+>   and `:591` clear the *DeltaNet* state, not the PLE ring — Deviation 2 removed the PLE call.) A
+>   reader looking beside the DeltaNet clear will conclude a reused stage is re-cleared per sequence,
+>   and T-148 is exactly the task that reuses one stage. Reword to what the tree does: the carve is the
+>   only clear, and a walk that reuses a stage between sequences must call `zero_state` (and
+>   `History.reset`) itself; or delete the clause.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
