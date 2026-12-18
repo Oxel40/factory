@@ -1,0 +1,3 @@
+- 12:49:25Z started T-161: The attention mixer refuses a step before it changes the cache (branch factory/T-161-20261218T124917Z, base c0bdc533fb92)
+- 13:36:53Z round 1: fitness gates pass
+- 13:47:53Z round 1: evaluator verdict APPROVE

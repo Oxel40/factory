@@ -80,6 +80,10 @@ pub const Error = error{
     /// `mask` does not hold one value per row of the cache.
     MaskLengthMismatch,
 
+    /// The largest of the mask values for the rows this token reads is not finite, the guard
+    /// `attention` answers `AllKeysMasked` for. The mixer refuses before it writes a row.
+    AllKeysMasked,
+
     /// A `rope.dimension_sections` entry is negative, where the op's widths are unsigned.
     RopeSectionInvalid,
 
@@ -391,7 +395,10 @@ fn cache_token(
 /// `rope` is the model's `rope_parameters`,
 /// `mask` one value per row of `cache` -- `0.0` where the token may attend, `-inf` where it may not
 /// -- and `scale` the `kq_scale` of the reference, `1 / sqrt(head_elements)` unless the model
-/// overrides it. `epsilon` is the config's `layer_norm_rms_epsilon`, what both norms divide by.
+/// overrides it. `epsilon` is the config's `layer_norm_rms_epsilon`, what both norms divide by. A
+/// mask that hides every one of the rows this token reads answers `AllKeysMasked` before the mixer
+/// writes anything: the cache keeps every byte and every row count it had, so the same position can
+/// be stepped again.
 pub fn step(
     b: *Buffers,
     s: *const Shape,
@@ -412,6 +419,8 @@ pub fn step(
     if (@as(u64, mask.len) != cache.rows) return Error.MaskLengthMismatch; // one value per key
     if (position >= cache.rows) return Error.CacheFull; // no row of the cache holds this position
     if (position != cache.written) return Error.PositionOutOfOrder; // rows land in position order
+    // The attention's own refusal, read while the cache still holds nothing for this token.
+    if (ops_attention.every_key_hidden(mask[0 .. position + 1])) return Error.AllKeysMasked;
 
     const positions: [4]i32 = @splat(@intCast(position)); // text: one position, every section
     try project(b.q_full, mixer.q, input, b.input_row); // the query and gate projection
@@ -1563,4 +1572,143 @@ test "a position at the capacity, a position with a hole, and a rewind are refus
         &token,
     )); // the mask keeps its guard ahead of the capacity one
     try expectEqual(@as(u64, 2), cache.written);
+}
+
+test "a mask that hides every visible row leaves the cache and the position untouched" {
+    var memory: [47]f32 = undefined;
+    var b: Buffers = try Buffers.from_slice(&memory, &small_shape);
+    const mixer: weights.Attention = small_mixer();
+    const hidden: f32 = -std.math.inf(f32); // a row the token may not read
+    const visible: f32 = 0.0; // and a row it may
+
+    // The carve starts at bits no step of this test can write, so "untouched" is a byte compare.
+    var cache_memory: [18]f32 = @splat(@as(f32, @bitCast(@as(u32, 0xDEAD_BEEF))));
+    var cache: Cache = try Cache.from_slice(&cache_memory, &small_shape, 2);
+    var before: [cache_memory.len * 4]u8 = undefined; // those 18 values, as the bytes they are
+    @memcpy(&before, std.mem.asBytes(&cache_memory));
+
+    try expectError(Error.AllKeysMasked, step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        0,
+        &.{ hidden, hidden },
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    ));
+    try expectEqual(@as(u64, 0), cache.written); // no row was appended
+    try expectEqualSlices(u8, &before, std.mem.asBytes(&cache_memory));
+
+    // The same position, a mask that shows row 0: one visible row has softmax weight exactly 1, so
+    // the answer is the one-row answer the tests above pin.
+    try step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        0,
+        &.{ visible, hidden },
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    );
+    try expectEqual(@as(u64, 1), cache.written);
+    try expectEqualSlices(f32, &.{ 8.977747, 1.998178, 2.99963, 3.928055 }, b.attn);
+
+    // Position 1 with row 0 visible and its own row hidden: a hidden row at the position itself is
+    // nothing to refuse, and the window the guard reads starts at row 0.
+    try step(
+        &b,
+        &small_shape,
+        &mixer,
+        &cache,
+        small_rope,
+        1,
+        &.{ visible, hidden },
+        scale_of_four,
+        rms_epsilon,
+        &.{ 4, 4, 4 },
+    );
+    try expectEqual(@as(u64, 2), cache.written);
+
+    // A second cache, refused three times: a value visible past the window names no key this token
+    // reads, so the window of row 0 alone hides every key; `+inf` is not finite either; and an
+    // out-of-order position answers `PositionOutOfOrder`, the guard ahead of the mask's own.
+    var other_memory: [18]f32 = @splat(@as(f32, @bitCast(@as(u32, 0xDEAD_BEEF))));
+    var other: Cache = try Cache.from_slice(&other_memory, &small_shape, 2);
+    var other_before: [other_memory.len * 4]u8 = undefined;
+    @memcpy(&other_before, std.mem.asBytes(&other_memory));
+
+    try expectError(Error.AllKeysMasked, step(
+        &b,
+        &small_shape,
+        &mixer,
+        &other,
+        small_rope,
+        0,
+        &.{ hidden, visible },
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    ));
+    try expectError(Error.AllKeysMasked, step(
+        &b,
+        &small_shape,
+        &mixer,
+        &other,
+        small_rope,
+        0,
+        &.{ std.math.inf(f32), hidden },
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    ));
+    try expectError(Error.PositionOutOfOrder, step(
+        &b,
+        &small_shape,
+        &mixer,
+        &other,
+        small_rope,
+        1,
+        &.{ hidden, hidden },
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    ));
+    try expectEqual(@as(u64, 0), other.written);
+    try expectEqualSlices(u8, &other_before, std.mem.asBytes(&other_memory));
+
+    // A third cache, stepped twice: the token's own row hidden while a row below it is visible is a
+    // step, not a refusal.
+    var third_memory: [18]f32 = @splat(@as(f32, @bitCast(@as(u32, 0xDEAD_BEEF))));
+    var third: Cache = try Cache.from_slice(&third_memory, &small_shape, 2);
+    try step(
+        &b,
+        &small_shape,
+        &mixer,
+        &third,
+        small_rope,
+        0,
+        &.{ visible, hidden },
+        scale_of_four,
+        rms_epsilon,
+        &token,
+    );
+    try step(
+        &b,
+        &small_shape,
+        &mixer,
+        &third,
+        small_rope,
+        1,
+        &.{ hidden, visible },
+        scale_of_four,
+        rms_epsilon,
+        &.{ 4, 4, 4 },
+    );
+    try expectEqual(@as(u64, 2), third.written);
 }

@@ -33,6 +33,14 @@ pub const AttentionError = error{
     AllKeysMasked,
 };
 
+/// Whether `mask` hides every key it names: its largest value is not finite, the case `attention`
+/// answers `AllKeysMasked` for. A `mask` of no value names no key to attend, which is hidden too.
+pub fn every_key_hidden(mask: []const f32) bool {
+    var top: f32 = -std.math.inf(f32); // the largest mask value; a hidden row is -inf
+    for (mask) |value| top = @max(top, value);
+    return !std.math.isFinite(top); // every key hidden, or one value +inf
+}
+
 /// One query token's gated dense attention over `mask.len` cached keys, bit for bit the
 /// reference's. `q` is `query_heads` head vectors of `head_elements` elements, `gate` the same
 /// shape as `q`, and `out` is written with one value per element of `q`. `k` and `v` are
@@ -63,9 +71,7 @@ pub fn attention(
     const keys: u64 = @intCast(mask.len); // the cached key rows this token reads
     if (keys == 0) return error.NoCachedKeys; // with no key the sum below is 0 and its assert fires
     if (@as(u64, scores.len) < keys) return error.ScratchTooSmall; // one score slot per key
-    var mask_top: f32 = -std.math.inf(f32); // the largest mask value; a hidden row is -inf
-    for (mask) |value| mask_top = @max(mask_top, value);
-    if (!std.math.isFinite(mask_top)) return error.AllKeysMasked; // every key hidden, or one +inf
+    if (every_key_hidden(mask)) return error.AllKeysMasked; // every key hidden, or one +inf
 
     assert(@as(u64, q.len) % elements == 0); // `q` is whole head vectors
     const query_heads: u64 = @divTrunc(@as(u64, q.len), elements); // 24 for the recorded case
