@@ -3155,7 +3155,7 @@ before this runs, and T-147 adds more after it.
 - Every gate passes.
 
 ## T-146: A session: the whole model for one token at the next position
-status: in-progress
+status: done
 
 Milestone M4. Gather every piece of per-sequence state into one struct the caller owns: the
 DeltaNet conv and recurrent state of the 36 DeltaNet layers, the KV cache of the 12 attention
@@ -3821,7 +3821,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145, T-141, T-142
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145, T-141, T-142, T-146
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4845,6 +4845,13 @@ comment is right. Leave it as it is.)
 >   reader of `forward_image.zig` (which holds no test block) is told by `:15` that "the command every
 >   test below runs" is used there. Delete the four aliases and `report_module`, and re-comment
 >   `forward_image.zig:15` to say what that import supplies (`reference_token`, `top_count`).
+
+### Nits from T-146 (A session: the whole model for one token at the next position)
+
+> - `src/model/session.zig:5-6`: the file's header doc says everything is "allocated once at `init`,
+>   sized for one positions". "one positions" is false for every session the CLI opens (capacity is
+>   `min(cache_positions_max, context_length)`, the whole subject of §2's capacity table) and
+>   ungrammatical. Re-word to "sized for `capacity` positions".
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
