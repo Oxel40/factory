@@ -7,7 +7,12 @@
 test {
     _ = @import("cli/dequantize.zig");
     _ = @import("cli/forward.zig");
+    _ = @import("cli/forward_fixture.zig");
+    _ = @import("cli/forward_head_test.zig");
+    _ = @import("cli/forward_image.zig");
+    _ = @import("cli/forward_ple_test.zig");
     _ = @import("cli/forward_test.zig");
+    _ = @import("cli/forward_walk_test.zig");
     _ = @import("cli/inspect.zig");
     _ = @import("cli/report.zig");
     _ = @import("cli/run.zig");
