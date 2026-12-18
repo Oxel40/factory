@@ -62,6 +62,13 @@
 # The result records which instrument measured it: `manifest` is a hash of the manifest that set
 # the thresholds and `analyzer` a hash of the analyzer's source, so history stays comparable when
 # either changes during a task.
+#
+# FITNESS_ANALYZER names an analyzer binary built from this checkout by someone the code under
+# evaluation cannot write to (the orchestrator's gate copy); without it the analyzer is built into
+# $FACTORY_STATE/analyzer. FITNESS_STRICT=1 (the orchestrator's gate runs) fails a gate that has no
+# value: a check that could not run on the factory host is a missing measurement, not a pass (the
+# model path moved on 2026-12-13, and three days of real-model gates passed as null). Mutation
+# gates are exempt where mutation does not apply (no base). Elsewhere a null passes, as before.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -80,6 +87,11 @@ forward_timeout_s=${FITNESS_FORWARD_TIMEOUT_S:-600}
 die() { printf 'fitness: %s\n' "$*" >&2; exit 2; }
 
 build_analyzer() {
+	if [ -n "${FITNESS_ANALYZER:-}" ]; then
+		[ -x "$FITNESS_ANALYZER" ] || die "FITNESS_ANALYZER is not an executable: $FITNESS_ANALYZER"
+		printf '%s\n' "$FITNESS_ANALYZER"
+		return 0
+	fi
 	local prefix=$state/analyzer
 	mkdir -p "$prefix"
 	(cd "$here/analyzer" && ZIG_LOCAL_CACHE_DIR=$prefix/cache zig build --prefix "$prefix" >&2) ||
@@ -278,7 +290,13 @@ citations_bad() {
 		printf 'null'
 		return 0
 	fi
-	bad=$("$here/citations.sh" "$project" "$strata_dir" 2>/dev/null)
+	# Inside $(citations_bad), `set -e` is off: a crashed checker would count 0 bad citations.
+	if ! bad=$("$here/citations.sh" "$project" "$strata_dir" 2>"$work/citations.err"); then
+		printf '### Citations: fitness/citations.sh failed\n\n```\n%s\n```\n' \
+			"$(tail -n 5 "$work/citations.err")" >"$work/citations.md"
+		printf 'null'
+		return 0
+	fi
 	if [ -n "$bad" ]; then
 		{
 			printf '### Citations that point at no code (advisory)\n\n'
@@ -299,7 +317,12 @@ symbols_bad() {
 		printf 'null'
 		return 0
 	fi
-	bad=$("$here/symbols.sh" "$project" "$strata_dir" 2>/dev/null)
+	if ! bad=$("$here/symbols.sh" "$project" "$strata_dir" 2>"$work/symbols.err"); then
+		printf '### Symbols: fitness/symbols.sh failed\n\n```\n%s\n```\n' \
+			"$(tail -n 5 "$work/symbols.err")" >"$work/symbols.md"
+		printf 'null'
+		return 0
+	fi
 	if [ -n "$bad" ]; then
 		{
 			printf '### Cited names that exist nowhere\n\n'
@@ -441,7 +464,7 @@ main() {
 	if [ -n "${FITNESS_MUTATION_BASE:-}" ] && [ "$test_ok" -eq 1 ]; then
 		mutation_ok=1
 		if ! "$here/mutate.sh" "$project" "$work/mutation" "$FITNESS_MUTATION_BASE" \
-			>/dev/null 2>"$work/mutation.err"; then
+			>/dev/null 2>"$work/mutation.err" </dev/null; then
 			# A run that cannot finish must fail a gate: its null metrics would pass them all.
 			mutation_ok=0
 			printf '{}\n' >"$work/mutation.json"
@@ -521,6 +544,7 @@ main() {
 		--rawfile build_log "$work/build.log" --rawfile test_log "$work/test.log" \
 		--rawfile fmt_log "$work/fmt.log" --arg root "$project/" \
 		--argjson tail "$log_tail_lines" \
+		--argjson strict "$([ "${FITNESS_STRICT:-}" = 1 ] && echo true || echo false)" \
 		-f "$here/evaluate.jq" >"$out.json"
 
 	{ jq -r -f "$here/markdown.jq" "$out.json" &&

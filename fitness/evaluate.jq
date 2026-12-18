@@ -11,14 +11,15 @@
 # `path:line: text` per public declaration under src/ with no doc comment), $test_releasesafe_ok
 # (1, 0, or null when the Debug tests failed), $doc_lines_deleted (null without a base) with
 # $doc_deleted (one `path: N` per file), $forward[0] (the four forward_* metrics, null where
-# `app forward --check` cannot run), and the two hashes.
+# `app forward --check` cannot run), the two hashes, and $strict (true in the orchestrator's gate
+# runs: a gate whose value is missing fails, except a mutation gate where mutation does not apply).
 
 def tail_lines($text): $text | split("\n") | .[-$tail:] | join("\n");
 def rel: ltrimstr($root);
 
-def check($op; $value; $threshold; $before):
+def check($op; $value; $threshold; $before; $required):
   if $op == "track" then true
-  elif $value == null then true
+  elif $value == null then ($required | not)
   elif $op == "<=" then $value <= $threshold
   elif $op == ">=" then $value >= $threshold
   elif $op == "==" then $value == $threshold
@@ -93,12 +94,16 @@ def offenders($metric; $threshold):
   pub_undocumented: ($pub_undocumented | split("\n") | map(select(. != "")) | length)
 } + $forward[0] + ($mutation[0]
   | {mutants_generated, mutants_planted, mutants_killed, mutants_survived, mutants_equivalent,
-     mutants_invalid, mutants_skipped_lines, mutation_score}
+     mutants_invalid, mutants_skipped_lines, mutants_unrun, mutation_score}
   | with_entries(select(.value != null)))) as $metrics
 | [$manifest[0].functions[] | . as $f
     | ($metrics[$f.metric]) as $value
     | ($previous // {} | .[$f.metric]) as $before
-    | check($f.op; $value; $f.threshold; $before) as $pass
+    # A gate with no value passed whatever it measures. In strict runs only a mutation gate may be
+    # empty, and only where mutation does not apply ($mutation_ok null: no base).
+    | ($strict and $f.gate and ($f.null_ok != true)
+        and (($f.metric | test("^(mutants_|mutation_)")) and $mutation_ok == null | not)) as $required
+    | check($f.op; $value; $f.threshold; $before; $required) as $pass
     | {
         id: $f.id, metric: $f.metric, op: $f.op, threshold: $f.threshold, gate: $f.gate,
         value: $value, previous: $before, pass: $pass,
@@ -107,7 +112,10 @@ def offenders($metric; $threshold):
         vacuous: ((($f.metric | IN("mutants_survived", "mutation_score"))
           and $metrics.mutants_planted == 0)
           or (($f.op | IN("no_increase", "no_decrease")) and $value != null and $before == null)),
-        offenders: (if $pass then [] else offenders($f.metric; $f.threshold) end)
+        offenders: (if $pass then []
+          elif $value == null then ["no value: the check did not run, or `\($f.metric)` is not a " +
+            "metric run.sh or the analyzer reports"]
+          else offenders($f.metric; $f.threshold) end)
       }
   ] as $results
 | {

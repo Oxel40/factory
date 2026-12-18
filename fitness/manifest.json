@@ -472,6 +472,14 @@
       "gate": false
     },
     {
+      "id": "mutants-unrun",
+      "description": "Mutants of `mutants_generated` that the run did not reach in its budget (MUTATION_BUDGET_S, MUTANTS_MAX). Since 2026-12-18 they run in an order shuffled by the revision under test, so each round reaches a different sample and no file is always left out: in file order, T-105 ran the same first 69 of 121 in all three rounds. Tracked, not gated, as for `mutants_generated`.",
+      "kind": ["atomic", "triggered", "dynamic", "automated"],
+      "metric": "mutants_unrun",
+      "op": "track",
+      "gate": false
+    },
+    {
       "id": "size",
       "description": "Lines of Zig source. Advisory trend, not a target.",
       "kind": ["holistic", "continual", "static", "automated"],

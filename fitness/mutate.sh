@@ -17,8 +17,15 @@
 # tests must notice. A mutant that does not compile is `invalid` and counts for nothing. Writes <out-prefix>.json and <out-prefix>.md, prints the
 # markdown, and exits 0 when it could run (whatever survived), 2 when it could not. At most
 # MUTANTS_MAX mutants run, and none starts after MUTATION_BUDGET_S seconds; the rest are reported
-# as not run. MUTANTS_OFFSET=N skips the first N, so a second pass under a command's time limit
-# runs the mutants the first one did not reach: the report names the offset to pass next.
+# as not run (`mutants_unrun`). MUTANTS_OFFSET=N skips the first N, so a second pass under a
+# command's time limit runs the mutants the first one did not reach: the report names the offset to
+# pass next. The mutants run in an order shuffled by MUTATION_SEED (default: the project's HEAD
+# commit), the same for every pass over one revision. In file order, a run cut off by its budget
+# skipped the same last files in every round: T-105's three rounds each ran 69 of 121, the first
+# 69, and T-137's ran 108 of 300.
+#
+# A build that is killed (status 137: the memory cap) or that runs out of disk tells nothing about
+# the tests, so it counts as `invalid`, like a mutant that does not compile, and not as a kill.
 #
 # A surviving mutant is either a missing test or an equivalent mutant (one no test can tell apart
 # from the original). An equivalent one is claimed in tests/equivalent_mutants.jsonl, one JSON
@@ -45,6 +52,11 @@ export GIT_OPTIONAL_LOCKS=0 # Read-only: never refresh the index of a worktree u
 die() { printf 'mutate: %s\n' "$*" >&2; exit 2; }
 
 build_analyzer() {
+	if [ -n "${FITNESS_ANALYZER:-}" ]; then
+		[ -x "$FITNESS_ANALYZER" ] || die "FITNESS_ANALYZER is not an executable: $FITNESS_ANALYZER"
+		printf '%s\n' "$FITNESS_ANALYZER"
+		return 0
+	fi
 	local prefix=$state/analyzer
 	mkdir -p "$prefix"
 	(cd "$here/analyzer" && ZIG_LOCAL_CACHE_DIR=$prefix/cache zig build --prefix "$prefix" >&2) ||
@@ -74,7 +86,8 @@ changed_files() {
 		(cd "$project" && find src tests -name '*.zig' -type f 2>/dev/null | sort)
 	else
 		{
-			git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'src/*.zig' 'tests/*.zig'
+			git -C "$project" diff --no-renames --name-only --diff-filter=AM "$base" -- 'src/*.zig' \
+				'tests/*.zig'
 			untracked 'src/*.zig' 'tests/*.zig'
 		} | sort -u
 	fi
@@ -102,10 +115,11 @@ changed_goldens() {
 	[ -n "$base" ] && [ ${#named[@]} -eq 0 ] || return 0
 	local test_file name
 	{
-		git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'tests/golden/*.bin'
+		git -C "$project" diff --no-renames --name-only --diff-filter=AM "$base" -- \
+			'tests/golden/*.bin'
 		untracked 'tests/golden/*.bin'
 		{
-			git -C "$project" diff --name-only --diff-filter=AM "$base" -- 'tests/*.zig'
+			git -C "$project" diff --no-renames --name-only --diff-filter=AM "$base" -- 'tests/*.zig'
 			untracked 'tests/*.zig'
 		} | while IFS= read -r test_file; do
 			[ -f "$project/$test_file" ] || continue
@@ -194,7 +208,7 @@ run_mutant() {
 	file=$(jq -r '.file' <<<"$mutant")
 	apply_mutant "$mutant"
 	(cd "$tree" && timeout "$mutant_timeout_s" zig build test ${mutation_jobs:+-j"$mutation_jobs"}) \
-		>"$work/mutant.log" 2>&1 || status=$?
+		>"$work/mutant.log" 2>&1 </dev/null || status=$?
 	cp "$project/$file" "$tree/$file"
 	prune_cache
 	if [ "$status" -eq 0 ]; then
@@ -203,6 +217,8 @@ run_mutant() {
 		printf 'killed' # A test that hangs on a mutant has told it apart.
 	elif grep -qE '\.zig:[0-9]+:[0-9]+: error:' "$work/mutant.log"; then
 		printf 'invalid'
+	elif [ "$status" -eq 137 ] || grep -q 'No space left on device' "$work/mutant.log"; then
+		printf 'invalid' # The build was killed or the disk is full: no test said anything.
 	else
 		printf 'killed'
 	fi
@@ -220,6 +236,15 @@ equivalents() {
 			and (.reason | length) > 0)
 		then . else error("not a claim") end' ||
 		die "tests/equivalent_mutants.jsonl: every line must be {file, operator, original, mutated, reason}"
+}
+
+# shuffled: stdin's lines in the order of MUTATION_SEED, or of the project's HEAD commit. The
+# random source is a keystream of the seed, so the order is the same on every pass.
+shuffled() {
+	local seed=${MUTATION_SEED:-}
+	[ -n "$seed" ] || seed=$(git -C "$project" rev-parse HEAD 2>/dev/null || echo none)
+	shuf --random-source=<(openssl enc -aes-256-ctr -pass "pass:$seed" -nosalt -pbkdf2 \
+		</dev/zero 2>/dev/null)
 }
 
 named_json() {
@@ -270,13 +295,15 @@ main() {
 	local total
 	total=$(wc -l <"$work/mutants.jsonl")
 	[ "$mutants_offset" -le "$total" ] || die "MUTANTS_OFFSET=$mutants_offset is past the $total mutants"
-	tail -n +"$((mutants_offset + 1))" "$work/mutants.jsonl" | head -n "$mutants_max" >"$work/selected.jsonl"
+	# awk reads to the end: `head` closing the pipe early fails it under pipefail past MUTANTS_MAX.
+	shuffled <"$work/mutants.jsonl" | awk -v first="$((mutants_offset + 1))" \
+		-v last="$((mutants_offset + mutants_max))" 'NR >= first && NR <= last' >"$work/selected.jsonl"
 
 	local mutant result
 	: >"$work/results.jsonl"
 	while IFS= read -r mutant; do
 		[ $((SECONDS - started)) -lt "$mutation_budget_s" ] || break
-		result=$(run_mutant "$mutant")
+		result=$(run_mutant "$mutant" </dev/null)
 		jq -c --arg result "$result" '. + {result: $result}' <<<"$mutant" >>"$work/results.jsonl"
 	done <"$work/selected.jsonl"
 
@@ -299,6 +326,7 @@ main() {
 			mutants_generated: $total,
 			mutants_offset: $offset,
 			mutants_truncated: ($offset > 0 or $total > $offset + length),
+			mutants_unrun: ($total - length),
 			mutants_planted: ($valid | length),
 			mutants_killed: ($valid | map(select(.result == "killed")) | length),
 			mutants_survived: ($valid | map(select(.result == "survived")) | length),
