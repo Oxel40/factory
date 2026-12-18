@@ -3176,6 +3176,53 @@ starts a new sequence. `app forward` runs through it.
   state.
 - `app forward --check` on the real model prints the same output as before. Paste it.
 
+## T-160: Q8 activation quantizers: no panic on tiny or non-finite blocks
+status: todo
+
+From the 2026-12-18 review. `src/quant/q8_0.zig` and `src/quant/q8_k.zig` quantize activations,
+which are data, not invariants. A block whose largest magnitude is about 1e-38 makes a subnormal
+`scale`, so `1.0 / scale` is +inf and `@intFromFloat(@round(value * reciprocal))` panics
+("integer part of floating point value out of bounds"); in Q8_K the same block fails the
+assertion in `nearest_int`. A NaN or an infinity in the input does the same: NaN never wins the
+`amax` comparison, and `NaN * reciprocal` reaches `@intFromFloat`. In ReleaseFast both are
+undefined behaviour. ggml's reference (`quantize_row_q8_0_ref`, `quantize_row_q8_K_ref`) takes
+the `d == 0` path only for an exact zero, and casts garbage otherwise.
+
+Do what ggml means, and never assert on a data value:
+- A block whose scale does not survive its storage (Q8_0 stores an f16: below its smallest
+  subnormal the stored scale is 0), or whose reciprocal is not finite, is stored as scale 0 and
+  all-zero quants, exactly as an all-zero block is.
+- A non-finite input value is an error the quantizer returns (`error.NonFiniteActivation`), and
+  its callers return it, so a NaN that reaches a matvec stops the forward pass with a message,
+  not a panic.
+- Every quant stays within ±127 by construction (clamp after rounding, as ggml's `MIN(127, ...)`
+  for Q8_K), so the assertion that remains is about the code, not the input.
+
+### Acceptance
+- Tests for each format: a block of 1e-38 values, a block of f32 subnormals, a block with one NaN,
+  one +inf and one -inf element. The tiny blocks give scale 0 and zero quants; the non-finite
+  ones return the error, in Debug and in ReleaseSafe.
+- The goldens under `tests/golden/quant/` and every existing test pass unchanged.
+- `app forward --check` on the real model prints the same output as before. Paste it.
+
+## T-161: The attention mixer refuses a step before it changes the cache
+status: todo
+
+From the 2026-12-18 review. `step` in `src/model/attention.zig` writes the token's key and value
+row into the cache and increments `cache.written` before it calls `ops_attention.attention`,
+which can fail (`error.AllKeysMasked` for a mask that hides every key). A failed step leaves the
+cache one row ahead of the session, and a retry of the same position then fails with
+`PositionOutOfOrder`. T-146's session promises that a refused token keeps its state.
+
+Check everything that can refuse first (position, mask, capacity), and change the cache only once
+nothing can fail; or write the row and advance `written` only after the attention succeeded.
+
+### Acceptance
+- A test: a step whose mask hides every key returns the error, and afterwards `cache.written` and
+  every byte of the cache equal what they were before the call; the same position then steps
+  successfully with a valid mask.
+- The existing attention tests and goldens pass unchanged.
+
 ## T-147: `app forward --check` over a whole prompt, position by position
 status: todo
 
@@ -3196,6 +3243,24 @@ only, so that a run fits a command's time limit.
   with the numbers.
 - The reader refuses a reference whose token list and checkpoint files disagree, naming the file.
 - Tests on synthetic captures of two and three positions.
+
+## T-162: Attention reads the value cache row by row
+status: todo
+
+From the 2026-12-18 review. In `src/ops/attention.zig` `attention`, the value-weighted sum loops
+over the head's elements outside and the cache rows inside, reading
+`v[kv_base + row * elements + element]`: a stride of one row (1 KiB) per load, and every row is
+read again for each of the 256 elements. At the 120k-key context the roadmap aims for, that is
+about 30 million cache-line loads per head per token, where one pass over the rows suffices.
+
+Swap the loops: rows outside, and inside accumulate `weights[row] * v_row[element]` into the
+head's output elements, then apply the gate. This is ggml's order (`ggml_vec_mad_f32`). Each
+element's sum still adds the rows in ascending order, so every result is bit-identical.
+
+### Acceptance
+- Every golden under `tests/golden/ops/` and every test pass without regenerating anything.
+- A measured time per call before and after for one head over 4,096 and 32,768 keys, in
+  ReleaseFast, pasted in the report.
 
 ## T-148: The tokenizer's vocabulary, and ids back to text
 status: todo
@@ -3354,6 +3419,61 @@ states when that happens). Ends at EOF.
   conversation. Paste the output with each turn's fed and generated token counts.
 - Unit tests on the synthetic model image: the fed suffix of a second turn, and the reset path.
 
+## T-163: `app forward` names what it failed on
+status: todo
+
+From the 2026-12-18 review. Outside the capture reader's own refusals (`forward: <file>: <error>`),
+an error in `src/cli/forward.zig` (a missing model shard, a tensor the binder cannot bind, a shape
+it refuses) propagates out of `main`: the process prints only Zig's `error: FileNotFound` and a
+return trace (none in ReleaseFast), with no path or tensor name. The binder keeps a trace that
+names the tensor it failed on (`Binder.trace`).
+
+Catch these in the forward command and print one line to stderr, `forward: <what it was doing>:
+<path or tensor>: <error>`, then exit 1, as `inspect` does for its own errors.
+
+### Acceptance
+- Tests through the CLI's own entry point: a missing model path and a model image with one tensor
+  missing each print a line that names the path or the tensor, and exit 1.
+- On the real model, `app forward --check` prints the same output as before. Paste it.
+
+## T-164: GGUF: refuse duplicates, overlapping tensors and foreign shards
+status: todo
+
+From the 2026-12-18 review. The parser accepts files that ggml's `gguf.cpp` and llama.cpp's loader
+refuse: a metadata key that appears twice, a tensor name that appears twice (in one file or across
+the shards; lookups take the first), and tensors whose data overlap or leave gaps (ggml requires
+each tensor's offset to equal the padded end of the one before it). `src/gguf/model_files.zig`
+never reads `split.no` or `split.tensors.count`, so a stale or foreign second shard loads
+silently; one of its tests even builds a name duplicated across shards.
+
+Refuse each case with an error that names the key, the tensor or the shard, in `src/gguf/file.zig`
+(within one file) and `src/gguf/model_files.zig` (across shards: shard `i` has `split.no == i`, the
+same `split.count`, and the tensor counts sum to `split.tensors.count`).
+
+### Acceptance
+- A test per refusal, on files built with the GGUF test builder; the test that duplicates a name
+  across shards now expects the refusal.
+- `app inspect` on the real model still matches `fitness/holistic/inspect.expected`.
+
+## T-165: K-quant dot products decode their scales once per block
+status: todo
+
+From the 2026-12-18 review, measured single-threaded in ReleaseFast on 2560x2560: Q4_K 0.45 GB/s
+(1.27 ns per element), IQ3_S 0.97 GB/s, Q8_0 14.8 GB/s. In `src/ops/vec_dot_k_quants.zig`
+`block_lanes`, every one of a block's 256 elements calls `k_quants.scale_min` (which unpacks the
+12 packed scale bytes) and `k_code`/`q6_code` (with divisions and remainders). ggml's generic
+`ggml_vec_dot_q4_K_q8_K_generic` unpacks the 8 scale and min pairs once per block and walks each
+32-element sub-block with its scale in hand.
+
+Do the same for every K-quant dot: scales once per block, codes per sub-block, and the per-element
+asserts moved to per-block bounds where they prove the same thing. Keep the lane order (`index %
+8`), so every result is bit-identical.
+
+### Acceptance
+- Every golden and test passes unchanged.
+- GB/s before and after for each K-quant format, measured as above, pasted in the report: Q4_K at
+  least 2x faster.
+
 ## T-143: One owner for the golden framing walk
 status: todo
 
@@ -3374,6 +3494,26 @@ decides), so that an op's test asks for its sections by name and never sums thei
 - Running `tests/golden/gen/run.sh` reproduces every golden file byte for byte; no `.bin`
   changes.
 - The test count does not drop, and every gate passes.
+
+## T-166: DeltaNet test fixtures with gates the model can have
+status: todo
+
+From the 2026-12-18 review. The DeltaNet tests in `src/model/delta_net.zig` build their fixture
+with `a = {1, 2, 3}`, while `src/ops/delta_net_gates.zig` documents `a` as always negative (so the
+decay gate `g` is at most 0). With positive `a`, the second-token test pins a state that grows
+without bound (values such as 1534694), and its expected numbers are what this code produced, not
+what the model can produce. The walk fixtures in `src/cli/forward_test.zig` use all-zero
+hyper-connection tensors, so the residual passes through every block unchanged and a broken mix
+would not show.
+
+Use negative `a` (and `dt_bias` values like the model's), derive each expected value from the
+formula in the test's comment rather than from a run, and give the walk fixtures hyper-connection
+weights that change the residual. Add an assertion in the gate op that `g <= 0` for the inputs the
+model can produce, or document why it cannot hold.
+
+### Acceptance
+- No test expects a value above 1e3 in a DeltaNet state.
+- A mutant that drops the hyper-connection mix in the walk is killed by a test.
 
 ## T-117: Comments in `src/quant/`, part 1: fewer, and cite functions, not lines
 status: todo
