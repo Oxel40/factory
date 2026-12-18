@@ -2054,11 +2054,13 @@ test "the command's walk frees everything it allocated when one of those allocat
 }
 
 /// Test helper: the PLE group of a config that declares one head of one n-gram order. Of the whole
-/// `Config`, `model_ple.shape` reads only this head count: it prices one gathered row of `ple_dim`
-/// values per head, and `model_testing.tiny_ple` holds the widths those rows go between.
+/// `Config`, `model_ple.shape` reads this head count -- it prices one gathered row of `ple_dim`
+/// values per head -- and the n-gram size, the columns of conv history between two taps.
+/// `model_testing.tiny_ple` holds the widths those rows go between.
 const ple_one_head: model_config.Config = blk: {
     var config: model_config.Config = std.mem.zeroes(model_config.Config);
     config.ple.head_count = 1; // units: heads the run prices a gathered row for
+    config.ple.ngram_size = 2; // units: ids in the window, and the dilation of the conv
     break :blk config;
 };
 

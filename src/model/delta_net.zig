@@ -273,7 +273,7 @@ fn convolve(b: *Buffers, s: *const Shape, mixer: *const weights.Delta_net) !void
     assert(@as(u64, b.conv_state.len) == s.conv_state_elements); // and the history the taps read
     assert(s.conv_taps <= std.math.maxInt(u32)); // the tap count reaches the op's `u32`
     const taps: u32 = @intCast(s.conv_taps);
-    try ops_conv1d.conv1d(b.conv_out, b.conv_state, b.qkv, b.conv_kernel, taps);
+    try ops_conv1d.conv1d(b.conv_out, b.conv_state, b.qkv, b.conv_kernel, taps, 1);
     for (b.conv_out) |*value| value.* = silu(value.*); // `ggml_silu` over the conv output
     assert(@as(u64, b.conv_out.len) == s.conv_columns); // postcondition: one value per channel
 }

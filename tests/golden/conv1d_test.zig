@@ -359,7 +359,7 @@ test "the op writes every output the two cases record, bit for bit" {
         fill(section(number, 16 + window_bytes, kernel_bytes), &kernel_values);
         split(&window, &state, &token);
         var made: [channel_count]f32 = @splat(unwritten);
-        try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps));
+        try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps), 1);
         // Every one of the 128 slots written: the record holds no word with the unwritten bits, so
         // a slot the op left alone would show up in the count below instead of matching by luck.
         var moved: u64 = 0;
@@ -383,7 +383,7 @@ test "the state the op leaves is every channel's window without its oldest colum
         fill(section(number, 16 + window_bytes, kernel_bytes), &kernel_values);
         split(&window, &state, &token);
         var made: [channel_count]f32 = @splat(unwritten);
-        try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps));
+        try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps), 1);
         var kept: u64 = 0;
         for (0..channel_count) |channel| {
             for (0..state_columns) |column| {
@@ -424,7 +424,7 @@ test "a state read one column late answers nothing the record holds" {
         token[channel] = window[channel * taps + 3];
     }
     var made: [channel_count]f32 = @splat(unwritten);
-    try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps));
+    try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps), 1);
     var agreed: u64 = 0;
     for (0..channel_count) |channel| {
         if (recorded(1, channel) == @as(u32, @bitCast(made[channel]))) agreed += 1;
@@ -449,7 +449,7 @@ test "a kernel row read in the other tap order answers nothing the record holds"
             kernel_values[channel * taps + tap] = value(rows, channel * taps + (taps - 1 - tap));
         }
         var made: [channel_count]f32 = @splat(unwritten);
-        try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps));
+        try ops.conv1d(made[0..], state[0..], token[0..], kernel_values[0..], @intCast(taps), 1);
         var agreed: u64 = 0;
         for (0..channel_count) |channel| {
             if (recorded(number, channel) == @as(u32, @bitCast(made[channel]))) agreed += 1;

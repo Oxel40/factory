@@ -178,6 +178,7 @@ fn layer_run(
 pub const Ple_run = struct {
     run: model_ple.Run,
     memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
+    history: model_ple.History = .{}, // the tokens walked so far, this sequence's own
 };
 
 /// The run of f32 values one block's PLE injection writes, allocated and carved. Its two
@@ -572,7 +573,8 @@ pub fn print_tokens_model(
         runs.residuals.given,
     );
     @memcpy(runs.residuals.residual, runs.residuals.given); // block 0 reads the input line's row
-    if (runs.ple) |*stage| try gather_ple(&config, &bound, reference_token, &stage.run.buffers);
+    if (runs.ple) |*stage|
+        try gather_ple(&config, &bound, reference_token, &stage.history, &stage.run.buffers);
     const ple_stage: ?*model_ple.Run = if (runs.ple) |*stage| &stage.run else null;
 
     // The blocks in the order the model declares them, each over the residual the one before it
@@ -678,7 +680,8 @@ pub fn check_model(
 
     // The PLE rows of the one token the capture holds, hashed from that id and gathered into the
     // stage's own buffer for the injecting block; no PLE head means no stage and no gather.
-    if (runs.ple) |*stage| try gather_ple(&config, &bound, token, &stage.run.buffers);
+    if (runs.ple) |*stage|
+        try gather_ple(&config, &bound, token, &stage.history, &stage.run.buffers);
     const ple_stage: ?*model_ple.Run = if (runs.ple) |*stage| &stage.run else null;
 
     try walk_and_report(
@@ -779,16 +782,19 @@ const Walk = struct {
 
 /// The PLE table rows the token's n-gram hashes select, gathered into the stage's buffer: the row
 /// list is `llm_graph_input_ple::set_input` of `src/models/qwen4exp.cpp` and the gather is
-/// build_inp_ple of that file. That fills a whole batch at once; this walk takes one token.
+/// build_inp_ple of that file. That fills a whole batch at once; this walk takes one token. The
+/// stage's `history` holds the tokens this walk stepped before `token`, and `row_indices` steps it
+/// past `token`: a token is never one of its own predecessors.
 fn gather_ple(
     config: *const model_config.Config,
     bound: *const model_weights.Model,
     token: u64,
+    history: *model_ple.History,
     buffers: *model_ple.Buffers,
 ) !void {
     var rows: [model_config.ple_head_count_max]u32 = undefined; // the cap `validate` bounds by
     const heads: []u32 = rows[0..config.ple.head_count]; // one row per head, and no more
-    try model_ple.row_indices(config, token, heads);
+    try model_ple.row_indices(config, token, history, heads);
     try model_ple.gather(bound.per_layer_token_embd.?, heads, buffers.emb);
 }
 

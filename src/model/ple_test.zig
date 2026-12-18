@@ -12,6 +12,7 @@ const gguf_model_files = @import("../gguf/model_files.zig");
 const model_config = @import("config.zig");
 const model_ple = @import("ple.zig");
 const model_weights = @import("weights.zig");
+const ops_conv1d = @import("../ops/conv1d.zig");
 
 const expect = std.testing.expect;
 const expectApproxEqAbs = std.testing.expectApproxEqAbs;
@@ -92,6 +93,40 @@ const ple_config: model_config.Config = blk: {
 /// and head 1 takes `481 % 11 + 20`, which is 28.
 const token: u64 = 7;
 const want_rows = [_]u32{ 5, 28 };
+
+/// The same table hashed through a window of three ids: one head per n-gram order, so the walk's
+/// second predecessor enters the hash at the sequence's third token. `eos_token_id` stands for
+/// every slot the sequence does not reach, and for every slot behind an EOS.
+const walk_config: model_config.Config = blk: {
+    var c: model_config.Config = std.mem.zeroes(model_config.Config);
+    c.ple.ngram_size = 3;
+    c.ple.heads_per_ngram = 1;
+    c.ple.head_count = 2; // `(ngram_size - 1) * heads_per_ngram`, as `config_rules` derives it
+    c.ple.conv_kernel = 3;
+    c.ple.eos_token_id = 100;
+    c.ple.embedding_length_per_layer_input = 2;
+    c.ple.layers = 0;
+    c.ple.layer_multipliers[0] = 3;
+    c.ple.layer_multipliers[1] = 5;
+    c.ple.layer_multipliers[2] = 7;
+    c.ple.head_offsets[1] = 20;
+    c.ple.head_vocab_sizes[0] = 7;
+    c.ple.head_vocab_sizes[1] = 11;
+    break :blk c;
+};
+
+/// One sequence walked six tokens long, and the rows the reference's hash answers at each position:
+/// the order-2 head first, then the order-3 head. Past the third token the window holds the two
+/// tokens before it and nothing older.
+const walked_tokens = [_]u32{ 7, 11, 13, 101, 103, 107 };
+const walked_rows = [_][2]u32{
+    .{ 5, 23 }, // (7 *% 3) ^ (100 *% 5) ^ (100 *% 7)
+    .{ 2, 29 }, // (11 *% 3) ^ (7 *% 5), and the third slot still reads the EOS id
+    .{ 2, 20 }, // the window is full: 13, 11, 7
+    .{ 2, 25 },
+    .{ 1, 28 },
+    .{ 1, 20 }, // 107, 103, 101: the tokens before the sequence's first three are gone
+};
 
 /// The table: 30 rows of two values. Only the two rows the lookup names hold a value, so a gather
 /// that reads the row above or below the one it is told reads zeros instead.
@@ -194,16 +229,97 @@ fn make_run(memory: []f32) !model_ple.Run {
 
 test "one token with nothing before it reads the EOS window and one row per head" {
     var rows: [ple_config.ple.head_count]u32 = undefined;
-    try model_ple.row_indices(&ple_config, token, &rows);
+    var history: model_ple.History = .{}; // nothing stepped: the window this token hashes is empty
+    try model_ple.row_indices(&ple_config, token, &history, &rows);
     // `(7 *% 3) ^ (100 *% 5)`, reduced into each head's own range.
     try expectEqualSlices(u32, &want_rows, &rows);
 }
 
 test "a token past the reference's int32 row list is refused, and its last row is not" {
     var rows: [ple_config.ple.head_count]u32 = undefined;
-    try model_ple.row_indices(&ple_config, std.math.maxInt(u32), &rows); // the highest accepted id
+    var history: model_ple.History = .{};
+    const last_u32: u64 = std.math.maxInt(u32); // the highest id the reference's list holds
+    try model_ple.row_indices(&ple_config, last_u32, &history, &rows);
     const past_u32: u64 = 4_294_967_296; // one past it
-    try expectError(error.TokenOutOfRange, model_ple.row_indices(&ple_config, past_u32, &rows));
+    const refused = model_ple.row_indices(&ple_config, past_u32, &history, &rows);
+    try expectError(error.TokenOutOfRange, refused);
+}
+
+test "an appended token is a predecessor of the next one, oldest first" {
+    var history: model_ple.History = .{};
+    try expectEqual(@as(u64, 0), history.window().len); // a sequence that has stepped nothing
+    history.push(7);
+    try expectEqualSlices(u32, &[_]u32{7}, history.window());
+    history.push(11);
+    try expectEqualSlices(u32, &[_]u32{ 7, 11 }, history.window()); // walked order, newest last
+    try expectEqual(@as(u64, 2), history.written);
+    try expect(history.window().len < history.ids.len); // the ring has room left
+}
+
+test "a full ring drops the oldest token from every later window" {
+    var history: model_ple.History = .{};
+    const slots: u64 = history.ids.len; // the widest window any n-gram addresses
+    for (0..slots) |stepped| history.push(@intCast(1 + stepped)); // tokens 1 to `slots`
+    try expectEqual(slots, history.written); // exactly full, and one token past it stays that wide
+    history.push(8);
+    try expectEqual(slots, history.written);
+    try expectEqual(@as(u32, 2), history.window()[0]); // token 1 left every later n-gram
+    try expectEqual(@as(u32, 8), history.window()[slots - 1]); // newest is the token just stepped
+    history.push(9);
+    try expectEqual(@as(u32, 3), history.window()[0]); // and 2 followed it one token later
+}
+
+test "reset starts a sequence whose window holds nothing of the one before it" {
+    var history: model_ple.History = .{};
+    history.push(7);
+    history.push(11);
+    history.reset(); // the ids stay in the ring, unread
+    try expectEqual(@as(u64, 0), history.window().len);
+    try expectEqual(@as(u32, 7), history.ids[0]);
+    history.push(13);
+    try expectEqualSlices(u32, &[_]u32{13}, history.window()); // hashed with nothing in front of it
+}
+
+test "the n-gram rows of a walked sequence, at positions 0, 1, 2 and 5" {
+    var history: model_ple.History = .{};
+    var rows: [2]u32 = undefined;
+    for (walked_tokens, 0..) |stepped, position| {
+        try model_ple.row_indices(&walk_config, stepped, &history, &rows);
+        try expectEqualSlices(u32, &walked_rows[position], &rows); // the window steps with the walk
+    }
+    // The same token hashed after a reset answers its first-position pair again, not the pair the
+    // walk had reached: a reset window holds neither the tokens before it nor the ones behind it.
+    history.reset();
+    try model_ple.row_indices(&walk_config, walked_tokens[0], &history, &rows);
+    try expectEqualSlices(u32, &walked_rows[0], &rows);
+    try expect(!std.mem.eql(u32, &walked_rows[5], &rows));
+}
+
+test "an EOS predecessor cuts the window behind it, and the token's own EOS does not" {
+    var history: model_ple.History = .{};
+    var rows: [2]u32 = undefined;
+
+    // The token itself is the EOS id: its own slot keeps it and its two predecessors stay in the
+    // hash, so this is not the pair a window of nothing answers.
+    history.push(11);
+    history.push(13);
+    try model_ple.row_indices(&walk_config, walk_config.ple.eos_token_id, &history, &rows);
+    try expectEqualSlices(u32, &[_]u32{ 1, 22 }, &rows);
+
+    // The newest predecessor is the EOS id: the older slot reads the EOS id too, which is the pair
+    // the very first token of a sequence answers.
+    history.reset();
+    history.push(13);
+    history.push(100);
+    try model_ple.row_indices(&walk_config, 7, &history, &rows);
+    try expectEqualSlices(u32, &walked_rows[0], &rows);
+
+    // The older predecessor is the EOS id and the newest is a real token: only the older slot cuts.
+    history.reset();
+    history.push(100);
+    history.push(13);
+    try model_ple.row_indices(&walk_config, 7, &history, &rows);
+    try expectEqualSlices(u32, &[_]u32{ 0, 27 }, &rows);
 }
 
 test "the gather puts each head's row at its own stride, and a row off the table is refused" {
@@ -241,9 +357,12 @@ test "the shape prices one PLE stage: its parts, the gather and the row scratch"
     try expectEqual(@as(u64, 4), ple_shape.row_elements); // both projections read the gather
     try expect(ple_shape.row_elements >= ple_shape.embd); // one row covers one stream's row
     // The 15 views `Buffers` declares, in `parts_of`'s order: 4 gathered; key, query, normed_key,
-    // normed, gated, conv, gamma and out at hc_dim 8 each; value at embd 4; conv_state at 8
-    // taps-less-one; the kernel at 24; two values per stream; and one projection row.
-    try expectEqual(@as(u64, 120), ple_shape.total_elements);
+    // normed, gated, conv, gamma and out at hc_dim 8 each; value at embd 4; conv_state at the 8
+    // elements times 2 taps-less-one times 2 of dilation; the kernel at 24; two values per stream;
+    // and one projection row.
+    try expectEqual(@as(u64, 136), ple_shape.total_elements);
+    try expectEqual(@as(u64, 2), ple_shape.dilation); // the config's `ple_ngram_size`
+    try expectEqual(@as(u64, 32), ple_shape.conv_state_elements); // 8 elements, 4 columns each
 
     var memory: [ple_shape.total_elements]f32 = undefined;
     const run: model_ple.Run = try make_run(&memory);
@@ -252,17 +371,27 @@ test "the shape prices one PLE stage: its parts, the gather and the row scratch"
         @as(u64, run.buffers.emb.len),
     );
     try expectEqual(@as(u64, ple_shape.kernel_elements), @as(u64, run.buffers.kernel.len));
-    try expectEqual(
-        @as(u64, ple_shape.hc_dim * (ple_shape.taps - 1)),
-        @as(u64, run.buffers.conv_state.len),
-    );
+    try expectEqual(@as(u64, ple_shape.conv_state_elements), @as(u64, run.buffers.conv_state.len));
+    for (run.buffers.conv_state) |column| {
+        try expectEqual(@as(f32, 0), column); // `memory` was undefined: this is the clear
+    }
     try expectEqual(@as(u64, ple_shape.row_elements), @as(u64, run.buffers.input_row.len));
+
+    // The same widths over a window of three ids and the same two heads: the ring grows to 6
+    // columns per element and nothing else does, so the dilation is the n-gram size and not the
+    // head count, which this config also leaves at 2.
+    const walked_stage: model_ple.Shape = model_ple.shape(&derived, &walk_config);
+    try expectEqual(@as(u64, 3), walked_stage.dilation);
+    try expectEqual(@as(u64, 2), walked_stage.heads);
+    try expectEqual(@as(u64, 48), walked_stage.conv_state_elements);
+    try expectEqual(@as(u64, 152), walked_stage.total_elements);
 }
 
 test "the injection leaves the exact stream at its hand-computed residual" {
     var memory: [ple_shape.total_elements]f32 = undefined;
     var run: model_ple.Run = try make_run(&memory);
     var wide: [8]f32 = wide_before;
+    model_ple.zero_state(&run.buffers); // the caller starts a sequence with an empty history
 
     try model_ple.gather(table_fixture, &want_rows, run.buffers.emb[0..4]);
     try model_ple.inject(&run, &mix, &wide, eps);
@@ -285,8 +414,9 @@ test "the injection leaves the exact stream at its hand-computed residual" {
     try expectEqualSlices(f32, &[_]f32{ 1, 2, 2, 4 }, run.buffers.gated[0..4]);
     try expect(run.buffers.gated[4] > 1.462 and run.buffers.gated[4] < 1.463);
 
-    // Only the newest tap has a token in front of it, and only stream 1's channels are normalized
-    // anything at all: stream 0's conv weight is zero, so its answer is `silu(0)`, exactly zero.
+    // Only the newest tap has a token in front of it -- the ring `zero_state` left is all zeros --
+    // and only stream 1's channels are normalized anything at all: stream 0's conv weight is zero,
+    // so its answer is `silu(0)`, exactly zero.
     try expectEqualSlices(f32, &[_]f32{ 0, 0, 0, 0 }, run.buffers.conv[0..4]);
     // silu of the newest tap's product, not the product itself
     try expect(run.buffers.conv[4] > 0.166 and run.buffers.conv[4] < 0.167);
@@ -305,6 +435,7 @@ test "the injection adds the gated term and the convolution in the graph's order
     var memory: [ple_shape.total_elements]f32 = undefined;
     var run: model_ple.Run = try make_run(&memory);
     var wide: [8]f32 = wide_far;
+    model_ple.zero_state(&run.buffers);
     try model_ple.gather(table_fixture, &want_rows, run.buffers.emb[0..4]);
     try model_ple.inject(&run, &mix, &wide, eps);
 
@@ -326,6 +457,7 @@ test "the injection reads the residual it is handed and leaves no element unwrit
     var memory: [ple_shape.total_elements]f32 = undefined;
     var run: model_ple.Run = try make_run(&memory);
     var wide: [8]f32 = wide_before;
+    model_ple.zero_state(&run.buffers);
     try model_ple.gather(table_fixture, &want_rows, run.buffers.emb[0..4]);
     const before: [8]f32 = wide;
     try model_ple.inject(&run, &mix, &wide, eps);
@@ -339,4 +471,80 @@ test "the injection reads the residual it is handed and leaves no element unwrit
     try expectEqual(@as(u64, 8), moved);
     // The query is the residual before the injection, not after it: the stage reads `wide` whole.
     try expectEqualSlices(f32, &[_]f32{ 0.5, 0.5, -0.5, -0.5 }, run.buffers.query[0..4]);
+}
+
+test "the conv ring holds taps minus one times dilation inputs and drops the oldest" {
+    var memory: [ple_shape.total_elements]f32 = undefined;
+    var run: model_ple.Run = try make_run(&memory);
+    model_ple.zero_state(&run.buffers);
+    const columns: u64 = (ple_shape.taps - 1) * ple_shape.dilation; // 4 inputs behind a token
+    try expectEqual(columns * ple_shape.hc_dim, @as(u64, run.buffers.conv_state.len));
+
+    // One row of taps per wide element: channels 0 and 1 read only the column 4 back, 2 and 3 the
+    // column 2 back, 4 and 5 the token itself, and 6 and 7 no tap at all. Every other tap is zero,
+    // so each answer names one column of the ring and nothing else.
+    const read_tap = [_]u64{ 0, 0, 1, 1, 2, 2, 9, 9 }; // 9 names no tap of a kernel of 3 taps
+    for (0..ple_shape.hc_dim) |element| {
+        for (0..ple_shape.taps) |tap| {
+            const one: f32 = if (read_tap[element] == tap) 1 else 0;
+            run.buffers.kernel[element * ple_shape.taps + tap] = one;
+        }
+    }
+
+    // Six tokens, each channel's input a value no other (token, channel) pair answers, so a column
+    // read one position off shows up as a number that is not in the table at all.
+    const want = [_][8]f32{
+        .{ 0, 0, 0, 0, 14, 15, 0, 0 }, // the ring is the zeros `zero_state` left
+        .{ 0, 0, 0, 0, 24, 25, 0, 0 },
+        .{ 0, 0, 12, 13, 34, 35, 0, 0 }, // the column 2 back is the first token's row
+        .{ 0, 0, 22, 23, 44, 45, 0, 0 },
+        .{ 10, 11, 32, 33, 54, 55, 0, 0 }, // and the column 4 back reaches it at the fifth token
+        .{ 20, 21, 42, 43, 64, 65, 0, 0 }, // the first token has dropped out of every tap
+    };
+    for (0..6) |stepped| {
+        for (0..ple_shape.hc_dim) |element| {
+            run.buffers.normed[element] = @floatFromInt(10 * (stepped + 1) + element);
+        }
+        try ops_conv1d.conv1d(
+            run.buffers.conv,
+            run.buffers.conv_state,
+            run.buffers.normed,
+            run.buffers.kernel,
+            ple_shape.taps,
+            @intCast(ple_shape.dilation),
+        );
+        try expectEqualSlices(f32, &want[stepped], run.buffers.conv[0..8]);
+    }
+    // The ring holds the last `columns` inputs of each channel, oldest first: the walk's first two
+    // tokens are gone from every later tap, and channel 7, which reads no tap, still carries them.
+    try expectEqualSlices(f32, &[_]f32{ 30, 40, 50, 60 }, run.buffers.conv_state[0..columns]);
+    try expectEqualSlices(
+        f32,
+        &[_]f32{ 37, 47, 57, 67 },
+        run.buffers.conv_state[7 * columns .. 8 * columns],
+    );
+}
+
+test "zero_state clears the ring, and an injection leaves its own column for the next token" {
+    var memory: [ple_shape.total_elements]f32 = undefined;
+    var run: model_ple.Run = try make_run(&memory);
+    var wide: [8]f32 = wide_before;
+    try model_ple.gather(table_fixture, &want_rows, run.buffers.emb[0..4]);
+    model_ple.zero_state(&run.buffers);
+    for (run.buffers.conv_state) |column| try expectEqual(@as(f32, 0), column);
+
+    try model_ple.inject(&run, &mix, &wide, eps);
+    const first: f32 = run.buffers.normed[4]; // stream 1's normalized input, the row the ring keeps
+    try expect(first != 0);
+    try model_ple.inject(&run, &mix, &wide, eps); // one token later, over the row the first left
+    const second: f32 = run.buffers.normed[4];
+    try expect(second != first); // the injection read the residual the injection wrote
+
+    // Channel 4's ring, oldest to newest: two columns still at the zeros `zero_state` left, because
+    // the ring rolls by one column a token, and the two newest holding each token's own input.
+    const base: u64 = 4 * (ple_shape.taps - 1) * ple_shape.dilation;
+    try expectEqual(@as(f32, 0), run.buffers.conv_state[base]); // 4 columns back
+    try expectEqual(@as(f32, 0), run.buffers.conv_state[base + 1]); // 3 columns back
+    try expectEqual(first, run.buffers.conv_state[base + 2]); // 2 columns back, the first token
+    try expectEqual(second, run.buffers.conv_state[base + 3]); // 1 column back, the second
 }

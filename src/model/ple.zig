@@ -9,12 +9,12 @@
 //! `embedding_length_per_layer_input` elements each, and no other bytes of the table. The run holds
 //! what it gathered, so a model with more than one PLE layer reads those rows once.
 //!
-//! One token, at the start of its sequence: the convolution history `build_conv_state_at` of that
-//! file prepends is `(conv_kernel - 1) * ngram_size` columns wide -- the graph's conv is dilated by
-//! `ngram_size` -- and all of them are zero for a first token. Only the newest tap then multiplies
-//! a nonzero column, and `ops_conv1d.conv1d` over `conv_kernel - 1` zero columns answers the same
-//! product, because every column those zero taps cover reads zero either way. A second token is
-//! another task: it would carry the history, dilated, in those columns.
+//! What the block carries from one token to the next is the caller's: the tokens it has stepped,
+//! which fill the n-gram window of the next one, and the `(conv_kernel - 1) * ngram_size` input
+//! columns of the convolution, which `build_conv_state_at` of that file pads with zeros at the
+//! start of a sequence and which the graph's conv reads dilated by `ngram_size`. A token at the
+//! start of its sequence has neither: every history column is zero then, and the n-gram window is
+//! the token alone.
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -49,6 +49,8 @@ pub const Shape = struct {
     heads: u64, // one row per head: `ple_n_heads`
     gathered: u64, // `head_width * heads`, the vector the two projections read
     taps: u64, // the taps of one convolution channel: `ple_conv_kernel`
+    dilation: u64, // columns of conv history between two taps: `ple_ngram_size`
+    conv_state_elements: u64, // `hc_dim * (taps - 1) * dilation`, the ring behind a token
     kernel_elements: u64, // `hc_dim * taps`, the whole conv weight dequantized
     row_elements: u64, // the widest input row a projection prices, in f32 slots
     total_elements: u64, // the caller's buffer `Buffers.from_slice` carves
@@ -68,6 +70,46 @@ pub const Error = error{
     TokenOutOfRange,
 };
 
+/// The widest window any model's n-gram can ask for. Units: tokens, the slots behind the token
+/// being hashed: `ops_ple_rows.token_rows` reads at most `ngram_size - 1` of them.
+const predecessor_slots_max: u64 = model_config.ple_ngram_size_max - 1;
+
+/// The tokens a walk has already stepped, oldest first: caller-owned state, one per sequence, reset
+/// where the DeltaNet and KV state is reset. `row_indices` hashes `window` with the token it names,
+/// and `push` steps the walk after that hash, so a token is never in its own window. A sequence
+/// shorter than the n-gram has a shorter window, and `ops_ple_rows.token_rows` reads
+/// `eos_token_id` for the slots it does not reach.
+pub const History = struct {
+    ids: [predecessor_slots_max]u32 = @splat(0), // token ids of the walk, oldest first
+    written: u64 = 0, // slots of `ids` this sequence filled, at most `ids.len`
+
+    /// Start a sequence. The ids stay in the ring, unread: `window` hands out only the slots this
+    /// sequence fills, so no predecessor of the last sequence is hashed into this one.
+    pub fn reset(self: *History) void {
+        self.written = 0;
+    }
+
+    /// Step the token just hashed. The ring holds the newest `ids.len` tokens of the walk, so a
+    /// walk longer than that drops its oldest token from every later n-gram.
+    pub fn push(self: *History, token: u32) void {
+        assert(self.written <= predecessor_slots_max); // the caller left the ring inside itself
+        if (self.written < predecessor_slots_max) {
+            self.ids[self.written] = token;
+            self.written += 1;
+        } else {
+            for (0..predecessor_slots_max - 1) |slot| self.ids[slot] = self.ids[slot + 1];
+            self.ids[predecessor_slots_max - 1] = token;
+        }
+    }
+
+    /// The predecessors of the token about to be hashed, oldest first: nothing at the start of a
+    /// sequence, and at most `predecessor_slots_max` tokens however long the walk has been.
+    pub fn window(self: *const History) []const u32 {
+        assert(self.written <= predecessor_slots_max); // the slice below stays inside `ids`
+        return self.ids[0..self.written];
+    }
+};
+
 /// The counts for the PLE shapes `weights.Binder.derived` priced and the config's PLE group read.
 /// Each guard states a relation the binder established, so it is asserted rather than answered with
 /// an error: no record `derived` returns breaks one.
@@ -77,17 +119,21 @@ pub fn shape(derived: *const weights.Derived, config: *const model_config.Config
     const hc_dim: u64 = derived.hc_dim;
     const head_width: u64 = derived.ple_dim;
     const taps: u64 = derived.ple_conv_kernel;
+    const ngram: u64 = config.ple.ngram_size;
     const heads: u64 = config.ple.head_count;
 
     assert(hc_dim == embd * streams); // `derived` priced `hc_dim` as `hc` times `n_embd`
     assert(heads > 0); // `shape` is only taken for a model that declares PLE heads
     assert(taps >= 1); // `PleConvKernelZero` refused a conv window of no taps
     assert(taps <= std.math.maxInt(u32)); // `conv_kernel` arrives as a `u32` from the file
+    assert(ngram >= 2); // `check_ple_counts` refused an n-gram of one token
+    assert(ngram <= model_config.ple_ngram_size_max); // and one wider than the op addresses
     assert(streams <= std.math.maxInt(u32)); // the norm and score ops count streams in a u32
     assert(heads <= ops_ple_rows.head_count_max); // `row_indices` hands the op this many rows
 
     const gathered: u64 = head_width * heads; // the vector both projections multiply
     const kernel_elements: u64 = hc_dim * taps; // one row of taps per wide element
+    const conv_state_elements: u64 = hc_dim * (taps - 1) * ngram; // the dilated history ring
     assert(gathered >= head_width and kernel_elements >= hc_dim); // the products did not wrap
 
     // The widest input row a projection prices: `ple_key.weight` and `ple_value.weight` both read
@@ -102,6 +148,8 @@ pub fn shape(derived: *const weights.Derived, config: *const model_config.Config
         .heads = heads,
         .gathered = gathered,
         .taps = taps,
+        .dilation = ngram,
+        .conv_state_elements = conv_state_elements,
         .kernel_elements = kernel_elements,
         .row_elements = row_elements,
         .total_elements = 0, // priced below, from the same table `from_slice` carves by
@@ -132,7 +180,7 @@ fn parts_of(s: *const Shape) [part_count]u64 {
         s.hc_dim,
         s.hc_dim,
         s.hc_dim,
-        s.hc_dim * (s.taps - 1),
+        s.conv_state_elements,
         s.hc_dim,
         s.kernel_elements,
         s.streams,
@@ -154,7 +202,7 @@ pub const Buffers = struct {
     gated: []f32, // `value` times each stream's gate, one value per wide element
     conv: []f32, // the convolution's answer, `silu` applied
     out: []f32, // `wide` as `inject` hands it to the block's mix
-    conv_state: []f32, // the columns behind this token: `taps - 1` per wide element
+    conv_state: []f32, // the inputs behind this token: `(taps - 1) * dilation` per wide element
     gamma: []f32, // one norm weight dequantized: `ple_norm_*.weight`, one value per wide element
     kernel: []f32, // `ple_conv1d.weight` dequantized: one row of taps per wide element
     scores: []f32, // the key-query score of each stream
@@ -185,7 +233,7 @@ pub const Buffers = struct {
             .gated = cursor.take(s.hc_dim),
             .conv = cursor.take(s.hc_dim),
             .out = cursor.take(s.hc_dim),
-            .conv_state = cursor.take(s.hc_dim * (s.taps - 1)),
+            .conv_state = cursor.take(s.conv_state_elements),
             .gamma = cursor.take(s.hc_dim),
             .kernel = cursor.take(s.kernel_elements),
             .scores = cursor.take(s.streams),
@@ -198,6 +246,7 @@ pub const Buffers = struct {
         }
         assert(@as(u64, b.emb.len) == s.gathered); // the gather fills one row per head
         assert(@as(u64, b.gate.len) == s.streams); // and the gate holds one value per stream
+        zero_state(&b); // a stage carved here has walked nothing, so it carries no history
         return b;
     }
 };
@@ -223,14 +272,21 @@ pub const Run = struct {
 };
 
 /// The PLE rows of `token`, one per head, in the order the reference fills its index array and the
-/// order `gather` lays the gathered rows out. `predecessors` is empty: this stage runs for one
-/// token with nothing in front of it, so `ops_ple_rows.token_rows` reads the EOS id for every
-/// window slot but its own. A token past the `int32_t` row list the reference stores is refused
-/// before the hash runs.
-pub fn row_indices(config: *const model_config.Config, token: u64, rows: []u32) !void {
+/// order `gather` lays the gathered rows out. `history` is the walk's: the window it hashes is the
+/// tokens before this one, oldest first, fewer near the start of the sequence -- `token_rows` reads
+/// the EOS id for the slots it does not reach, and for an older slot behind an EOS predecessor. The
+/// token steps the history once its rows are hashed, so a caller that takes one token per call
+/// never steps it twice. A token past the `int32_t` row list the reference stores is refused before
+/// the hash runs.
+pub fn row_indices(
+    config: *const model_config.Config,
+    token: u64,
+    history: *History,
+    rows: []u32,
+) !void {
     assert(rows.len == config.ple.head_count); // one row per head the config declares
     if (token > std.math.maxInt(u32)) return Error.TokenOutOfRange; // the op's list is `int32_t`
-    try ops_ple_rows.token_rows(rows, @intCast(token), &.{}, .{
+    try ops_ple_rows.token_rows(rows, @intCast(token), history.window(), .{
         .ngram_size = config.ple.ngram_size,
         .heads_per_ngram = config.ple.heads_per_ngram,
         .eos_token_id = config.ple.eos_token_id,
@@ -238,6 +294,7 @@ pub fn row_indices(config: *const model_config.Config, token: u64, rows: []u32) 
         .head_offsets = config.ple.head_offsets[0..config.ple.head_count],
         .head_vocab_sizes = config.ple.head_vocab_sizes[0..config.ple.head_count],
     });
+    history.push(@intCast(token)); // the token hashed is a predecessor of the next one
 }
 
 /// The gathered PLE embedding: `emb` receives row `rows[head]` of `table` at element
@@ -256,6 +313,14 @@ pub fn gather(table: Tensor, rows: []const u32, emb: []f32) !void {
         const first: u64 = @as(u64, head) * head_width; // this head's own run of elements
         try quant_dequantize.dequantize_rows(table, row, emb[first .. first + head_width]);
     }
+}
+
+/// Clear the convolution's input history, the state `inject` leaves its columns in: a sequence
+/// starts with no history. `Buffers.from_slice` calls this on the stage it carves, and the walk
+/// that starts a new sequence calls it again. Nothing else clears it: `inject` reads the ring and
+/// moves it on by one column.
+pub fn zero_state(b: *const Buffers) void {
+    @memset(b.conv_state, 0); // the zeros `build_conv_state_at` pads its window with
 }
 
 /// The injection itself, in the order `build_ple` builds it: the two projections of the gathered
@@ -309,15 +374,14 @@ pub fn inject(run: *Run, mix: *const weights.Ple_mix, wide: []f32, eps: f32) !vo
     try quant_dequantize.dequantize_rows(mix.norm_conv, 0, b.gamma);
     try ops_hyper.grouped_norm(b.normed, b.gated, b.gamma, eps, streams);
 
-    // The convolution of one token over a history of nothing. The graph sums `taps` shifted views
-    // and only its newest one reads a nonzero column, so `taps - 1` zero columns per wide element
-    // stand in for the whole `(taps - 1) * ngram_size` of dilated history. `ple_conv1d.weight` is
-    // `[taps, hc_dim]` in the file and `ggml_view_2d` of the graph reads channel `c`'s tap `k` at
-    // `c * taps + k`, which is one row of taps per wide element: what `dequantize_rows` yields and
-    // what `conv1d` reads.
+    // The convolution of one token over the history the walk left in `conv_state`: `taps` taps,
+    // each reading the column `(taps - 1 - tap) * dilation` positions behind this token, so the
+    // ring holds `(taps - 1) * dilation` inputs per wide element and the first token of a sequence
+    // reads the zeros `zero_state` left. `ple_conv1d.weight` is `[taps, hc_dim]` in the file and
+    // `ggml_view_2d` of the graph reads channel `c`'s tap `k` at `c * taps + k`, which is one row
+    // of taps per wide element: what `dequantize_rows` yields and what `conv1d` reads.
     try quant_dequantize.dequantize_rows(mix.conv, 0, b.kernel);
-    @memset(b.conv_state, 0); // no earlier token, so every history column is zero
-    try ops_conv1d.conv1d(b.conv, b.conv_state, b.normed, b.kernel, taps);
+    try ops_conv1d.conv1d(b.conv, b.conv_state, b.normed, b.kernel, taps, @intCast(s.dilation));
     for (b.conv) |*value| value.* = ops_hyper.silu(value.*); // `ggml_silu` over the conv output
 
     for (0..s.hc_dim) |element| {

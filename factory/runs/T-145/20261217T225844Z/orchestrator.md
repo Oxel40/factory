@@ -1,0 +1,4 @@
+- 22:58:56Z started T-145: PLE across tokens: the n-gram predecessors and the conv history (branch factory/T-145-20261217T225844Z, base 03059ffae7ea)
+- 00:58:43Z round 1: plan.md fails 1 document check(s): every number in the fitness-prediction block equals the base tree's (the last row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the change applied, and paste what it prints
+- 01:20:54Z round 1: fitness gates pass
+- 01:50:28Z round 1: evaluator verdict APPROVE
