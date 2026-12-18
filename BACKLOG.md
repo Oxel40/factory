@@ -3113,7 +3113,7 @@ Both are state the caller owns and resets, next to the DeltaNet and KV state.
   after. Paste both.
 
 ## T-141: Split `src/model/testing.zig`: the config fixture apart from the model-image writer
-status: in-progress
+status: done
 
 A refactoring task, with no change in behaviour. `src/model/testing.zig` is the tree's top
 refactor hotspot (874 lines, 3 tasks, complexity 127). T-133 put a second, unrelated family in
@@ -3821,7 +3821,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145, T-141
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4808,6 +4808,28 @@ comment is right. Leave it as it is.)
 >   and T-148 is exactly the task that reuses one stage. Reword to what the tree does: the carve is the
 >   only clear, and a walk that reuses a stage between sequences must call `zero_state` (and
 >   `History.reset`) itself; or delete the clause.
+
+### Nits from T-141 (Split `src/model/testing.zig`: the config fixture apart from the model-image writer)
+
+> - `src/model/image_writer.zig:21` — `const Array_elements = model_testing.Array_elements;` is dead:
+>   nothing in the file names it (`grep -c "Array_elements" src/model/image_writer.zig` → 1, the alias
+>   line itself), and deleting the line leaves `zig build test` at exit 0 with the tests run (my plant
+>   5). §4 asked for five aliases; four are used, this one is not — delete it.
+> - `src/model/image_writer.zig:97` — `for (row.dims) |dimension| elements *= dimension;` is pinned for
+>   dimensions 0-2 but not for `dims[3]`: my plant `row.dims[0..2]` fails at comptime (paired assert at
+>   line 99) while `row.dims[0..3]` passes the whole suite, exit 0, because every `Image_row` in the
+>   tree has `dims[3] == 1` — pre-existing at the base: `git grep -Fn 'dims = .{' a09188c -- src tests |
+>   grep -Fv ', 1, 1 }'` lists exactly six rows (`src/cli/forward_test.zig:1219,1234,1239` as
+>   `.{ 2, 2, 3, 1 }`, `src/model/weights_test.zig:61-63` as `.{ 8, 5, 3, 1 }` / `.{ 5, 8, 3, 1 }`) and
+>   the same six now. Instead: give one row of `probe_rows` (`src/model/image_writer.zig:190-194`) a
+>   fourth dimension > 1 — its `bytes` array, `probe_offsets` (line 214) and `probe_section_bytes`
+>   (line 217) move with it — so `dims[3]` weighs something and the `row.dims[0..3]` mutant dies.
+> - `src/model/image_writer.zig:53` — `tiny_ple`'s doc comment ends "The walk fixture below declares
+>   the head these counts stand for." There is no walk fixture below it in this file: what follows is
+>   `Image_row`, the writers, the `probe_*` fixtures and three tests; the fixture it means is
+>   `ple_one_head` in `src/cli/forward_test.zig:2060`. False at the base too (the same sentence named
+>   nothing below it in `testing.zig`), but this round put it in a file whose body it misdescribes.
+>   Name the file (`cli/forward_test.zig`'s PLE walk fixture) or drop the positional word.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
