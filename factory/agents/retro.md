@@ -17,7 +17,8 @@ product.
    "None" is fine when the run went smoothly.
 5. `## Proposals`: things only the humans can decide: new fitness functions that need new
    measurements, loosening a threshold, process or orchestrator changes, backlog tasks.
-   Write "None" if there are none. These become a GitHub issue.
+   Write "None" if there are none. The orchestrator files them in `factory/proposals/`,
+   where the humans accept or reject each one.
 
 **You may edit only:**
 

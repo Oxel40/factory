@@ -2,14 +2,32 @@
 # factory/iterate.sh: one iteration of the factory loop. Started by factory/run.sh, one process
 # per iteration, so changes pulled from main (prompts, lessons, this script) apply next time.
 #
-# Exit codes: 0 worked on a task, 3 idle (nothing to do), 75 temporary problem (retry later).
+# Exit codes: 0 worked on a task, 3 idle (nothing to do), 75 temporary problem (retry later), 76
+# Strata's engine failed (wait longer). Any other way out is a failure, which run.sh counts.
 set -euo pipefail
 # shellcheck source=factory/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+# iterate_exit: the EXIT trap. run.sh reads 3, 75 and 76 as idle, retry later and engine down,
+# and only main and engine_abort mean them (ITERATE_STATUS); a failed command that exits with one
+# of them (jq exits 3 on a compile error) is a failure, and reports 1.
+ITERATE_STATUS=''
+iterate_exit() {
+	local status=$?
+	case $status in
+	3 | 75 | 76)
+		if [ "$status" != "$ITERATE_STATUS" ]; then
+			log "a failed command exited $status, which run.sh would not count as a failure; exiting 1"
+			exit 1
+		fi
+		;;
+	esac
+	exit "$status"
+}
+
 preflight() {
 	local cmd
-	for cmd in git jq awk curl zig pi guard setsid sha256sum timeout systemd-run; do
+	for cmd in git jq awk curl zig pi guard bwrap setsid sha256sum timeout systemd-run; do
 		command -v "$cmd" >/dev/null || die "missing command: $cmd"
 	done
 	systemd-run --user --scope --quiet --collect -p MemoryMax="$AGENT_MEMORY_MAX" true ||
@@ -17,6 +35,7 @@ preflight() {
 	if online && [ ! -f "$FACTORY_DEPLOY_KEY" ]; then
 		die "no deploy key at $FACTORY_DEPLOY_KEY (run factory/setup-host.sh)"
 	fi
+	hidden_check
 	scratch_clean
 	disk_check
 	if ! strata_curl -fsS -m 10 "$STRATA_URL/models" >/dev/null; then
@@ -27,7 +46,11 @@ preflight() {
 		log "Strata still fails a one-line request; waiting ${ENGINE_SLEEP_S}s"
 		return 76
 	fi
-	build_analyzer || die "the fitness analyzer does not build"
+	build_analyzer || die "the fitness analyzer does not build or fails its tests"
+	if ! remote_reachable; then
+		log "origin is not reachable; retrying later"
+		return 75
+	fi
 }
 
 # A crash can leave a task in-progress. run.sh holds the only lock, so nothing else owns it.
@@ -878,9 +901,17 @@ task_agent() {
 	run_agent "$@" || status=$?
 	if [ "$status" -eq 0 ]; then
 		engine_recovered
-	elif engine_fault; then
+		return 0
+	fi
+	# engine_fault may probe Strata, and pause.sh unloads Strata only once nothing uses it: the probe
+	# counts as an agent, and a pause requested meanwhile is waited out first. Before this, a pause
+	# during the probe unloaded Strata under it, and the failed probe requeued the task.
+	touch "$FACTORY_STATE/agent-running"
+	pause_wait "before the engine check after the $1 of $ID"
+	if engine_fault; then
 		engine_abort "$1"
 	fi
+	rm -f "$FACTORY_STATE/agent-running"
 	return "$status"
 }
 
@@ -909,6 +940,7 @@ engine_abort() {
 		die "Strata failed under $ID $count times in a row: $cause (log: $AGENT_LOG)"
 	[ "$count" -eq 1 ] && notify "Strata engine fault" \
 		"Under the $1 of $ID: $cause. $ID is requeued; retrying in ${ENGINE_SLEEP_S}s." high
+	ITERATE_STATUS=76
 	exit 76
 }
 
@@ -1154,7 +1186,8 @@ implement_step() {
 		fi
 		# Enforce before any note: note() appends to the run journal in this worktree, and a journal
 		# line written first would be reverted as the implementer's violation and fail the round.
-		violations=$(enforce_paths "$role" "$WT" "$dir/implementer.md")
+		enforce_paths "$role" "$WT" "$dir/implementer.md" >"$FACTORY_STATE/tmp/$ID-violations"
+		violations=$(cat "$FACTORY_STATE/tmp/$ID-violations")
 		case $status in
 		0) ;;
 		2) TIMEOUTS=$((TIMEOUTS + 1)) && note "round $round: $role timed out" ;;
@@ -1249,12 +1282,15 @@ last_evaluation_items() {
 	done
 }
 
-# fitness_step ROUND: returns 0 when every gate passes. Path violations are already reverted, so
-# they do not fail the round by themselves (T-022 lost a round to one stray journal file): the
-# gates measure the reverted tree, and the evaluator is told what was reverted.
+# fitness_step ROUND: sets FITNESS_PASS to true when every gate passes. Path violations are already
+# reverted, so they do not fail the round by themselves (T-022 lost a round to one stray journal
+# file): the gates measure the reverted tree, and the evaluator is told what was reverted. Not
+# called in a condition, where `set -e` would be off for everything it runs.
+FITNESS_PASS=false
 fitness_step() {
 	local round=$1 dir=$WT/$RUN_REL/round-$1
 	local pass=0
+	FITNESS_PASS=false
 	# Pushed before anything that can stop the loop, so resume_note finds the round's work.
 	worktree_commit "$WT" "$ID: round $round (implemented)"
 	branch_push
@@ -1279,9 +1315,10 @@ fitness_step() {
 			last_evaluation_items "$round"
 		} >"$dir/feedback.md"
 		note "round $round: fitness gates failed"
-		return 1
+		return 0
 	fi
 	[ "$round" -eq 1 ] && FIRST_ROUND_PASS=true
+	FITNESS_PASS=true
 	note "round $round: fitness gates pass"
 }
 
@@ -1344,7 +1381,7 @@ builder_plan_check() {
 	first_line=$(grep -m 1 -v '^[[:space:]]*$' "$plan" || true)
 	if [[ $first_line == *NEEDS_GUIDANCE* ]]; then
 		OUTCOME=blocked REASON="the builder needs guidance" QUESTION_FILE=$plan
-		return 1
+		return 0
 	fi
 	plan_names_task "$plan" || note "round 1: the plan is not for $ID: $(plan_named_line "$plan")"
 	PLAN_PROBLEMS=$(plan_problems "$plan" | grep -c . || true)
@@ -1354,6 +1391,9 @@ builder_plan_check() {
 	return 0
 }
 
+# rounds_phase: up to ROUNDS_MAX rounds; sets OUTCOME (approved, blocked or failed), REASON and
+# QUESTION_FILE. Returns 0 either way: called in a condition, `set -e` would be off for the whole
+# task, and a failed commit or push in it would go unnoticed.
 rounds_phase() {
 	local round verdict
 	if [ "$PIPELINE" = builder ]; then
@@ -1369,13 +1409,17 @@ rounds_phase() {
 		status_update "$ID round $round/$ROUNDS_MAX: implementing"
 		implement_step "$round"
 		if [ "$round" -eq 1 ] && [ "$PIPELINE" = builder ]; then
-			builder_plan_check || return 1
+			builder_plan_check
+			[ -z "$OUTCOME" ] || return 0
 		fi
 		verdict=REVISE
 		if [ "$IMPLEMENTED" = false ]; then
 			EMPTY_ROUNDS=$((EMPTY_ROUNDS + 1))
 			empty_round_feedback "$round"
-		elif fitness_step "$round"; then
+		else
+			fitness_step "$round"
+		fi
+		if [ "$IMPLEMENTED" = true ] && [ "$FITNESS_PASS" = true ]; then
 			status_update "$ID round $round/$ROUNDS_MAX: evaluating"
 			evaluate_step "$round"
 			verdict=$VERDICT
@@ -1388,19 +1432,20 @@ rounds_phase() {
 		NEEDS_GUIDANCE)
 			OUTCOME=blocked REASON="the evaluator needs guidance"
 			QUESTION_FILE=$WT/$RUN_REL/round-$round/evaluation.md
-			return 1
+			return 0
 			;;
 		*) REVISE_ROUNDS=$((REVISE_ROUNDS + 1)) ;;
 		esac
 	done
 	OUTCOME=failed REASON="no approval after $ROUNDS_MAX rounds"
 	QUESTION_FILE=$WT/$RUN_REL/round-$ROUNDS_MAX/feedback.md
-	return 1
 }
 
 # ---------------------------------------------------------------------------------------------
 # Finishing: merge on approval, otherwise ask the owner. The retro runs either way.
 
+# finish_approved: merge an approved task. When it no longer merges, OUTCOME becomes blocked and
+# finish_unapproved asks the humans.
 finish_approved() {
 	local fitness=$WT/$RUN_REL/round-$ROUNDS/fitness.json
 	jq -c --arg task "$ID" --arg date "$(date -u +%FT%TZ)" --argjson rounds "$ROUNDS" \
@@ -1414,7 +1459,7 @@ finish_approved() {
 		g -C "$FACTORY_HOME" reset --quiet --hard HEAD
 		OUTCOME=blocked REASON="approved, but it no longer merges cleanly into main"
 		QUESTION_FILE=$WT/$RUN_REL/orchestrator.md
-		return 1
+		return 0
 	fi
 	g -C "$FACTORY_HOME" commit --quiet -m "$ID: $TITLE"
 	local commit
@@ -1519,8 +1564,11 @@ plan_prediction() {
 	[ -f "$manifest" ] && ids=$(jq -c '[.functions[].metric] as $metrics
 		| [.functions[] | select(.id as $id | $metrics | index($id) | not)
 			| {key: .id, value: .metric}] | from_entries' "$manifest" 2>/dev/null || echo '{}')
+	# Slurped, so two blocks make one object, not two lines that record_metrics' --argjson refuses
+	# (which lost the metrics row and the retro of the attempt).
 	prediction=$(awk '/^```fitness-prediction/ { on = 1; next } /^```/ { on = 0 } on' "$plan" |
-		jq -c --argjson ids "$ids" 'with_entries(select(.value | type == "number")
+		jq -s -c --argjson ids "$ids" 'map(objects) | add // empty
+			| with_entries(select(.value | type == "number")
 			| .key = ($ids[.key] // .key)
 			| select(.key | test("^(fuzz_edges|mutants_|mutation_score)") | not))' \
 			2>/dev/null || true)
@@ -1681,15 +1729,16 @@ retro_phase() {
 	FACTORY_TASK=$ID
 	status_update "Retro for $ID"
 	retro_wt=$(worktree_create "retro-$ID" "$branch")
-	if [ ! -d "$retro_wt/$RUN_REL" ]; then
-		mkdir -p "$retro_wt/$RUN_REL"
-		cp -R "$WT/$RUN_REL/." "$retro_wt/$RUN_REL/"
-	fi
+	# Always, approved or not: after a merge, main holds the journal only up to the merge, and the
+	# notes after it ("merged after", "nits added to") reached neither the retro nor main.
+	mkdir -p "$retro_wt/$RUN_REL"
+	cp -R "$WT/$RUN_REL/." "$retro_wt/$RUN_REL/"
 	record_metrics "$retro_wt/factory/metrics.jsonl"
 	worktree_commit "$retro_wt" "$ID: run journal and metrics"
 	run_agent retro "$retro_wt" "$retro_wt/$RUN_REL/retro.md" "$TIMEOUT_RETRO_S" write \
 		"$(prompt_retro "$retro_wt")" || log "retro wrote no retro.md"
-	reverted=$(enforce_retro "$retro_wt")
+	enforce_retro "$retro_wt" >"$FACTORY_STATE/tmp/$ID-retro-reverted"
+	reverted=$(cat "$FACTORY_STATE/tmp/$ID-retro-reverted")
 	if [ -n "$reverted" ]; then
 		printf '\n## Reverted by the orchestrator\n\n%s\n' "$(sed 's/^/- /' <<<"$reverted")" \
 			>>"$retro_wt/$RUN_REL/retro.md"
@@ -1701,15 +1750,57 @@ retro_phase() {
 	worktree_remove "$retro_wt"
 }
 
+# retro_publish WORKTREE BRANCH: put the retro on main. A push that fails leaves it on BRANCH for
+# retro_pending_publish, and the iteration ends with 75 (RETRO_PENDING): T-104's retro was lost to a
+# network outage on 2026-12-04, and the loop with it.
+RETRO_PENDING=false
 retro_publish() {
 	local retro_wt=$1 branch=$2
 	if online; then
-		push_main "$retro_wt" || die "could not push the retro for $ID"
+		if ! push_main "$retro_wt"; then
+			printf '%s\n' "$branch" >"$FACTORY_STATE/retro-pending"
+			log "could not push the retro for $ID; it waits on $branch for the next iteration"
+			RETRO_PENDING=true
+			return 0
+		fi
 		main_sync
 	else
 		g -C "$FACTORY_HOME" merge --ff-only --quiet "$branch"
 	fi
 	g -C "$FACTORY_HOME" branch -D "$branch" >/dev/null 2>&1 || true
+}
+
+# retro_pending_publish: publish the retro retro_publish could not push, before anything else
+# changes main. Sets RETRO_PENDING while origin cannot be reached. A retro that conflicts with main
+# is left on its branch for the humans.
+retro_pending_publish() {
+	local file=$FACTORY_STATE/retro-pending branch wt=$FACTORY_STATE/worktrees/retro-pending
+	[ -f "$file" ] || return 0
+	branch=$(cat "$file")
+	if ! g -C "$FACTORY_HOME" rev-parse --quiet --verify "refs/heads/$branch" >/dev/null; then
+		log "the pending retro's branch $branch is gone; dropping it"
+		rm -f "$file"
+		return 0
+	fi
+	worktree_remove "$wt"
+	g -C "$FACTORY_HOME" worktree add --quiet "$wt" "$branch" >&2
+	if push_main "$wt"; then
+		worktree_remove "$wt"
+		rm -f "$file"
+		main_sync
+		g -C "$FACTORY_HOME" branch -D "$branch" >/dev/null 2>&1 || true
+		log "published the pending retro from $branch"
+		return 0
+	fi
+	worktree_remove "$wt"
+	if ! remote_reachable; then
+		log "the pending retro on $branch waits for origin"
+		RETRO_PENDING=true
+		return 0
+	fi
+	rm -f "$file"
+	log "the pending retro on $branch does not rebase onto main; left on its branch"
+	notify "A retro does not merge" "Branch $branch: rebase it onto main and push by hand." high
 }
 
 # Proposals need the humans (new measurements, loosening, process changes): a file in
@@ -1783,13 +1874,15 @@ status_update() {
 
 # ---------------------------------------------------------------------------------------------
 
+# run_task ID: one task, start to retro. No phase runs in a condition: `set -e` would be off for
+# everything under it, and a failed commit, push or rebase went on unnoticed. Each phase sets
+# OUTCOME instead.
 run_task() {
 	task_start "$1"
-	if { [ "$PIPELINE" = builder ] || plan_phase; } && rounds_phase; then
-		finish_approved || finish_unapproved
-	else
-		finish_unapproved
-	fi
+	if [ "$PIPELINE" != builder ]; then plan_phase || true; fi
+	[ -n "$OUTCOME" ] || rounds_phase
+	[ "$OUTCOME" != approved ] || finish_approved
+	[ "$OUTCOME" = approved ] || finish_unapproved
 	retro_phase
 	status_update "Finished $ID ($OUTCOME). Picking the next task."
 	worktree_remove "$WT"
@@ -1802,23 +1895,41 @@ run_task() {
 main() {
 	local status=0 problems id
 	preflight || status=$?
-	[ "$status" -eq 0 ] || return "$status"
+	if [ "$status" -ne 0 ]; then
+		ITERATE_STATUS=$status
+		return "$status"
+	fi
 	main_sync
+	retro_pending_publish
+	if [ "$RETRO_PENDING" = true ]; then
+		ITERATE_STATUS=75
+		return 75
+	fi
 	reset_stale
 	process_answers
 	problems=$(backlog_check)
 	if [ -n "$problems" ]; then
 		log "BACKLOG.md is invalid: ${problems//$'\n'/; }"
 		notify "BACKLOG.md is invalid" "$problems" high
+		ITERATE_STATUS=75
 		return 75
 	fi
 	id=$(backlog_next)
 	if [ -z "$id" ]; then
 		status_update "Idle: no todo tasks in BACKLOG.md."
+		ITERATE_STATUS=3
 		return 3
 	fi
 	run_task "$id"
+	if [ "$RETRO_PENDING" = true ]; then
+		ITERATE_STATUS=75
+		return 75
+	fi
 }
 
-main "$@"
-exit $?
+# Sourced with FACTORY_SOURCE_ONLY=1 (factory/tests/), it only defines its functions.
+if [ -z "${FACTORY_SOURCE_ONLY:-}" ]; then
+	trap iterate_exit EXIT
+	main "$@"
+	exit $?
+fi

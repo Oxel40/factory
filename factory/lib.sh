@@ -128,12 +128,67 @@ scratch_clean() {
 # ---------------------------------------------------------------------------------------------
 # Git. The main clone ($FACTORY_HOME) is only ever on main and always clean between steps.
 
-g() { git -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
+# g ARGS...: git for the orchestrator. Agents and the tests a fitness run executes can write their
+# worktree's `.git` file, and pointed at a repository of their own, its config would run their
+# commands on the orchestrator's next `git add` (core.fsmonitor), `git push` (core.sshCommand) or
+# commit (hooks), outside the sandbox. So every `g -C <worktree>` checks the pointer first
+# (worktree_check), and no git run here uses hooks or an fsmonitor.
+g() {
+	if [ "${1:-}" = -C ]; then
+		# `git -C ""` is the current directory: a caller with an unset worktree variable would
+		# revert, stage or commit whatever checkout the orchestrator happens to run in.
+		[ -n "${2:-}" ] || die "git -C with an empty directory (an unset worktree variable)"
+		worktree_check "$2"
+	fi
+	git -c commit.gpgsign=false -c tag.gpgsign=false -c core.hooksPath=/dev/null \
+		-c core.fsmonitor=false "$@"
+}
 
+# worktree_check DIR: when DIR is one of the factory's worktrees, its `.git` must be the file git
+# wrote, naming DIR's own entry under the main clone's .git/worktrees/. Anything else is restored
+# and reported. Reads files only: it runs inside g.
+worktree_check() {
+	local dir=$1 admin='' entry expected
+	case $dir in "$FACTORY_STATE"/worktrees/?*) ;; *) return 0 ;; esac
+	[ -e "$dir" ] || [ -L "$dir/.git" ] || return 0
+	for entry in "$FACTORY_HOME"/.git/worktrees/*/gitdir; do
+		[ -f "$entry" ] && [ "$(cat "$entry")" = "$dir/.git" ] || continue
+		admin=${entry%/gitdir}
+		break
+	done
+	[ -n "$admin" ] || die "no worktree entry in $FACTORY_HOME/.git/worktrees names $dir"
+	expected="gitdir: $admin"
+	if [ -f "$dir/.git" ] && [ ! -L "$dir/.git" ] && [ "$(cat "$dir/.git")" = "$expected" ]; then
+		return 0
+	fi
+	log "$dir/.git was changed (not the file git wrote); restoring it"
+	notify "Worktree .git changed" "$dir/.git was rewritten by an agent or a test; restored." high
+	rm -rf "${dir:?}/.git"
+	printf '%s\n' "$expected" >"$dir/.git"
+}
+
+# main_sync: the main clone on the latest origin/main. A crash between a change to it and its commit
+# (a status line, a squash merge) leaves it dirty, and every later iteration would stop on that:
+# the changes are stashed, reported, and the stale task is reset by reset_stale.
 main_sync() {
+	if [ -n "$(g -C "$FACTORY_HOME" status --porcelain)" ]; then
+		log "the main clone is dirty; stashing it: $(g -C "$FACTORY_HOME" status --porcelain |
+			head -n 5 | paste -sd ';' -)"
+		g -C "$FACTORY_HOME" stash push --include-untracked --quiet \
+			-m "factory: dirty main clone at $(date -u +%FT%TZ)"
+		notify "Main clone was dirty" "Stashed (git stash list in $FACTORY_HOME)." high
+	fi
 	assert test -z "$(g -C "$FACTORY_HOME" status --porcelain)"
 	online || return 0
 	g -C "$FACTORY_HOME" pull --rebase --quiet origin main
+}
+
+# remote_reachable: origin answers. A network outage is not an iteration's failure: on 2026-12-04
+# one failed a retro push and then every pull, and three failed iterations in four minutes stopped
+# the loop for 8 days.
+remote_reachable() {
+	online || return 0
+	timeout 60 git -C "$FACTORY_HOME" ls-remote --quiet origin main >/dev/null 2>&1
 }
 
 # push_main DIR: push DIR's HEAD to origin/main, rebasing on concurrent human pushes.
@@ -439,14 +494,17 @@ agent_launch() {
 	local prompt=${10}
 	shift 10
 	# The builder's build phase is the implementer's work, and the implementer's guidance holds
-	# what the rounds learned about it; the builder's own contract comes first and governs.
+	# what the rounds learned about it. Only that section: the implementer's contract ("add
+	# nothing the plan does not ask for", no plan.md among its paths) is not the builder's.
 	local extra=()
-	[ "$role" = builder ] &&
-		extra=(--append-system-prompt "$FACTORY_HOME/factory/agents/implementer.md")
+	[ "$role" = builder ] && extra=(--append-system-prompt "$(guidance_file implementer)")
 	local guard_args=(--allow "$(dirname "$result")" --allow "$sessions"
 		--allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer")
 	[ "$mode" = readonly ] && guard_args=(--readonly "${guard_args[@]}")
-	# systemd-run --scope execs its command in place, so $! stays pi's process group leader.
+	local hide
+	mapfile -t hide < <(hidden_args)
+	# systemd-run --scope execs its command in place, so $! stays pi's process group leader. Fd 9 is
+	# run.sh's lock: an agent's leftover process must not hold it after the loop stops.
 	(cd "$worktree" && exec systemd-run --user --scope --quiet --collect \
 		-p MemoryMax="$AGENT_MEMORY_MAX" -p MemorySwapMax="$AGENT_SWAP_MAX" \
 		-p OOMPolicy=continue \
@@ -454,13 +512,47 @@ agent_launch() {
 		TMPDIR="$tmp" PI_SUBAGENT=1 FACTORY_STATE="$FACTORY_STATE" \
 		ZIG_GLOBAL_CACHE_DIR="$FACTORY_STATE/zig/global" \
 		ZIG_LOCAL_CACHE_DIR="$FACTORY_STATE/zig/local-${FACTORY_TASK:-adhoc}" \
-		guard "${guard_args[@]}" pi -p --session-dir "$sessions" "$@" \
+		bwrap "${hide[@]}" -- guard "${guard_args[@]}" pi -p --session-dir "$sessions" "$@" \
 		--provider "${model%%/*}" --model "${model#*/}" --tools "$tools" \
 		--append-system-prompt "$FACTORY_HOME/factory/agents/$role.md" \
 		"${extra[@]+"${extra[@]}"}" \
 		--append-system-prompt "$FACTORY_HOME/factory/lessons.md" \
-		"$prompt") >>"$log_file" 2>&1 &
+		"$prompt") >>"$log_file" 2>&1 9>&- &
 	AGENT_PID=$!
+}
+
+# hidden_args: the bubblewrap arguments, one per line, that run a command with the host's
+# credentials unreadable. guard confines writes only, and agents have the network: a readable
+# deploy key would let one push to main past every gate, and ~/.ssh, ~/.config/gh and the like
+# hold the user's own keys. Each existing AGENT_HIDDEN_PATHS entry is covered by an empty tmpfs (a
+# file by /dev/null); guard's own bubblewrap runs inside this one and sees the same.
+hidden_args() {
+	local path
+	printf '%s\n' --dev-bind / / --die-with-parent
+	for path in $AGENT_HIDDEN_PATHS; do
+		if [ -d "$path" ]; then
+			printf '%s\n' --tmpfs "$path"
+		elif [ -e "$path" ]; then
+			printf '%s\n' --ro-bind /dev/null "$path"
+		fi
+	done
+}
+
+# hidden_check: the deploy key is unreadable where agents and tests run, or the factory stops.
+hidden_check() {
+	local hide
+	mapfile -t hide < <(hidden_args)
+	bwrap "${hide[@]}" -- guard sh -c '! test -s "$1"' sh "$FACTORY_DEPLOY_KEY" ||
+		die "the sandbox can read the deploy key ($FACTORY_DEPLOY_KEY): check AGENT_HIDDEN_PATHS"
+}
+
+# guidance_file ROLE: factory/agents/ROLE.md without its Contract section, for a role that works
+# by another role's guidance (the builder by the implementer's) and must not get its contract.
+guidance_file() {
+	local out=$FACTORY_STATE/prompts/$1-guidance.md
+	sed '/<!-- contract:begin -->/,/<!-- contract:end -->/d' \
+		"$FACTORY_HOME/factory/agents/$1.md" >"$out"
+	printf '%s\n' "$out"
 }
 
 # agent_last_line: the last non-blank line of the last agent's log, for journals and retry prompts.
@@ -627,55 +719,87 @@ role_allows() {
 }
 
 # enforce_paths ROLE WORKTREE RESULT: revert disallowed changes; print them, one per line.
+#
+# Paths come NUL-separated and without rename detection: with it, a file moved from a protected
+# path into src/ is listed only under its new name, and the deletion at the old one was kept. Git
+# quotes an unusual name in a plain list, and the quoted name matched nothing to revert. The
+# pathspecs are literal, so a file named `*` reverts only itself.
 enforce_paths() {
 	local role=$1 worktree=$2 result=$3 path
 	g -C "$worktree" add -A
-	while IFS= read -r path; do
+	while IFS= read -r -d '' path; do
 		role_allows "$role" "$path" "$result" && continue
 		printf '%s\n' "$path"
-		g -C "$worktree" reset --quiet HEAD -- "$path"
+		g -C "$worktree" --literal-pathspecs reset --quiet HEAD -- "$path"
 		if g -C "$worktree" cat-file -e "HEAD:$path" 2>/dev/null; then
-			g -C "$worktree" checkout --quiet HEAD -- "$path"
+			g -C "$worktree" --literal-pathspecs checkout --quiet HEAD -- "$path"
 		else
 			rm -rf "${worktree:?}/$path"
 		fi
-	done < <(g -C "$worktree" diff --cached --name-only HEAD)
+	done < <(g -C "$worktree" diff --cached --no-renames --name-only -z HEAD)
+	assert test -z "$(paths_disallowed "$role" "$worktree" "$result")"
+}
+
+# paths_disallowed ROLE WORKTREE RESULT: the staged paths ROLE may not change, one per line; empty
+# once enforce_paths has reverted them.
+paths_disallowed() {
+	local role=$1 worktree=$2 result=$3 path
+	g -C "$worktree" add -A
+	while IFS= read -r -d '' path; do
+		role_allows "$role" "$path" "$result" || printf '%s\n' "$path"
+	done < <(g -C "$worktree" diff --cached --no-renames --name-only -z HEAD)
 }
 
 # contract_of FILE: the orchestrator-owned section of an agent prompt.
 contract_of() { sed -n '/<!-- contract:begin -->/,/<!-- contract:end -->/p' "$1"; }
 
-# enforce_contracts WORKTREE: restore any agent prompt whose contract section changed.
+# enforce_contracts WORKTREE: restore any agent prompt whose contract section changed, or that was
+# deleted. The prompts are the ones HEAD holds: a loop over the files on disk never saw a deleted
+# one, and the next agent of that role would have run without its contract.
 enforce_contracts() {
-	local worktree=$1 file
-	for file in "$worktree"/factory/agents/*.md; do
-		local rel=${file#"$worktree"/}
-		if ! diff -q <(contract_of "$file") \
+	local worktree=$1 rel
+	while IFS= read -r -d '' rel; do
+		case $rel in *.md) ;; *) continue ;; esac
+		if [ ! -f "$worktree/$rel" ] || ! diff -q <(contract_of "$worktree/$rel") \
 			<(g -C "$worktree" show "HEAD:$rel" | contract_of /dev/stdin) >/dev/null; then
 			printf '%s (contract section changed)\n' "$rel"
-			g -C "$worktree" checkout --quiet HEAD -- "$rel"
+			g -C "$worktree" --literal-pathspecs checkout --quiet HEAD -- "$rel"
 		fi
-	done
+	done < <(g -C "$worktree" ls-tree -z --name-only HEAD factory/agents/)
 }
 
 # ---------------------------------------------------------------------------------------------
 # Fitness.
 
+# The analyzer that grades a round. Agents build their own copy into $FACTORY_STATE/analyzer, which
+# they may write, so a binary or cache planted there could report what it likes; the gate's copy is
+# built here, outside every sandbox, into a directory no agent or test can write.
+GATE_ANALYZER_DIR=$FACTORY_STATE/gate/analyzer
+
+# build_analyzer: build the gate's analyzer from this checkout and run its own tests.
 build_analyzer() {
-	local prefix=$FACTORY_STATE/analyzer
-	(cd "$FACTORY_HOME/fitness/analyzer" &&
-		ZIG_LOCAL_CACHE_DIR=$prefix/cache zig build --prefix "$prefix" >&2)
+	local prefix=$GATE_ANALYZER_DIR
+	mkdir -p "$prefix"
+	(cd "$FACTORY_HOME/fitness/analyzer" && export ZIG_LOCAL_CACHE_DIR=$prefix/cache &&
+		zig build --prefix "$prefix" >&2 && zig build test >&2)
 }
 
 # run_fitness WORKTREE OUT_PREFIX [MUTATION_BASE]: sandboxed, because it runs agent-written code
-# (tests). With MUTATION_BASE, the src/ lines changed since that revision are mutation-tested.
+# (tests), with the credentials hidden as for agents. With MUTATION_BASE, the src/ lines changed
+# since that revision are mutation-tested. FITNESS_STRICT: a gate with no value fails here, where a
+# missing measurement is the host's fault or the change's, never a pass.
 run_fitness() {
-	local worktree=$1 out=$2 mutation_base=${3:-}
+	local worktree=$1 out=$2 mutation_base=${3:-} hide
 	disk_check # Its mutation pass builds once per mutant: a full disk fails it as "no result".
+	# Rebuilt here too: a pull in the middle of the iteration (the merge's main_sync) can bring a
+	# new analyzer with the fitness/run.sh that reads it.
+	build_analyzer || die "the fitness analyzer does not build or fails its tests"
 	mkdir -p "$(dirname "$out")"
+	mapfile -t hide < <(hidden_args)
 	(cd "$worktree" && env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 TMPDIR="$FACTORY_STATE/tmp" \
 		FACTORY_STATE="$FACTORY_STATE" ZIG_GLOBAL_CACHE_DIR="$FACTORY_STATE/zig/global" \
-		FITNESS_MUTATION_BASE="$mutation_base" \
-		guard --allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer" \
-		--allow "$FACTORY_STATE/tmp" "$FACTORY_HOME/fitness/run.sh" . "$out") >/dev/null
+		FITNESS_MUTATION_BASE="$mutation_base" FITNESS_STRICT=1 \
+		FITNESS_ANALYZER="$GATE_ANALYZER_DIR/bin/analyzer" \
+		bwrap "${hide[@]}" -- guard --allow "$FACTORY_STATE/zig" --allow "$FACTORY_STATE/analyzer" \
+		--allow "$FACTORY_STATE/tmp" "$FACTORY_HOME/fitness/run.sh" . "$out") >/dev/null 9>&-
 }

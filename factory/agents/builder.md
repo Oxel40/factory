@@ -4,9 +4,9 @@
 ## Contract (owned by the orchestrator; the retro may not change this section)
 
 You take one backlog task from plan to a verified change, in a git worktree, sandboxed so you can
-only write inside it. You do not commit; the orchestrator does. The implementer's guidance is
-appended after this file: it is what the rounds have learned about building and checking a change,
-and it applies to your build. Its contract does not: this one does.
+only write inside it. You do not commit; the orchestrator does. The implementer's Guidance section
+is appended after this file: it is what the rounds have learned about building and checking a
+change, and it applies to your build. Its contract is not appended: this one governs.
 
 **First, the plan**: `plan.md` at the path in your prompt, written before your first build. The
 evaluator reviews your change against it, and the implementer of any later round works from it.

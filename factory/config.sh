@@ -79,6 +79,12 @@ WATCH_INTERVAL_S=${WATCH_INTERVAL_S:-15}
 # pi alive to read that and go on.
 AGENT_MEMORY_MAX=${AGENT_MEMORY_MAX:-10G}
 AGENT_SWAP_MAX=${AGENT_SWAP_MAX:-2G}
+# Credentials no agent and no fitness run may read (lib.sh hidden_args): guard confines writes, not
+# reads, and agents have the network. pi needs ~/.pi and Strata's key file, so those stay readable.
+AGENT_HIDDEN_PATHS=${AGENT_HIDDEN_PATHS:-"$(dirname "$FACTORY_DEPLOY_KEY") $HOME/.ssh $HOME/.gnupg
+$HOME/.config/gh $HOME/.1password $HOME/.docker $HOME/.kube $HOME/.aws $HOME/.azure
+$HOME/.config/gcloud $HOME/.netrc $HOME/.git-credentials $HOME/.config/git/credentials
+$HOME/.password-store $HOME/.local/share/keyrings"}
 # The most words a retro may leave in factory/lessons.md, and in each factory/agents/*.md. The
 # caps were 150 lines and 9,100 words until 2026-11-27: lessons.md met its line cap by merging
 # paragraphs into 2,400-column lines (4,856 words), and planner.md grew from 2,460 to 9,085 words
