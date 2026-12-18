@@ -29,6 +29,9 @@ const sum_count: u32 = 16;
 const sum_elements: u32 = 16;
 /// The largest magnitude one Q8_K quant holds. Units: quants.
 const quant_max: u8 = 127;
+/// The same magnitude in the f32 a quant is rounded from, which is what the clamp below holds it
+/// to. Units: quants.
+const quant_max_f32: f32 = 127.0;
 /// The f32 `nearest_int` adds: `1.5 * 2^23`, the value whose one-ulp step is exactly 1.0.
 /// Units: none.
 const magic_bias: f32 = 12582912.0;
@@ -43,6 +46,7 @@ comptime {
     assert(scale_bytes + block_elements + sum_count * sum_bytes == block_bytes);
     assert(sums_at == quants_at + block_elements); // the sums follow the quants, with no gap
     assert(sum_count * sum_elements == block_elements); // every quant is in exactly one sum's group
+    assert(@as(f32, @floatFromInt(quant_max)) == quant_max_f32); // one number, two names
     assert(@as(u32, @bitCast(magic_bias)) & mantissa_mask == @as(u32, @bitCast(round_bias)));
     assert(@as(u32, @bitCast(magic_bias)) & 0x7F80_0000 == 0x4B00_0000); // the window ulp 1.0
 }
@@ -62,18 +66,24 @@ fn nearest_int(value: f32) i32 {
 
 /// The row `x` quantized into whole Q8_K blocks written to `blocks`: `x.len` must be a whole
 /// number of `block_elements` and `blocks.len` `block_count` times `block_bytes`, else
-/// `error.NotBlockAligned` and `error.SizeMismatch` answer before any byte is written. `x` is only
-/// read and nothing is allocated.
+/// `error.NotBlockAligned` and `error.SizeMismatch` answer before any byte is written. A value of
+/// `x` that is not finite answers `error.NonFiniteActivation`, also before a byte is written. `x`
+/// is only read and nothing is allocated.
 ///
 /// Ported from ggml-quants.c, `quantize_row_q8_K_ref`, the `from_float` of the Q8_K CPU traits. Its
 /// scale is signed: the block's largest magnitude is kept with the sign of the element it came
 /// from, the reciprocal is `-127` over that signed value, and the stored scale is the reciprocal
 /// of the reciprocal, so it is that f32 and not `amax / 127`, which is a different float. Each sum
-/// adds up the quants as they are stored, which is why the sums come after the quant loop.
+/// adds up the quants as they are stored, which is why the sums come after the quant loop. A block
+/// whose reciprocal is not finite -- no magnitude, or a magnitude so small the division overflows
+/// -- is stored as the same 292 zero bytes an all-zero block stores.
 pub fn quantize_q8_k(x: []const f32, blocks: []u8) !void {
     if (x.len % block_elements != 0) return error.NotBlockAligned; // a cut block is a wrong row
     const block_count = @divExact(x.len, block_elements);
     if (blocks.len != block_count * block_bytes) return error.SizeMismatch; // the caller's price
+    for (x) |value| {
+        if (!std.math.isFinite(value)) return error.NonFiniteActivation; // no float cast of a value
+    }
 
     for (0..block_count) |block_index| {
         const base = block_index * block_bytes;
@@ -89,17 +99,21 @@ pub fn quantize_q8_k(x: []const f32, blocks: []u8) !void {
             }
         }
 
-        if (amax == 0.0) { // ggml's own branch: a block of no magnitude is 292 zero bytes
+        const reciprocal: f32 = -quant_max_f32 / largest;
+        if (!std.math.isFinite(reciprocal)) {
+            // The scale this block stores is 1/reciprocal, so an infinite reciprocal is a block of
+            // no magnitude, or one whose magnitude is too small for -127 / largest to be a finite
+            // f32: either way, 292 zero bytes.
             @memset(blocks[base..][0..block_bytes], 0);
             continue;
         }
 
-        const reciprocal: f32 = -@as(f32, quant_max) / largest;
         var largest_quant: u8 = 0;
         for (elements, 0..) |value, index| {
-            // The block's own largest element maps to |127| and every smaller one stays inside
-            // that, so no quant needs the clamp ggml writes on the assignment's way out.
-            const quant: i8 = @intCast(nearest_int(reciprocal * value));
+            // ggml's own cap on the way to the byte, taken on the value before it is rounded: it is
+            // the magnitude the signed byte below is total over.
+            const bounded: f32 = std.math.clamp(reciprocal * value, -quant_max_f32, quant_max_f32);
+            const quant: i8 = @intCast(nearest_int(bounded));
             blocks[base + quants_at + index] = @bitCast(quant);
             const magnitude: u8 = @abs(quant);
             if (magnitude > largest_quant) largest_quant = magnitude;
@@ -360,4 +374,116 @@ test "a Q8_K input that is not a whole block, and a buffer that is not a whole r
     const stranded_filler: [block_bytes]u8 = @splat(0xFF);
     try std.testing.expectError(error.SizeMismatch, quantize_q8_k(&empty, &stranded));
     try std.testing.expectEqualSlices(u8, &stranded_filler, &stranded);
+}
+
+test "a Q8_K block of 1e-38 values writes 292 zero bytes, and the next block keeps its own" {
+    // -127 / 1e-38 is -inf, so this block's scale, 1/reciprocal, is no number at all: 292 zero
+    // bytes, and the block after it is quantized as if nothing had happened.
+    var x: [2 * block_elements]f32 = @splat(1e-38);
+    x[256] = 1e-3;
+    x[263] = 5.0;
+    x[300] = -4.0;
+    var made: [2 * block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_k(&x, &made);
+
+    const zero: [block_bytes]u8 = @splat(0);
+    try std.testing.expectEqualSlices(u8, &zero, made[0..block_bytes]);
+    const second = made[block_bytes..];
+    try std.testing.expectEqual(@as(u32, 0xBD21_4285), stored_scale_bits(second));
+    try std.testing.expectEqual(@as(i8, -127), stored_quant(second, 7));
+    try std.testing.expectEqual(@as(i16, -127), stored_sum(second, 0));
+}
+
+test "a Q8_K block of f32 subnormals writes 292 zero bytes" {
+    // 32 blocks' worth of the smallest value f32 holds: a value, not a refusal, and their
+    // reciprocal overflows, so the block is empty.
+    const smallest: f32 = @bitCast(@as(u32, 1)); // 1.4e-45
+    const x: [block_elements]f32 = @splat(smallest);
+    var made: [block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_k(&x, &made);
+    const zero: [block_bytes]u8 = @splat(0);
+    try std.testing.expectEqualSlices(u8, &zero, &made);
+}
+
+test "a Q8_K block whose reciprocal overflows writes 292 zero bytes" {
+    // -127 / -3e-37 is +inf where -127 / -4e-37 (the test below) is a finite 3.18e38: the two
+    // fixtures straddle the point where the division stops being a number.
+    const x: [block_elements]f32 = row_with(&.{.{ .index = 7, .value = -3e-37 }});
+    var made: [block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_k(&x, &made);
+    const zero: [block_bytes]u8 = @splat(0);
+    try std.testing.expectEqualSlices(u8, &zero, &made);
+}
+
+test "a Q8_K block whose scale is a subnormal f32 is quantized, reciprocal finite and all" {
+    // ggml's `quantize_row_q8_K_ref` on these two values answers the scale bits 0x00224BD2, a
+    // -127 for the -4e-37 that set it, a 64 for the 2e-37, and the two sums they belong to.
+    const x: [block_elements]f32 = row_with(&.{
+        .{ .index = 7, .value = -4e-37 },
+        .{ .index = 20, .value = 2e-37 },
+    });
+    var made: [block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_k(&x, &made);
+
+    try std.testing.expectEqual(@as(u32, 0x0022_4BD2), stored_scale_bits(&made));
+    try std.testing.expectEqual(@as(i8, -127), stored_quant(&made, 7));
+    try std.testing.expectEqual(@as(i8, 64), stored_quant(&made, 20));
+    try std.testing.expectEqual(@as(i16, -127), stored_sum(&made, 0));
+    try std.testing.expectEqual(@as(i16, 64), stored_sum(&made, 1));
+    for (0..block_elements) |index| {
+        try std.testing.expect(@abs(stored_quant(&made, @intCast(index))) <= quant_max);
+    }
+}
+
+test "a Q8_K block of the largest finite f32 keeps its scale, which an f32 can hold" {
+    // Q8_K stores an f32, so the scale -2.68e36 that Q8_0 could not store survives here: the
+    // reference answers these bytes, and the guard that zeroes a Q8_0 block does not fire.
+    const x: [block_elements]f32 = @splat(std.math.floatMax(f32));
+    var made: [block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_k(&x, &made);
+
+    try std.testing.expectEqual(@as(u32, 0xFC01_0204), stored_scale_bits(&made));
+    try std.testing.expectEqual(@as(i8, -127), stored_quant(&made, 0));
+    try std.testing.expectEqual(@as(i8, -127), stored_quant(&made, 255));
+    try std.testing.expectEqual(@as(i16, -2032), stored_sum(&made, 0));
+    try std.testing.expectEqual(@as(i16, -2032), stored_sum(&made, 15));
+}
+
+test "a NaN, an infinity and a negative infinity in a Q8_K block are refused" {
+    const filler: [block_bytes]u8 = @splat(0xFF);
+    const values = [_]f32{ std.math.nan(f32), std.math.inf(f32), -std.math.inf(f32) };
+    for (values, 0..) |value, case| {
+        const at: u32 = @intCast(case * 100); // the first, a middle and the last element
+        const x: [block_elements]f32 = row_with(&.{.{ .index = at, .value = value }});
+        var made: [block_bytes]u8 = @splat(0xFF);
+        try std.testing.expectError(error.NonFiniteActivation, quantize_q8_k(&x, &made));
+        try std.testing.expectEqualSlices(u8, &filler, &made);
+    }
+}
+
+test "a non-finite element of the second Q8_K block writes no byte of the row" {
+    // The scan is over the row: the ordinary block that comes first is not quantized either.
+    var x: [2 * block_elements]f32 = @splat(0);
+    x[0] = 5.0;
+    x[300] = -4.0;
+    x[2 * block_elements - 1] = std.math.nan(f32);
+    var made: [2 * block_bytes]u8 = @splat(0xFF);
+    try std.testing.expectError(error.NonFiniteActivation, quantize_q8_k(&x, &made));
+    const filler: [2 * block_bytes]u8 = @splat(0xFF);
+    try std.testing.expectEqualSlices(u8, &filler, &made);
+}
+
+test "a Q8_K size guard answers before the non-finite scan of the row" {
+    var short: [block_elements - 1]f32 = @splat(1.0);
+    short[0] = std.math.nan(f32);
+    var buffer: [2 * block_bytes]u8 = @splat(0xFF);
+    try std.testing.expectError(error.NotBlockAligned, quantize_q8_k(&short, &buffer));
+    const filler: [2 * block_bytes]u8 = @splat(0xFF);
+    try std.testing.expectEqualSlices(u8, &filler, &buffer);
+
+    const one: [block_elements]f32 = row_with(&.{.{ .index = 255, .value = std.math.inf(f32) }});
+    var too_small: [block_bytes - 1]u8 = @splat(0xFF);
+    try std.testing.expectError(error.SizeMismatch, quantize_q8_k(&one, &too_small));
+    const small_filler: [block_bytes - 1]u8 = @splat(0xFF);
+    try std.testing.expectEqualSlices(u8, &small_filler, &too_small);
 }

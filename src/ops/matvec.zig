@@ -65,15 +65,17 @@ fn q8_k_row_bytes(row_elements: u64) !u64 {
 
 /// The one quantization of `x` that every row of this call is dotted with: `from_float` of the
 /// format `tensor_type` dots with. `input_row` is exactly `input_row_bytes` wide and `x` exactly
-/// `row_elements` long, which is what the two quantizers below check for themselves -- their guards
-/// are the same two conditions `input_row_bytes` has already answered for, so they cannot fire.
-fn write_input(tensor_type: tensor_type_module.TensorType, x: []const f32, input_row: []u8) void {
+/// `row_elements` long, which is what the two quantizers below check for themselves -- their size
+/// guards are the same two conditions `input_row_bytes` has already answered for, so they cannot
+/// fire. A value of `x` that is not finite is their own refusal, and it writes no byte of
+/// `input_row`.
+fn write_input(tensor_type: tensor_type_module.TensorType, x: []const f32, input_row: []u8) !void {
     switch (tensor_type) {
         .f32 => quant_float.copy_f32(x, input_row), // F32's `from_float` is a copy of the f32 bits
         .f16 => quant_float.quantize_f16(x, input_row),
         .bf16 => quant_float.quantize_bf16(x, input_row),
-        .q8_0, .q2_0, .iq4_nl => quant_q8_0.quantize_q8_0(x, input_row) catch unreachable,
-        else => q8_k.quantize_q8_k(x, input_row) catch unreachable,
+        .q8_0, .q2_0, .iq4_nl => try quant_q8_0.quantize_q8_0(x, input_row),
+        else => try q8_k.quantize_q8_k(x, input_row),
     }
 }
 
@@ -105,8 +107,9 @@ fn dot_of(tensor_type: tensor_type_module.TensorType) vec_dot_k_quants.Dot {
 /// `input_row_bytes(tensor.info.tensor_type, row_elements)` bytes; only that many bytes of it are
 /// written, and nothing is allocated. A row length the size table refuses answers as the row itself
 /// (`NotBlockAligned`, `TooManyElements`), an empty row as `NotWholeRows`, a wrong `x` length as
-/// `VectorLengthMismatch`, a short `input_row` as `ScratchTooSmall`, and a run past the tensor's
-/// rows as `RowOutOfRange` -- each before `input_row` or `out` is written to.
+/// `VectorLengthMismatch`, a short `input_row` as `ScratchTooSmall`, a run past the tensor's rows
+/// as `RowOutOfRange`, and a value of `x` that is not a number as `NonFiniteActivation` -- each
+/// before `input_row` or `out` is written to.
 pub fn matvec(
     out: []f32,
     tensor: Tensor,
@@ -134,7 +137,7 @@ pub fn matvec(
     if (rows == 0) return; // nothing was asked for, so the input row is never quantized
 
     const input: []const u8 = input_row[0..@intCast(input_bytes)]; // one row of the caller's buffer
-    write_input(tensor.info.tensor_type, x, input_row[0..@intCast(input_bytes)]);
+    try write_input(tensor.info.tensor_type, x, input_row[0..@intCast(input_bytes)]);
     const dot: vec_dot_k_quants.Dot = dot_of(tensor.info.tensor_type);
     for (out, 0..) |*value, index| {
         const at: u64 = row_stride_bytes * (first_row + @as(u64, index));
@@ -501,4 +504,36 @@ test "the input row is priced by the format the dot reads, not by the weight row
         error.TooManyElements,
         input_row_bytes(.q4_k, tensor_type_module.row_elements_max + 1),
     );
+}
+
+test "a NaN in the vector of a Q8_0-arm tensor is refused as NonFiniteActivation" {
+    const tensor = tensor_of(.q8_0, 32, &quantized);
+    var x: [32]f32 = @splat(1.0);
+    x[5] = std.math.nan(f32);
+    const price: u64 = input_row_bytes(.q8_0, 32) catch unreachable;
+    var row: [40]u8 = @splat(unwritten_byte);
+    var made: [1]f32 = .{unwritten};
+    try std.testing.expectError(
+        error.NonFiniteActivation,
+        matvec(&made, tensor, 0, &x, row[0..@intCast(price)]),
+    );
+    assert(untouched(&made));
+    assert(untouched_bytes(&row)); // the quantizer that refused wrote no byte of the input row
+}
+
+test "an infinity in the vector of a Q8_K-arm tensor is refused as NonFiniteActivation" {
+    // The K-quant arms quantize the vector to Q8_K, so this is the other entry point's refusal.
+    var k_rows: [288]u8 = @splat(0x11); // two Q4_K rows of 256 elements, never read
+    const tensor = tensor_of(.q4_k, 256, &k_rows);
+    var x: [256]f32 = @splat(1.0);
+    x[200] = std.math.inf(f32);
+    const price: u64 = input_row_bytes(.q4_k, 256) catch unreachable;
+    var row: [300]u8 = @splat(unwritten_byte);
+    var made: [1]f32 = .{unwritten};
+    try std.testing.expectError(
+        error.NonFiniteActivation,
+        matvec(&made, tensor, 0, &x, row[0..@intCast(price)]),
+    );
+    assert(untouched(&made));
+    assert(untouched_bytes(&row));
 }

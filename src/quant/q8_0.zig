@@ -25,8 +25,13 @@ const block_bytes: u32 = 34;
 const scale_bytes: u32 = 2;
 /// The largest magnitude one Q8_0 quant holds. Units: quants.
 const quant_max: u8 = 127;
-/// What a block's largest magnitude is divided by to become its scale. Units: none.
+/// What a block's largest magnitude is divided by to become its scale. Units: none. It is also the
+/// magnitude every quant is held to before it is rounded, because that is the magnitude a signed
+/// byte holds.
 const scale_divisor: f32 = 127.0;
+/// The all-ones exponent of an f16, which holds an infinity or a NaN and never a scale a dot could
+/// multiply. Units: bits.
+const f16_top_exponent: u16 = 0x7C00;
 
 comptime {
     assert(block_elements == tensor_type_module.block_elements(.q8_0));
@@ -35,6 +40,11 @@ comptime {
     // loop stops at is the byte the next block starts at.
     assert(block_bytes == scale_bytes + block_elements);
     assert(@as(f32, @floatFromInt(quant_max)) == scale_divisor); // one number, two names
+    // The two stored scales the writer below zeroes a block for. The f16 of 2^-25 -- half of f16's
+    // smallest subnormal -- rounds down to 0; the f16 of 2^-24 is the smallest that survives.
+    assert(@as(u16, @bitCast(@as(f16, @floatCast(@as(f32, 0x1p-25))))) == 0);
+    assert(@as(u16, @bitCast(@as(f16, @floatCast(@as(f32, 0x1p-24))))) == 1);
+    assert(f16_top_exponent == @as(u16, @bitCast(@as(f16, @floatCast(std.math.floatMax(f32))))));
 }
 
 /// Test helper: a NaN that no quant of a block can produce, so a test can tell an element
@@ -62,17 +72,22 @@ pub fn dequantize_q8_0(blocks: []const u8, out: []f32) void {
 
 /// The row `x` quantized into whole Q8_0 blocks written to `blocks`: `x.len` must be a whole
 /// number of `block_elements` and `blocks.len` the price of that row in `block_bytes`, else
-/// `error.NotBlockAligned` and `error.SizeMismatch` answer before any byte is written. `x` is only
-/// read and nothing is allocated.
+/// `error.NotBlockAligned` and `error.SizeMismatch` answer before any byte is written. A value of
+/// `x` that is not finite answers `error.NonFiniteActivation`, also before a byte is written. `x`
+/// is only read and nothing is allocated.
 ///
 /// Ported from ggml-quants.c, `quantize_row_q8_0_ref`, the `from_float` of the Q8_0 CPU traits.
 /// Its rounding is `roundf`, so a tie goes away from zero; Q8_K's `nearest_int` sends a tie to the
-/// even neighbour, which is why the two formats do not share a rounding step. A block of no
-/// A block of no magnitude needs no branch of its own: its scale and quants are all 0.
+/// even neighbour, which is why the two formats do not share a rounding step. A block whose scale
+/// stores as an f16 of 0 or of an infinity is stored as the same 34 zero bytes an all-zero block
+/// stores: the scale is what a dot multiplies every quant by, and neither of those is one.
 pub fn quantize_q8_0(x: []const f32, blocks: []u8) !void {
     if (x.len % block_elements != 0) return error.NotBlockAligned; // a cut block is not a row
     const block_count = @divExact(x.len, block_elements);
     if (blocks.len != block_count * block_bytes) return error.SizeMismatch; // the caller's price
+    for (x) |value| {
+        if (!std.math.isFinite(value)) return error.NonFiniteActivation; // no float cast of a value
+    }
 
     for (0..block_count) |block_index| {
         const base = block_index * block_bytes;
@@ -84,22 +99,31 @@ pub fn quantize_q8_0(x: []const f32, blocks: []u8) !void {
             if (magnitude > amax) amax = magnitude;
         }
         const scale: f32 = amax / scale_divisor;
-        const reciprocal: f32 = if (scale == 0.0) 0.0 else 1.0 / scale;
-
         const stored_scale: u16 = @bitCast(@as(f16, @floatCast(scale)));
+        if (stored_scale == 0 or stored_scale & f16_top_exponent == f16_top_exponent) {
+            @memset(blocks[base..][0..block_bytes], 0);
+            continue;
+        }
+
         std.mem.writeInt(u16, blocks[base..][0..scale_bytes], stored_scale, .little);
         assert(stored_scale == std.mem.readInt(u16, blocks[base..][0..scale_bytes], .little));
 
+        // Finite: the guard above leaves a scale whose f16 is at least f16's smallest subnormal,
+        // which means a scale over 2^-25, whose reciprocal is under 2^25.
+        const reciprocal: f32 = 1.0 / scale;
         var largest_quant: u8 = 0;
         for (elements, 0..) |value, index| {
-            const quant: i8 = @intFromFloat(@round(value * reciprocal));
+            // ggml's cap on the way to the byte, taken on the value before it is rounded: it is the
+            // magnitude the signed byte below is total over.
+            const bounded: f32 = std.math.clamp(value * reciprocal, -scale_divisor, scale_divisor);
+            const quant: i8 = @intFromFloat(@round(bounded));
             blocks[base + scale_bytes + index] = @bitCast(quant);
             const magnitude: u8 = @abs(quant);
             if (magnitude > largest_quant) largest_quant = magnitude;
         }
-        // The block's own largest element is the one the scale was made from, so a block of any
-        // magnitude holds a 127 and a block of none holds nothing but zeros.
-        if (scale == 0.0) assert(largest_quant == 0) else assert(largest_quant == quant_max);
+        // The block's own largest element is the one the scale was made from, so a block that got
+        // this far holds a 127.
+        assert(largest_quant == quant_max);
     }
 }
 
@@ -328,7 +352,7 @@ test "a Q8_0 tie rounds away from zero" {
 test "the f16 scale is rounded, and the block's largest value still reaches 127" {
     // 127.5/127 is not an f16: it stores as 1.00390625, below itself, so the reciprocal is a
     // little over 127/127.5 and the largest product is a little over 127 - still 127 after
-    // rounding, which is why no quant needs a clamp on the way to the byte.
+    // rounding.
     var x: [block_elements]f32 = @splat(0);
     x[0] = 127.0;
     x[1] = -127.0;
@@ -411,4 +435,115 @@ test "a Q8_0 row of two blocks costs 68 bytes, and a short row or buffer is refu
     const zero_block: [block_bytes]u8 = @splat(0);
     try std.testing.expectEqualSlices(u8, &zero_block, mixed_made[0..block_bytes]);
     try std.testing.expectEqual(@as(i8, 127), block_quant(mixed_made[block_bytes..], 0));
+}
+
+test "a Q8_0 block of 1e-38 values stores a zero scale and zero quants" {
+    // 1e-38/127 is an f32 of 7.87e-41: its f16 stores as 0 and its reciprocal is +inf, so the block
+    // is stored as an all-zero block is, and the block after it keeps its own 34 bytes.
+    var x: [2 * block_elements]f32 = @splat(1e-38);
+    x[32 + 3] = 0.5;
+    x[32 + 10] = -0.25;
+    x[32 + 20] = 7.0;
+    x[32 + 21] = -7.0;
+    var made: [2 * block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_0(&x, &made);
+
+    const zero: [block_bytes]u8 = @splat(0);
+    try std.testing.expectEqualSlices(u8, &zero, made[0..block_bytes]);
+    try std.testing.expectEqual(@as(u16, 0x0000), block_scale(made[0..]));
+    try std.testing.expectEqual(@as(u16, 0x2B0E), block_scale(made[block_bytes..]));
+    try std.testing.expectEqual(@as(i8, 127), block_quant(made[block_bytes..], 20));
+    try std.testing.expectEqual(@as(i8, -127), block_quant(made[block_bytes..], 21));
+}
+
+test "a Q8_0 block of f32 subnormals stores a zero scale and zero quants" {
+    // The smallest value f32 holds is a value, not a refusal: 32 of them quantize to nothing.
+    const smallest: f32 = @bitCast(@as(u32, 1)); // 1.4e-45
+    const x: [block_elements]f32 = @splat(smallest);
+    var made: [block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_0(&x, &made);
+    const zero: [block_bytes]u8 = @splat(0);
+    try std.testing.expectEqualSlices(u8, &zero, &made);
+}
+
+test "a Q8_0 block whose f16 scale stores as 0 is zeroed, finite reciprocal and all" {
+    // 1e-6/127 is 7.87e-9: an f32 whose reciprocal is 1.27e8 and whose f16 is 0. ggml's reference
+    // keeps that zero scale and writes quants of 127 against it; the block is stored empty.
+    const x: [block_elements]f32 = @splat(1e-6);
+    var made: [block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_0(&x, &made);
+    const zero: [block_bytes]u8 = @splat(0);
+    try std.testing.expectEqualSlices(u8, &zero, &made);
+}
+
+test "a Q8_0 block whose f16 scale would be an infinity stores 34 zero bytes" {
+    // 3.4e38/127 is 2.68e36, an f16 of 0x7C00. ggml's reference stores that infinity as the scale
+    // and 127 as every quant; a dot would multiply every one of them by an infinity.
+    const x: [block_elements]f32 = @splat(std.math.floatMax(f32));
+    var made: [block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_0(&x, &made);
+    const zero: [block_bytes]u8 = @splat(0);
+    try std.testing.expectEqualSlices(u8, &zero, &made);
+}
+
+test "a Q8_0 block whose scale is f16's smallest subnormal is quantized" {
+    // 127 * 2^-24 is the largest magnitude whose scale, 2^-24, stores as f16 0x0001: a scale of
+    // 2^-25 stores as 0 (comptime asserts above), and this one gets the reference's bytes.
+    var x: [block_elements]f32 = @splat(0);
+    x[0] = 127.0 * 0x1p-24;
+    x[1] = -127.0 * 0x1p-25;
+    x[2] = 0x1p-30;
+    var made: [block_bytes]u8 = @splat(0xFF);
+    try quantize_q8_0(&x, &made);
+
+    const want = [_]u8{
+        0x01, 0x00, 0x7F, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    try std.testing.expectEqualSlices(u8, &want, &made);
+    try std.testing.expectEqual(@as(u16, 0x0001), block_scale(&made)); // 2^-24, the smallest f16
+    try std.testing.expectEqual(@as(i8, 127), block_quant(&made, 0)); // the magnitude itself
+    try std.testing.expectEqual(@as(i8, -64), block_quant(&made, 1)); // -63.5, away from zero
+}
+
+test "a NaN, an infinity and a negative infinity in a Q8_0 block are refused" {
+    const filler: [block_bytes]u8 = @splat(0xFF);
+    const values = [_]f32{ std.math.nan(f32), std.math.inf(f32), -std.math.inf(f32) };
+    for (values, 0..) |value, case| {
+        var x: [block_elements]f32 = @splat(0);
+        x[case * 15] = value; // the first, a middle and the last element of the block
+        var made: [block_bytes]u8 = @splat(0xFF);
+        try std.testing.expectError(error.NonFiniteActivation, quantize_q8_0(&x, &made));
+        try std.testing.expectEqualSlices(u8, &filler, &made);
+    }
+}
+
+test "a non-finite element of the second Q8_0 block writes no byte of the row" {
+    // The scan is over the row, not over the block being written: the ordinary values of the block
+    // that comes first are not quantized when a later block holds no number.
+    var x: [2 * block_elements]f32 = @splat(0);
+    x[0] = 3.0;
+    x[1] = -1.5;
+    x[block_elements + 5] = std.math.inf(f32);
+    var made: [2 * block_bytes]u8 = @splat(0xFF);
+    try std.testing.expectError(error.NonFiniteActivation, quantize_q8_0(&x, &made));
+    const filler: [2 * block_bytes]u8 = @splat(0xFF);
+    try std.testing.expectEqualSlices(u8, &filler, &made);
+}
+
+test "a Q8_0 size guard answers before the non-finite scan of the row" {
+    const filler: [2 * block_bytes]u8 = @splat(0xFF);
+    var short: [block_elements - 1]f32 = @splat(1.0);
+    short[0] = std.math.nan(f32);
+    var buffer: [2 * block_bytes]u8 = @splat(0xFF);
+    try std.testing.expectError(error.NotBlockAligned, quantize_q8_0(&short, &buffer));
+    try std.testing.expectEqualSlices(u8, &filler, &buffer);
+
+    var one: [block_elements]f32 = @splat(1.0);
+    one[block_elements - 1] = -std.math.inf(f32);
+    var too_small: [block_bytes - 1]u8 = @splat(0xFF);
+    try std.testing.expectError(error.SizeMismatch, quantize_q8_0(&one, &too_small));
+    const small_filler: [block_bytes - 1]u8 = @splat(0xFF);
+    try std.testing.expectEqualSlices(u8, &small_filler, &too_small);
 }
