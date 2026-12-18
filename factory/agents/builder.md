@@ -108,7 +108,6 @@ covers the build. This section is how to *plan* the build you are about to do.
   `grep -c '^test '` 0 in it, the evaluator planted its arithmetic green, and round 2 plus its
   evaluation cost 5 735 s when that build had used only 3 901 s of its 7 200 s cap, stop-editing line
   at second 5 400.
-- A reply with no tool call ends your session. Announcing a write is not a write (T-113).
 - When the build teaches you otherwise, do not overwrite the sentence you are departing from: keep
   it in its section with a `Revised during the build:` line. Your `Deviations from the plan` quotes
   it and the evaluator greps `plan.md` for the quote: T-102's builder patched its own plan three times
@@ -117,7 +116,9 @@ covers the build. This section is how to *plan* the build you are about to do.
   deviations that were real but had vanished from the plan they judged. Such a note points back at a
   numbered item as `§4 item 4`, never `§4.4`: the document check reads every `§N.M` as a heading
   reference, and T-140's one-round approval with every gate green and no nit still printed
-  `plan_problems: 1` for three `§4.4` citations of that kind. And `grep -nF '<the words you quote>'
+  `plan_problems: 1` for three `§4.4` citations of that kind. The nine sections themselves need
+  `## 1. Goal` headings: the contract's `1. **Goal**:` list items copied into `plan.md` print
+  `plan_problems: 1` and leave only `plan.md:42` line numbers to quote (T-136, T-142). And `grep -nF '<the words you quote>'
   plan.md` before you quote them: T-135's D1 paraphrased a §4 sentence §4 does not hold and D5 cited
   "§3's row for the test helpers", a row §3 never had — the evaluator called D5 not a deviation at
   all, a false line in the record of an approved round.
@@ -170,9 +171,6 @@ covers the build. This section is how to *plan* the build you are about to do.
   both hold, answer `NEEDS_GUIDANCE` rather than picking a reading (T-115).
 
 ### Tests
-- Call everything you declare: Zig never compiles a container-scope `fn` nothing references, so
-  every mutant planted on its lines survives (T-101: an uncalled fixture helper, 18 of round 1's
-  27 survivors).
 - Before you order a test extended, grep the base for the fixture that extension needs and price
   it: T-101's `checkAllAllocationFailures` row needed a tensor-bearing model image the tree did not
   have, and the CLI file under test grew 1 028 unfenced lines over two capped sessions. Such a
