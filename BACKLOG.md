@@ -3206,7 +3206,7 @@ Do what ggml means, and never assert on a data value:
 - `app forward --check` on the real model prints the same output as before. Paste it.
 
 ## T-161: The attention mixer refuses a step before it changes the cache
-status: in-progress
+status: done
 
 From the 2026-12-18 review. `step` in `src/model/attention.zig` writes the token's key and value
 row into the cache and increments `cache.written` before it calls `ops_attention.attention`,
@@ -3961,7 +3961,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145, T-141, T-142, T-146, T-160
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145, T-141, T-142, T-146, T-160, T-161
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -5020,6 +5020,20 @@ comment is right. Leave it as it is.)
 >   largest finite → quantized, quant 127) and `x[0] = 8_321_040.0` (scale `65_520.0` → f16 `0x7C00`
 >   → the 34 zero bytes). Those straddle the guard exactly: 65520 is the first scale that rounds to
 >   infinity.
+
+### Nits from T-161 (The attention mixer refuses a step before it changes the cache)
+
+> - `src/model/attention.zig:1685` — the third cache's comment says "the token's own row hidden
+>   while a row below it is visible is a step, not a refusal", but the step it describes holds
+>   `&.{ hidden, visible }` at position 1: the row below is hidden and the token's own row is
+>   visible — the reverse. (The own-row-hidden case is the first cache at 1629, already commented
+>   correctly.) Restate it as what this block pins: a hidden row below a visible own row is a step,
+>   which is what a guard reading `mask[0]` alone would refuse.
+> - `src/ops/attention.zig:32` — pre-existing at the base but now contradicted by the shipped
+>   predicate right below it: the `AttentionError.AllKeysMasked` doc says "Every mask value is
+>   hidden", yet the same guard refuses `{0.0, +inf}` too (new test case 5 walks `+inf` through
+>   it). Restate the condition as the predicate's: "its largest value is not finite — every value
+>   hidden, or one value `+inf`".
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
