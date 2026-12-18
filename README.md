@@ -10,21 +10,24 @@ and answer its questions.
 ## The loop
 
 ```
-BACKLOG.md ──► planner ──► implementer ──► fitness gates ──► evaluator ──► merge to main
-  (top todo)     │            ▲                │ fail            │ revise        │
-                 │            └────────────────┴─────────────────┘ (≤5 rounds)   │
-                 │ needs guidance                                                │
-                 └──────► factory/questions/ ◄── not approved ────────────────────┤
+BACKLOG.md ──► builder ──► fitness gates ──► evaluator ──► merge to main
+  (top todo)   (round 1)  ▲  │ fail             │ revise        │
+                 │        │  ▼                  ▼               │
+                 │      implementer (rounds 2-5) ◄──────────────┤
+                 │ needs guidance                               │
+                 └──────► factory/questions/ ◄── not approved ───┤
                                   │ you answer & push                             ▼
                                   └──► guidance, task re-queued        retro (always) ──► lessons,
                                                                         prompts, tighter thresholds
 ```
 
 1. **Pick**: the first `todo` task in `BACKLOG.md`. File order is priority.
-2. **Plan**: the planner writes a spec precise enough that few decisions remain. It can answer
-   `NEEDS_GUIDANCE` instead, which writes a question file and moves on to the next task.
-3. **Implement, measure, evaluate**, for at most 5 rounds. The implementer works in a git
-   worktree. The orchestrator reverts any change outside the allowed paths, then runs the
+2. **Plan and build**: round 1 is one builder session. It writes a short prose `plan.md` first,
+   then builds and checks the change. It can answer `NEEDS_GUIDANCE` instead, which writes a
+   question file and moves on to the next task. (A separate read-only planner wrote plans with
+   code appendices until 2026-11-30; it was removed on 2026-12-18.)
+3. **Implement, measure, evaluate**, for at most 5 rounds. The builder, then the implementer in
+   rounds 2+, works in a git worktree. The orchestrator reverts any change outside the allowed paths, then runs the
    fitness functions. **If a gate fails, the evaluator doesn't run.** The failing fitness
    table goes back as feedback: what can be measured is never left to the model's judgment.
    Once the gates pass, the evaluator judges the rest: plan conformance, correctness,
@@ -38,8 +41,10 @@ BACKLOG.md ──► planner ──► implementer ──► fitness gates ─�
 The orchestrator is a deterministic bash script, not an agent. Each role runs headless
 (`pi -p`) under `guard` with a scrubbed environment and writes one result file. The model
 doesn't stop on its own, so the orchestrator stops each role after its result file appears,
-when it hits a hard timeout, or (for the implementer) when its diff hasn't changed for 15
-minutes.
+when it hits a hard timeout, or when its session has been idle for 15 minutes. Agents and the
+tests a fitness run executes cannot read the host's credentials (an outer bubblewrap hides
+them), and the orchestrator's own git never trusts a worktree's `.git`. Its unit tests are
+`factory/tests/run.sh`.
 
 ## Fitness functions
 

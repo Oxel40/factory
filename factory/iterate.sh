@@ -136,11 +136,11 @@ question_answer() {
 
 ID='' TITLE='' STAMP='' RUN_REL='' WT='' BRANCH='' BASE=''
 OUTCOME='' REASON='' ROUNDS=0 QUESTION_FILE='' VERDICT=''
-SECONDS_PLANNER=0 SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0 PLANNER_ATTEMPTS=0 PLAN_PROBLEMS=null
+SECONDS_IMPLEMENTER=0 SECONDS_EVALUATOR=0 PLAN_PROBLEMS=null
 SECONDS_BUILDER=0 COMPACTIONS_BUILDER=0
-COMPACTIONS_PLANNER=0 COMPACTIONS_IMPLEMENTER=0 COMPACTIONS_EVALUATOR=0
+COMPACTIONS_IMPLEMENTER=0 COMPACTIONS_EVALUATOR=0
 FITNESS_FAIL_ROUNDS=0 REVISE_ROUNDS=0 VIOLATIONS=0 STALLS=0 TIMEOUTS=0 FIRST_ROUND_PASS=false
-IMPLEMENTED=true IMPLEMENTER_RETRIES=0 EMPTY_ROUNDS=0 APPLIED='' SKIPPED=''
+IMPLEMENTED=true IMPLEMENTER_RETRIES=0 EMPTY_ROUNDS=0
 
 # note MESSAGE: log it and keep it in the run journal, which the retro reads.
 note() {
@@ -163,8 +163,7 @@ task_start() {
 	backlog_task "$ID" >"$WT/$RUN_REL/task.md"
 	note "started $ID: $TITLE (branch $BRANCH, base ${BASE:0:12})"
 	notify "Started $ID" "$TITLE"
-	if [ "$PIPELINE" = builder ]; then status_update "Building $ID: $TITLE"
-	else status_update "Planning $ID: $TITLE"; fi
+	status_update "Building $ID: $TITLE"
 }
 
 earlier_attempts() {
@@ -176,115 +175,6 @@ earlier_attempts() {
 	done
 }
 
-# prompt_planner [RETRY]: RETRY, when set, says why the previous planner attempt failed.
-prompt_planner() {
-	local retry=${1:-} file=$FACTORY_STATE/prompts/$ID-planner.md earlier
-	earlier=$(earlier_attempts)
-	{
-		printf '# Task %s: write the implementation plan\n\nRead, in this order:\n\n' "$ID"
-		printf -- '1. `%s/task.md`: the task, as written in BACKLOG.md.\n' "$RUN_REL"
-		if [ -f "$WT/factory/runs/$ID/guidance.md" ]; then
-			printf -- '2. `factory/runs/%s/guidance.md`: answers from the human. ' "$ID"
-			printf 'They override the task text where they conflict.\n'
-		fi
-		printf -- '3. `AGENTS.md`, `docs/TIGER_STYLE.md`, `fitness/manifest.json`.\n'
-		printf -- '4. The existing code under `src/` that the task touches.\n\n'
-		[ -n "$earlier" ] && printf 'Earlier attempts at this task:\n%s\n\n' "$earlier"
-		[ -n "$retry" ] && printf '**This is a retry.** %s\n\n' "$retry"
-		printf 'Write the plan to `%s/plan.md`. It is the only file you may create.\n' "$RUN_REL"
-		if [ "$APPLY_PLAN" = 1 ]; then
-			printf 'Before the implementer starts, the orchestrator writes into the tree every '
-			printf 'appendix whose heading names a new file, or names a file and says "whole file", '
-			printf 'and applies every ```diff fence under an appendix heading with `git apply`; '
-			printf 'an appendix that does not parse or compile is held back. Paste exactly what you '
-			printf 'built.\n'
-		fi
-		printf 'Write a complete plan by the middle of your %s s, then improve it if you like. ' \
-			"$TIMEOUT_PLANNER_S"
-		printf 'Once the plan passes the document checks of your contract, you are stopped %s s ' \
-			"$DONE_GRACE_S"
-		printf 'after your last change to it. Until then you work on, and are stopped only at the '
-		printf 'timeout or when no command has returned for %s s. ' "$STALL_S"
-		printf 'At the timeout the last version written counts.\n'
-	} >"$file"
-	printf '%s\n' "$file"
-}
-
-plan_phase() {
-	local plan=$WT/$RUN_REL/plan.md kept=$WT/$RUN_REL/plan-attempt-1.md
-	local attempt status started retry='' problems=''
-	# Both attempts share one $TMPDIR: T-050's retry got an empty one and spent its time rebuilding
-	# the scratch tree and the ggml objects attempt 1 had already built and measured.
-	local AGENT_TMPDIR=$FACTORY_STATE/tmp/planner-$ID-$STAMP
-	for attempt in 1 2; do
-		started=$SECONDS
-		status=0
-		PLANNER_ATTEMPTS=$attempt
-		AGENT_NUDGE_S=$PLAN_NUDGE_S AGENT_NUDGE_FIRST_S=$PLAN_NUDGE_FIRST_S
-		AGENT_NUDGE_FN=planner_nudge
-		task_agent planner "$WT" "$plan" "$TIMEOUT_PLANNER_S" readonly "$(prompt_planner "$retry")" \
-			plan_complete || status=$?
-		AGENT_NUDGE_S='' AGENT_NUDGE_FIRST_S='' AGENT_NUDGE_FN=''
-		SECONDS_PLANNER=$((SECONDS_PLANNER + SECONDS - started - AGENT_PAUSED_S))
-		[ "$status" -eq 0 ] && ! plan_names_task "$plan" && status=$status_wrong_task
-		if [ "$status" -eq 0 ]; then
-			problems=$(plan_problems "$plan")
-			[ -z "$problems" ] && break
-			if [ "$attempt" -eq 2 ] && cmp -s "$plan" "$kept"; then
-				note "planner attempt 2 changed nothing: ${problems//$'\n'/; }"
-			else
-				note "planner attempt $attempt wrote an incomplete plan: ${problems//$'\n'/; }"
-			fi
-			# A second incomplete plan is still a plan: the implementer works around a gap.
-			[ "$attempt" -eq 2 ] && break
-			status=$status_plan_incomplete
-			# The retry revises this plan instead of starting over, and falls back to it.
-			cp "$plan" "$kept"
-		fi
-		[ "$status" -eq 2 ] && TIMEOUTS=$((TIMEOUTS + 1))
-		[ "$status" -eq 3 ] && STALLS=$((STALLS + 1))
-		if [ "$attempt" -eq 2 ] && [ -s "$kept" ]; then
-			note "planner attempt 2 failed (status $status); kept the plan of attempt 1"
-			cp "$kept" "$plan"
-			break
-		fi
-		if [ "$status" -eq "$status_wrong_task" ]; then
-			note "planner attempt $attempt planned another task: $(plan_named_line "$plan")"
-		elif [ "$status" -ne "$status_plan_incomplete" ]; then
-			note "planner attempt $attempt produced no plan (status $status: $(status_words "$status"))"
-		fi
-		retry=$(planner_retry_reason "$attempt" "$status" "$problems")
-	done
-	[ -s "$plan" ] || plan_harvest "$plan" "$AGENT_TMPDIR"
-	rm -rf "$AGENT_TMPDIR"
-	if [ ! -s "$plan" ]; then
-		OUTCOME=failed REASON="the planner produced no plan"
-		return 1
-	fi
-	if ! plan_names_task "$plan"; then
-		OUTCOME=blocked REASON="the plan is not for the task in task.md"
-		QUESTION_FILE=$plan
-		return 1
-	fi
-	local first_line
-	first_line=$(grep -m 1 -v '^[[:space:]]*$' "$plan" || true)
-	if [[ $first_line == *NEEDS_GUIDANCE* ]]; then
-		OUTCOME=blocked REASON="the planner needs guidance" QUESTION_FILE=$plan
-		return 1
-	fi
-	# The problems left in the plan the implementer gets: a trend in metrics.jsonl, not only a line
-	# in an evaluator's notes (T-053 proposal 3).
-	PLAN_PROBLEMS=$(plan_problems "$plan" | grep -c . || true)
-	worktree_commit "$WT" "$ID: plan"
-	branch_push
-}
-
-# Planner statuses of our own: the agent wrote a plan, but for a task other than task.md (T-026's
-# first attempt planned a task that exists nowhere in this repository), or one that plan_problems
-# finds incomplete.
-status_wrong_task=4
-status_plan_incomplete=5
-
 # plan_problems PLAN: what makes a plan incomplete as a document, one problem per line; empty when
 # it is whole. The tail of a plan is generated last and dies first at an output limit: T-032 lost
 # §5.2-§9, T-034 ended at an empty appendix heading, and T-036 filed its appendix under the next
@@ -293,10 +183,8 @@ status_plan_incomplete=5
 # A plan cut off at its end is reported as such, with every section it cites but never wrote on
 # one line: T-052's three separate "cites §10.N" lines read as citation typos, and its retry went
 # off to re-measure instead of writing the missing sections.
-# An appendix counts as written only under a heading whose title starts with its name: T-056's
-# attempt 1 passed while three sections cited an Appendix C that only "### 4.3 ... (Appendix C)"
-# mentioned. An appendix heading that states "(N lines" over one fenced block must hold N lines:
-# T-060 stated 61 and pasted 55, and the same mismatch cost T-049 and T-054 a round each.
+# The builder's contract allows no code appendices (the planner pipeline's, retired 2026-12-18), so
+# an Appendix heading is a problem of its own.
 plan_problems() {
 	local plan=$1 prediction known unknown first
 	first=$(grep -m 1 -v '^[[:space:]]*$' "$plan" || true)
@@ -306,20 +194,9 @@ plan_problems() {
 		function placeholder_check() {
 			if (section != "" && body > 0 && real == 0) print "placeholder section: `" section "`"
 		}
-		function appendix_check() {
-			if (appendix != "" && appendix_stated >= 0 && appendix_fences == 1 &&
-				appendix_lines != appendix_stated)
-				print appendix " states " appendix_stated " lines, but its code block has " \
-					appendix_lines
-			appendix = ""
-		}
-		/^[ \t]*```/ {
-			if (!fence && appendix != "") appendix_fences++
-			pending = ""; fence = !fence; body++; real++; next
-		}
-		fence { if (appendix != "") appendix_lines++; next }
+		/^[ \t]*```/ { pending = ""; fence = !fence; body++; real++; next }
+		fence { next }
 		/^#+[ \t]/ {
-			appendix_check()
 			level = match($0, /[^#]/) - 1
 			if (pending != "" && level <= pending_level) print "empty section: `" pending "`"
 			placeholder_check()
@@ -334,15 +211,8 @@ plan_problems() {
 			title = $0
 			sub(/^#+[ \t]+(§)?/, "", title)
 			if (match(title, /^[0-9]+(\.[0-9]+)*/)) have[substr(title, 1, RLENGTH)] = 1
-			if (match(title, /^Appendix [A-Z0-9]+/)) {
-				appendix = substr(title, 1, RLENGTH)
-				have_appendix[appendix] = 1
-				appendix_stated = -1
-				appendix_fences = 0
-				appendix_lines = 0
-				if (match(title, /\([0-9]+ lines/))
-					appendix_stated = substr(title, RSTART + 1, RLENGTH - 7) + 0
-			}
+			if (title ~ /^Appendix [A-Z0-9]+/)
+				print "a code appendix (`" $0 "`): the plan is prose, the code is in the tree"
 			next
 		}
 		/[^ \t]/ {
@@ -358,15 +228,9 @@ plan_problems() {
 				cited[substr(rest, RSTART + 2, RLENGTH - 2)] = 1
 				rest = substr(rest, RSTART + RLENGTH)
 			}
-			rest = $0
-			while (match(rest, /Appendix [A-Z0-9]+/)) {
-				cited_appendix[substr(rest, RSTART, RLENGTH)] = 1
-				rest = substr(rest, RSTART + RLENGTH)
-			}
 		}
 		END {
 			placeholder_check()
-			appendix_check()
 			if (fence) print "the plan is cut off inside a code block under `" last "`"
 			else if (pending != "") print "the plan is cut off: its last heading `" pending "` has no body"
 			for (number = 1; number <= 9; number++) {
@@ -375,15 +239,10 @@ plan_problems() {
 			for (number in cited) {
 				if (!(number in have)) print "missing §" number
 			}
-			# T-054 cited "Appendix A" eight times and never wrote it.
-			for (name in cited_appendix) {
-				if (!(name in have_appendix)) print "cites " name ", but no heading has it"
-			}
 		}' "$plan" | sort -uV | awk '
 		/^missing §/ { missing = missing (missing == "" ? "" : ", ") substr($0, 9); next }
 		{ print }
 		END { if (missing != "") print "sections that have no heading: " missing }'
-	appendix_problems "$plan"
 	if ! grep -q '^```fitness-prediction' "$plan"; then
 		printf 'no ```fitness-prediction block\n'
 		return 0
@@ -430,8 +289,8 @@ prediction_problems() {
 		if jq -e --argjson base "$base" '[to_entries[] | select(($base[.key] | type) == "number")]
 			| length >= 5 and all(.value == $base[.key])' <<<"$prediction" >/dev/null; then
 			printf 'every number in the fitness-prediction block equals the base tree'"'"'s (the last '
-			printf 'row of fitness/history.jsonl): run fitness/run.sh on your scratch copy with the '
-			printf 'change applied, and paste what it prints\n'
+			printf 'row of fitness/history.jsonl): run fitness/run.sh on your change, and paste what it '
+			printf 'prints\n'
 		fi
 		jq -r --argjson base "$base" 'to_entries[] | .key as $k | .value as $p
 			| select($k | test("^(doc_lines_deleted|mutants_|mutation_)") | not)
@@ -441,7 +300,7 @@ prediction_problems() {
 			while IFS=$'\t' read -r metric predicted actual; do
 				printf 'fitness-prediction `%s` %s is far from the base tree'"'"'s %s: ' \
 					"$metric" "$predicted" "$actual"
-				printf 'paste it from fitness/run.sh on your scratch copy with every appendix applied\n'
+				printf 'paste it from the fitness/run.sh JSON of your change\n'
 			done
 	fi
 	# The hedge sits on the block's own lines or the three above it; elsewhere in §8 a line may
@@ -453,331 +312,9 @@ prediction_problems() {
 		{ line = ($0 ~ /^[[:space:]]*\|/) ? "" : tolower($0)
 		  recent = previous2 " " previous1 " " line; previous2 = previous1; previous1 = line }
 		END { exit !found }' "$plan"; then
-		printf 'the fitness-prediction block says it is "not measured": measure it on the scratch copy '
-		printf 'with every appendix applied, and paste the numbers\n'
+		printf 'the fitness-prediction block says it is "not measured": run fitness/run.sh on your '
+		printf 'change, and paste the numbers\n'
 	fi
-}
-
-# appendix_problems PLAN: the problems of the plan's whole-file appendices, one per line. A
-# whole-file appendix is a heading `Appendix X: <path>.zig|.c|.h` over one ```zig or ```c block.
-# The planner's prompt has ordered these checks since T-064, and they kept failing unenforced:
-# - the block must parse (`zig ast-check`, or `cc -fsyntax-only` with run.sh's include paths):
-#   T-064's Appendix B had an unclosed paren and cost three rounds, T-084's held a `...`;
-# - its `//!` file header holds no line twice (T-085 pasted its header sentence twice);
-# - a §3 row `new, ~N lines` for that path is matched by at least N/2 fenced lines, and no line
-#   says "not compiled in this session": T-084 dictated 184 lines for 1,770 shipped, and the
-#   implementer timed out twice inventing the rest.
-# Measured on every plan in factory/runs/ before it went in: it flags those four and nothing else.
-appendix_problems() {
-	local plan=$1 scratch index name path language lines output kind first second
-	local -A stated=()
-	scratch=$(mktemp -d)
-	appendix_extract "$plan" "$scratch"
-	while IFS=$'\t' read -r kind first second _; do
-		[ "$kind" = new ] && stated[$first]=$second
-	done <"$scratch/index"
-	while IFS=$'\t' read -r index name path language lines; do
-		case $index in
-		new) continue ;;
-		unparsed)
-			printf 'line %s, heading `%s`, names a code file in a form the orchestrator cannot ' \
-				"$name" "$path"
-			printf 'read, so its code is not applied: write it as '
-			printf '``## Appendix X: `path/file.zig` (whole file, N lines)``\n'
-			continue
-			;;
-		said)
-			printf 'line %s says "not compiled in this session": compile what you dictate, ' "$name"
-			printf 'in the scratch tree, and paste what compiled\n'
-			continue
-			;;
-		dup)
-			printf '%s (`%s`) holds this file-header line %s times: `%s`\n' \
-				"$name" "$path" "$language" "$lines"
-			continue
-			;;
-		esac
-		if [ -n "${stated[$path]:-}" ] && [ "$lines" -lt $((stated[$path] / 2)) ]; then
-			printf '§3 says `%s` is new, ~%s lines, but %s holds %s fenced lines\n' \
-				"$path" "${stated[$path]}" "$name" "$lines"
-		fi
-		# An excerpt of an existing file need not parse on its own.
-		appendix_whole "$scratch" "$index" "$path" || continue
-		if [ "$language" = zig ]; then
-			output=$(cd "$scratch" && timeout 30 zig ast-check "$index.zig" 2>&1) ||
-				printf '%s (`%s`) does not parse: %s\n' "$name" "$path" \
-					"$(grep -m 1 'error:' <<<"$output" || head -n 1 <<<"$output")"
-			# Named path first, so plan_apply still writes the file: the cut comment is the
-			# implementer's to finish, not a reason to retype the file.
-			comment_cut "$scratch/$index.zig" "$WT/$path" | head -n 3 | while IFS=$'\t' read -r line text; do
-				printf '`%s` (%s): the comment block ending at fence line %s stops mid-sentence: ' \
-					"$path" "$name" "$line"
-				printf '`%s`\n' "$text"
-			done
-		elif [ "$language" = c ] && [ -d "$GGML_DIR" ]; then
-			# ggml.h includes the ggml-version.h that run.sh generates into its build directory.
-			printf '#pragma once\n' >"$scratch/ggml-version.h"
-			output=$(cd "$scratch" && timeout 60 cc -fsyntax-only -x c -std=gnu11 \
-				-Werror=implicit-function-declaration -D_GNU_SOURCE -DGGML_CPU_GENERIC \
-				-I"$WT/tests/golden/gen" -I"$scratch" -I"$GGML_DIR/src" -I"$GGML_DIR/include" \
-				-I"$GGML_DIR/src/ggml-cpu" "$index.${path##*.}" 2>&1) ||
-				printf '%s (`%s`) does not compile: %s\n' "$name" "$path" \
-					"$(grep -m 1 'error:' <<<"$output" || head -n 1 <<<"$output")"
-		fi
-	done <"$scratch/index"
-	diff_problems "$scratch"
-	rm -rf "$scratch"
-}
-
-# diff_problems DIR: each ```diff fence of appendix_extract's DIR that `git apply` refuses against
-# the task's tree, with git's first complaint. T-131's seven diff fences each lacked the `@@` line
-# of their first hunk; the plan passed with no problem and plan_apply skipped all seven, so the
-# implementer typed them out by hand. A diff of a file another appendix writes whole is plan_apply's
-# second step, after that file exists, and is not checked here.
-diff_problems() {
-	local dir=$1 patch k paths output path
-	for patch in "$dir"/diff-*.patch; do
-		[ -e "$patch" ] || continue
-		k=${patch##*/diff-}
-		k=${k%.patch}
-		paths=$(sed -n 's#^+++ [ab]/##p; s#^+++ \(/dev/null\)$#\1#p' "$patch" | grep -v '^/dev/null$' |
-			sort -u || true)
-		while IFS= read -r path; do
-			[ -n "$path" ] && [ ! -e "$WT/$path" ] && grep -qF "$(printf '\t%s\t' "$path")" \
-				"$dir/index" && continue 2
-		done <<<"$paths"
-		output=$(g -C "$WT" apply --check --recount --whitespace=nowarn "$patch" 2>&1) && continue
-		output=${output//"at $patch:"/at line }
-		printf 'the ```diff block %s%s does not apply to the task base: %s; ' "$k" \
-			"${paths:+ ($(sed 's/.*/`&`/' <<<"$paths" | paste -sd, - | sed 's/,/, /g'))}" \
-			"$(grep -m 1 -E 'error|fatal' <<<"$output" || head -n 1 <<<"$output")"
-		printf 'every hunk opens with its own `@@ -a,b +c,d @@` line: run `git apply --check` '
-		printf 'on each fence in the scratch tree before you paste it\n'
-	done
-}
-
-# comment_cut FILE [BASE]: each block of comment-only lines whose last line ends without closing
-# punctuation, as LINE<TAB>TEXT. T-114's plan held 14 blocks cut at the fence's line width (some
-# shipped and cost a round). One line counts too (T-130 shipped six one-line danglers), unless
-# BASE, the file the fence replaces, already holds it: a label such as `// test-only: the writer`
-# is the base's, not the plan's. A section rule (`// ----- tests`) and a `// test-only:` label
-# are no sentences.
-comment_cut() {
-	awk -v base="${2:-}" '
-		BEGIN {
-			while (base != "" && (getline text < base) > 0) {
-				sub(/^[ \t]*/, "", text)
-				sub(/[ \t]+$/, "", text)
-				kept[text] = 1
-			}
-		}
-		function flush() {
-			if ((run >= 2 || (run == 1 && !(last in kept) &&
-				last !~ /^\/\/ ?(-+|test-only:)/)) &&
-				last !~ /[.:;?!`'"'"'")\]}>|*=-]$/ && last !~ /^\/\/[\/!]?$/)
-				printf "%d\t%s\n", start + run - 1, last
-			run = 0
-		}
-		/^[ \t]*\/\// {
-			line = $0
-			sub(/^[ \t]*/, "", line)
-			sub(/[ \t]+$/, "", line)
-			if (run == 0) start = NR
-			run++
-			last = line
-			next
-		}
-		{ flush() }
-		END { flush() }
-	' "$1"
-}
-
-# appendix_extract PLAN DIR: parse the plan's appendices into DIR, for appendix_problems and
-# plan_apply. DIR/index has one line per appendix that names a code file in its heading and holds
-# a fence: "N<TAB>name<TAB>path<TAB>language<TAB>fenced lines", language "-" unless the appendix
-# is one zig or c fence, whose text is then DIR/N.<extension>. DIR/whole lists the N whose heading
-# says "whole file". DIR/diff-K.patch is the text of the Kth ```diff fence under an appendix heading.
-# The index also carries "dup", "new" and "said" lines for appendix_problems.
-appendix_extract() {
-	local plan=$1 dir=$2
-	: >"$dir/whole"
-	LC_ALL=C awk -v dir="$dir" '
-		function close_appendix() {
-			if (name != "" && fences > 0) {
-				print n "\t" name "\t" path "\t" \
-					(fences == 1 && language != "" ? language : "-") "\t" lines
-				if (whole && fences == 1) print n > (dir "/whole")
-				for (line in seen)
-					if (seen[line] > 1) print "dup\t" name "\t" path "\t" seen[line] "\t" line
-			}
-			name = ""
-			delete seen
-		}
-		/^[ \t]*```diff[ \t]*$/ && !fence && appendices {
-			patches++
-			patch = dir "/diff-" patches ".patch"
-			in_patch = 1
-		}
-		in_patch && /^[ \t]*```[ \t]*$/ && fence {
-			in_patch = 0
-			close(patch)
-		}
-		/^[ \t]*```/ {
-			if (!fence && name != "") {
-				fences++
-				if (fences == 1) {
-					n++
-					language = ""
-					if ($0 ~ /^[ \t]*```zig[ \t]*$/) language = "zig"
-					if ($0 ~ /^[ \t]*```(c|h)[ \t]*$/) language = "c"
-					extension = path
-					sub(/.*\./, "", extension)
-					out = dir "/" n "." extension
-				}
-			}
-			fence = !fence
-			next
-		}
-		fence {
-			if (in_patch) print > patch
-			if (name != "") lines++
-			if (name != "" && fences == 1 && language != "") {
-				print > out
-				trimmed = $0
-				sub(/^[ \t]+/, "", trimmed)
-				sub(/[ \t]+$/, "", trimmed)
-				if (trimmed ~ /^\/\/![ \t]*[A-Za-z`]/) seen[trimmed]++
-			}
-			next
-		}
-		/^#+[ \t]/ {
-			close_appendix()
-			title = $0
-			sub(/^#+[ \t]+/, "", title)
-			if (title ~ /^Appendix /) appendices = 1
-			else if ($0 ~ /^##[ \t]/) appendices = 0
-			# T-107 wrote `## Appendix C. src/model/config.zig, the whole file ...`: a period
-			# after the letter and no separator. That heading went unread and the implementer
-			# typed its 2,164 lines out again.
-			if (match(title, /^Appendix [A-Z0-9]+(\.[0-9]+)*\.?[ \t]*((:|—|-)[ \t]*)?`?[A-Za-z0-9_.\/-]+\.(zig|c|h)`?([ \t(,;:.]|$)/)) {
-				path = title
-				sub(/^Appendix [A-Z0-9]+(\.[0-9]+)*\.?[ \t]*((:|—|-)[ \t]*)?`?/, "", path)
-				sub(/[` \t(,;:]+.*/, "", path)
-				sub(/\.$/, "", path)
-				match(title, /^Appendix [A-Z0-9]+(\.[0-9]+)*/)
-				name = substr(title, 1, RLENGTH)
-				whole = tolower(title) ~ /whole file/
-				fences = 0
-				language = ""
-				lines = 0
-			} else if (title ~ /^Appendix / && tolower(title) ~ /whole (file|of)/ &&
-				title ~ /[A-Za-z0-9_\/-]\.(zig|c|h)([^A-Za-z0-9]|$)/) {
-				# A whole file is what plan_apply writes: T-080 and T-089 wrote "the whole of
-				# `path`" and "the whole file `path`", and their implementers retyped them.
-				rest = title
-				found = 0
-				while (match(rest, /[A-Za-z0-9_.\/-]*[A-Za-z0-9_\/-]\.(zig|c|h)([^A-Za-z0-9]|$)/)) {
-					candidate = substr(rest, RSTART, RLENGTH)
-					sub(/[^A-Za-z0-9]$/, "", candidate)
-					if (!found || candidate != path) found++
-					path = candidate
-					rest = substr(rest, RSTART + RLENGTH)
-				}
-				if (found == 1) {
-					match(title, /^Appendix [A-Z0-9]+(\.[0-9]+)*/)
-					name = substr(title, 1, RLENGTH)
-					whole = 1
-					fences = 0
-					language = ""
-					lines = 0
-				} else {
-					print "unparsed\t" NR "\t" title
-				}
-			}
-			next
-		}
-		/^\|[ \t]*`[^`]+`[ \t]*\|[ \t]*new, ~[0-9]+ lines/ {
-			row_path = $0
-			sub(/^\|[ \t]*`/, "", row_path)
-			sub(/`.*/, "", row_path)
-			row_lines = $0
-			sub(/^[^|]*\|[^|]*\|[ \t]*new, ~/, "", row_lines)
-			sub(/[^0-9].*/, "", row_lines)
-			print "new\t" row_path "\t" row_lines
-		}
-		tolower($0) ~ /not compiled in this session/ { print "said\t" NR }
-		END { close_appendix() }' "$plan" >"$dir/index"
-}
-
-# appendix_whole DIR N PATH: whether appendix N of appendix_extract's DIR is a whole file: its path
-# is new, or its heading says "whole file". Anything else is an excerpt for the implementer.
-appendix_whole() { grep -qx "$2" "$1/whole" || [ ! -e "$WT/$3" ]; }
-
-# plan_apply: write the plan's code into the worktree before round 1, so the implementer reads it
-# instead of typing it out again: T-087's implementer spent 2,792 s turning a 420-line appendix
-# that compiled into the same file with five comment edits, and decode is ~80% of Strata's time.
-# Only a plan with no plan_problems is applied. A one-fence appendix is written when its path is
-# new or its heading says "whole file"; an appendix ```diff is applied when `git apply` accepts it.
-# Both only in the implementer's paths; the rest stays the implementer's. Sets APPLIED and SKIPPED
-# to one "- `path`: ..." line each, and commits what was applied so the round's diff shows the
-# implementer's own changes on top of it.
-plan_apply() {
-	local plan=$WT/$RUN_REL/plan.md scratch index name path language lines patch paths bad
-	local problems
-	APPLIED='' SKIPPED=''
-	[ "$APPLY_PLAN" = 1 ] || return 0
-	# A document problem elsewhere in the plan does not make a sound appendix wrong: T-113's two
-	# missing headings cost six whole files that parsed (989 lines), retyped by the implementer.
-	# Only an appendix a problem names (does not parse, does not compile) is held back.
-	problems=$(plan_problems "$plan")
-	[ -z "$problems" ] ||
-		note "the plan has $(grep -c . <<<"$problems") document problem(s); applying the appendices that parse"
-	scratch=$(mktemp -d)
-	appendix_extract "$plan" "$scratch"
-	while IFS=$'\t' read -r index name path language lines; do
-		[[ $index =~ ^[0-9]+$ ]] && [ "$language" != - ] || continue
-		appendix_whole "$scratch" "$index" "$path" || continue
-		if [ -n "$problems" ] && grep -q -F "$name (\`$path\`)" <<<"$problems"; then
-			SKIPPED+="- \`$path\`: $name, $(grep -m 1 -F "$name (\`$path\`)" <<<"$problems" |
-				sed "s/^$name (\`[^\`]*\`) //")"$'\n'
-			continue
-		fi
-		if ! role_allows implementer "$path" '' || [[ $path == /* || $path == *..* ]]; then
-			SKIPPED+="- \`$path\`: $name, outside the implementer's paths"$'\n'
-			continue
-		fi
-		mkdir -p "$(dirname "$WT/$path")"
-		cp "$scratch/$index.${path##*.}" "$WT/$path"
-		APPLIED+="- \`$path\`: the whole file, $name ($lines lines)$(plan_fmt "$WT/$path")"$'\n'
-	done <"$scratch/index"
-	for patch in "$scratch"/diff-*.patch; do
-		[ -e "$patch" ] || continue
-		paths=$(g -C "$WT" apply --recount --numstat "$patch" 2>/dev/null | cut -f3) || paths=''
-		bad=''
-		while IFS= read -r path; do
-			[ -n "$path" ] && ! role_allows implementer "$path" '' && bad+=" $path"
-		done <<<"$paths"
-		if [ -n "$paths" ] && [ -z "$bad" ] &&
-			g -C "$WT" apply --recount --whitespace=nowarn "$patch" 2>/dev/null; then
-			APPLIED+="- $(sed 's/.*/`&`/' <<<"$paths" | paste -sd, - | sed 's/,/, /g'): a diff"$'\n'
-		else
-			SKIPPED+="- ${paths:+$(sed 's/.*/`&`/' <<<"$paths" | paste -sd, - | sed 's/,/, /g'): }"
-			SKIPPED+="a diff that does not apply to the tree${bad:+ (outside your paths:$bad)}"$'\n'
-		fi
-	done
-	rm -rf "$scratch"
-	[ -n "$APPLIED$SKIPPED" ] || return 0
-	note "applied the plan's code: $(grep -c . <<<"$APPLIED" || true) applied, $(grep -c . <<<"$SKIPPED" || true) not"
-	worktree_commit "$WT" "$ID: the plan's code, applied by the orchestrator"
-}
-
-# plan_fmt FILE: format an applied Zig file with `zig fmt`, and say so when that changed it. T-127's
-# Appendix A ended in a blank line, and the orchestrator's own commit failed the `format` gate.
-plan_fmt() {
-	[[ $1 == *.zig ]] || return 0
-	timeout 30 zig fmt --check "$1" >/dev/null 2>&1 && return 0
-	timeout 30 zig fmt "$1" >/dev/null 2>&1 && printf ', reformatted by `zig fmt`'
-	return 0
 }
 
 # plan_named_line PLAN: the plan's second non-blank line, where it copies task.md's first line.
@@ -793,104 +330,6 @@ plan_names_task() {
 	local named
 	named=$(plan_named_line "$1")
 	[[ $named =~ ^#+[[:space:]]+(T-[0-9]+): ]] && [ "${BASH_REMATCH[1]}" = "$ID" ]
-}
-
-# plan_complete PLAN: whether the planner has finished writing the plan, for agent_watch's grace.
-plan_complete() {
-	local first
-	first=$(grep -m 1 -v '^[[:space:]]*$' "$1" || true)
-	[[ $first == *NEEDS_GUIDANCE* ]] && return 0
-	plan_names_task "$1" && [ -z "$(plan_problems "$1")" ]
-}
-
-# plan_harvest PLAN TMPDIR: when both attempts end without PLAN, take the largest plan*.md the
-# planner wrote in its $TMPDIR that names the task. T-096 and T-097 each ended 10,800 s of work, a
-# 463-line plan among it, with no plan.md, and the plan phase deleted it.
-plan_harvest() {
-	local plan=$1 tmp=$2 candidate
-	[ -d "$tmp" ] || return 0
-	while IFS= read -r candidate; do
-		plan_names_task "$candidate" || continue
-		cp "$candidate" "$plan"
-		note "the planner wrote no plan.md; took \`${candidate#"$tmp"/}\` from its \$TMPDIR ($(wc -l <"$candidate") lines)"
-		return 0
-	done < <(find "$tmp" -maxdepth 3 -type f -iname 'plan*.md' -printf '%s %p\n' 2>/dev/null |
-		sort -rn | cut -d' ' -f2-)
-}
-
-# planner_retry_reason ATTEMPT STATUS [PROBLEMS]: why that attempt failed, for the next prompt.
-# planner_nudge RESULT: the next user message of a planner that at PLAN_NUDGE_S has no plan.md, or
-# one plan_problems finds incomplete (T-097: sections 1-9 on disk at 45 minutes, both appendices
-# unwritten at the 5,400 s cap).
-planner_nudge() {
-	local plan=$1 problems
-	if [ -s "$plan" ]; then
-		problems=$(plan_problems "$plan")
-		[ -n "$problems" ] || problems='its first heading does not name the task in task.md'
-		printf 'The orchestrator here. %s s of your %s s are gone and `%s/plan.md` is not ' \
-			"$AGENT_NUDGE_ELAPSED" "$TIMEOUT_PLANNER_S" "$RUN_REL"
-		printf 'finished yet:\n\n%s\n\n' "$(sed 's/^/- /' <<<"$problems")"
-		printf 'Write what is missing now, before any other command, with `cat >>`: the appendices '
-		printf 'are the code of your scratch tree exactly as it stands. Then use the time left to '
-		printf 'measure and refine the file. A plan with a gap goes to the implementer; a missing '
-		printf 'appendix means the implementer writes that code from your prose.\n'
-		return 0
-	fi
-	if [ "$AGENT_NUDGE_ELAPSED" -lt "$PLAN_NUDGE_S" ]; then
-		printf 'The orchestrator here. %s s of your %s s are gone and `%s/plan.md` does not ' \
-			"$AGENT_NUDGE_ELAPSED" "$TIMEOUT_PLANNER_S" "$RUN_REL"
-		printf 'exist. Write it now, before any other command: the PLAN line, the task line and '
-		printf '§1 to §9 from what you have read and measured so far, with `not run` where a fact '
-		printf 'is not measured yet. Leave the appendices and the `fitness-prediction` block for '
-		printf 'when your scratch copy is done: until they are written the plan counts as '
-		printf 'unfinished, so you keep your time. A session that dies with no plan.md loses all '
-		printf 'of its work; one that dies after this keeps it.\n'
-		return 0
-	fi
-	printf 'The orchestrator here. %s s of your %s s are gone and `%s/plan.md` does not exist. ' \
-		"$AGENT_NUDGE_ELAPSED" "$TIMEOUT_PLANNER_S" "$RUN_REL"
-	printf 'Write it now, before any other command: every section of your contract, from what you '
-	printf 'have already read, built and measured, with the code of your scratch tree pasted as the '
-	printf 'appendices exactly as it stands. Where something is not measured yet, say so in the '
-	printf 'plan. Then use the time left to measure and refine the file. A plan with a gap goes to '
-	printf 'the implementer; no plan fails the task, and your scratch work is lost.\n'
-}
-
-planner_retry_reason() {
-	local attempt=$1 status=$2 problems=${3:-}
-	if [ "$status" -eq "$status_plan_incomplete" ]; then
-		printf 'Attempt %s wrote a plan that is incomplete as a document:\n\n' "$attempt"
-		sed 's/^/- /' <<<"$problems"
-		printf '\nIt is kept at `%s/plan-attempt-1.md`. Start with `cp` of it to `plan.md`, and ' \
-			"$RUN_REL"
-		printf 'write the missing sections next, with bash (`cat >>`, `sed -i`), before you '
-		printf 'measure anything: write each missing section, or remove what cites it. Do not '
-		printf 'regenerate the whole file: that is what ran into the output limit. If this attempt '
-		printf 'writes no plan, attempt 1'"'"'s is used as it is.'
-	elif [ "$status" -eq "$status_wrong_task" ]; then
-		printf 'Attempt %s planned a different task. The second non-blank line of `plan.md` ' \
-			"$attempt"
-		printf 'must be the first line of `%s/task.md`, verbatim: `%s`. ' \
-			"$RUN_REL" "$(head -n 1 "$WT/$RUN_REL/task.md")"
-		printf 'Re-read `task.md`: it is the task, whatever else you remember.'
-	elif [ "$status" -eq 2 ]; then
-		printf 'Attempt %s ran into the %s s timeout before `plan.md` existed. ' \
-			"$attempt" "$TIMEOUT_PLANNER_S"
-		printf 'Write the file first, then refine it.'
-	elif [ "$status" -eq 3 ]; then
-		printf 'Attempt %s was stopped before `plan.md` existed: no command returned for %s s. ' \
-			"$attempt" "$STALL_S"
-		printf 'Find the call that hung in your scratch work, and give a long command a '
-		printf '`timeout` of its own.'
-	else
-		printf 'Attempt %s ended without writing `plan.md`; its last output was `%s`. ' \
-			"$attempt" "$(agent_last_line)"
-		printf 'If that is an engine error, nothing you did caused it. Otherwise: a plan in your '
-		printf 'reply does not count, only the file does. Call the write tool.'
-	fi
-	printf ' Your `$TMPDIR` is the one attempt %s used: its scratch copies and builds are still ' \
-		"$attempt"
-	printf 'there, so reuse them instead of measuring again.'
 }
 
 # task_agent ARGS...: run_agent for a role that works on the task (not the retro, which runs after
@@ -984,23 +423,6 @@ prompt_implementer() {
 			printf 'Address every item. Your earlier work is already in the tree.\n'
 		fi
 		printf -- '- `AGENTS.md` and `docs/TIGER_STYLE.md`\n\n'
-		if [ "$round" -eq 1 ] && [ -n "$APPLIED" ]; then
-			printf 'The plan'"'"'s code is already in the tree: before you started, the orchestrator '
-			printf 'wrote it from the plan and committed it (`git show --stat HEAD`):\n\n%s\n' "$APPLIED"
-			printf 'Do not write these again. Build and test first; change them only where they are '
-			printf 'wrong or where the plan'"'"'s other steps need it, with small edits. The rest of the '
-			printf 'plan is yours: every edit it describes that is not listed here'
-			[ -n "$SKIPPED" ] && printf ', including these, which were not applied:\n\n%s\n' \
-				"$SKIPPED"
-			[ -z "$SKIPPED" ] && printf '.\n\n'
-		elif [ "$round" -eq 1 ] && [ "$APPLY_PLAN" = 1 ]; then
-			# T-111: no appendix applied and the prompt said nothing, so round 1 went on from prose.
-			printf '**No code from the plan was applied:** the orchestrator wrote nothing into the '
-			printf 'tree. Write every file in the plan'"'"'s §3 yourself'
-			[ -n "$SKIPPED" ] && printf ', including these, which it could not apply:\n\n%s\n' \
-				"$SKIPPED"
-			[ -z "$SKIPPED" ] && printf '.\n\n'
-		fi
 		prompt_checks "$round" "$TIMEOUT_IMPLEMENTER_S"
 	} >"$file"
 	printf '%s\n' "$file"
@@ -1012,7 +434,7 @@ prompt_implementer() {
 prompt_checks() {
 	local round=$1 timeout_s=$2
 	printf 'You may change only `src/`, `tests/`, `bench/`, `build.zig`, `build.zig.zon`'
-	[ "$round" -eq 1 ] && [ "$PIPELINE" = builder ] && printf ' and `%s/plan.md`' "$RUN_REL"
+	[ "$round" -eq 1 ] && printf ' and `%s/plan.md`' "$RUN_REL"
 	printf '. Anything else is reverted automatically before fitness runs.\n\n'
 	# T-059 proposal 1: three rounds in ten ran into the cap mid-edit, with a green run.sh behind
 	# them and no report.
@@ -1162,7 +584,7 @@ prompt_evaluator() {
 implement_step() {
 	local round=$1 dir=$RUN_REL/round-$1 attempt started status violations retry='' spent
 	local role=implementer timeout_s=$TIMEOUT_IMPLEMENTER_S prompt
-	if [ "$round" -eq 1 ] && [ "$PIPELINE" = builder ]; then
+	if [ "$round" -eq 1 ]; then
 		role=builder timeout_s=$TIMEOUT_BUILDER_S
 	fi
 	IMPLEMENTED=true
@@ -1368,7 +790,7 @@ round_notify() {
 
 branch_url() { printf '%s/tree/%s\n' "$GITHUB_URL" "$BRANCH"; }
 
-# builder_plan_check: after the builder's round, what the planner pipeline checks before round 1.
+# builder_plan_check: after the builder's round 1, the checks of its plan.md.
 # A NEEDS_GUIDANCE plan blocks the task; a plan for another task, or none, is noted and the round
 # goes on to be measured and evaluated against task.md. PLAN_PROBLEMS counts the document checks
 # the plan fails, as for the planner.
@@ -1396,19 +818,15 @@ builder_plan_check() {
 # task, and a failed commit or push in it would go unnoticed.
 rounds_phase() {
 	local round verdict
-	if [ "$PIPELINE" = builder ]; then
-		# The run's task.md and journal are the orchestrator's: committed here, as plan_phase does in
-		# the planner pipeline, or the builder's path check reverts them as its own changes.
-		worktree_commit "$WT" "$ID: task"
-		branch_push
-	else
-		plan_apply
-	fi
+	# The run's task.md and journal are the orchestrator's: committed here, or the builder's path
+	# check reverts them as its own changes.
+	worktree_commit "$WT" "$ID: task"
+	branch_push
 	for round in $(seq 1 "$ROUNDS_MAX"); do
 		ROUNDS=$round
 		status_update "$ID round $round/$ROUNDS_MAX: implementing"
 		implement_step "$round"
-		if [ "$round" -eq 1 ] && [ "$PIPELINE" = builder ]; then
+		if [ "$round" -eq 1 ]; then
 			builder_plan_check
 			[ -z "$OUTCOME" ] || return 0
 		fi
@@ -1596,7 +1014,8 @@ last_mutation() {
 	fi
 	jq -c '.mutation // null
 		| if . == null or (.mutants_generated == 0 and (.mutants_skipped_lines // 0) == 0) then null
-		else {planted: .mutants_planted, killed: .mutants_killed, survived: .mutants_survived,
+		else {generated: .mutants_generated, planted: .mutants_planted, killed: .mutants_killed,
+			survived: .mutants_survived, unrun: .mutants_unrun,
 			skipped_lines: (.mutants_skipped_lines // 0)} end' \
 		"$fitness" 2>/dev/null || echo null
 }
@@ -1621,49 +1040,47 @@ change_locality() {
 }
 
 record_metrics() {
-	local file=$1 predicted actual mutation diff_lines locality claimed applied
+	local file=$1 predicted actual mutation diff_lines locality claimed
 	predicted=$(plan_prediction)
 	actual=$(plan_actual "$predicted")
 	mutation=$(last_mutation)
 	diff_lines=$(product_diff_lines)
 	locality=$(change_locality)
 	claimed=$(claims_added | grep -c . || true)
-	applied=$(grep -c . <<<"$APPLIED" || true)
 	jq -nc --argjson predicted "$predicted" --argjson actual "$actual" --arg task "$ID" --arg attempt "$STAMP" --arg title "$TITLE" --arg outcome "$OUTCOME" \
 		--argjson mutation "$mutation" --argjson diff_lines "$diff_lines" \
-		--argjson locality "$locality" --argjson claimed "$claimed" --argjson applied "$applied" \
+		--argjson locality "$locality" --argjson claimed "$claimed" \
 		--arg reason "$REASON" --argjson rounds "$ROUNDS" --arg date "$(date -u +%FT%TZ)" \
-		--argjson planner "$SECONDS_PLANNER" --argjson implementer "$SECONDS_IMPLEMENTER" \
+		--argjson implementer "$SECONDS_IMPLEMENTER" \
 		--argjson evaluator "$SECONDS_EVALUATOR" --argjson first "$FIRST_ROUND_PASS" \
-		--argjson cp "$COMPACTIONS_PLANNER" --argjson ci "$COMPACTIONS_IMPLEMENTER" \
+		--argjson ci "$COMPACTIONS_IMPLEMENTER" \
 		--argjson builder "$SECONDS_BUILDER" --argjson cb "$COMPACTIONS_BUILDER" \
-		--arg pipeline "$PIPELINE" --arg mb "$MODEL_BUILDER" \
+		--arg mb "$MODEL_BUILDER" \
 		--argjson ce "$COMPACTIONS_EVALUATOR" \
 		--argjson fitness_fail "$FITNESS_FAIL_ROUNDS" --argjson revise "$REVISE_ROUNDS" \
 		--argjson violations "$VIOLATIONS" --argjson stalls "$STALLS" \
-		--argjson timeouts "$TIMEOUTS" --argjson planner_attempts "$PLANNER_ATTEMPTS" \
+		--argjson timeouts "$TIMEOUTS" \
 		--argjson plan_problems "$PLAN_PROBLEMS" \
 		--argjson implementer_retries "$IMPLEMENTER_RETRIES" --argjson empty "$EMPTY_ROUNDS" \
-		--arg mp "$MODEL_PLANNER" --arg mi "$MODEL_IMPLEMENTER" \
+		--arg mi "$MODEL_IMPLEMENTER" \
 		--arg me "$MODEL_EVALUATOR" --arg mr "$MODEL_RETRO" '{
 			task: $task, attempt: $attempt, title: $title, date: $date, outcome: $outcome,
-			reason: $reason, rounds: $rounds, pipeline: $pipeline,
-			seconds: {planner: $planner, builder: $builder, implementer: $implementer,
-				evaluator: $evaluator},
-			compactions: {planner: $cp, builder: $cb, implementer: $ci, evaluator: $ce},
+			reason: $reason, rounds: $rounds, pipeline: "builder",
+			seconds: {builder: $builder, implementer: $implementer, evaluator: $evaluator},
+			compactions: {builder: $cb, implementer: $ci, evaluator: $ce},
 			first_round_fitness_pass: $first, fitness_fail_rounds: $fitness_fail,
 			revise_rounds: $revise, path_violations: $violations, stalls: $stalls,
-			timeouts: $timeouts, planner_attempts: $planner_attempts, plan_problems: $plan_problems,
+			timeouts: $timeouts, plan_problems: $plan_problems,
 			implementer_retries: $implementer_retries, empty_rounds: $empty,
 			product_diff_lines: $diff_lines, change_locality: $locality,
-			equivalents_claimed: $claimed, plan_files_applied: $applied,
+			equivalents_claimed: $claimed,
 			plan_prediction: $predicted, plan_actual: $actual,
 			plan_prediction_off: (if ($predicted | type) == "object" and
 				($actual | type) == "object" then [$predicted | to_entries[]
 				| select($actual[.key] != null and $actual[.key] != .value)] | length
 				else null end),
 			mutation: $mutation,
-			models: {planner: $mp, builder: $mb, implementer: $mi, evaluator: $me, retro: $mr}
+			models: {builder: $mb, implementer: $mi, evaluator: $me, retro: $mr}
 		}' >>"$file"
 }
 
@@ -1879,8 +1296,7 @@ status_update() {
 # OUTCOME instead.
 run_task() {
 	task_start "$1"
-	if [ "$PIPELINE" != builder ]; then plan_phase || true; fi
-	[ -n "$OUTCOME" ] || rounds_phase
+	rounds_phase
 	[ "$OUTCOME" != approved ] || finish_approved
 	[ "$OUTCOME" = approved ] || finish_unapproved
 	retro_phase

@@ -96,28 +96,24 @@ paragraph.
   diff. Measure it before it ships: T-139 blocked twice over a nit's "200 ulp vs the C libm's 800",
   measured 100 by the next task; T-105's resumed branch shipped four false claims in inherited hunks.
 
-## Planner
-- Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,
-  the base hash (`git rev-parse --short HEAD`) and the `fitness-prediction` block, taken from the
-  scratch copy, after the last patch. Never retype a paste (T-120's §6 named a base hash no tree
-  holds).
-- Give each fact one owner: the fence owns the code; §4 and §7 name it, not restate it.
-  Dictate an index as arithmetic, not a second literal.
-- Nothing declared may be inert: every constant, alias and `fn` in a fence is read by code below
-  it (`zig ast-check` parses, never compiles: T-101's fence held a fixture builder no test called).
-- A §8 row that orders an existing test extended names the fixture that extension needs, grepped
-  for at the base (T-101 needed a model image the tree lacked).
-- Never dictate text a gate's grep rejects. A gate already failing at the base is a §8 finding to
-  name, not unrelated files to rewrite (T-158: 17 citation names, root moved).
-- After appendices are applied, `HEAD` is the changed tree: every "before"
-  command names the task base hash (T-067).
+## Builder
+- Everything `plan.md` states as measured is pasted output: sizes, counts, paths, the base hash
+  (`git rev-parse --short HEAD`) and the `fitness-prediction` block, piped from your last
+  `fitness/run.sh` JSON after the last patch. Never retype a paste (T-120's §6 named a base hash no
+  tree holds).
+- Give each fact one owner: the code owns itself; §4 and §7 name it, not restate it.
+- Nothing declared may be inert: every constant, alias and `fn` you add is read by code below it
+  (T-101 added a fixture builder no test called).
+- A §8 row that extends an existing test names the fixture that extension needs, grepped for at
+  the base (T-101 needed a model image the tree lacked).
+- A gate already failing at the base is a §8 finding to name, not unrelated files to rewrite
+  (T-158: 17 citation names, root moved).
 - A sweep is defined by its class: run the gate's own grep over the whole tree, and rule every number,
   name and citation in a stopped attempt's hunks; the task's list and the claims you remember are
   where to start, not the set (T-096, T-105).
-- In a split or move, `diff` each fence against the base text it replaces and read every hunk that
-  is not a move (T-120 reworded a comment it must carry; T-115's sweep fence *is* the
-  product). Before §9, grep the tree for names the change removes or re-points, and always
-  allow appending to `tests/equivalent_mutants.jsonl`.
+- In a split or move, `diff` each moved block against the base text it replaces and read every hunk
+  that is not a move (T-120 reworded a comment it must carry). Before §9, grep the tree for names
+  the change removes or re-points, and always allow appending to `tests/equivalent_mutants.jsonl`.
 
 ## Implementer
 - Write every test §Tests names before reporting. Slice the mutation pass with `MUTANTS_OFFSET`

@@ -33,7 +33,7 @@ zig fmt src build.zig              # format
 fitness/run.sh . /tmp/fitness      # evaluate every fitness function; prints a table
 ```
 
-In a read-only sandbox (planner, evaluator), `zig build` cannot write `zig-out/` in the tree.
+In a read-only sandbox (the evaluator), `zig build` cannot write `zig-out/` in the tree.
 Install elsewhere: `zig build run --prefix "$TMPDIR/zig-out" -- <args>`.
 
 ## Zig 0.17 notes
