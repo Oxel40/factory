@@ -1,6 +1,6 @@
 //! The tests of `forward.zig` and `report.zig`: the report's lines, the capture fixtures they read,
 //! and a whole synthetic model image that `check_model` walks end to end. The model file every test
-//! of the walk builds comes from `model/testing.zig`'s image writer; the capture files are written
+//! of the walk builds comes from `model/image_writer.zig`; the capture files are written
 //! here, digest list and all, because the refusals under test are that list's.
 
 const std = @import("std");
@@ -12,8 +12,9 @@ const gguf_testing = @import("../gguf/testing.zig"); // test-only: the fixture p
 const model_config = @import("../model/config.zig");
 const model_delta_net = @import("../model/delta_net.zig");
 const model_forward = @import("../model/forward.zig");
+const model_image = @import("../model/image_writer.zig"); // test-only: the whole-image writer
 const model_reference = @import("../model/reference.zig");
-const model_testing = @import("../model/testing.zig"); // test-only: the config and image fixtures
+const model_testing = @import("../model/testing.zig"); // test-only: the fixture's metadata entries
 const model_weights = @import("../model/weights.zig");
 const ops_compare = @import("../ops/compare.zig");
 
@@ -851,9 +852,9 @@ fn write_node_capture(
     });
 }
 
-/// The counts of the mixer these fixtures build come from `model/testing.zig`: the same counts
+/// The counts of the mixer these fixtures build come from `model/image_writer.zig`: the same counts
 /// `cli/forward.zig`'s own allocation test runs a mixer over.
-const tiny_derived = model_testing.tiny_mixer;
+const tiny_derived = model_image.tiny_mixer;
 
 const tiny_shape: model_delta_net.Shape = model_delta_net.shape(&tiny_derived);
 
@@ -1157,13 +1158,13 @@ test "no mixer runs over an attention block, and the run is the shape's own tota
 
 // --- A whole model image: two blocks, walked end to end by `check_model` ----------------------
 
-/// The image's rows, its name builder and its zero-row builder are `model/testing.zig`'s: this
+/// The image's rows, its name builder and its zero-row builder are `model/image_writer.zig`'s: this
 /// fixture supplies the tensor table, the metadata table and the router logits, and that file's
 /// `image_file` writes the bytes.
-const Image_row = model_testing.Image_row;
-const image_name = model_testing.image_name;
-const image_zeros = model_testing.image_zeros;
-const zero_row = model_testing.zero_row;
+const Image_row = model_image.Image_row;
+const image_name = model_image.image_name;
+const image_zeros = model_image.image_zeros;
+const zero_row = model_image.zero_row;
 
 /// The token embedding: 8 rows of 2, row `k` holding `(k + 1) / 8` and `(k + 1) / 4` -- a distinct
 /// pair per row, in exact binary fractions, so the token 7 the capture names reads the row `{1, 2}`
@@ -1363,8 +1364,8 @@ const block_one_logits: [3]f32 = .{ 0, 0, 1 }; // and the last one, once that ro
 
 /// Test helper: bytes the widest of the two images above holds in its data section. Units: bytes.
 const image_data_bytes_max: u64 = @max(
-    model_testing.image_data_bytes(&image_rows, gguf_file.alignment_default),
-    model_testing.image_data_bytes(&image_rows_two_delta, gguf_file.alignment_default),
+    model_image.image_data_bytes(&image_rows, gguf_file.alignment_default),
+    model_image.image_data_bytes(&image_rows_two_delta, gguf_file.alignment_default),
 );
 /// Test helper: the capacity, in bytes, of the buffer the first of the two images above is written
 /// into: its metadata, its infos, the padding before its data section and the section itself.
@@ -1493,7 +1494,7 @@ fn image_file(
 ) ![]const u8 {
     var section: [image_data_bytes_max]u8 = undefined; // the section, assembled before it is placed
     const specs: [image_scalar_specs.len]model_testing.Spec = image_specs(count, interval, kept);
-    return model_testing.image_file(buffer, &section, .{
+    return model_image.image_file(buffer, &section, .{
         .entries = &specs,
         .arrays = &image_array_specs,
         .tensors = rows,
@@ -2056,7 +2057,7 @@ test "the command's walk frees everything it allocated when one of those allocat
 /// Test helper: the PLE group of a config that declares one head of one n-gram order. Of the whole
 /// `Config`, `model_ple.shape` reads this head count -- it prices one gathered row of `ple_dim`
 /// values per head -- and the n-gram size, the columns of conv history between two taps.
-/// `model_testing.tiny_ple` holds the widths those rows go between.
+/// `model_image.tiny_ple` holds the widths those rows go between.
 const ple_one_head: model_config.Config = blk: {
     var config: model_config.Config = std.mem.zeroes(model_config.Config);
     config.ple.head_count = 1; // units: heads the run prices a gathered row for
@@ -2067,7 +2068,7 @@ const ple_one_head: model_config.Config = blk: {
 /// Test helper: `ple_run` with the allocator its caller hands it, so the test below can fail its
 /// one allocation in turn. The run of values the stage carves is freed on the way out.
 fn ple_run_with_allocator(allocator: std.mem.Allocator) !void {
-    const derived: model_weights.Derived = model_testing.tiny_ple;
+    const derived: model_weights.Derived = model_image.tiny_ple;
     const stage: Ple_run = try ple_run(allocator, &ple_one_head, &derived);
     allocator.free(stage.memory);
 }
@@ -2208,7 +2209,7 @@ comptime {
 }
 
 /// Test helper: bytes the PLE image above holds in its data section. Units: bytes.
-const image_ple_data_bytes_max: u64 = model_testing.image_data_bytes(
+const image_ple_data_bytes_max: u64 = model_image.image_data_bytes(
     &image_rows_ple,
     gguf_file.alignment_default,
 );
@@ -2288,7 +2289,7 @@ fn walk_ple_capture(
         image_specs(3, 3, 2) ++ image_ple_scalar_specs;
     const arrays: [image_array_specs.len + image_ple_array_specs.len]model_testing.Array_spec =
         image_array_specs ++ image_ple_array_specs;
-    const image: []const u8 = try model_testing.image_file(&file_buffer, &section, .{
+    const image: []const u8 = try model_image.image_file(&file_buffer, &section, .{
         .entries = &specs,
         .arrays = &arrays,
         .tensors = &image_rows_ple,
@@ -2790,7 +2791,7 @@ const image_rows_run = run_model_rows ++ image_rows_two_delta[image_model_rows.l
 /// Test helper: bytes the run image's data section holds. Units: bytes. The section is the
 /// embedding table, wider than the two images `image_file` builds, so it needs a scratch of its
 /// own.
-const image_run_data_bytes: u64 = model_testing.image_data_bytes(
+const image_run_data_bytes: u64 = model_image.image_data_bytes(
     image_rows_run,
     gguf_file.alignment_default,
 );
@@ -2802,7 +2803,7 @@ const image_run_file_bytes_max: u64 = 17316;
 fn run_image_file(buffer: []u8) ![]const u8 {
     var section: [image_run_data_bytes]u8 = undefined;
     const specs: [image_scalar_specs.len]model_testing.Spec = image_specs(3, 3, 2);
-    const image: []const u8 = try model_testing.image_file(buffer, &section, .{
+    const image: []const u8 = try model_image.image_file(buffer, &section, .{
         .entries = &specs,
         .arrays = &image_array_specs,
         .tensors = image_rows_run,
@@ -2836,7 +2837,7 @@ fn write_run_shard(
 const image_rows_run_ple = run_model_rows ++ image_rows_ple[image_model_rows.len..];
 
 /// Test helper: bytes that image's data section holds. Units: bytes.
-const image_run_ple_data_bytes: u64 = model_testing.image_data_bytes(
+const image_run_ple_data_bytes: u64 = model_image.image_data_bytes(
     image_rows_run_ple,
     gguf_file.alignment_default,
 );
@@ -2852,7 +2853,7 @@ fn run_ple_image_file(buffer: []u8) ![]const u8 {
         image_specs(3, 3, 2) ++ image_ple_scalar_specs;
     const arrays: [image_array_specs.len + image_ple_array_specs.len]model_testing.Array_spec =
         image_array_specs ++ image_ple_array_specs;
-    const image: []const u8 = try model_testing.image_file(buffer, &section, .{
+    const image: []const u8 = try model_image.image_file(buffer, &section, .{
         .entries = &specs,
         .arrays = &arrays,
         .tensors = image_rows_run_ple,

@@ -1,5 +1,5 @@
-//! The tests of `weights.zig`: each builds a small model as the bytes `model/testing.zig`'s image
-//! writer writes, parses them back with `gguf/file.zig`, and asks the binder the question under
+//! The tests of `weights.zig`: each builds a small model as the bytes `model/image_writer.zig`
+//! writes, parses them back with `gguf/file.zig`, and asks the binder the question under
 //! test, so the tensor table every shape is priced against is one this repository's own writer
 //! wrote.
 
@@ -10,7 +10,7 @@ const model_config = @import("config.zig");
 const gguf_file = @import("../gguf/file.zig"); // test-only: the fixtures parse a whole file
 const gguf_model_files = @import("../gguf/model_files.zig"); // the tensors the fixtures name
 const gguf_tensor_info = @import("../gguf/tensor_info.zig");
-const model_testing = @import("testing.zig"); // test-only: the writer the fixtures build with
+const model_image = @import("image_writer.zig"); // test-only: the writer the fixtures build with
 const weights_module = @import("weights.zig");
 
 const Attention = weights_module.Attention;
@@ -209,7 +209,7 @@ fn fix_write(
     values: *[fix_data_bytes]u8,
     comptime rows: []const Fix_row,
 ) ![]const u8 {
-    var table: [fix_rows.len]model_testing.Image_row = undefined;
+    var table: [fix_rows.len]model_image.Image_row = undefined;
     var section: [fix_data_bytes]u8 = undefined; // the data section, assembled before it is written
     assert(rows.len > 0); // a fixture of no tensors binds nothing
     var used: u64 = 0; // units: bytes of `values` the table has taken
@@ -219,9 +219,9 @@ fn fix_write(
         table[index] = .{ .name = row.name, .dims = row.dims, .bytes = values[used..][0..width] };
         used += width;
     }
-    assert(model_testing.image_data_bytes(table[0..rows.len], @intCast(fix_alignment)) <=
+    assert(model_image.image_data_bytes(table[0..rows.len], @intCast(fix_alignment)) <=
         fix_data_bytes); // the section the table prices fits the scratch the writer is handed
-    return model_testing.image_file(buffer, &section, .{
+    return model_image.image_file(buffer, &section, .{
         .entries = &.{},
         .arrays = &.{},
         .tensors = table[0..rows.len],

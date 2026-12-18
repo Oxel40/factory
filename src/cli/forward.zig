@@ -15,11 +15,11 @@ const model_config = @import("../model/config.zig");
 const model_delta_net = @import("../model/delta_net.zig");
 const model_ffn = @import("../model/ffn.zig");
 const model_forward = @import("../model/forward.zig");
+const model_image = @import("../model/image_writer.zig"); // test-only: the tiny mixer's counts
 const model_layer = @import("../model/layer.zig");
 const model_output_head = @import("../model/output_head.zig");
 const model_ple = @import("../model/ple.zig");
 const model_reference = @import("../model/reference.zig");
-const model_testing = @import("../model/testing.zig"); // test-only: the tiny mixer's counts
 const model_weights = @import("../model/weights.zig");
 const ops_compare = @import("../ops/compare.zig");
 const report = @import("report.zig");
@@ -1212,7 +1212,7 @@ test "every allocation of a mixer run failing is reported, and none of them leak
     try std.testing.checkAllAllocationFailures(
         std.testing.allocator,
         mixer_run_with_allocator,
-        .{ &model_testing.tiny_mixer, fixture_epsilon },
+        .{ &model_image.tiny_mixer, fixture_epsilon },
     );
 }
 
