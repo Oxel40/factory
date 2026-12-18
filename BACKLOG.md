@@ -3177,7 +3177,7 @@ starts a new sequence. `app forward` runs through it.
 - `app forward --check` on the real model prints the same output as before. Paste it.
 
 ## T-160: Q8 activation quantizers: no panic on tiny or non-finite blocks
-status: todo
+status: in-progress
 
 From the 2026-12-18 review. `src/quant/q8_0.zig` and `src/quant/q8_k.zig` quantize activations,
 which are data, not invariants. A block whose largest magnitude is about 1e-38 makes a subnormal
