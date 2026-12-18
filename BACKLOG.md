@@ -2984,7 +2984,9 @@ hotspot with no split task (4 of the last 20 tasks, about 1,000 lines changed, c
 coupled with `src/cli/forward.zig` in 4 tasks), and T-156 adds the node reader to it: about 350
 lines of readers sit above about 660 lines of tests and capture fixtures. Move the tests and
 their fixtures to `src/model/reference_test.zig`, as T-108 did for the config, registered in
-`src/model.zig` (T-157's retro, proposal 3).
+`src/model.zig` (T-157's retro, proposal 3). Since 2026-12-18 the `allocation-failure-tests` gate
+counts a `<name>_test.zig` sibling's `checkAllAllocationFailures` tests for the file it tests, so
+the three allocation-failure tests move with the rest (the answer in `factory/questions/T-159.md`).
 
 ### Acceptance
 - No behaviour change: on the real model, `app forward --check` prints the same bytes before and
@@ -3031,20 +3033,36 @@ order than ggml's.
 ## T-139: `app forward` runs every layer: the attention mixer in the walk
 status: blocked
 
-Milestone M3. Wire T-104's attention mixer into the layer (T-102) and into `app forward`'s
-walk, so every layer of the model runs for one token at position 0. Keep the KV cache in the
-struct T-104 gives the caller.
+Milestone M3. Run T-104's attention mixer (T-144 gave it any position and a growing KV cache) in
+the session (T-146) and so in `app forward`'s walk, so that every layer of the model runs for one
+token at position 0. Today the session carves the twelve KV caches and runs no attention mixer,
+and `--check` prints `missing` for blocks 3, 7, ..., 47.
+
+The first attempt (2026-12-14, branch `factory/T-139-20261214T025054Z`) wired the mixer into the
+walk that T-146 has since rebuilt. Build on main, not on that branch; its plan and its evaluations
+(`factory/runs/T-139/20261214T025054Z/`) say what it measured: 48 of 48 layer lines with numbers,
+32 routes matching in order, layers 0 to 2 unchanged, and the 33 other layers the old walk ran
+closer to the capture.
+
+Block 1 is over the 1e-3 tolerance (`layer 1` rel_l2 1.194e-3) on main with no attention block
+run before it, so that error is T-167's and T-168's, not this task's.
 
 ### Acceptance
-- **`app forward --check` reports all 48 layers within the tolerance in
-  `fitness/holistic/m3/README.md`, and every route `match`es.** Paste the whole output.
-- A unit test runs an attention layer on the synthetic model image (T-133).
-- `write_report`'s `assert(checkpoints.len <= 48)` (`src/cli/forward.zig`) panics on a number
-  read from the model file. When the walk reads every block, a model with more blocks than the
-  capture records is refused with an error that names both counts, and a test covers it.
-- `attention.cache_elements` is `pub` and asserts `rows >= 1`, so a caller's 0 stops the process.
-  Where the walk passes it a row count read from the model or chosen by a caller, that case is an
-  error with a test; otherwise it loses `pub` and stays internal to `attention.zig` (T-104 retro).
+- `app forward --check` prints numbers on every one of the 48 layer lines (none `missing`) and a
+  route line for every block. Layers 0, 1 and 2 print the same bytes as before, and no layer the
+  walk ran before moves further from the capture. Paste the whole output, before and after.
+- A unit test runs an attention block on the synthetic model image (T-133). The image holds the
+  attention norms the way the real model stores them, rank 1 (`blk.3.attn_q_norm.weight` and
+  `attn_k_norm.weight` are `n_dims 1, dims [256]`; the image writer today writes four dimensions
+  for every tensor), and that block's `layer N` line carries numbers.
+- A model with more blocks than the capture records is refused with an error that names both
+  counts, and a test covers it: `write_report`'s `assert(checkpoints.len <= 48)` must not fire on a
+  number read from the model file.
+- `attention.cache_elements` is `pub` and asserts `rows >= 1`. Where the session passes it a row
+  count read from the model or chosen by a caller, that case is an error with a test; otherwise it
+  loses `pub` and stays internal to `attention.zig` (T-104 retro).
+- A ULP bound a golden test pins is listed beside the others in that golden set's README: the first
+  attempt pinned softmax bounds (240, and 50 per branch) in a new test that no README listed.
 
 ## T-105: The output head: logits for the first token
 status: done
@@ -3222,6 +3240,104 @@ nothing can fail; or write the row and advance `written` only after the attentio
   every byte of the cache equal what they were before the call; the same position then steps
   successfully with a valid mask.
 - The existing attention tests and goldens pass unchanged.
+
+## T-169: The fork-based refusal tests cannot disturb the test runner
+status: todo
+
+From T-146's and T-160's retros. Four test helpers run a call that must die on an assert in a
+forked child: `dot_refuses` in `src/ops/vec_dot_float.zig`, `src/ops/vec_dot_q8_0.zig` and
+`src/ops/vec_dot_k_quants.zig`, and the probe in `src/model/image_writer.zig`. In rounds of T-146
+and T-160 an otherwise green `zig build test` printed `panic: reached unreachable code` from
+`dot_refuses`, `failed command:` lines and once `internal test runner failure`, in 2 of about 20
+runs, with every rerun green. A flaky `test_ok` makes every red one ambiguous.
+
+The suspect, to be shown, not assumed: under `zig build test` the test binary talks to the build
+runner over its stdin and stdout, and a forked child inherits both, so a child that panics or
+prints can write into that channel.
+
+1. Show the mechanism: a probe that fails the same way every time at the base (for example, a
+   child that writes to stdout before it dies), in `$TMPDIR`, not in the tree.
+2. Make the children harmless, in one helper the four call sites share (the plan picks where it
+   lives; mind the layering: `model` may import `ops`, not the other way): the child cannot write
+   to the parent's stdout or read its stdin, and its panic output does not reach the build runner
+   as a test result.
+
+### Acceptance
+- The probe of step 1 fails at the base and passes after the change. Paste both.
+- 20 consecutive `zig build test` runs print no `panic:`, `failed command` or `internal test runner
+  failure` line. Paste the loop and its counts.
+- Each refusal test still fails when the assert it expects is deleted (plant one per helper).
+
+## T-170: Delete the declarations nothing uses
+status: todo
+
+The analyzer counts dead declarations since 2026-12-18 (`dead_declarations`): non-`pub` file-scope
+`const`, `var` and `fn` declarations whose name no other token of their file holds. The compiler
+never analyzes them, so no test sees them. Main has 5:
+`src/cli/forward.zig` `model_forward`, `src/cli/forward_image.zig` `closed_bytes` and `open_mixer`,
+`src/model/layer.zig` `show`, and `src/ops/vec_dot_iq.zig` `iq4_pair_sum_max`.
+
+Delete each one, or use it where the code means it to be used (a bound that names a limit is
+asserted where the limit holds), and say which in the report. When this is merged, the humans make
+`dead-declarations` a hard-zero gate.
+
+### Acceptance
+- `dead_declarations` is 0 in the fitness run, and every gate passes.
+- No behaviour change: on the real model, `app forward --check` prints the same bytes before and
+  after. Paste `cmp` of both.
+
+## T-167: `app forward --check` measures each block from the capture's own input
+status: todo
+
+Milestone M3. The check chains the walk: block N reads the product's own output of block N - 1,
+so every layer's `rel_l2` carries the error of every layer before it, and no line says where an
+error is born. T-139's first attempt measured layer 1 at 1.19e-3 and most later layers worse, and
+its evaluator could not tell a wrong op from compounding.
+
+Add a mode (the plan names it, e.g. `--per-block`) in which every block reads the capture's own
+residual before it, `hc_init.bin` for block 0 and `l_last-(N-1).bin` for block N, with fresh
+sequence state (position 0, as M3 is), and its line reports that block's error alone. Block 1's
+PLE injection reads `l_last-0.bin` too. The chained walk stays the default, byte for byte.
+
+### Acceptance
+- On the real model, the new mode prints one line with numbers for every block that runs. Paste the
+  whole output, and a table of the five blocks with the largest `rel_l2`.
+- A test on a synthetic capture: a block whose weights differ from the capture's in block 2 only
+  shows the error at layer 2 alone in the new mode, and at layer 2 and after in the chained one.
+- Without the new flag, `app forward --check` prints the same bytes as before. Paste `cmp`.
+
+## T-168: Find where block 1's FFN error comes from
+status: todo
+
+Milestone M3. Block 0 is near bit-exact since T-158, and block 1 leaves the tolerance in its FFN,
+not in its mixer. Measured by T-139's evaluator on 2026-12-14 (`factory/questions/T-139.md`): the
+DeltaNet chain stays under 5e-6 (`0074-attn_output-1` 4.2e-6) and the router is small
+(`0084-ffn_moe_logits-1` 1.2e-5, `0089-ffn_moe_weights_norm-1` 5.3e-5), but the FFN path lands at
+`0095-ffn_moe_out-1` 3.4e-3, `0099-ffn_shexp-1` 3.2e-3 and `0103-ffn_out-1` 3.3e-3, and
+`l_last-1` at 1.19e-3. Block 1 uses weight formats block 0 does not (`fitness/holistic/m3/README.md`:
+`ffn_gate_exps` and `ffn_up_exps` IQ2_S, `ffn_down_exps` Q2_0, `ffn_gate_shexp` IQ4_XS,
+`ffn_up_shexp` Q4_K). T-158's step 1 compared only the elementwise ops on the capture's own
+inputs, never these matvecs; and its probe found `hyper.combine` for block 1 off on every element
+(max_abs 0.25), which it left open (`factory/runs/T-158/20261213T215512Z/plan.md`).
+
+1. **Prove the matvecs.** Run each of block 1's FFN matvecs (routed experts' gate, up and down; the
+   shared expert's gate, up and down) on the capture's own input node, and compare with the
+   capture's output node: equal bits mean the op is right. An op that is not equal on its own input
+   is a bug: fix it, with a test that fails before.
+2. **Explain the rest.** If every op is bit-exact on its own input, measure how much each stage
+   amplifies its input's error (the node lines before and after), and say whether quantizing a
+   slightly different input to Q8_K explains it.
+3. Settle T-158's open `hyper.combine` pairing for block 1: a probe that paired the wrong nodes, or
+   an op that differs.
+
+### Acceptance
+- The plan's table: each matvec, its weight format, its input node, and `max_abs` on the capture's
+  own input.
+- Either `app forward --check` reports layers 0, 1 and 2 within `rel_l2 <= 1e-3` (paste the node
+  lines of block 1 before and after), or `NEEDS_GUIDANCE` with the table and the amplification
+  numbers, so the humans can set the tolerance from a measurement.
+- The logits' `max_abs`, `rel_l2` and `kl` are pasted with the final output, for the logits'
+  tolerance the humans set after this task (`fitness/holistic/m3/README.md`).
 
 ## T-147: `app forward --check` over a whole prompt, position by position
 status: todo
@@ -4936,6 +5052,14 @@ comment is right. Leave it as it is.)
 >   not the next row the cache offers: a step there either attends a row nothing wrote or writes a row
 >   twice." (The sentence is carried from plan.md's §4 fence, so the follow-up plan should own the
 >   rewording rather than treat it as implementer drift.)
+> - From the evaluator's Notes, declined there and carried here by the T-144 retro (proposal 2):
+>   `src/model/attention.zig:359-360`, "while `k`'s heads are strided by the cache's own row count":
+>   `b.k`'s heads are contiguous at `head * width`; it is the *cache's* rows that are
+>   `cache.rows * width` apart, so name the cache.
+> - Same source, `src/model/attention.zig:235-236`, "every other row is one the caller's mask
+>   hides": the mixer reads no unwritten row at all, so that clause is belt-and-braces, not the reason
+>   nothing is zeroed. Say that the mixer reads only rows a token wrote, and drop the mask clause or
+>   mark it as a second guard.
 
 ### Nits from T-145 (PLE across tokens: the n-gram predecessors and the conv history)
 

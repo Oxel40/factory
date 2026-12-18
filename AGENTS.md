@@ -105,7 +105,8 @@ covers the model's architecture, the milestones, and how testing works under res
 ## Rules for every agent
 
 - Follow `docs/TIGER_STYLE.md`. The fitness functions in `fitness/manifest.json` must pass.
-- Stay inside the paths your role allows. The orchestrator reverts anything else.
+- Stay inside the paths your role's contract allows (the builder's include its `plan.md`, which it
+  keeps true while it builds). The orchestrator reverts anything else.
 - Write your one result file last, then stop.
 - You are stopped when your session has been idle for 15 minutes: no command returned and no reply
   ended. Give any command that may run long a `timeout` of its own of at most 840 s (one above the
