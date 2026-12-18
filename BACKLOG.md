@@ -2977,7 +2977,7 @@ the first attempt built the instrument in 5 rounds and never reached a fix, so t
 - No invalid capture reaches an assertion: every refusal is an error with a test.
 
 ## T-159: Move the tests of `src/model/reference.zig` into their own file
-status: blocked
+status: todo
 
 A refactoring task, with no change in behaviour. `src/model/reference.zig` is the top refactor
 hotspot with no split task (4 of the last 20 tasks, about 1,000 lines changed, complexity 71,
