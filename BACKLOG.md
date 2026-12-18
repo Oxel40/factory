@@ -3113,7 +3113,7 @@ Both are state the caller owns and resets, next to the DeltaNet and KV state.
   after. Paste both.
 
 ## T-141: Split `src/model/testing.zig`: the config fixture apart from the model-image writer
-status: todo
+status: in-progress
 
 A refactoring task, with no change in behaviour. `src/model/testing.zig` is the tree's top
 refactor hotspot (874 lines, 3 tasks, complexity 127). T-133 put a second, unrelated family in
