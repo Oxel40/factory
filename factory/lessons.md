@@ -28,7 +28,7 @@ paragraph.
 - Fewer comments, each one true: a doc comment says what a declaration is for, a line comment the
   non-obvious *why*; the cheapest true comment is the one not written.
 - Ported code names its source **file and function** once, in the doc comment, never a line number
-  (`ops.cpp:3960` goes stale: the most common wrong fact in reviews). `grep -rn` each symbol
+  (`ops.cpp:3960` goes stale). `grep -rn` each symbol
   name **and its file** there first (T-098's `ggml_sign` is `ggml_sgn`), and a behaviour credited
   to that source must be in *that* function: only `quantize_row_q8_K_ref` caps with
   `MIN(127, …)`, so copying q8_K's cap comment into `q8_0.zig` named a cap its reference never
@@ -37,8 +37,9 @@ paragraph.
   comment is pasted from a command that measured it, or left out. What a *variant* would answer comes
   from planting it, never from arithmetic (T-098, T-128, T-135). A
   rewritten comment is a new claim, keeping a base sentence true of only some inputs (T-114) or
-  paraphrasing a checked one (T-100). A comment about your **own** fixture reads its indices off
-  the loop: `case * 15` reaches 0, 15, 30, not "the last element" of 32 (T-160). A claim about a
+  paraphrasing a checked one (T-100). A comment about your **own** fixture is read off the
+  literals beside it, not the case it narrates: `case * 15` reaches 0, 15, 30, not "the last
+  element" of 32 (T-160); `&.{ hidden, visible }` at position 1 is not "own row hidden" (T-161). A claim about a
   *distant* function, or a doc comment naming a caller, is read from `grep -rn <fn> src/`, or goes (T-135, T-145). A refusal's reason must hold
   for every input that reaches it; the plan's own cases routed to that error are the list (T-144).
 - A `path:N` in a **string literal** is data, not a comment: the needle tables of
@@ -88,11 +89,11 @@ paragraph.
 ### Facts
 - A fact is measured in this session, never recalled: this repo from `git ls-files`, the file at
   the task base, the reference by grepping it, the real model from `app inspect`, a tool by running
-  it. Write `not run` rather than an unmeasured number, and test a `not run` before writing one: a
+  it. Write `not run` rather than an unmeasured number, and test a `not run` first: a
   blocked knob is not a blocked measurement (T-105 cold pass: `/proc/sys/vm/drop_caches` is root-only,
   `posix_fadvise(DONTNEED)` is not); a gate row printing `-` is unmeasured; the table's `previous`
   column is not this round's value (T-158). A bound quoted from a document is in that document, or
-  it does not exist (T-105 invented "the task's 0.01 relative and 0.1 nats", in no file). What a
+  it does not exist (T-105 invented "the task's 0.01 relative and 0.1 nats"). What a
   compiler *does* at an optimize level is a tool fact too: plant the alternative and run it
   (T-111: LLVM folds `@exp` of a load).
 - Reconcile the counts your own command printed: a bounded window says nothing past it, and a
@@ -112,7 +113,7 @@ paragraph.
 - A gate already failing at the base is a §8 finding to name, not unrelated files to rewrite
   (T-158: 17 citation names, root moved).
 - A sweep is defined by its class: run the gate's own grep over the whole tree, and rule every number,
-  name and citation in a stopped attempt's hunks; the task's list and the claims you remember are
+  name and citation in a stopped attempt's hunks; the task's list and remembered claims are
   where to start, not the set (T-096, T-105).
 - In a split or move, `diff` each moved block against the base text it replaces and read every hunk
   that is not a move (T-120 reworded a comment it must carry). Before §9, grep the tree for names
