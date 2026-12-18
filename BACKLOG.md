@@ -3177,7 +3177,7 @@ starts a new sequence. `app forward` runs through it.
 - `app forward --check` on the real model prints the same output as before. Paste it.
 
 ## T-160: Q8 activation quantizers: no panic on tiny or non-finite blocks
-status: in-progress
+status: done
 
 From the 2026-12-18 review. `src/quant/q8_0.zig` and `src/quant/q8_k.zig` quantize activations,
 which are data, not invariants. A block whose largest magnitude is about 1e-38 makes a subnormal
@@ -3961,7 +3961,7 @@ reached from the same fuzz root as `fuzz.zig` (see `build.zig`'s `fuzz` step and
 
 ## T-090: Fix the evaluator nits of recent tasks
 status: todo
-origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145, T-141, T-142, T-146
+origin: nits of T-079, T-080, T-077, T-083, T-084, T-086, T-087, T-091, T-092, T-093, T-088, T-089, T-068, T-095, T-107, T-097, T-098, T-108, T-109, T-110, T-119, T-120, T-112, T-113, T-111, T-130, T-126, T-116, T-127, T-128, T-131, T-132, T-099, T-100, T-133, T-135, T-136, T-137, T-138, T-104, T-103, T-156, T-158, T-105, T-144, T-145, T-141, T-142, T-146, T-160
 
 The evaluator approved each task below with non-blocking nits. Fix the ones that
 still hold; drop the others with a reason. Line numbers are from when each nit was
@@ -4992,6 +4992,34 @@ comment is right. Leave it as it is.)
 >   sized for one positions". "one positions" is false for every session the CLI opens (capacity is
 >   `min(cache_positions_max, context_length)`, the whole subject of §2's capacity table) and
 >   ungrammatical. Re-word to "sized for `capacity` positions".
+
+### Nits from T-160 (Q8 activation quantizers: no panic on tiny or non-finite blocks)
+
+> - `src/quant/q8_0.zig:116` — the comment "ggml's cap on the way to the byte" attributes the cap to
+>   the cited source, and it is not there: `quantize_row_q8_0_ref` in Strata's `ggml-quants.c` writes
+>   `y[i].qs[j] = roundf(x0);` with no cap, and only `quantize_row_q8_K_ref` caps
+>   (`y[i].qs[j] = MIN(127, v)`). Drop the source attribution at q8_0.zig:116 and name it as this
+>   writer's own cap that keeps `@intFromFloat` total; keep the wording at `src/quant/q8_k.zig:113`,
+>   where it is true.
+> - Three fixture comments describe indices the code does not write: `src/quant/q8_0.zig:515`
+>   `x[case * 15]` puts the non-finite value at 0, 15, 30 while the comment says "the first, a middle
+>   and the last element of the block" (`block_elements` is 32, so the last is 31) — either write
+>   `block_elements - 1` for the third case or fix the comment; `src/quant/q8_k.zig:456`
+>   `case * 100` gives 0, 100, 200 of a 256-element block, not "the last element";
+>   `src/quant/q8_k.zig:398` "32 blocks' worth of the smallest value f32 holds" — the row is
+>   `block_elements` = 256 elements, one Q8_K block (32 is the Q8_0 count). Same pass:
+>   `src/ops/matvec.zig:111` says "a value of `x` that is not a number as `NonFiniteActivation`"; the
+>   refusal covers ±inf too, so "not a finite number".
+> - The new Q8_0 guard's upper comparison is pinned on one side only. Plant `stored_scale &
+>   f16_top_exponent >= 0x6400` at `src/quant/q8_0.zig:103` (zeroes every block whose stored f16 scale
+>   is ≥ 1024, `amax ≥ 130_048`) and `zig build test` in a fresh copy of `src tests build.zig
+>   build.zig.zon` prints `Build Summary: 31/31 steps succeeded; 1007/1007 tests passed`, exit 0.
+>   plan.md:128-129 claims the smallest-subnormal test covers "the overflow comparison at 65504"; no
+>   shipped test comes near that scale. Add the two neighbours to the overflow test at
+>   `src/quant/q8_0.zig:479`: `x[0] = 8_321_000.0` (scale `65_519.68` → f16 `0x7BFF` = 65504, the
+>   largest finite → quantized, quant 127) and `x[0] = 8_321_040.0` (scale `65_520.0` → f16 `0x7C00`
+>   → the 34 zero bytes). Those straddle the guard exactly: 65520 is the first scale that rounds to
+>   infinity.
 
 ### Acceptance
 - Every nit above is fixed, or dropped with a reason in the report.
