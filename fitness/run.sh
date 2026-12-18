@@ -81,6 +81,10 @@ fuzz_limit=${FITNESS_FUZZ_LIMIT:-50K}
 ggml_dir=${FITNESS_GGML_DIR:-/home/erik/Documents/gits/Strata/source/engine/third_party/strata-ggml/ggml}
 golden_timeout_s=${FITNESS_GOLDEN_TIMEOUT_S:-300}
 strata_dir=${FITNESS_STRATA_DIR:-/home/erik/Documents/gits/Strata/source}
+# The llama.cpp sources the M3 and M4 references were captured from (`qwen4exp.cpp`,
+# `llama-kv-cache.cpp`), which Strata's tree no longer holds: a second root for the citation and
+# symbol checks, skipped where it is absent.
+llama_dir=${FITNESS_LLAMA_DIR:-/home/erik/.local/share/factory/reference/strata-llama}
 m3_reference=${FITNESS_M3_REFERENCE:-/home/erik/.local/share/factory/reference/m3}
 forward_timeout_s=${FITNESS_FORWARD_TIMEOUT_S:-600}
 
@@ -291,7 +295,7 @@ citations_bad() {
 		return 0
 	fi
 	# Inside $(citations_bad), `set -e` is off: a crashed checker would count 0 bad citations.
-	if ! bad=$("$here/citations.sh" "$project" "$strata_dir" 2>"$work/citations.err"); then
+	if ! bad=$("$here/citations.sh" "$project" "$strata_dir" "$llama_dir" 2>"$work/citations.err"); then
 		printf '### Citations: fitness/citations.sh failed\n\n```\n%s\n```\n' \
 			"$(tail -n 5 "$work/citations.err")" >"$work/citations.md"
 		printf 'null'
@@ -309,15 +313,16 @@ citations_bad() {
 	grep -c . <<<"$bad" || true
 }
 
-# symbols_bad: how many backticked names in comments exist in no code of the project or of
-# Strata's checkout (the list goes to $work/symbols.md), or null without the checkout.
+# symbols_bad: how many backticked names in comments exist in no code of the project, of Strata's
+# checkout or of the llama.cpp sources (the list goes to $work/symbols.md), or null without
+# Strata's checkout.
 symbols_bad() {
 	local bad
 	if [ ! -d "$strata_dir" ]; then
 		printf 'null'
 		return 0
 	fi
-	if ! bad=$("$here/symbols.sh" "$project" "$strata_dir" 2>"$work/symbols.err"); then
+	if ! bad=$("$here/symbols.sh" "$project" "$strata_dir" "$llama_dir" 2>"$work/symbols.err"); then
 		printf '### Symbols: fitness/symbols.sh failed\n\n```\n%s\n```\n' \
 			"$(tail -n 5 "$work/symbols.err")" >"$work/symbols.md"
 		printf 'null'
@@ -326,7 +331,8 @@ symbols_bad() {
 	if [ -n "$bad" ]; then
 		{
 			printf '### Cited names that exist nowhere\n\n'
-			printf 'Each names, in a comment, a symbol no code of this project or of Strata holds. '
+			printf 'Each names, in a comment, a symbol no code of this project or of its '
+			printf 'references holds. '
 			printf 'Grep the reference for the real name, or drop the name.\n\n```\n'
 			head -n 30 <<<"$bad"
 			printf '```\n'

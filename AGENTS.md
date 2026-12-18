@@ -87,8 +87,13 @@ covers the model's architecture, the milestones, and how testing works under res
 - **Reference implementations** to read and port from (MIT, never a build dependency):
   Strata at `/home/erik/Documents/gits/Strata/source`, and its ggml (llama.cpp's, frozen) at
   `/home/erik/Documents/gits/Strata/source/engine/third_party/strata-ggml/ggml/src` (`gguf.cpp`,
-  `ggml-quants.c`, `ggml-cpu/`). When you port code, cite the source file and function once, in
-  its doc comment, and never a line number (`docs/TIGER_STYLE.md`).
+  `ggml-quants.c`, `ggml-cpu/`). This model's own rules are llama.cpp's `qwen4exp` graph, the
+  source the M3 and M4 references were captured from, at
+  `/home/erik/.local/share/factory/reference/strata-llama/src` (`models/qwen4exp.cpp`,
+  `llama-kv-cache.cpp`, `llama-graph.cpp`; its `README.md` says where it came from). Strata's tree
+  no longer holds it, and other llama.cpp checkouts on this host are other revisions, whose line
+  numbers differ. When you port code, cite the source file and function once, in its doc
+  comment, and never a line number (`docs/TIGER_STYLE.md`).
 - **Tests never read the real model.** They build small synthetic inputs in memory, or use
   golden files under `tests/golden/`. Only CLI commands and holistic runs touch the real files.
 - Layout: one directory per area under `src/` (`gguf/`, `tokenizer/`, `quant/`, `ops/`,

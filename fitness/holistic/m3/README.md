@@ -32,6 +32,12 @@ unused, at `reference/m3.flash-f16-2026-11-26/`.
 So it is ggml's plain `vec_dot` arithmetic, the same arithmetic the M2 op goldens come from. It
 is not Strata's GPU engine: that engine cannot write layer dumps for this model's native pack.
 
+The llama.cpp source it was built from is no longer in Strata's tree (its layout move of
+2026-11-17). Strata's commit `c77572806996` (`source-commit.txt`) holds it as
+`third_party/strata-llama`, whose `qwen4exp.cpp` has the lines this README cites; a read-only
+extract is at `/home/erik/.local/share/factory/reference/strata-llama/`, and `AGENTS.md` points
+agents there.
+
 Input: one token, `760` ("The"), at position 0, with nothing cached (`tokens.txt`). M3 is one
 token. A causal model's position 0 does not depend on later tokens, so this is also position 0 of
 any prompt that starts with "The".
@@ -114,4 +120,8 @@ From T-138 on, the product computes what this reference computes, so the gap clo
 - A task that cannot reach this asks the humans, with the numbers it measured. It does not
   propose a looser bound itself.
 
-The logits' tolerance (T-105) is set when T-105 is planned.
+The logits' tolerance is not set yet. The humans set it from a measurement once every layer runs
+(T-139) and block 1's error is understood (T-168), since every logit carries the error of all 48
+layers before it. Until then a task reports the logits' `max_abs`, `rel_l2` and `kl`, and judges
+only the top-1 token. At T-105's merge, with 36 of 48 layers in the walk: top-1 220 equal to the
+reference's, `max_abs` 7.699, `rel_l2` 0.646, `kl` 0.992.

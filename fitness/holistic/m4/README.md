@@ -15,8 +15,10 @@ itself has sha256 `4ac19d26ac92f0d62902afec7843629d82f10093d60469d6a37b30210624c
 llama.cpp's CPU graph for `qwen4exp`, built by `fitness/holistic/m4/dump/` (`m4-dump`) from Strata's
 checkout `third_party/llama.cpp` at the commit in `source-commit.txt`, with ggml pinned as for M3
 (`fitness/holistic/m3/README.md`): the x86-64 baseline, `-ffp-contract=off`, no llamafile sgemm, no
-repacked layouts. Two context settings differ from llama.cpp's defaults, as in M3's capture, so
-that the reference computes what the product ports:
+repacked layouts. Its source is the one M3's README names: an extract of Strata's commit
+`c77572806996` at `/home/erik/.local/share/factory/reference/strata-llama/`. Two context settings
+differ from llama.cpp's defaults, as in M3's capture, so that the reference computes what the
+product ports:
 
 - **Flash attention is off.** Attention is the non-flash graph that
   `tests/golden/gen/dense_attn.c` records and `ops.attention` follows: `ggml_soft_max_ext` over f32
