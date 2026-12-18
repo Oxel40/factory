@@ -182,3 +182,9 @@ Do not REVISE for nitpicks alone. If only minor issues remain, APPROVE and list 
   mantissa field; round 3's Notes repeated it as "round 2's numbers were right"; round 4 re-measured with the cast
   and got `0x4E80_0001`. The clause that run shipped is now a nits task. Run the cast — a bit pattern, a count or a
   size you did not run is unmeasured however exact it looks, and a later round will trust it.
+- A ported citation whose reference **file** is not in the checkout is a finding to name, not a note that
+  nothing is wrong: `grep -rn <fn> <reference>` and say so. `citations_bad` and `symbols_bad` cannot see it
+  — `fitness/symbols.sh` counts a name as known once the tree's own generated README or C holds it, so T-145's
+  `build_conv_state_at` of an absent `qwen4exp.cpp` measured 0 bad across five files. Name the file on this
+  machine that *does* hold the rule (there it was `engine/src/kernels/cuda/ple.cu`) and judge the rule
+  against that.

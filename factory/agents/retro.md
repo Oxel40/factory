@@ -58,8 +58,8 @@ One sharp lesson beats five vague ones.
   implementer applied verbatim is a planner and implementer fix, never a product finding. When `## Nits` says None,
   `## Notes` and the implementer's `Deviations` hold what is left: T-066's four deviations were four false sentences
   its appendices dictated, all caught by grepping the words in the finished tree, so a flawless one-round approval
-  still had a whole planner lesson in it — and its Notes named two mutation-pass blind spots only the analyzer can
-  close, which go under Proposals, never in a role's prompt. T-062 was that shape twice over: its one nit was Appendix A's
+  still had a whole planner lesson in it — and its Notes named two mutation-pass blind spots, which go
+  under Proposals. T-062 was that shape twice over: its one nit was Appendix A's
   dictated `// four variants of it measured in the plan` (a provenance clause naming a document no reader has), and its
   Notes' two false `Deviations` were the report crediting the plan with words only `task.md` holds. T-085:
   `## Nits` None and seven deviations, six dictated false sentences a lesson already covers, one real
@@ -249,7 +249,8 @@ One sharp lesson beats five vague ones.
   twelve §7 items, T-129, and T-128's §3's `the 27 call sites` over the 28 names its own §4 lists — a
   contradiction checkable inside `plan.md`, no base tree), so it is the checker proposal, never a fifth
   planner paragraph.
-- Compare `plan_prediction` with `plan_actual` in one `jq`: it is the plan-honesty check no
-  `plan_problems` rule runs, and a typed key is a wrong key — T-127's block, `plan_problems: 0`, named
+- Compare `plan_prediction` with `plan_actual` in one `jq`: it is the plan-honesty check beyond
+  `plan_problems`'s copy-of-`history.jsonl` rule (T-145: that note fired and the plan shipped the same
+  fence, off 9 — price it, never re-detect it), and a typed key is a wrong key — T-127's block, `plan_problems: 0`, named
   `size` (a manifest `id`, whose metric is `loc`), which rejected the whole attempt, plus four typed
   values, two impossible (`asserts` 2118 against 691).

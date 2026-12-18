@@ -28,27 +28,28 @@ paragraph.
 - Fewer comments, each one true: a doc comment says what a declaration is for, a line comment the
   non-obvious *why*; the cheapest true comment is the one not written.
 - Ported code names its source **file and function** once, in the doc comment, never a line number
-  (`ops.cpp:3960` goes stale: the most common wrong fact in every review). `grep -rn` each symbol
-  name in the reference checkout first (T-098 shipped `ggml_sign`; it is `ggml_sgn`).
+  (`ops.cpp:3960` goes stale: the most common wrong fact in reviews). `grep -rn` each symbol
+  name **and its file** there first (T-098's `ggml_sign` is `ggml_sgn`; T-145 cited
+  `build_conv_state_at` of `qwen4exp.cpp`, absent from that checkout).
 - A number, count, bit pattern, quantifier (`every`, `both`, `only`), order or comparison in a
   comment is pasted from a command that measured it, or left out. What a *variant* would answer comes
   from planting it, never from arithmetic (T-098, T-128, T-135). A
-  rewritten comment is a new claim, whether it keeps a base sentence true of only some inputs (T-114)
-  or paraphrases a checked one (T-100). A claim about a *distant* function is read from its code, or
-  goes (T-135). A refusal's stated reason must hold for every input that reaches it; the plan's own
-  cases routed to that error are the list (T-144's `PositionOutOfOrder` reason, false for
-  the rewind, was the run's only nit).
-- A `path:N` inside a **string literal** is data, not a comment: the needle tables of
-  `tests/golden/*_test.zig` pin the generated `ops/README.md`, so deleting one
+  rewritten comment is a new claim, keeping a base sentence true of only some inputs (T-114) or
+  paraphrasing a checked one (T-100). A claim about a *distant* function, or a doc comment naming a
+  caller, is read from `grep -rn <fn> src/`, or goes (T-135; T-145's only nit: a `zero_state` sentence
+  naming a caller its own deviation deleted). A refusal's reason must hold for every input that
+  reaches it; the plan's own cases routed to that error are the list (T-144's `PositionOutOfOrder`
+  reason, false for the rewind).
+- A `path:N` in a **string literal** is data, not a comment: the needle tables of
+  `tests/golden/*_test.zig` pin the generated `ops/README.md`, deleting one
   is invisible to every gate (T-115, T-116), and one a generator stops printing fails the test
   that greps it (T-129).
 
 ### Asserts
 - An assert pins something independent: name the edit above that would make it
   fire, or delete it. Never write one to reach the 2.0 density.
-- The analyzer flags self-comparison, a restated assignment or guard, a comptime twin and a length
-  assert on `*const [N]T`; it misses loop bounds and an unreachable precondition.
-  Put a relation between constants in `comptime { … }`.
+- The analyzer's own flags miss loop bounds and an unreachable precondition: put a relation between
+  constants in `comptime { … }`.
 - An assert on a value a caller can hand over turns a documented error into a panic: a `pub fn`
   that re-checks what `parse` guaranteed returns an error, with a test (T-007).
 - In a test the independent thing is the fixture: assert its shape, write its keys as literal
@@ -83,7 +84,7 @@ paragraph.
   stop.
 
 ### Facts
-- A fact is measured in this session, never recalled: this repo from `git ls-files` and the file at
+- A fact is measured in this session, never recalled: this repo from `git ls-files`, the file at
   the task base, the reference by grepping it, the real model from `app inspect`, a tool by running
   it. Write `not run` rather than an unmeasured number, and test a `not run` before writing one: a
   blocked knob is not a blocked measurement (T-105 cold pass: `/proc/sys/vm/drop_caches` is root-only,
@@ -94,10 +95,9 @@ paragraph.
   (T-111: LLVM folds `@exp` of a load).
 - Reconcile the counts your own command printed: a bounded window says nothing past it, and a
   negative from one is not a fact (T-114: an 8 MiB scan of an 83 GB shard).
-- Anything handed over is a claim you now author: another role's fix or nit, a stopped attempt's
-  product diff. Measure it before it goes in the tree. T-139 blocked twice over a nit's "200 ulp vs
-  the C libm's 800", measured 100 by the next task; T-105's resumed branch shipped four false claims
-  in its inherited hunks.
+- Anything handed over is a claim you now author: another role's nit, a stopped attempt's product
+  diff. Measure it before it ships: T-139 blocked twice over a nit's "200 ulp vs the C libm's 800",
+  measured 100 by the next task; T-105's resumed branch shipped four false claims in inherited hunks.
 
 ## Planner
 - Everything the plan dictates is pasted output: literals, sizes, bit patterns, counts, paths,
@@ -118,20 +118,20 @@ paragraph.
   name and citation in a stopped attempt's hunks; the task's list and the claims you remember are
   where to start, not the set (T-096, T-105).
 - In a split or move, `diff` each fence against the base text it replaces and read every hunk that
-  is not a move (T-120 reworded a comment it was told to carry; T-115's sweep fence *is* the
+  is not a move (T-120 reworded a comment it must carry; T-115's sweep fence *is* the
   product). Before §9, grep the tree for names the change removes or re-points, and always
   allow appending to `tests/equivalent_mutants.jsonl`.
 
 ## Implementer
 - Write every test §Tests names before reporting. Run the mutation pass your prompt shows once, over
   every named file against the task base; `analyzer --mutants <file>` gives one file's reach.
-- Never background a long command and poll it with `sleep` (`nohup`, `tmux`, a `seq` loop): the
-  idle watchdog stops you at 900 s with nothing reported. Run it in the foreground with a `timeout`
+- Never background a long command and poll it with `sleep`: the idle watchdog stops you at 900 s
+  with nothing reported. Run it in the foreground with a `timeout`
   *under* 900 s and a surviving `$TMPDIR` cache dir, so a cut build resumes. A longer `timeout` is
   self-inflicted (T-111); a pass that dies is re-run, not wrapped (T-098).
 - Claim an equivalent mutant by appending to `tests/equivalent_mutants.jsonl` (`cat >>`), never by
-  rewriting it (T-106). Every fact in the claim's reason and in your Deviations comes from a command
-  you ran.
+  rewriting it (T-106). Every fact in the claim's reason, your Deviations and your summary comes from
+  a command you ran (T-145's summary invented a `state[7]` move its diff does not hold).
 - A move is proven by a diff, not by reading: each moved declaration's base text against the new
   file, `pub` and the qualification stripped; what is left is your Deviations
   (T-157: 380 lines moved, 2 changed). `Files changed` is `git diff --name-only <base>` plus new
