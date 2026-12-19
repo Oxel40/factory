@@ -74,8 +74,9 @@ paragraph.
 - A value no input distinguishes pins nothing: perturb a fixture parameter; if nothing moves,
   pin it to the artifact's own record. An "absent" sentinel (`head_count == 0`) needs a fixture
   setting the fields it skips (T-119).
-- The tool plants nothing inside `test` bodies, `comptime` blocks, `/// Test helper` bodies,
-  `assert(` lines, or a **string literal**. An index or threshold inside a test assert, a comparison
+- The tool plants nothing inside `test` bodies, `comptime` blocks or `assert(` lines; its line
+  operators skip `/// Test helper` bodies but `string` and `limit` fire there (T-159). An index or
+  threshold inside a test assert, a comparison
   helper every check routes through, and every literal the code only *reports* (a name per guard, a
   needle per message) need a pin of their own, so a green kill count says nothing: one input per entry
   that can reach it, and record the entries no input can (T-061, T-080). `call-swap` reverts `expf(x)`
@@ -90,14 +91,14 @@ paragraph.
 - A fact is measured in this session, never recalled: this repo from `git ls-files`, the file at
   the task base, the reference by grepping it, the real model from `app inspect`, a tool by running
   it. Write `not run` rather than an unmeasured number, and test a `not run` first: a
-  blocked knob is not a blocked measurement (T-105 cold pass: `/proc/sys/vm/drop_caches` is root-only,
-  `posix_fadvise(DONTNEED)` is not); a gate row printing `-` is unmeasured; the table's `previous`
+  blocked knob is not a blocked measurement (T-105: `drop_caches` is root-only, `fadvise` is not);
+  a gate row printing `-` is unmeasured; the table's `previous`
   column is not this round's value (T-158). A bound quoted from a document is in that document, or
   it does not exist (T-105 invented "the task's 0.01 relative and 0.1 nats"). What a
   compiler *does* at an optimize level is a tool fact too: plant the alternative and run it
   (T-111: LLVM folds `@exp` of a load).
 - Reconcile the counts your own command printed: a bounded window says nothing past it, and a
-  negative from one is not a fact (T-114: an 8 MiB scan of an 83 GB shard).
+  negative from one is not a fact (T-114: 8 MiB of an 83 GB shard).
 - Anything handed over is a claim you now author: another role's nit, a stopped attempt's product
   diff. Measure it before it ships: T-139 blocked twice over a nit's "200 ulp vs the C libm's 800",
   measured 100 by the next task; T-105's resumed branch shipped four false claims in inherited hunks.
@@ -113,8 +114,8 @@ paragraph.
 - A gate already failing at the base is a §8 finding to name, not unrelated files to rewrite
   (T-158: 17 citation names, root moved).
 - A sweep is defined by its class: run the gate's own grep over the whole tree, and rule every number,
-  name and citation in a stopped attempt's hunks; the task's list and remembered claims are
-  where to start, not the set (T-096, T-105).
+  name and citation in a stopped attempt's hunks; the task's list and remembered claims
+  are not the set (T-096, T-105).
 - In a split or move, `diff` each moved block against the base text it replaces and read every hunk
   that is not a move (T-120 reworded a comment it must carry). Before §9, grep the tree for names
   the change removes or re-points, and always allow appending to `tests/equivalent_mutants.jsonl`.
