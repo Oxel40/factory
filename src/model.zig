@@ -14,6 +14,7 @@ test {
     _ = @import("model/delta_net.zig");
     _ = @import("model/forward.zig");
     _ = @import("model/reference.zig");
+    _ = @import("model/reference_test.zig");
     _ = @import("model/session.zig");
     _ = @import("model/config_rules.zig");
     _ = @import("model/config_test.zig");
