@@ -459,7 +459,7 @@ fn walk_and_report(
 
 /// What one walk leaves behind: one entry per block, in the order the blocks stepped, each holding
 /// the comparison of what this build's whole layer left in the wide residual with the capture's
-/// residual after that block -- null for a block whose mixer runs nowhere here -- and its route.
+/// residual after that block, and its route.
 const Walk = struct {
     checkpoints: std.ArrayList(report.Checkpoint),
     stages: std.ArrayList(report.Stage), // the PLE stages of the block that injects one

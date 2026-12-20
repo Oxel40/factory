@@ -88,7 +88,7 @@ pub const Error = error{
     /// `memory` is not exactly `Shape.total_elements` f32 values long.
     BufferLengthMismatch,
 
-    /// The block between the two mixes is a full-attention mixer, which this build does not run.
+    /// A block was handed the other kind's mixer scratch, both kinds, or neither.
     MixerNotBuilt,
 };
 

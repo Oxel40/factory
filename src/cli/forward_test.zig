@@ -597,7 +597,7 @@ test "every allocation of the command's read is reported, and none of them leaks
     );
 }
 
-test "a block's line carries its numbers, and a block this build skips says missing" {
+test "a block's line carries its numbers, and its route line comes before it" {
     // The two diffs are built here, from two hand-picked residuals, so the numbers on the lines are
     // derived by hand: block 0's two sides are equal, and block 1's capture holds twice the row the
     // mixer left, which is a widest difference of 4 and a difference norm half the capture's own.

@@ -173,7 +173,8 @@ fn walk_ple_capture(
 test "the walk gathers the token's PLE rows and injects them" {
     // Block 1 is the one block of this image that declares a PLE mix, so the walk hashes the
     // capture's one token into the table rows once and hands the stage to that block and to no
-    // other: block 0 carries no mix, and block 2 binds a mixer this build runs nowhere. The capture
+    // other: block 0 carries no mix, and block 2 binds the attention mixer and carries no PLE mix
+    // of its own. The capture
     // holds the row block 1's layer leaves, which is block 0's row with the gathered row added to
     // every stream, so that block's layer line prints a distance of zero -- and a stage that
     // gathered nothing, or injected nowhere, would leave a row the capture does not hold.

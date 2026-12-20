@@ -21,9 +21,9 @@ const checkpoint_logits: []const u8 = "logits";
 const checkpoint_ple: []const u8 = "ple";
 const checkpoint_node: []const u8 = "node";
 
-/// One checkpoint's line, in whichever shape was asked for: both numbers when a comparison ran,
-/// `missing` when the step that would produce this residual does not exist in this build. `block`
-/// is the block number of a `layer` line and null for the two checkpoints that have none.
+/// One checkpoint's line, in whichever shape was asked for: both numbers when the checkpoint
+/// carries a comparison, `missing` when it carries none. `block` is the block number of a `layer`
+/// line and null for the two checkpoints that have none.
 fn print_checkpoint(
     out: *Writer,
     json: bool,
@@ -60,8 +60,8 @@ fn print_checkpoint(
 
 /// Whether a block's route could be compared at all, and how the two sides came out when it could.
 pub const Route_verdict = enum(u2) {
-    /// This build ran no FFN for the block, the capture recorded no routing for it, or this
-    /// block's gate keeps no expert, so no routing of its own is read.
+    /// The capture recorded no routing for this block, or this block's gate keeps no expert, so
+    /// no routing of its own is read.
     missing,
     /// The two id lists are equal, element for element and in the same order.
     match,
@@ -238,7 +238,7 @@ fn print_logits(out: *Writer, json: bool, logits: ?Logits) !void {
 /// The whole report: the input checkpoint compared against the residual the capture holds before
 /// block 0, then one route line per block of the model, then one layer line per block, then the
 /// logits line. A layer line carries the numbers of what this build's whole layer left in the wide
-/// residual, and says `missing` for a block this build runs no mixer over; a route line carries
+/// residual, and a route line carries
 /// the ids that block's gating kept, the ones the capture recorded, and the word for how the two
 /// came out -- `match`, `reordered` or `differ`, or `missing` when either side has no ids. The
 /// logits line carries the head's answer against the capture's `result_output.bin`: the two
@@ -277,8 +277,8 @@ pub fn write_report(
     }
     assert(routed == checkpoints.len); // Postcondition: one route line for every block of the model
 
-    // Each diff was measured in `check_model`, where the model's weights are bound; a null is a
-    // block this build runs no mixer over.
+    // Each diff was measured in `check_model`, where the model's weights are bound; every block
+    // steps, so the walk hands a comparison for every block of the model.
     var block: u64 = 0; // units: blocks of the model, from the first
     while (block < checkpoints.len) : (block += 1) {
         const diff: ?ops_compare.Diff = checkpoints[block].diff;
@@ -358,9 +358,9 @@ pub fn keeps_same_experts(ids: []const u32, expected: []const u32) bool {
 }
 
 /// The two checkpoints one block leaves: `diff` compares the wide residual this build's whole layer
-/// left with the capture's residual after the block, and is null when the block runs no mixer here;
-/// `route` carries the experts that block's gate kept and the ones the capture recorded, with the
-/// verdict the two came out under.
+/// left with the capture's residual after the block, and is null for a checkpoint handed with no
+/// comparison to print; `route` carries the experts that block's gate kept and the ones the
+/// capture recorded, with the verdict the two came out under.
 pub const Checkpoint = struct {
     diff: ?ops_compare.Diff,
     route: Route,

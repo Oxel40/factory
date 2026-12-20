@@ -167,7 +167,9 @@ test "two recurrent blocks walk, and each block's own ids meet its own capture" 
     // experts, so both route lines carry the word `match`. Block 0's residual is the one its
     // capture records, so its layer line prints a distance of zero; block 1's capture is one value
     // off what its layer left, so that line prints a distance of its own. The attention block after
-    // them answers `missing` twice.
+    // them steps too: its route line matches the pair its own gate kept, and its layer line prints
+    // a distance, because the capture records the embedding row for it rather than the row that
+    // block's layer leaves.
     const io = std.testing.io;
     const alloc = std.testing.allocator;
 
@@ -228,15 +230,17 @@ test "a block this build runs a layer over, with no routing in the capture, says
     try std.testing.expectEqualStrings("", refused_written.items);
 }
 
-test "the command walks two blocks: the mixer prints numbers, the attention block says missing" {
+test "the command walks two blocks: both layers print numbers, the attention route says missing" {
     // The image above is a whole qwen4exp model two blocks deep, and its metadata declares
     // `block_count` 2 with `full_attention_interval` 2, so block 0 runs the DeltaNet mixer and
-    // block 1 binds a full-attention mixer this build runs nowhere. The report therefore prints one
-    // layer line per block: block 0 with the numbers of a layer the command really walked, block 1
-    // saying `missing`. Every block's route line comes before all of those, and block 1's says
-    // `missing` too: no FFN ran for it, so nothing was compared. The loop bound is what this test
-    // walks to: a bound that reached a third block would bind `blk.2.*`, which the file does not
-    // hold, and the call below would answer `MissingTensor`.
+    // block 1 the full-attention mixer, and the walk steps both. The report therefore prints one
+    // layer line per block, each with the numbers of a layer the command really walked: the helper
+    // above records the residual each block's own layer leaves, so both distances print zero.
+    // Every block's route line comes before all of those, and block 1's says `missing`: the
+    // helper's digest list holds no `ffn_moe_topk-1.bin`, so that gate's ids have nothing to be
+    // compared with. The loop bound is what this test walks to: a bound that reached a third block
+    // would bind `blk.2.*`, which the file does not hold, and the call below would answer
+    // `MissingTensor`.
     const io = std.testing.io;
     const alloc = std.testing.allocator;
 

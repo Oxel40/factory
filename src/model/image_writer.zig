@@ -190,11 +190,17 @@ const probe_beta_bytes: [40]u8 = @splat(0xb2);
 const probe_gamma_bytes: [52]u8 = @splat(0xc3);
 
 /// Test helper: a tensor table of unequal rows, the first two ending off the alignment so the
-/// section holds padding after them.
+/// section holds padding after them. The last row is the rank-1 head norm: its four dimensions
+/// price its bytes, but the file declares only the first of them.
 const probe_rows = [_]Image_row{
     .{ .name = "alpha.weight", .dims = .{ 3, 2, 1, 1 }, .bytes = &probe_alpha_bytes },
     .{ .name = "beta.weight", .dims = .{ 5, 2, 1, 1 }, .bytes = &probe_beta_bytes },
-    .{ .name = "gamma.weight", .dims = .{ 13, 1, 1, 1 }, .bytes = &probe_gamma_bytes },
+    .{
+        .name = "attn_q_norm.weight",
+        .dims = .{ 13, 1, 1, 1 },
+        .bytes = &probe_gamma_bytes,
+        .rank = 1,
+    },
 };
 
 /// Test helper: the same table with the middle row's bytes four bytes short of the dimensions it
@@ -223,7 +229,7 @@ const probe_section_bytes: u64 = 148;
 /// Test helper: the room the image of `probe_rows` needs, and no more: `probe_parse` asserts the
 /// writer's answer fills it. Units: bytes — the header, the two metadata tables, the tensor table
 /// and the data section the offsets price.
-const probe_buffer_bytes: u64 = 500;
+const probe_buffer_bytes: u64 = 468;
 
 /// Test helper: the image's metadata: one scalar entry, which `gguf/file.zig` reads back as the
 /// file's alignment, and one array entry, so both metadata tables are written and read.
@@ -282,6 +288,7 @@ test "the image writer puts every tensor at the offset its own table prices" {
     for (file.tensors, probe_offsets, probe_rows) |info, offset, row| {
         try std.testing.expectEqualStrings(row.name, info.name);
         try std.testing.expectEqual(offset, info.offset); // a literal, not a second walk
+        try std.testing.expectEqual(@as(u8, row.rank), info.dimension_count); // as many as declared
         const size: u64 = try gguf_tensor_info.byte_count(&info);
         try std.testing.expectEqual(@as(u64, row.bytes.len), size); // its own dimensions price it
         const placed: []const u8 = file.bytes[file.data_start + info.offset ..][0..size];
@@ -291,6 +298,15 @@ test "the image writer puts every tensor at the offset its own table prices" {
             try std.testing.expectEqual(@as(u8, 0), pad);
         }
         previous_end = info.offset + size;
+    }
+    // The last row is the rank-1 head norm, the way the model file stores one: the file declares
+    // its single dimension, and the reader leaves 1 in the three slots it did not declare.
+    const norm: gguf_tensor_info.TensorInfo = file.tensors[2];
+    try std.testing.expectEqualStrings("attn_q_norm.weight", norm.name);
+    try std.testing.expectEqual(@as(u8, 1), norm.dimension_count); // the rank the row asked for
+    try std.testing.expectEqual(@as(u64, 13), norm.dimensions[0]); // the one declared dimension
+    for (norm.dimensions[1..]) |slot| {
+        try std.testing.expectEqual(@as(u64, 1), slot); // past the rank: 1, never 13
     }
     // The last row ends at the last byte of the file: nothing trails the section.
     try std.testing.expectEqual(@as(u64, file.bytes.len), file.data_start + previous_end);
