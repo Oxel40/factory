@@ -346,6 +346,23 @@ pub fn residual_run(gpa: std.mem.Allocator, row: u64, streams: u64) !Residuals {
     return run;
 }
 
+/// The one attention run every attention block of the model re-uses: `caches` blocks of that kind
+/// share it, and a model with none of them owns no run. The mask it carries is one value per row of
+/// each block's own KV cache, which is why it is carved at `capacity`.
+fn attention_state(
+    gpa: std.mem.Allocator,
+    config: *const Config,
+    derived: *const model_weights.Derived,
+    caches: u64,
+    capacity: u64,
+) !?Attention_run {
+    if (caches == 0) return null; // no block of this kind, so no run to share
+    const run: Attention_run = try attention_run(gpa, config, derived, capacity);
+    assert(run.memory.len == run.shape.total_elements); // the carve is the run `from_slice` priced
+    assert(run.mask.len == capacity); // one mask value for every row of a block's cache
+    return run;
+}
+
 /// One block's own window of a walk's route-id list: `used` ids per block, laid out end to end in
 /// block order. The assert is the stride: block N's window starts N times `used` ids into the list,
 /// and not one id per block.
@@ -431,8 +448,8 @@ pub const Session = struct {
         const blocks: u64 = config.block_count; // units: blocks of the model
         const caches: u64 = blocks / config.full_attention_interval; // every interval-th block
         assert(caches * config.full_attention_interval == blocks); // `validate` tiled the blocks
-        const delta_count: u64 = blocks - caches;
-        assert(delta_count + caches == blocks); // the two kinds tile the model's blocks
+        const deltas: u64 = blocks - caches;
+        assert(deltas + caches == blocks); // the two kinds tile the model's blocks
 
         const residuals: Residuals = try residual_run(gpa, derived.n_embd, derived.hc);
         errdefer gpa.free(residuals.memory);
@@ -454,23 +471,13 @@ pub const Session = struct {
         errdefer if (ple) |*stage| gpa.free(stage.memory); // the stage of a model that has one
         if (derived.ple_dim != 0) ple = try ple_run(gpa, config, derived);
 
-        var attention: ?Attention_run = null;
-        if (caches > 0) { // a model with no attention block carves no run for one
-            attention = try attention_run(gpa, config, derived, capacity);
-        }
+        var attention: ?Attention_run = try attention_state(gpa, config, derived, caches, capacity);
         errdefer if (attention) |*run| {
             gpa.free(run.memory);
             gpa.free(run.mask);
         };
 
-        var state: State_runs = try carve_state(
-            gpa,
-            config,
-            derived,
-            delta_count,
-            caches,
-            capacity,
-        );
+        var state: State_runs = try carve_state(gpa, config, derived, deltas, caches, capacity);
         errdefer free_state(gpa, &state); // every run of a half-built session leaves with it
 
         assert(state.delta.len + state.cache.len == blocks); // one state slot per block

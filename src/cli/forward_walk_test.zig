@@ -420,8 +420,8 @@ test "a model with more blocks than the capture records is refused, naming both 
     // The same image with block 1's rows left out of its tensor table and its capture holding
     // `l_last-0.bin` and no `l_last-1.bin`: the file declares two blocks and the capture's digest
     // list records layer lines for one, so the walk refuses the pair before it steps anything, and
-    // the refusal line names both counts. Nothing is printed to the report sink, and the
-    // allocations the run made before the refusal are what `std.testing.allocator` watches.
+    // the refusal line names both counts. Both sinks are files, so the bytes read back are the
+    // bytes the command would print: a refusal left in a writer's buffer would read as nothing.
     const io = std.testing.io;
     const alloc = std.testing.allocator;
     var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
@@ -449,10 +449,18 @@ test "a model with more blocks than the capture records is refused, naming both 
         2,
     );
 
-    var out_list: std.ArrayList(u8) = .empty;
-    var out: Writer = try fixture.capture(std.testing.allocator, &out_list);
-    var refused_list: std.ArrayList(u8) = .empty;
-    var refused: Writer = try fixture.capture(std.testing.allocator, &refused_list);
+    var out_dir: std.testing.TmpDir = std.testing.tmpDir(.{}); // holds the report: nothing
+    defer out_dir.cleanup();
+    var refused_dir: std.testing.TmpDir = std.testing.tmpDir(.{}); // holds the refusal
+    defer refused_dir.cleanup();
+    var out_file: std.Io.File = try out_dir.dir.createFile(io, "report", .{});
+    defer out_file.close(io);
+    var refused_file: std.Io.File = try refused_dir.dir.createFile(io, "refused", .{});
+    defer refused_file.close(io);
+    var out_buffer: [512]u8 = undefined;
+    var refused_buffer: [512]u8 = undefined;
+    var out_writer: std.Io.File.Writer = .init(out_file, io, &out_buffer);
+    var refused_writer: std.Io.File.Writer = .init(refused_file, io, &refused_buffer);
 
     try std.testing.expectError(
         forward_module.Error.BlockCountMismatch,
@@ -461,18 +469,24 @@ test "a model with more blocks than the capture records is refused, naming both 
             alloc,
             .{ .reference = paths.reference, .json = false },
             paths.shard,
-            &out,
-            &refused,
+            &out_writer.interface,
+            &refused_writer.interface,
         ),
     );
-    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
-    defer printed.deinit(alloc);
-    var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
-    defer refused_written.deinit(alloc);
-    try std.testing.expectEqualStrings("", printed.items); // the report starts after the walk ends
+
+    const printed: []u8 = try out_dir.dir.readFileAlloc(io, "report", alloc, .limited(4096));
+    defer alloc.free(printed);
+    try std.testing.expectEqual(@as(u64, 0), @as(u64, printed.len)); // the report never started
+    const refused_written: []u8 = try refused_dir.dir.readFileAlloc(
+        io,
+        "refused",
+        alloc,
+        .limited(4096),
+    );
+    defer alloc.free(refused_written);
     try std.testing.expectEqualStrings(
         "forward: model 2 blocks, capture 1\n",
-        refused_written.items, // the refusal names the model's count and the capture's
+        refused_written, // the refusal names the model's count and the capture's
     );
 }
 

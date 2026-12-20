@@ -9,6 +9,7 @@ const gguf_model = @import("../gguf/model_files.zig");
 const gguf_testing = @import("../gguf/testing.zig"); // test-only: the fixture path these tests open
 const model_config = @import("../model/config.zig");
 const forward_command = @import("forward.zig");
+const model_layer = @import("../model/layer.zig");
 const model_session = @import("../model/session.zig");
 const model_weights = @import("../model/weights.zig");
 
@@ -386,6 +387,80 @@ test "a model with no blocks of its own carves no state slot and no cache bound"
     defer session.deinit(gpa);
     try std.testing.expectEqual(@as(u64, 0), session.delta.len); // no recurrent block, no slot
     try std.testing.expectEqual(@as(u64, 0), session.cache.len); // no attention block, no cache
+    try std.testing.expect(session.attention == null); // and no attention run carved for one
+}
+
+test "a block whose session owns no state slot of its kind is refused" {
+    // `step_block` prices the slot its block was assigned against the arrays the session owns. The
+    // run-PLE image has three blocks, two recurrent and one attention, so shortening each array to
+    // no slot at all puts both blocks' slot numbers exactly at the length each guard compares with,
+    // and the third block of each kind is the one that stands past the end.
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+    var dir: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    var file_buffer: [img.image_run_ple_file_bytes_max]u8 = undefined;
+    var path_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    const shard: []const u8 = try run_ple_shard(io, &dir, &file_buffer, &path_buffer);
+
+    var hold: Model_hold = .{};
+    defer gguf_model.close(&hold.files, io);
+    var session: Session = try open_session(io, gpa, &hold, shard, 4);
+    defer session.deinit(gpa);
+    try session.begin_token(7); // a stepped token, so an attention block has a position to read
+
+    var recurrent: ?model_weights.Layer = null; // the first block of each kind the image declares
+    var attention: ?model_weights.Layer = null;
+    var recurrent_at: u32 = 0;
+    var attention_at: u32 = 0;
+    for (0..hold.config.block_count) |index| {
+        const one: model_weights.Layer = try hold.binder.bind_layer(@intCast(index));
+        if (one.kind == .delta_net and recurrent == null) {
+            recurrent = one;
+            recurrent_at = @intCast(index);
+        }
+        if (one.kind == .attention and attention == null) {
+            attention = one;
+            attention_at = @intCast(index);
+        }
+    }
+    assert(recurrent != null and attention != null); // the image owns a block of each kind
+    assert(session.delta.len >= 1 and session.cache.len >= 1); // and the session owns both kinds
+
+    const slots: []model_session.Mixer_run = session.delta; // the array `deinit` frees through
+    session.delta = slots[0..0]; // slot 0 of an array holding no slot at all
+    try std.testing.expectError(
+        model_layer.Error.MixerNotBuilt,
+        session.step_block(recurrent_at, &recurrent.?),
+    );
+    session.delta = slots;
+
+    const caches: []model_session.Cache_run = session.cache;
+    session.cache = caches[0..0]; // the same refusal on the other kind of state
+    try std.testing.expectError(
+        model_layer.Error.MixerNotBuilt,
+        session.step_block(attention_at, &attention.?),
+    );
+    session.cache = caches;
+    try std.testing.expectEqual(@as(u64, 1), session.position); // neither refusal stepped a token
+}
+
+test "every allocation of a session over an attention block is a failure the session unwinds" {
+    // The attention run is carved before the state runs, so a failure in either one unwinds the
+    // mask and the run's memory alongside them; the walk fails each allocation of `init` in turn,
+    // and `std.testing.allocator` reports what any of them leaves behind.
+    const io = std.testing.io;
+    var dir: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    var file_buffer: [img.image_run_ple_file_bytes_max]u8 = undefined;
+    var path_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    const shard: []const u8 = try run_ple_shard(io, &dir, &file_buffer, &path_buffer);
+
+    try std.testing.checkAllAllocationFailures(
+        std.testing.allocator,
+        session_with_allocator,
+        .{ io, shard },
+    );
 }
 
 test "a new session holds its state at the start of its first sequence" {

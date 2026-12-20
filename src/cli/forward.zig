@@ -341,15 +341,7 @@ pub fn check_model(
     assert(bound.token_embd.info.dimensions[0] == row);
     // A block past the capture's list of residual layer lines has nothing on the other side of its
     // line, so the walk refuses the pair rather than print the rest and stop short.
-    const recorded: u64 = reference.recorded_blocks() catch |err| {
-        print_refusal(refused, &reference, err) catch return err; // the name the list stopped at
-        return err;
-    };
-    if (blocks > recorded) {
-        try refused.print("forward: model {d} blocks, capture {d}\n", .{ blocks, recorded });
-        try refused.flush(); // the line is the whole answer of a run that ends here
-        return Error.BlockCountMismatch;
-    }
+    try check_block_count(&reference, blocks, refused);
 
     const derived: model_weights.Derived = try binder.derived();
     var session: model_session.Session = try model_session.Session.init(
@@ -378,6 +370,27 @@ pub fn check_model(
         out,
         refused,
     );
+}
+
+/// The blocks the walk steps against the residual layer lines the capture records. A model with
+/// more blocks than the capture has `l_last-<block>.bin` rows leaves those blocks with nothing on
+/// the other side of their lines, so the pair is refused and the refusal line names both counts.
+fn check_block_count(
+    reference: *model_reference.Reference,
+    blocks: u64, // units: blocks of the model
+    refused: *Writer,
+) !void {
+    const recorded: u64 = reference.recorded_blocks() catch |err| {
+        print_refusal(refused, reference, err) catch return err; // the name the list stopped at
+        return err;
+    };
+    assert(recorded <= model_reference.block_number_max + 1); // the highest number a name can carry
+    if (blocks > recorded) {
+        try refused.print("forward: model {d} blocks, capture {d}\n", .{ blocks, recorded });
+        try refused.flush(); // the line is the whole answer of a run that ends here
+        return Error.BlockCountMismatch;
+    }
+    assert(blocks <= recorded); // Postcondition: every block of the walk has a residual line
 }
 
 /// The walk of the blocks, and the report of what they left: every block stepped in the order the
@@ -459,6 +472,29 @@ const Walk = struct {
     }
 };
 
+/// The kit an attention block runs its mixer on: the session's one attention run, the KV cache of
+/// this block's own slot, and the mask the token at the position the walk stepped stands at. `kit`
+/// is the caller's, because `Blocks.attention` holds a pointer to it for the whole step.
+fn attention_kit(
+    session: *model_session.Session,
+    slot: u64, // units: attention blocks before this one, from zero
+    kit: *model_layer.Attention_kit,
+) void {
+    const run: *model_session.Attention_run = &session.attention.?; // `init` carved one here
+    const position: u64 = session.position - 1; // the position `begin_token` walked to
+    assert(slot < session.cache.len); // the walk reached a block with a cache slot of its own
+    kit.* = .{
+        .buffers = &run.buffers,
+        .shape = &run.shape,
+        .cache = &session.cache[slot].cache,
+        .rope = run.rope,
+        .position = position,
+        .mask = model_session.mask_rows(&run.mask, position),
+        .scale = run.scale,
+    };
+    assert(kit.mask.len == run.mask.len); // the mask spans every row of the cache, not one block's
+}
+
 /// The walk of the blocks, in order, each over the wide residual the one before it left. Each block
 /// routes over the row its own second mix produced, inside its own layer, so the ids the report
 /// prints are the ones that gate was given. The checkpoints go to the returned list, in the order
@@ -492,17 +528,7 @@ fn block_diffs(
         const slot = model_session.Session.state_slot(session.config, block);
         var layer_blocks: model_layer.Blocks = undefined;
         if (layer.kind == .attention) {
-            const run: *model_session.Attention_run = &session.attention.?; // `init` gave one here
-            const position: u64 = session.position - 1; // the position `begin_token` walked to
-            kit = .{
-                .buffers = &run.buffers,
-                .shape = &run.shape,
-                .cache = &session.cache[slot.slot].cache,
-                .rope = run.rope,
-                .position = position,
-                .mask = model_session.mask_rows(&run.mask, position),
-                .scale = run.scale,
-            };
+            attention_kit(session, slot.slot, &kit); // the run and cache this block steps on
             layer_blocks = runs.blocks();
             layer_blocks.attention = &kit;
             layer_blocks.mixer = null; // no recurrent buffer of this block to compare a node to

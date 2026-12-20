@@ -323,9 +323,13 @@ pub fn step(
         .delta_net => |*mixer| .{ .delta_net = mixer },
         .attention => |*mixer| .{ .attention = mixer },
     };
-    if ((which == .delta_net) != (blocks.mixer != null)) return error.MixerNotBuilt;
-    if (which == .attention and blocks.attention == null) return error.MixerNotBuilt;
-    assert(which == .attention or blocks.attention == null); // a recurrent block has no kit to run
+    const mixer_given: bool = blocks.mixer != null; // the block's own recurrent run, or none
+    const kit_given: bool = blocks.attention != null; // the session's shared attention run, or none
+    const wants_mixer: bool = which == .delta_net; // which kind of scratch this block was built for
+    const wants_kit: bool = which == .attention;
+    // A block is handed exactly its own kind of scratch: the other kind's, both, or neither is a
+    // caller's bug, and `run_mixer` unwraps the view its own arm names.
+    if (mixer_given != wants_mixer or kit_given != wants_kit) return error.MixerNotBuilt;
     assert(@as(u64, wide.len) == s.hc_dim); // the whole wide residual, every stream
     assert(@as(u64, ids.len) == blocks.ffn_shape.used); // the id list holds the gate's own count
     assert(blocks.ffn.out.len == s.embd); // the gate's answer row is one token wide
@@ -765,6 +769,187 @@ test "the combine weights each stream by its own inject value" {
     };
     try expectEqualSlices(f32, &doubled, &r.wide);
     try expect(r.wide[3] == wide_in[3]); // a weight of zero adds nothing at all
+}
+
+/// The attention counts of the shared run the fixture below carves: one query head and one KV head
+/// of four elements each, over the same embedding of three the layer fixture walks on.
+const attention_small: weights.Derived = blk: {
+    var d: weights.Derived = std.mem.zeroes(weights.Derived);
+    d.n_embd = 3;
+    d.key_len = 4;
+    d.value_len = 4;
+    d.attn_q_columns = 8; // two rows per head: one query, one gate
+    d.attn_kv_columns = 4;
+    d.attn_v_columns = 4;
+    d.attn_out_rows = 4;
+    break :blk d;
+};
+
+const attention_shape: model_attention.Shape = model_attention.shape(&attention_small);
+
+const a_q = [_]f32{ 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 2, 0, 0 };
+const a_k = [_]f32{ 1, 1, -1, 1, 1, 0, 0, 1, 0, 1, 1, 1 };
+const a_v = [_]f32{ 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+const a_out = [_]f32{ 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1 };
+const a_q_norm = [_]f32{ 1, 2, 3, 4 };
+const a_k_norm = [_]f32{ 4, 3, 2, 1 };
+const bytes_a_q = tensor_bytes(&a_q);
+const bytes_a_k = tensor_bytes(&a_k);
+const bytes_a_v = tensor_bytes(&a_v);
+const bytes_a_out = tensor_bytes(&a_out);
+const bytes_a_qn = tensor_bytes(&a_q_norm);
+const bytes_a_kn = tensor_bytes(&a_k_norm);
+const bytes_a_one = tensor_bytes(&[_]f32{0}); // the four indexer tensors `step` never reads
+
+/// Test helper: the six projections and two head norms of a full-attention mixer, the four
+/// indexer tensors being the zeroes no path of `model_attention.step` reads.
+fn attention_mixer() weights.Attention {
+    const proj: weights.Attention = .{
+        .q = tensor_of("blk.3.attn_q.weight", .{ 3, 8, 1, 1 }, 2, &bytes_a_q),
+        .k = tensor_of("blk.3.attn_k.weight", .{ 3, 4, 1, 1 }, 2, &bytes_a_k),
+        .v = tensor_of("blk.3.attn_v.weight", .{ 3, 4, 1, 1 }, 2, &bytes_a_v),
+        .out = tensor_of("blk.3.attn_output.weight", .{ 4, 3, 1, 1 }, 2, &bytes_a_out),
+        .q_norm = tensor_of("blk.3.attn_q_norm.weight", .{ 4, 1, 1, 1 }, 1, &bytes_a_qn),
+        .k_norm = tensor_of("blk.3.attn_k_norm.weight", .{ 4, 1, 1, 1 }, 1, &bytes_a_kn),
+        .index_q = tensor_of("blk.3.wq_b.weight", .{ 1, 1, 1, 1 }, 1, &bytes_a_one),
+        .index_k = tensor_of("blk.3.wk.weight", .{ 1, 1, 1, 1 }, 1, &bytes_a_one),
+        .index_q_norm = tensor_of("blk.3.q_norm.weight", .{ 1, 1, 1, 1 }, 1, &bytes_a_one),
+        .index_k_norm = tensor_of("blk.3.k_norm.weight", .{ 1, 1, 1, 1 }, 1, &bytes_a_one),
+    };
+    return proj;
+}
+
+/// The rope parameters of the fixture above: two of the four head elements turned, over a context
+/// of 32 positions.
+const attention_rope: ops_rope.Parameters = .{
+    .n_rot = 2,
+    .sections = .{ 1, 0, 0, 0 },
+    .freq_base = 10_000_000.0,
+    .freq_scale = 1.0,
+    .ext_factor = 0.0,
+    .attn_factor = 1.0,
+    .beta_fast = 32.0,
+    .beta_slow = 1.0,
+    .n_ctx_orig = 32,
+};
+
+/// The one mask value of the one-row cache the fixture carves: the row is visible.
+const attention_mask: [1]f32 = .{0.0};
+const attention_scale: f32 = 0.5; // `1 / sqrt(head_elements)`, for a head of four
+
+/// Test helper: one attention block's worth of the session's shared attention run: the buffers, a
+/// cache of one row, and the kit `Blocks.attention` points at for the whole step.
+const Attention_run = struct {
+    memory: [attention_shape.total_elements]f32 = @splat(0.0),
+    cache_memory: [model_attention.cache_elements(&attention_shape, 1)]f32 = @splat(0.0),
+    buffers: model_attention.Buffers = undefined,
+    cache: model_attention.Cache = undefined,
+    kit: Attention_kit = undefined,
+
+    fn arm(self: *Attention_run) !void {
+        self.buffers = try model_attention.Buffers.from_slice(&self.memory, &attention_shape);
+        self.cache = try model_attention.Cache.from_slice(&self.cache_memory, &attention_shape, 1);
+        self.kit = .{
+            .buffers = &self.buffers,
+            .shape = &attention_shape,
+            .cache = &self.cache,
+            .rope = attention_rope,
+            .position = 0, // the first token of a sequence writes the cache's first row
+            .mask = &attention_mask,
+            .scale = attention_scale,
+        };
+        assert(self.buffers.out.len == 3); // one token, the width `step` asserts the answer at
+        assert(self.kit.mask.len == 1 and self.kit.position == 0); // the one row the cache holds
+    }
+};
+
+test "a full-attention block runs the shared mixer, and its answer reaches the combine" {
+    // The block between the two mixes is a full-attention one: `run_mixer` hands the session's run,
+    // cache, position, mask and scale to `model_attention.step`, and the row that step leaves in
+    // the run's `out` view is the row the combine adds into the wide residual. Skipping the mixer
+    // would add a row of zeroes and leave the cache empty.
+    const f: Fixture = .{};
+    var layer: weights.Layer = f.layer();
+    layer.index = 3;
+    layer.kind = .attention;
+    layer.mixer = .{ .attention = attention_mixer() };
+    var r: Run = .{};
+    var blocks: Blocks = try r.arm();
+    var run: Attention_run = .{};
+    try run.arm();
+    blocks.attention = &run.kit;
+    blocks.mixer = null; // an attention block owns no recurrent run
+    blocks.mixer_shape = null;
+    assert(blocks.attention != null and blocks.mixer == null); // the kit is this block's only run
+    assert(run.buffers.out.len == layer_shape.embd); // the answer row is one token wide
+    assert(run.kit.cache == &run.cache); // the kit names the cache this block's mixer wrote
+    assert(run.kit.shape == &attention_shape); // and the shape those buffers were carved for
+
+    try step(&r.buffers, &layer_shape, &layer, &blocks, null, &r.wide, &r.ids, rms_epsilon);
+
+    try std.testing.expectEqual(@as(u64, 1), run.cache.written); // the mixer wrote its cache row
+    // The row the mixer appended to the cache, and the row its output projection left: the wide
+    // residual below is the combine's answer over that second row.
+    try expectEqualSlices(
+        f32,
+        &.{ 8.701586, 0.5685365, 2.3308923, 5.8021564 },
+        run.cache.values,
+    );
+    try expectEqualSlices(f32, &.{ 8.686723, 0.5683696, 6.7235603 }, run.buffers.out);
+    for (run.buffers.out) |value| try expect(value != 0); // and the answer row is not zeroes
+    try expect(!std.mem.eql(f32, &wide_in, &r.wide)); // the combine added it to the residual
+}
+
+test "a block handed the scratch of the other kind, or both kinds, is refused" {
+    // `run_mixer` unwraps the view its own arm names, so a block that was handed the other kind's
+    // scratch, or both, is a caller's bug rather than a mix that runs on empty buffers. Each of the
+    // two refusals leaves the wide residual exactly as it stood.
+    const f: Fixture = .{};
+    var run: Attention_run = .{};
+    try run.arm();
+
+    var attention_layer: weights.Layer = f.layer();
+    attention_layer.index = 3;
+    attention_layer.kind = .attention;
+    attention_layer.mixer = .{ .attention = attention_mixer() };
+    var both: Run = .{};
+    var both_blocks: Blocks = try both.arm();
+    both_blocks.attention = &run.kit; // the block's own mixer run AND the session's attention run
+    try expectError(
+        error.MixerNotBuilt,
+        step(
+            &both.buffers,
+            &layer_shape,
+            &attention_layer,
+            &both_blocks,
+            null,
+            &both.wide,
+            &both.ids,
+            rms_epsilon,
+        ),
+    );
+    assert(both_blocks.attention != null and both_blocks.mixer != null); // both kinds at once
+    try expectEqualSlices(f32, &wide_in, &both.wide);
+    try expectEqual(@as(u64, 0), run.cache.written); // the refused block wrote no cache row
+
+    var recurrent: Run = .{};
+    var recurrent_blocks: Blocks = try recurrent.arm();
+    recurrent_blocks.attention = &run.kit; // a recurrent block handed an attention kit too
+    assert(recurrent_blocks.attention != null and recurrent_blocks.mixer != null);
+    try expectError(
+        error.MixerNotBuilt,
+        step(
+            &recurrent.buffers,
+            &layer_shape,
+            &f.layer(),
+            &recurrent_blocks,
+            null,
+            &recurrent.wide,
+            &recurrent.ids,
+            rms_epsilon,
+        ),
+    );
+    try expectEqualSlices(f32, &wide_in, &recurrent.wide);
 }
 
 test "a full-attention block is refused, and the wide residual is left as it was" {
