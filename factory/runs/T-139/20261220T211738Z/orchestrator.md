@@ -1,0 +1,1 @@
+- 21:17:45Z started T-139: `app forward` runs every layer: the attention mixer in the walk (branch factory/T-139-20261220T211738Z, base 0d11b645bd5b)
