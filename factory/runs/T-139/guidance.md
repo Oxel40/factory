@@ -159,3 +159,12 @@ Answered by the humans on 2026-12-18.
 The nit is part of the rewritten task: the synthetic image holds the attention norms at rank 1, as
 the real model stores them, and the attention block's `layer N` line carries numbers.
 
+## Resumed after a Strata engine fault (2026-12-20)
+
+The attempt on branch `origin/factory/T-139-20261219T100721Z` stopped on a Strata engine fault, not on its work. Its product changes (15 files) are still there. Start from them, then check them as your own: main may have moved, and the last round may be unfinished.
+
+```sh
+git diff 9d1859b2bad6 origin/factory/T-139-20261219T100721Z -- src tests bench build.zig build.zig.zon | git apply
+git show origin/factory/T-139-20261219T100721Z:factory/runs/T-139/  # its plan, reports and feedback
+```
+
