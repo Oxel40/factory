@@ -53,13 +53,18 @@ fn walk_image_capture(
     // streams, so the residual it hands the next block is that same one.
     const after: [8]f32 = .{ 1, 2, 1, 2, 1, 2, 1, 2 }; // 4 streams of the row 1 2
     try fixture.write_layer_residual(io, &captured_dir, 0, &after);
-    var names: [4][]const u8 = .{
+    // Block 1 is an attention block, and its layer runs too: its hyper-connection tensors are zero
+    // rows, so the row its mixer reads is zero, its attention answer is a zero row, and the
+    // residual it hands the next block is the one it started from.
+    try fixture.write_layer_residual(io, &captured_dir, 1, &after);
+    var names: [5][]const u8 = .{
         model_reference.residual_first_name,
         model_reference.token_list_name,
         "l_last-0.bin",
+        "l_last-1.bin",
         "ffn_moe_topk-0.bin",
     };
-    var listed: u64 = 3; // units: capture files written, before any routing file
+    var listed: u64 = 4; // units: capture files written, before any routing file
     if (recorded) |ids| { // the capture's own record of the experts this block's gate kept
         try fixture.write_routing(io, &captured_dir, 0, ids);
         listed += 1;
@@ -111,12 +116,19 @@ fn walk_two_delta_capture(
     try fixture.write_layer_residual(io, &captured_dir, 1, &img.two_delta_captured_1);
     try fixture.write_routing(io, &captured_dir, 0, &img.two_delta_ids_0);
     try fixture.write_routing(io, &captured_dir, 1, &img.two_delta_ids_1);
+    // Block 2 is the attention block this walk now runs. Its hyper-connection tensors are zero
+    // rows, so it answers with a zero row and its own gate keeps the two lowest experts. The
+    // capture holds the embedding row for its residual, a record its layer's own row is not.
+    try fixture.write_layer_residual(io, &captured_dir, 2, &[_]f32{ 1, 2, 1, 2, 1, 2, 1, 2 });
+    try fixture.write_routing(io, &captured_dir, 2, &[_]u32{ 0, 1 });
     try fixture.write_digest_list(io, &captured_dir, &[_][]const u8{
         model_reference.residual_first_name,
         model_reference.token_list_name,
         "l_last-0.bin",
         "l_last-1.bin",
+        "l_last-2.bin",
         "ffn_moe_topk-0.bin",
+        "ffn_moe_topk-2.bin",
         "ffn_moe_topk-1.bin",
     });
 
@@ -172,12 +184,12 @@ test "two recurrent blocks walk, and each block's own ids meet its own capture" 
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 1x0 x 2 match\n" ++ // block 0's gate, and the capture's are the same pair
             "ffn 1 route 2x0 x 2 match\n" ++ // block 1's own gate kept a different pair
-            "ffn 2 route  x 0 missing\n" ++ // no FFN ran for the block this build skips
+            "ffn 2 route 0x1 x 2 match\n" ++ // block 2 ran its gate, and the capture holds the pair
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
             "layer 1 max_abs 1.0191696882247925e0 rel_l2 1.2252746520561811e-1\n" ++
             // block 1's capture record is one value off what its layer left, and that distance is
             // the norm over the capture's own eight values
-            "layer 2 missing\n" ++
+            "layer 2 max_abs 1.4790871143341064e0 rel_l2 7.936909716364732e-1\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -205,9 +217,9 @@ test "a block this build runs a layer over, with no routing in the capture, says
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 missing\n" ++ // the ids stand; no capture file names them
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -242,9 +254,9 @@ test "the command walks two blocks: the mixer prints numbers, the attention bloc
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 match\n" ++ // the gate's ids, and the capture's are the same
-            "ffn 1 route  x 0 missing\n" ++ // no FFN ran for the block this build skips
+            "ffn 1 route 0x1 x 2 missing\n" ++ // the attention block ran its gate; none recorded it
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -272,9 +284,9 @@ test "a route the capture recorded in another order says reordered" {
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 reordered\n" ++
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -302,9 +314,9 @@ test "a route the capture recorded for other experts says differ" {
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 differ\n" ++
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -333,9 +345,9 @@ test "a route the capture recorded with one expert twice says differ" {
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 differ\n" ++ // 0 is missing from the capture's two slots
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -366,7 +378,7 @@ test "a block whose gate keeps no expert runs its layer and reads no routing fil
             "ffn 0 route  x 0 missing\n" ++ // an empty route, and nothing to compare it with
             "ffn 1 route  x 0 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++ // the layer ran, so its numbers stand
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "logits missing\n",
         printed.items,
     );
@@ -404,11 +416,12 @@ test "a routing id the capture stores as negative stops the command, naming the 
     );
 }
 
-test "a model whose file stops short of a block frees the walk's list of checkpoints" {
-    // The same image with block 1's rows left out of its tensor table: block 0 steps, its diff is
-    // appended, and binding block 1 answers `MissingTensor`. The list allocated for the walk has
-    // one entry in it by then, so the `errdefer` that frees it is what this test spends its
-    // allocator on: `std.testing.allocator` fails the test for a list that is never freed.
+test "a model with more blocks than the capture records is refused, naming both counts" {
+    // The same image with block 1's rows left out of its tensor table and its capture holding
+    // `l_last-0.bin` and no `l_last-1.bin`: the file declares two blocks and the capture's digest
+    // list records layer lines for one, so the walk refuses the pair before it steps anything, and
+    // the refusal line names both counts. Nothing is printed to the report sink, and the
+    // allocations the run made before the refusal are what `std.testing.allocator` watches.
     const io = std.testing.io;
     const alloc = std.testing.allocator;
     var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
@@ -442,7 +455,7 @@ test "a model whose file stops short of a block frees the walk's list of checkpo
     var refused: Writer = try fixture.capture(std.testing.allocator, &refused_list);
 
     try std.testing.expectError(
-        model_weights.Error.MissingTensor,
+        forward_module.Error.BlockCountMismatch,
         check_model(
             io,
             alloc,
@@ -457,7 +470,10 @@ test "a model whose file stops short of a block frees the walk's list of checkpo
     var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
     defer refused_written.deinit(alloc);
     try std.testing.expectEqualStrings("", printed.items); // the report starts after the walk ends
-    try std.testing.expectEqualStrings("", refused_written.items); // and it refuses without a line
+    try std.testing.expectEqualStrings(
+        "forward: model 2 blocks, capture 1\n",
+        refused_written.items, // the refusal names the model's count and the capture's
+    );
 }
 
 test "the image declares the config numbers that price its tensors" {
@@ -475,7 +491,7 @@ test "the image declares the config numbers that price its tensors" {
     const config: model_config.Config = try model_config.from_metadata(&parsed);
     try std.testing.expectEqual(@as(u32, 32), config.context_length);
     try std.testing.expectEqual(@as(u32, 2), config.rope_dimension_count);
-    try std.testing.expectEqualSlices(i32, &[_]i32{ 1, 1, 0, 0 }, &config.rope_dimension_sections);
+    try std.testing.expectEqualSlices(i32, &[_]i32{ 1, 0, 0, 0 }, &config.rope_dimension_sections);
     try std.testing.expectEqual(@as(u32, 1), config.indexer_top_k);
 }
 
@@ -511,10 +527,12 @@ test "the command's walk frees everything it allocated when one of those allocat
     defer tmp.cleanup();
     try fixture.write_capture(std.testing.io, &tmp, &[_]f32{ 1, 2 }, 4, 7);
     try fixture.write_layer_residual(std.testing.io, &tmp, 0, &[_]f32{ 0, 0, 1, 2, 1, 2, 1, 2 });
+    try fixture.write_layer_residual(std.testing.io, &tmp, 1, &[_]f32{ 0, 0, 1, 2, 1, 2, 1, 2 });
     try fixture.write_digest_list(std.testing.io, &tmp, &[_][]const u8{
         model_reference.residual_first_name,
         model_reference.token_list_name,
         "l_last-0.bin",
+        "l_last-1.bin",
     });
 
     var file_buffer: [img.image_file_bytes_max]u8 = undefined;
@@ -563,9 +581,9 @@ test "a capture that recorded nodes prints one line per row of its index, in tha
     try std.testing.expectEqualStrings(
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 0x1 x 2 missing\n" ++ // the ids stand; no capture file names them
-            "ffn 1 route  x 0 missing\n" ++
+            "ffn 1 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 1 missing\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
             "node 0089-ffn_moe_weights-1.bin missing\n" ++
             "node 0003-hc_perm-0.bin missing\n" ++
             "node 0085-ffn_moe_probs-0.bin missing\n" ++

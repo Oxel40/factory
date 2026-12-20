@@ -190,6 +190,10 @@ fn walk_logits_capture(
     try fixture.write_capture(io, &captured_dir, &row, streams, 7);
     try fixture.write_layer_residual(io, &captured_dir, 0, &img.two_delta_after_0);
     try fixture.write_layer_residual(io, &captured_dir, 1, &img.two_delta_after_1);
+    // Block 2 is the image's attention block, and the walk steps it too: its hyper-connection
+    // tensors are zero rows, so it answers with a zero row. The capture holds the embedding row for
+    // its residual, a record its layer's own row is not.
+    try fixture.write_layer_residual(io, &captured_dir, 2, &[_]f32{ 1, 2, 1, 2, 1, 2, 1, 2 });
     try fixture.write_routing(io, &captured_dir, 0, &img.two_delta_ids_0);
     try fixture.write_routing(io, &captured_dir, 1, &img.two_delta_ids_1);
     try fixture.write_stage_file(io, &captured_dir, "result_output.bin", expected_row);
@@ -198,6 +202,7 @@ fn walk_logits_capture(
         model_reference.token_list_name,
         "l_last-0.bin",
         "l_last-1.bin",
+        "l_last-2.bin",
         "ffn_moe_topk-0.bin",
         "ffn_moe_topk-1.bin",
         "result_output.bin",
@@ -256,10 +261,10 @@ test "a capture that recorded the head's row measures it, and a match is the top
         "input max_abs 0e0 rel_l2 0e0\n" ++
             "ffn 0 route 1x0 x 2 match\n" ++
             "ffn 1 route 2x0 x 2 match\n" ++
-            "ffn 2 route  x 0 missing\n" ++
+            "ffn 2 route 0x1 x 2 missing\n" ++
             "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
             "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
-            "layer 2 missing\n" ++
+            "layer 2 max_abs 1.4790871143341064e0 rel_l2 7.936909716364732e-1\n" ++
             "logits max_abs 8e0 rel_l2 1e0 kl 1.0418098099382345e0 top1 0 reference_top1 0 match\n",
         printed.items,
     );

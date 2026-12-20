@@ -259,7 +259,9 @@ pub fn write_report(
     logits: ?Logits,
     refused: *Writer,
 ) !void {
-    assert(checkpoints.len <= 48); // the capture's record: 48 blocks, one layer line each
+    // One layer line per block, each named `l_last-<block>.bin`: the count is bounded by the names
+    // the reader can build, not by the 48 blocks of the capture this report was written against.
+    assert(checkpoints.len <= model_reference.block_number_max + 1);
     assert(given.len == expected.len); // both sides hold one wide residual, of one width
     assert(node_diffs.len == nodes.len); // one node line per row of the capture's index
     try read_residual(io, gpa, reference, model_reference.residual_first_name, expected, refused);
@@ -371,15 +373,6 @@ pub const Stage = struct {
     stage: u64, // units: index into `model_reference.ple_stage_names`
     diff: ?ops_compare.Diff,
 };
-
-/// The checkpoint a block answers when this build runs no mixer over it: no distance to the
-/// capture, and a route with no ids on either side. Its two lines say `missing`.
-pub fn missing_checkpoint(block: u64) Checkpoint {
-    return .{
-        .diff = null,
-        .route = .{ .block = block, .ids = &.{}, .expected = &.{}, .verdict = .missing },
-    };
-}
 
 /// The routing checkpoint of one block: the experts this build's gate kept (`ids`) against the
 /// routing the capture recorded for that block (`expected`). A gate that keeps no expert, and a

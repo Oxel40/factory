@@ -308,7 +308,9 @@ fn project(out: []f32, tensor: Tensor, x: []const f32, row: []f32) !void {
 
 /// One norm tensor -- `attn_q_norm.weight`, `attn_k_norm.weight` -- dequantized whole into `dest`.
 fn dequantize_vector(tensor: Tensor, dest: []f32) !void {
-    assert(tensor.info.dimension_count == 2); // the shape the binder priced a norm off
+    // The model file stores a head norm as one dimension of `head_elements` values, and
+    // `gguf/tensor_info.zig` leaves 1 in every slot past the rank it read, so the row below is
+    // `dimensions[0]` wide whether the file wrote one dimension or two.
     assert(tensor.info.dimensions[1] == 1); // one row, read again by every head
     assert(@as(u64, tensor.info.dimensions[0]) == @as(u64, dest.len)); // exactly `dest`
     try quant_dequantize.dequantize_rows(tensor, 0, dest);

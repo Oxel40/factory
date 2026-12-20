@@ -1,1 +1,2 @@
 - 10:07:30Z started T-139: `app forward` runs every layer: the attention mixer in the walk (branch factory/T-139-20261219T100721Z, base 9d1859b2bad6)
+- 07:56:15Z round 1: builder timed out

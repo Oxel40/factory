@@ -59,12 +59,15 @@ pub const tiny_ple: weights.Derived = blk: {
     break :blk derived;
 };
 
-/// One tensor of a model image: the name `model/weights.zig` looks up, the four dimensions
-/// `gguf/tensor_info.zig` stores, and the bytes its data section holds.
+/// One tensor of a model image: the name `model/weights.zig` looks up, the dimensions
+/// `gguf/tensor_info.zig` stores, and the bytes its data section holds. `rank` is how many of the
+/// four the file declares; the real model stores a head norm as one dimension and a projection as
+/// two, and every slot past the rank holds one, as `tensor_info.zig`'s reader leaves it.
 pub const Image_row = struct {
     name: []const u8,
     dims: [4]u64,
     bytes: []const u8,
+    rank: u8 = 4,
 };
 
 /// A whole synthetic model: the metadata entries and the array entries in the order the file holds
@@ -91,6 +94,7 @@ pub fn image_data_start(used: u64, alignment_bytes: u32) u64 {
 /// Test helper: the bytes one row's four dimensions price, and the bytes it holds agree.
 /// Units: bytes.
 fn image_row_bytes(row: Image_row) u64 {
+    assert(row.rank >= 1 and row.rank <= 4); // the file declares 1 to 4 dimensions
     assert(row.dims[0] >= 1 and row.dims[1] >= 1); // a stored dimension holds an element
     assert(row.dims[2] >= 1 and row.dims[3] >= 1); // ... and so does each of the other two
     var elements: u64 = 1;
@@ -138,7 +142,7 @@ pub fn image_file(
     var used: u64 = 0; // units: bytes of the section the walk has placed
     for (image.tensors) |row| {
         const start: u64 = image_data_start(used, image.alignment_bytes);
-        try builder.add_tensor(row.name, &row.dims, .f32, start);
+        try builder.add_tensor(row.name, row.dims[0..row.rank], .f32, start);
         @memcpy(scratch[start..][0..row.bytes.len], row.bytes);
         used = start + image_row_bytes(row);
     }

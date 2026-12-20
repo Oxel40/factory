@@ -29,6 +29,10 @@ pub const logits_name: []const u8 = "result_output.bin";
 /// The reference holds 48 blocks, so two digits is all the number ever is. Units: bytes.
 pub const residual_name_bytes_max: u64 = 16;
 
+/// The largest block number a residual name can carry: `l_last-<digits>.bin` inside
+/// `residual_name_bytes_max`, which leaves five of them. Units: blocks.
+pub const block_number_max: u64 = 99_999;
+
 /// Bytes of the longest routing name this reader builds: `ffn_moe_topk-`, the block number,
 /// `.bin`. Units: bytes.
 pub const routing_name_bytes_max: u64 = 24;
@@ -194,6 +198,21 @@ pub const Reference = struct {
         ) catch unreachable; // the bound above prices the longest number ever printed here
         assert(name.len <= residual_name_bytes_max); // the name fits the buffer it was built in
         return name;
+    }
+
+    /// How many blocks this capture records a residual layer line for: the run of
+    /// `l_last-<block>.bin` names its digest list holds, from block 0 up. It stops at the first
+    /// block the list does not name, and at `block_number_max`, the highest number a name carries.
+    pub fn recorded_blocks(self: *Reference) ReadError!u64 {
+        var block: u64 = 0; // units: blocks with a residual line, from the first
+        while (block <= block_number_max) : (block += 1) {
+            var buffer: [residual_name_bytes_max]u8 = undefined;
+            _ = self.row_of(residual_name(&buffer, block)) catch |err| {
+                if (err == Error.MissingChecksum) return block; // the list simply stops here
+                return err; // a malformed list is a refusal, not a run that ends
+            };
+        }
+        return block; // units: blocks, the whole range a name can number
     }
 
     /// The name of the routing of block `block`, into `buffer`, which `routing_name_bytes_max`

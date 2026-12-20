@@ -81,18 +81,22 @@ fn write_ple_capture(
     try fixture.write_capture(io, dir, &row, streams, 7);
     try fixture.write_layer_residual(io, dir, 0, &img.two_delta_after_0);
     try fixture.write_layer_residual(io, dir, 1, &ple_after_1);
+    // Block 2 is the image's attention block, and the walk steps it too: it answers with a zero
+    // row, and the capture holds the embedding row for its residual, a record that is not its own.
+    try fixture.write_layer_residual(io, dir, 2, &[_]f32{ 1, 2, 1, 2, 1, 2, 1, 2 });
     try fixture.write_routing(io, dir, 0, &img.two_delta_ids_0);
     try fixture.write_routing(io, dir, 1, &ple_ids_1);
     // One name per stage, built by the reference's own name builder and kept in one run of bytes
     // that outlives the digest list written from them.
-    const fixed_names: u64 = 6; // the capture files this walk already wrote
+    const fixed_names: u64 = 7; // the capture files this walk already wrote
     var names: [fixed_names + model_reference.ple_stage_count][]const u8 = undefined;
     names[0] = model_reference.residual_first_name;
     names[1] = model_reference.token_list_name;
     names[2] = "l_last-0.bin";
     names[3] = "l_last-1.bin";
-    names[4] = "ffn_moe_topk-0.bin";
-    names[5] = "ffn_moe_topk-1.bin";
+    names[4] = "l_last-2.bin";
+    names[5] = "ffn_moe_topk-0.bin";
+    names[6] = "ffn_moe_topk-1.bin";
     var name_store: [
         (fixed_names + model_reference.ple_stage_count) *
             model_reference.ple_stage_name_bytes_max
@@ -320,10 +324,10 @@ const ple_report_head: []const u8 =
     "input max_abs 0e0 rel_l2 0e0\n" ++
     "ffn 0 route 1x0 x 2 match\n" ++ // block 0 normed its row, and kept its own pair
     "ffn 1 route 0x1 x 2 match\n" ++ // block 1's zero row ties every expert
-    "ffn 2 route  x 0 missing\n" ++ // no FFN ran for the block this build skips
+    "ffn 2 route 0x1 x 2 missing\n" ++ // the attention block ran its gate; none recorded it
     "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
     "layer 1 max_abs 0e0 rel_l2 0e0\n" ++ // the injected row, equal to the capture's
-    "layer 2 missing\n";
+    "layer 2 max_abs 8.738035202026367e0 rel_l2 4.3938353774320325e0\n";
 
 /// Test helper: the last line of the report, after the stage lines.
 const ple_report_tail: []const u8 = "logits missing\n";

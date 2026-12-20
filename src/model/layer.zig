@@ -21,7 +21,9 @@ const gguf_model_files = @import("../gguf/model_files.zig");
 const quant_dequantize = @import("../quant/dequantize.zig");
 const ops_hyper = @import("../ops/hyper.zig");
 const ops_matvec = @import("../ops/matvec.zig");
+const ops_rope = @import("../ops/rope.zig");
 
+const model_attention = @import("attention.zig");
 const model_config = @import("config.zig");
 const model_delta_net = @import("delta_net.zig");
 const model_ffn = @import("ffn.zig");
@@ -195,13 +197,35 @@ const Cursor = struct {
     }
 };
 
-/// The two blocks the layer runs between its mixes: the recurrent mixer's shape and buffers, and
-/// the feed-forward network's. Each block's `out` view is the row the combine after it adds.
+/// The two blocks the layer runs between its mixes: the recurrent mixer's shape and buffers, the
+/// kit a full-attention block runs on where the block is one, and the feed-forward network's. Each
+/// block's `out` view is the row the combine after it adds.
 pub const Blocks = struct {
-    mixer: *model_delta_net.Buffers,
-    mixer_shape: *const model_delta_net.Shape,
+    mixer: ?*model_delta_net.Buffers = null,
+    mixer_shape: ?*const model_delta_net.Shape = null,
+    attention: ?*const Attention_kit = null,
     ffn: *model_ffn.Buffers,
     ffn_shape: *const model_ffn.Shape,
+};
+
+/// What a full-attention block runs its mixer on: the buffers and shape `model_attention.step`
+/// writes its scratch through, the block's own KV cache, the rope parameters its token's key is
+/// turned with, and the position, mask and score scale the one-row attention of a first token runs
+/// at. The caller fills one per attention block, and `layer.step` owns nothing in it.
+pub const Attention_kit = struct {
+    buffers: *model_attention.Buffers,
+    shape: *const model_attention.Shape,
+    cache: *model_attention.Cache,
+    rope: ops_rope.Parameters,
+    position: u64, // units: tokens before this one: the cache row this token writes
+    mask: []const f32, // one value per cache row: zero for a visible row, -inf for a hidden one
+    scale: f32, // units: score per product of two head elements
+};
+
+/// Which of the model's two mixers a block's own config selects, borrowed from `layer.mixer`.
+const Mixer = union(enum) {
+    delta_net: *const weights.Delta_net,
+    attention: *const weights.Attention,
 };
 
 /// One hyper-connection mix, `build_hc_mix`: the four tensors of `hc` over the wide residual
@@ -245,6 +269,39 @@ fn mix(
     }
 }
 
+/// The block between the two mixes, over the mean row the first mix left. The answer is the row the
+/// combine after it adds: the recurrent mixer's `out` view, or the attention run's.
+fn run_mixer(which: Mixer, b: *Buffers, blocks: *const Blocks, eps: f32) ![]const f32 {
+    return switch (which) {
+        .delta_net => blk: {
+            try model_delta_net.step(
+                blocks.mixer.?,
+                blocks.mixer_shape.?,
+                which.delta_net,
+                b.mixed,
+                eps,
+            );
+            break :blk blocks.mixer.?.out;
+        },
+        .attention => blk: {
+            const kit: *const Attention_kit = blocks.attention.?;
+            try model_attention.step(
+                kit.buffers,
+                kit.shape,
+                which.attention,
+                kit.cache,
+                kit.rope,
+                kit.position,
+                kit.mask,
+                kit.scale,
+                eps,
+                b.mixed,
+            );
+            break :blk kit.buffers.out;
+        },
+    };
+}
+
 /// One whole layer, in the order the layer loop builds it: a PLE injection on a block that injects,
 /// mix, mixer, combine, mix, FFN, combine.
 /// The layer reads and writes `wide` in place. `ids` receives the experts the FFN's gating kept,
@@ -262,13 +319,16 @@ pub fn step(
     ids: []u32,
     eps: f32,
 ) !void {
-    const recurrent: *const weights.Delta_net = switch (layer.mixer) {
-        .delta_net => |*mixer| mixer,
-        .attention => return error.MixerNotBuilt, // no attention mixer is built to run
+    const which: Mixer = switch (layer.mixer) {
+        .delta_net => |*mixer| .{ .delta_net = mixer },
+        .attention => |*mixer| .{ .attention = mixer },
     };
+    if ((which == .delta_net) != (blocks.mixer != null)) return error.MixerNotBuilt;
+    if (which == .attention and blocks.attention == null) return error.MixerNotBuilt;
+    assert(which == .attention or blocks.attention == null); // a recurrent block has no kit to run
     assert(@as(u64, wide.len) == s.hc_dim); // the whole wide residual, every stream
     assert(@as(u64, ids.len) == blocks.ffn_shape.used); // the id list holds the gate's own count
-    assert(blocks.mixer.out.len == s.embd and blocks.ffn.out.len == s.embd); // one row per block
+    assert(blocks.ffn.out.len == s.embd); // the gate's answer row is one token wide
     // a block's PLE weights and its scratch travel together, one without the other is a caller bug
     assert((layer.ple != null) == (ple_run != null));
 
@@ -276,10 +336,11 @@ pub fn step(
     if (ple_run) |run| try model_ple.inject(run, &layer.ple.?, wide, eps);
 
     try mix(b, s, &layer.hc_attn, wide, eps, true); // the mix the mixer reads
-    try model_delta_net.step(blocks.mixer, blocks.mixer_shape, recurrent, b.mixed, eps);
+    const answer: []const f32 = try run_mixer(which, b, blocks, eps);
+    assert(@as(u64, answer.len) == s.embd); // the row the combine adds is one token wide
     var combined: u64 = 0; // units: combines this layer ran
     // Each combine reads `wide` at the index it writes, so writing back over it is in place.
-    try ops_hyper.combine(wide, wide, blocks.mixer.out, b.inject, @intCast(s.streams));
+    try ops_hyper.combine(wide, wide, answer, b.inject, @intCast(s.streams));
     combined += 1;
     assert(@as(u64, b.attn_combined.len) == @as(u64, wide.len)); // the row is the whole residual
     @memcpy(b.attn_combined, wide); // the second combine writes over this row again
@@ -585,9 +646,9 @@ test "the run's arm leaves the mixer with an empty state, whichever values its r
     var r: Run = .{};
     @memset(&r.mixer_memory, 7.0);
     const blocks: Blocks = try r.arm();
-    for (blocks.mixer.conv_state) |value| try expect(value == 0); // the convolution's history
-    for (blocks.mixer.ssm_state) |value| try expect(value == 0); // and every state matrix
-    try expect(blocks.mixer.qkv[0] == 7); // a view the zeroing skips still holds the run
+    for (blocks.mixer.?.conv_state) |value| try expect(value == 0); // the convolution's history
+    for (blocks.mixer.?.ssm_state) |value| try expect(value == 0); // and every state matrix
+    try expect(blocks.mixer.?.qkv[0] == 7); // a view the zeroing skips still holds the run
 }
 
 test "the shape prices one layer: the wide row, the low rank, and one row of scratch" {
@@ -838,8 +899,8 @@ test "a PLE block injects ahead of its first mix, and the sum walks the whole la
     try model_ple.inject(&ple2, &ple_mix, &r2.wide, rms_epsilon);
     try mix(&r2.buffers, &layer_shape, &plain.hc_attn, &r2.wide, rms_epsilon, false);
     try model_delta_net.step(
-        blocks2.mixer,
-        blocks2.mixer_shape,
+        blocks2.mixer.?,
+        blocks2.mixer_shape.?,
         &plain.mixer.delta_net,
         r2.buffers.mixed,
         rms_epsilon,
@@ -847,7 +908,7 @@ test "a PLE block injects ahead of its first mix, and the sum walks the whole la
     try ops_hyper.combine(
         &r2.wide,
         &r2.wide,
-        blocks2.mixer.out,
+        blocks2.mixer.?.out,
         r2.buffers.inject,
         layer_shape.streams,
     );

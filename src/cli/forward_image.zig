@@ -201,21 +201,72 @@ fn image_ffn_rows(comptime layer: []const u8, comptime logits: [3]f32) [8]Image_
 
 /// Test helper: the ten tensors of block `layer`'s full-attention mixer: `q` and its gate, `k`,
 /// `v`, the output projection, the two head norms, and the indexer's two projections and two
-/// norms. This build binds them and runs no mixer over them.
+/// norms. The head is the image's `attention.key_length` of two elements over one query head and
+/// one key-value head, so `q` holds the gated pair of two rows of head and two rows of gate, and
+/// `k` and `v` two rows each. The two head norms are rank 1, the way the model file this mirrors
+/// stores them. `q` and `v` are the identity on the head, `k` weighs the head's two values by 1 and
+/// 2 and 3 and 4, and the output projection weighs them by 2 and 3, so a mixer that read the wrong
+/// row of any of them leaves a row a test can tell apart.
 fn image_attention_rows(comptime layer: []const u8) [10]Image_row {
+    const head: u64 = image_head_elements; // the `attention.key_length` the metadata declares
+    const q: Image_row = .{
+        .name = image_name(layer, "attn_q.weight"),
+        .dims = .{ 2, 2 * head, 1, 1 },
+        .bytes = &attn_q_bytes,
+    };
+    const k: Image_row = .{
+        .name = image_name(layer, "attn_k.weight"),
+        .dims = .{ 2, head, 1, 1 },
+        .bytes = &attn_k_bytes,
+    };
+    const norm: Image_row = .{
+        .name = image_name(layer, "attn_q_norm.weight"),
+        .dims = .{ head, 1, 1, 1 },
+        .bytes = &head_norm_bytes,
+        .rank = 1, // the rank the real model's `blk.N.attn_q_norm.weight` carries
+    };
+    assert(q.dims[1] == 2 * k.dims[1]); // the gated pair: one head of query, one head of gate
+    assert(norm.dims[0] == k.dims[1]); // one weight per element of the key head
     return .{
-        zero_row(image_name(layer, "attn_q.weight"), 2, 2),
-        zero_row(image_name(layer, "attn_k.weight"), 2, 1),
-        zero_row(image_name(layer, "attn_v.weight"), 2, 1),
-        zero_row(image_name(layer, "attn_output.weight"), 1, 2),
-        zero_row(image_name(layer, "attn_q_norm.weight"), 1, 1),
-        zero_row(image_name(layer, "attn_k_norm.weight"), 1, 1),
+        q,
+        k,
+        .{
+            .name = image_name(layer, "attn_v.weight"),
+            .dims = .{ 2, head, 1, 1 },
+            .bytes = &attn_v_bytes,
+        },
+        .{
+            .name = image_name(layer, "attn_output.weight"),
+            .dims = .{ head, 2, 1, 1 },
+            .bytes = &attn_out_bytes,
+        },
+        norm,
+        .{
+            .name = image_name(layer, "attn_k_norm.weight"),
+            .dims = norm.dims,
+            .bytes = norm.bytes,
+            .rank = norm.rank,
+        },
         zero_row(image_name(layer, "indexer.q_proj.weight"), 2, 1),
         zero_row(image_name(layer, "indexer.k_proj.weight"), 2, 1),
         zero_row(image_name(layer, "indexer.q_norm.weight"), 1, 1),
         zero_row(image_name(layer, "indexer.k_norm.weight"), 1, 1),
     };
 }
+
+/// The head width the metadata below declares, and the bytes its four projections and two head
+/// norms hold. Units: elements of one key head.
+const image_head_elements: u64 = 2;
+const attn_q_values: [8]f32 = .{ 1, 0, 0, 1, 1, 1, 1, 1 }; // the head, then its gate
+const attn_k_values: [4]f32 = .{ 1, 2, 3, 4 }; // one row of the head, weighed by the row's values
+const attn_v_values: [4]f32 = .{ 1, 0, 0, 1 }; // the head, unchanged
+const attn_out_values: [4]f32 = .{ 2, 0, 0, 3 }; // the answer, weighed per element of the head
+const head_norm_values: [2]f32 = .{ 1, 1 };
+const attn_q_bytes: [32]u8 = tensor_bytes(&attn_q_values);
+const attn_k_bytes: [16]u8 = tensor_bytes(&attn_k_values);
+const attn_v_bytes: [16]u8 = tensor_bytes(&attn_v_values);
+const attn_out_bytes: [16]u8 = tensor_bytes(&attn_out_values);
+const head_norm_bytes: [8]u8 = tensor_bytes(&head_norm_values);
 
 /// Test helper: block `layer`'s nine DeltaNet tensors, over the fixture mixer's bytes with the
 /// identity output projection, so what the gated norm leaves reaches the residual.
@@ -324,10 +375,10 @@ const image_data_bytes_max: u64 = @max(
 );
 /// Test helper: the capacity, in bytes, of the buffer the first of the two images above is written
 /// into: its metadata, its infos, the padding before its data section and the section itself.
-pub const image_file_bytes_max: u64 = 8132;
+pub const image_file_bytes_max: u64 = 8068;
 
 /// Test helper: bytes of the buffer the two-recurrent-block image is written into. Units: bytes.
-pub const image_two_delta_file_bytes_max: u64 = 11268;
+pub const image_two_delta_file_bytes_max: u64 = 11204;
 
 /// Test helper: the wide residual each recurrent block of that image leaves, and the experts each
 /// block's gate kept. The capture's `ffn_moe_topk-N.bin` holds the ids, so each of the two route
@@ -373,7 +424,7 @@ comptime {
 /// `model/config.zig` reads, and one entry more, which `from_metadata` asserts a file holds. The
 /// PLE gate is absent, which is what leaves the model with no PLE block to bind. The counts are
 /// the ones the table above holds dimensions for: an embedding of 2 over 4 streams of a low rank
-/// of 1, one key head and one value head of one element each, one DeltaNet mixer of 6 channels
+/// of 1, one key head and one value head of two elements each, one DeltaNet mixer of 6 channels
 /// and 2 taps over a state of 2 by 2, and three experts of two values each, `kept` of them kept.
 /// `interval` is `full_attention_interval`, the count that decides which blocks bind a
 /// full-attention mixer: every `interval`-th block, counting from one. `count` is `block_count`,
@@ -388,8 +439,8 @@ pub const image_scalar_specs = [_]model_testing.Spec{
     .{ .key = "qwen4exp.embedding_length", .value = .{ .int32 = 2 } },
     .{ .key = "qwen4exp.attention.head_count", .value = .{ .int32 = 1 } },
     .{ .key = "qwen4exp.attention.head_count_kv", .value = .{ .int32 = 1 } },
-    .{ .key = "qwen4exp.attention.key_length", .value = .{ .int32 = 1 } },
-    .{ .key = "qwen4exp.attention.value_length", .value = .{ .int32 = 1 } },
+    .{ .key = "qwen4exp.attention.key_length", .value = .{ .int32 = 2 } },
+    .{ .key = "qwen4exp.attention.value_length", .value = .{ .int32 = 2 } },
     .{
         .key = "qwen4exp.attention.layer_norm_rms_epsilon",
         .value = .{ .float32 = fixture_epsilon },
@@ -417,7 +468,7 @@ pub const image_scalar_specs = [_]model_testing.Spec{
 pub const image_array_specs = [_]model_testing.Array_spec{
     .{
         .key = "qwen4exp.rope.dimension_sections",
-        .elements = .{ .int32_array = &[_]i32{ 1, 1, 0, 0 } },
+        .elements = .{ .int32_array = &[_]i32{ 1, 0, 0, 0 } },
     },
 };
 
@@ -592,7 +643,7 @@ pub const image_ple_data_bytes_max: u64 = model_image.image_data_bytes(
 
 /// Test helper: the capacity, in bytes, of the buffer that image is written into: its metadata, its
 /// infos, the padding before its data section and the section itself.
-pub const image_ple_file_bytes_max: u64 = 12_580;
+pub const image_ple_file_bytes_max: u64 = 12_548;
 
 /// Test helper: the vocabulary of the run fixture: `token_embd.weight` over 762 rows of two values,
 /// one row more than the token id `cli/forward.zig` names -- the row the walk starts from has to
@@ -654,7 +705,7 @@ const image_run_data_bytes: u64 = model_image.image_data_bytes(
 );
 
 /// Test helper: the capacity, in bytes, of the buffer the run image is written into.
-pub const image_run_file_bytes_max: u64 = 17316;
+pub const image_run_file_bytes_max: u64 = 17_252;
 
 /// Test helper: the run image.
 fn run_image_file(buffer: []u8) ![]const u8 {
@@ -700,7 +751,7 @@ const image_run_ple_data_bytes: u64 = model_image.image_data_bytes(
 );
 
 /// Test helper: the capacity, in bytes, of the buffer that image is written into.
-pub const image_run_ple_file_bytes_max: u64 = 18_628;
+pub const image_run_ple_file_bytes_max: u64 = 18_596;
 
 /// Test helper: the run image with PLE: the metadata and the PLE tensor rows of
 /// `walk_ple_capture`, over the model rows of `run_image_file`.

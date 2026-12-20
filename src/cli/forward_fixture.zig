@@ -174,8 +174,8 @@ pub fn write_routing(
 pub fn write_digest_list(io: std.Io, tmp: *std.testing.TmpDir, names: []const []const u8) !void {
     // A row is 64 hex digits, two spaces, the name and a newline; the longest name these tests
     // write is `ple_query_normed-1.bin` at 22, so 100 bytes per row is a row and no half-row.
-    var list_buffer: [100 * 16]u8 = undefined;
-    assert(names.len <= 16); // the buffer above is priced for sixteen rows
+    var list_buffer: [100 * 17]u8 = undefined;
+    assert(names.len <= 17); // the buffer above is priced for seventeen rows
     var end: u64 = 0;
     for (names) |name| {
         // The widest residual the command reads at all, in bytes: no capture file these tests

@@ -24,17 +24,12 @@ const model_ple = @import("ple.zig");
 const model_image = @import("image_writer.zig"); // test-only: the tiny mixer of the run below
 const model_testing = @import("testing.zig"); // test-only: the config a test asks about
 const model_weights = @import("weights.zig");
+const ops_rope = @import("../ops/rope.zig");
 
 const Config = model_config.Config;
 
 /// How many logits the command prints: the ranks of the head's largest values. Units: rows.
 pub const top_count: u64 = 10;
-
-/// The blocks this build runs a mixer over: the recurrent ones. A full-attention block's mixer is
-/// not implemented in this build, and its line keeps saying `missing`.
-pub fn runs_mixer(kind: model_config.Layer_kind) bool {
-    return kind == .delta_net;
-}
 
 /// What one block's step needs: the counts `delta_net.shape` priced from the binder's `Derived`,
 /// the views carved out of one caller-owned run of f32 values, and the epsilon the reference graph
@@ -93,6 +88,47 @@ pub fn ffn_run(
     };
     assert(run.buffers.logits.len == shape.expert_count); // one logit per expert of the model
     assert(run.buffers.out.len == shape.embd); // one answer row, the width the mixer's row has
+    return run;
+}
+
+/// What one block's full-attention mixer needs: the counts `model_attention.shape` priced from the
+/// binder's `Derived`, the views carved out of one run of f32 values the session owns, the rope
+/// parameters the config gives, the score scale `1 / sqrt(head_elements)` the reference graph takes
+/// when the model declares none, and the mask over the cache's rows. Every attention block re-uses
+/// this run; only the KV cache is per block, and `Cache_run` holds that.
+pub const Attention_run = struct {
+    shape: model_attention.Shape,
+    memory: []f32, // the run `Buffers.from_slice` carved, and the caller's to free
+    buffers: model_attention.Buffers,
+    rope: ops_rope.Parameters,
+    mask: []f32, // one value per cache row, `capacity` of them
+    scale: f32, // units: score per product of two head elements
+};
+
+/// The run of f32 values one block's full-attention mixer writes, allocated and carved, with the
+/// mask of `capacity` rows it reads. The caller frees `memory` and `mask`.
+pub fn attention_run(
+    gpa: std.mem.Allocator,
+    config: *const Config,
+    derived: *const model_weights.Derived,
+    capacity: u64,
+) !Attention_run {
+    assert(capacity >= 1); // Precondition: `init` refused a session with room for no position
+    const shape: model_attention.Shape = model_attention.shape(derived);
+    const memory: []f32 = try gpa.alloc(f32, @intCast(shape.total_elements));
+    errdefer gpa.free(memory); // the carve is the next step, and nothing owns the run before it
+    const mask: []f32 = try gpa.alloc(f32, @intCast(capacity));
+    errdefer gpa.free(mask);
+    const run: Attention_run = .{
+        .shape = shape,
+        .memory = memory,
+        .buffers = try model_attention.Buffers.from_slice(memory, &shape),
+        .rope = try model_attention.rope_parameters(config),
+        .mask = mask,
+        .scale = 1.0 / @sqrt(@as(f32, @floatFromInt(shape.head_elements))),
+    };
+    assert(run.buffers.out.len == shape.embd); // the answer view is one row of the wide residual
+    assert(@as(u64, run.mask.len) == capacity); // and the mask holds one value per cache row
     return run;
 }
 
@@ -343,8 +379,8 @@ pub const capacity_max: u64 = model_attention.cache_positions_max;
 
 /// What one attention block's sequence state needs: the counts `model_attention.shape` priced from
 /// the binder's `Derived`, and the KV cache of `capacity` rows carved out of f32 values the
-/// session owns. No attention mixer runs in this build, so nothing writes these rows yet; the
-/// session holds them so a sequence has one cache per block to write when it does.
+/// session owns. Each attention block owns one, and the token stepped through it writes its row
+/// there; the run every block writes through is the session's shared `Attention_run`.
 pub const Cache_run = struct {
     memory: []f32, // the run `Cache.from_slice` carved, and the session's to free
     cache: model_attention.Cache,
@@ -374,6 +410,7 @@ pub const Session = struct {
 
     delta: []Mixer_run, // one recurrent run per DeltaNet block, each with its own state
     cache: []Cache_run, // one KV cache per attention block, each `capacity` rows
+    attention: ?Attention_run, // the run every attention block re-uses, null when none has one
 
     /// Carve a session for a model of `config`'s blocks over `derived`'s counts, with room for
     /// `capacity` positions. Each block of a kind owns its own state: `delta.len` and `cache.len`
@@ -389,7 +426,7 @@ pub const Session = struct {
         bound: *const model_weights.Model,
         capacity: u64,
     ) !Session {
-        assert(capacity >= 1); // a session with room for no position can step no token
+        if (capacity == 0) return Error.NoPositions; // no position has room, so no token steps
         assert(config.full_attention_interval >= 1); // `validate` refused an interval of zero
         const blocks: u64 = config.block_count; // units: blocks of the model
         const caches: u64 = blocks / config.full_attention_interval; // every interval-th block
@@ -417,6 +454,15 @@ pub const Session = struct {
         errdefer if (ple) |*stage| gpa.free(stage.memory); // the stage of a model that has one
         if (derived.ple_dim != 0) ple = try ple_run(gpa, config, derived);
 
+        var attention: ?Attention_run = null;
+        if (caches > 0) { // a model with no attention block carves no run for one
+            attention = try attention_run(gpa, config, derived, capacity);
+        }
+        errdefer if (attention) |*run| {
+            gpa.free(run.memory);
+            gpa.free(run.mask);
+        };
+
         var state: State_runs = try carve_state(
             gpa,
             config,
@@ -443,6 +489,7 @@ pub const Session = struct {
             .ple = ple,
             .delta = state.delta,
             .cache = state.cache,
+            .attention = attention,
         };
         // The fresh memory behind the state slots is not zero: this is what puts every sequence
         // at its start, so no caller can walk a session that was never reset.
@@ -454,6 +501,10 @@ pub const Session = struct {
     pub fn deinit(self: *Session, gpa: std.mem.Allocator) void {
         assert(self.residuals.width == self.layer.shape.hc_dim); // one wide row, shared by both
         if (self.ple) |*stage| gpa.free(stage.memory);
+        if (self.attention) |*run| {
+            gpa.free(run.memory);
+            gpa.free(run.mask);
+        }
         self.layer.deinit(gpa);
         self.head.deinit(gpa);
         gpa.free(self.ffn.memory);
@@ -517,20 +568,37 @@ pub const Session = struct {
     }
 
     /// One block of the sequence: its own state, the layer's scratch, the shared gate, and the PLE
-    /// stage where the block injects one. `layer` is the block's own bound weights. A block whose
-    /// mixer runs nowhere in this build answers `MixerNotBuilt` and writes nothing.
+    /// stage where the block injects one. `layer` is the block's own bound weights. A block of the
+    /// full-attention kind is handed the session's shared attention run, the mask of the rows this
+    /// token reads and the position it stands at; a block with no state of its kind answers
+    /// `MixerNotBuilt` and writes nothing.
     pub fn step_block(self: *Session, block: u64, layer: *const model_weights.Layer) !void {
         const slot: State_slot = state_slot(self.config, block);
         assert(slot.kind == layer.kind); // the config's kind and the weights the binder bound
-        assert(runs_mixer(slot.kind)); // an attention block has no recurrent slot to step
-        assert(slot.slot < self.delta.len); // the block's own slot, inside the array of them
-        const mixer: *Mixer_run = &self.delta[slot.slot];
         var blocks: model_layer.Blocks = .{
-            .mixer = &mixer.buffers,
-            .mixer_shape = &mixer.shape,
             .ffn = &self.ffn.buffers,
             .ffn_shape = &self.ffn.shape,
         };
+        var kit: model_layer.Attention_kit = undefined; // read only on the attention branch below
+        if (slot.kind == .delta_net) {
+            if (slot.slot >= self.delta.len) return error.MixerNotBuilt;
+            const mixer: *Mixer_run = &self.delta[slot.slot];
+            blocks.mixer = &mixer.buffers;
+            blocks.mixer_shape = &mixer.shape;
+        } else {
+            if (slot.slot >= self.cache.len) return error.MixerNotBuilt;
+            const run: *Attention_run = &self.attention.?; // `init` carved one with the first cache
+            kit = .{
+                .buffers = &run.buffers,
+                .shape = &run.shape,
+                .cache = &self.cache[slot.slot].cache,
+                .rope = run.rope,
+                .position = self.position - 1, // `begin_token` took the position this token holds
+                .mask = mask_rows(&run.mask, self.position - 1),
+                .scale = run.scale,
+            };
+            blocks.attention = &kit;
+        }
         // The block's route window lies inside the one list every block's ids share.
         assert(@as(u64, self.layer.ids.len) >= (block + 1) * self.ffn.shape.used);
         const ids: []u32 = route_window(self.layer.ids, block, self.ffn.shape.used);
@@ -568,21 +636,20 @@ pub const Session = struct {
     }
 
     /// One whole token at the session's next position: the embedding, every block of the model in
-    /// the order it declares them, and the head. The blocks whose mixer runs nowhere in this build
-    /// are skipped, as `app forward` skips them; the rest step on the state this sequence left.
+    /// the order it declares them, and the head. Each block steps on the state this sequence left.
     /// The answer is `logits`, and the next token lands one position later.
     pub fn forward(self: *Session, token: u64) ![]const f32 {
         try self.begin_token(token);
         assert(self.position <= self.capacity); // the token stepped into the room that was left
-        var stepped: u64 = 0; // units: blocks this build stepped a mixer over
+        var stepped: u64 = 0; // units: blocks of the model this walk stepped
         var block: u64 = 0; // units: blocks of the model, from the first
         while (block < self.config.block_count) : (block += 1) {
             const layer: model_weights.Layer = try self.binder.bind_layer(@intCast(block));
-            if (!runs_mixer(layer.kind)) continue; // no mixer here to step this block with
             try self.step_block(block, &layer);
             stepped += 1;
         }
-        assert(stepped == self.delta.len); // every state slot of the recurrent kind was stepped
+        assert(stepped == self.config.block_count); // every block of the model was stepped
+        assert(self.delta.len + self.cache.len == stepped); // and each took its own state slot
         try self.run_head();
         return self.head.logits;
     }
@@ -594,8 +661,20 @@ pub const State_slot = struct {
     slot: u64, // units: blocks of this kind before it, from zero
 };
 
-/// The refusal of a session that has no room left for another position.
-pub const Error = error{SessionFull};
+/// The refusal of a session that has no room left for another position, and of one carved for no
+/// position at all: `capacity` is the model's own context length or the caller's, and zero of them
+/// prices no KV row for an attention block.
+pub const Error = error{ SessionFull, NoPositions };
+
+/// The mask the token at `position` reads: zero for every row of the cache up to and including the
+/// one it writes, and `-inf` for the rows after it, which the mixer weights exactly nil.
+pub fn mask_rows(mask: *[]f32, position: u64) []const f32 {
+    assert(@as(u64, mask.len) > position); // Precondition: the token stands inside the cache's rows
+    for (mask.*, 0..) |*value, row| {
+        value.* = if (row <= position) 0.0 else -std.math.inf(f32);
+    }
+    return mask.*;
+}
 
 /// One block of state per block of the model: `delta_count` recurrent runs and `caches` KV caches
 /// of `capacity` rows. Each run is carved before the slice that holds it owns it, so a refusal
@@ -671,7 +750,8 @@ comptime {
     _ = &Cache_run;
     _ = &free_delta;
     _ = &free_cache;
-    _ = &runs_mixer;
+    _ = &attention_run;
+    _ = &mask_rows;
     _ = &gather_ple;
     _ = &route_window;
     _ = &head_pass;

@@ -42,9 +42,11 @@ pub const reference_token: u64 = 760;
 /// How many logits `app forward` prints: the ranks of the head's largest values. Units: rows.
 pub const top_count = model_session.top_count;
 
-/// The parts of a `Session` this file's report reads: the runs it steps on, and the windows
-/// of its state it compares.
-pub const runs_mixer = model_session.runs_mixer;
+/// The model declares more blocks than the capture records a residual layer line for. The refusal
+/// line names both counts: the reader cannot tell a capture that stops early from a model that runs
+/// past the record.
+pub const Error = error{BlockCountMismatch};
+
 const Residuals = model_session.Residuals;
 const Layer_run = model_session.Layer_run;
 pub const Mixer_run = model_session.Mixer_run;
@@ -173,7 +175,6 @@ fn block_checkpoint(
     assert(captured.len == wide.len); // the comparison lines up one element of each operand
     assert(@as(u64, wide.len) == run.shape.hc_dim); // and that is the whole wide row a mix reads
     const used: u64 = blocks.ffn_shape.used; // units: experts one block's gate keeps
-    if (!runs_mixer(layer.kind)) return report.missing_checkpoint(block);
     const ids: []u32 = route_window(run.ids, block, used); // this block's list, at its own offset
     const expected: []u32 = route_window(run.expected, block, used); // the capture's own list
 
@@ -260,18 +261,15 @@ pub fn print_tokens_model(
     try session.begin_token(reference_token); // the embedding row and the PLE rows of that token
 
     // The blocks in the order the model declares them, each over the residual the one before it
-    // left and on the state its own slot carries. A block this build runs no mixer over is stepped
-    // nowhere: its two mixes and its mixer are the whole of what is missing from the walk, exactly
-    // as the `--check` report says.
-    var stepped: u64 = 0; // units: blocks this build stepped a mixer over
+    // left and on the state its own slot carries.
+    var stepped: u64 = 0; // units: blocks of the model this walk stepped
     var block: u64 = 0; // units: blocks of the model, from the first
     while (block < blocks) : (block += 1) {
         const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
-        if (!runs_mixer(layer.kind)) continue; // no mixer here to step this block with
         try session.step_block(block, &layer);
         stepped += 1;
     }
-    assert(stepped == session.delta.len); // every recurrent state slot took its turn
+    assert(stepped == session.delta.len + session.cache.len); // every state slot took its turn
 
     try session.run_head();
     var rank: u64 = 0; // units: ranks of the head's row, biggest first
@@ -341,6 +339,17 @@ pub fn check_model(
     const blocks: u64 = @intCast(config.block_count); // the blocks the walk steps, one line each
     // the binder priced the embedding on the config, so the row it reads is the row of `hc_init`
     assert(bound.token_embd.info.dimensions[0] == row);
+    // A block past the capture's list of residual layer lines has nothing on the other side of its
+    // line, so the walk refuses the pair rather than print the rest and stop short.
+    const recorded: u64 = reference.recorded_blocks() catch |err| {
+        print_refusal(refused, &reference, err) catch return err; // the name the list stopped at
+        return err;
+    };
+    if (blocks > recorded) {
+        try refused.print("forward: model {d} blocks, capture {d}\n", .{ blocks, recorded });
+        try refused.flush(); // the line is the whole answer of a run that ends here
+        return Error.BlockCountMismatch;
+    }
 
     const derived: model_weights.Derived = try binder.derived();
     var session: model_session.Session = try model_session.Session.init(
@@ -474,16 +483,34 @@ fn block_diffs(
     // of the block a row names fills it when this build keeps a buffer for that node.
     for (reference.nodes) |_| try walk.nodes.append(gpa, null);
     assert(walk.nodes.items.len == reference.nodes.len); // one slot per row, and no row skipped
+    var kit: model_layer.Attention_kit = undefined; // the attention block the walk reached, if any
     var block: u64 = 0; // units: blocks of the model, from the first
     while (block < blocks) : (block += 1) {
         const layer: model_weights.Layer = try binder.bind_layer(@intCast(block));
-        // The state of the block the walk has reached: only a recurrent block has a slot of its own
-        // to step on, and an attention block's two lines stay `missing` wherever the walk points.
-        if (runs_mixer(layer.kind)) {
-            const slot = model_session.Session.state_slot(session.config, block);
-            runs.mixer = &session.delta[slot.slot];
+        // The state of the block the walk has reached: a recurrent block its own run, an attention
+        // block the session's shared attention run and the KV cache of its own slot.
+        const slot = model_session.Session.state_slot(session.config, block);
+        var layer_blocks: model_layer.Blocks = undefined;
+        if (layer.kind == .attention) {
+            const run: *model_session.Attention_run = &session.attention.?; // `init` gave one here
+            const position: u64 = session.position - 1; // the position `begin_token` walked to
+            kit = .{
+                .buffers = &run.buffers,
+                .shape = &run.shape,
+                .cache = &session.cache[slot.slot].cache,
+                .rope = run.rope,
+                .position = position,
+                .mask = model_session.mask_rows(&run.mask, position),
+                .scale = run.scale,
+            };
+            layer_blocks = runs.blocks();
+            layer_blocks.attention = &kit;
+            layer_blocks.mixer = null; // no recurrent buffer of this block to compare a node to
+            layer_blocks.mixer_shape = null;
+        } else {
+            runs.mixer = &session.delta[slot.slot]; // the run of this block's own state slot, and
+            layer_blocks = runs.blocks(); // the blocks below point at it, not the last block's
         }
-        var layer_blocks: model_layer.Blocks = runs.blocks();
 
         // Only a block whose weights carry a PLE mix is handed the stage: the binder binds one
         // exactly where `injects_ple` says the block injects, and `layer.step` refuses a stage at a
@@ -741,20 +768,19 @@ fn block_views(
     wide: []const f32,
 ) Views {
     const l: *const model_layer.Buffers = &run.buffers;
-    const m: *const model_delta_net.Buffers = blocks.mixer;
     const f: *const model_ffn.Buffers = blocks.ffn;
-    const ms: *const model_delta_net.Shape = blocks.mixer_shape;
-    // The convolved row split the way the reference's mixer build views it: q, then k, then v.
-    const two_key_rows: u64 = 2 * ms.key_dim; // units: channels of the q and k rows
-    assert(two_key_rows <= m.conv_out.len); // the row holds both key rows and v's after them
+    // A block of the full-attention kind has no recurrent buffers to answer the mixer's nodes, and
+    // each of those stems keeps its empty slot and prints `missing`.
+    const m: ?*const model_delta_net.Buffers = blocks.mixer;
+    const ms: ?*const model_delta_net.Shape = blocks.mixer_shape;
+    assert((m == null) == (ms == null)); // the walk hands over both recurrent views or neither
     assert(@as(u64, l.attn_combined.len) == @as(u64, wide.len)); // the saved combine, the residual
     assert(l.attn_xn.len == l.attn_gate.len); // the saved norm and gate are one width
     assert(l.attn_inject.len == l.inject.len); // and the saved injection is as wide as the live one
     assert(@as(u64, f.moe_out.len) == @as(u64, f.out.len)); // the saved sum is the whole routed row
-    assert(m.conv_out[two_key_rows..].len == ms.value_dim); // and v's row is the mixer's own width
     // A block that injects nothing has no stage, and the three nodes of one print `missing`.
     const stage: ?*model_ple.Buffers = if (ple) |run_ple| &run_ple.buffers else null;
-    return .{
+    var views: Views = .{
         .hc_norm_attn = l.attn_xn,
         .hc_gate_attn = l.attn_gate,
         .hc_mixed_attn = l.attn_mixed,
@@ -765,22 +791,22 @@ fn block_views(
         .hc_inject_ffn = l.inject,
         .hc_combine = l.attn_combined,
         .l_last = wide,
-        .qkv = m.qkv,
-        .conv_silu = m.conv_out,
-        .q_conv = m.conv_out[0..ms.key_dim],
-        .q_predelta = m.q,
-        .k_conv = m.conv_out[ms.key_dim..two_key_rows],
-        .k_predelta = m.k,
-        .v_predelta = m.conv_out[two_key_rows..],
-        .alpha = m.alpha,
-        .decay = m.decay,
-        .beta = m.beta,
-        .beta_sigmoid = m.strength,
-        .new_state = m.ssm_state,
-        .attn_output = m.attn,
-        .z = m.z,
-        .final_output = m.normed,
-        .linear_attn_out = m.out,
+        .qkv = null,
+        .conv_silu = null,
+        .q_conv = null,
+        .q_predelta = null,
+        .k_conv = null,
+        .k_predelta = null,
+        .v_predelta = null,
+        .alpha = null,
+        .decay = null,
+        .beta = null,
+        .beta_sigmoid = null,
+        .new_state = null,
+        .attn_output = null,
+        .z = null,
+        .final_output = null,
+        .linear_attn_out = null,
         .moe_logits = f.logits,
         .moe_weights_norm = f.weights,
         .moe_out = f.moe_out,
@@ -795,6 +821,38 @@ fn block_views(
         .ple_gated_value = if (stage) |buf| buf.gated else null,
         .ple_conv_out = if (stage) |buf| buf.conv else null,
     };
+    if (m) |buf| recurrent_views(&views, buf, ms.?); // the assert above prices the pair
+    return views;
+}
+
+/// The mixer's own nodes, filled from the recurrent buffers of the block the walk is at: the
+/// convolved row split the way the reference's mixer build views it, q, then k, then v.
+fn recurrent_views(
+    views: *Views,
+    buf: *const model_delta_net.Buffers,
+    s: *const model_delta_net.Shape,
+) void {
+    const two_key_rows: u64 = 2 * s.key_dim; // units: channels of the q and k rows
+    assert(two_key_rows <= buf.conv_out.len); // the row holds both key rows and v's after them
+    assert(buf.conv_out[two_key_rows..].len == s.value_dim); // and v's row is the mixer's width
+    {
+        views.qkv = buf.qkv;
+        views.conv_silu = buf.conv_out;
+        views.q_conv = buf.conv_out[0..s.key_dim];
+        views.q_predelta = buf.q;
+        views.k_conv = buf.conv_out[s.key_dim..two_key_rows];
+        views.k_predelta = buf.k;
+        views.v_predelta = buf.conv_out[two_key_rows..];
+        views.alpha = buf.alpha;
+        views.decay = buf.decay;
+        views.beta = buf.beta;
+        views.beta_sigmoid = buf.strength;
+        views.new_state = buf.ssm_state;
+        views.attn_output = buf.attn;
+        views.z = buf.z;
+        views.final_output = buf.normed;
+        views.linear_attn_out = buf.out;
+    }
 }
 
 /// The buffer behind one slot: `@field` under the slot's own name, which is how the enum above and

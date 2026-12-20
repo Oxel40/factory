@@ -31,7 +31,6 @@ const mixer_run = model_session.mixer_run;
 const ple_run = model_session.ple_run;
 const print_route = report_module.print_route;
 const read_residual = report_module.read_residual;
-const runs_mixer = forward_module.runs_mixer;
 const write_report = report_module.write_report;
 
 /// Test helper: one checkpoint of the fixture report: `diff` for the block's own line, and a route
@@ -800,10 +799,7 @@ test "the ids of the experts a gate kept, against the ids the capture recorded" 
     try std.testing.expect(!keeps_same_experts(&.{0}, &.{ 0, 1 })); // fewer kept here than there
 }
 
-test "no mixer runs over an attention block, and the run is the shape's own total" {
-    try std.testing.expect(runs_mixer(.delta_net));
-    try std.testing.expect(!runs_mixer(.attention));
-
+test "the recurrent run of a tiny model is the shape's own total" {
     const alloc = std.testing.allocator;
     const run: Mixer_run = try mixer_run(alloc, &img.tiny_derived, img.fixture_epsilon);
     defer alloc.free(run.memory);
