@@ -580,6 +580,8 @@ test "a rope wider than the key head refuses the run and frees the mask carved w
         2,
     );
     assert(intact.shape.head_elements == 2); // the head that rope width has to fit inside
+    // The score scale the run carries for a head of two elements: 1 over the square root of 2.
+    try std.testing.expectEqual(@as(f32, 0x1.6a09e6p-1), intact.scale);
     gpa.free(intact.memory);
     gpa.free(intact.mask);
 

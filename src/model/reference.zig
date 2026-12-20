@@ -683,6 +683,8 @@ comptime {
     assert(checksum_list_bytes_max > token_list_bytes_max); // the digest list is the bigger file
     assert(digest_hex_bytes == 64); // the width `sha256sum` writes, which the rows are read at
     assert(residual_name_bytes_max > "l_last-47.bin".len); // the longest name the reference holds
+    const widest_name: []const u8 = std.fmt.comptimePrint("l_last-{d}.bin", .{block_number_max});
+    assert(widest_name.len == residual_name_bytes_max); // the largest block number fills it exactly
     assert(name_bytes_max >= "per_layer_causal_conv.weight".len); // a name of the reference's own
     assert(node_path_bytes_max == node_dir_name.len + 1 + node_name_bytes_max); // `nodes/` + name
     assert(node_name_bytes_max >= "0033-ffn_moe_weights_sum_clamped-0.bin".len); // the widest row
