@@ -7,6 +7,7 @@ const assert = std.debug.assert;
 
 const gguf_model = @import("../gguf/model_files.zig");
 const gguf_testing = @import("../gguf/testing.zig"); // test-only: the fixture path these tests open
+const model_attention = @import("../model/attention.zig");
 const model_config = @import("../model/config.zig");
 const forward_command = @import("forward.zig");
 const model_layer = @import("../model/layer.zig");
@@ -29,6 +30,19 @@ const Model_hold = struct {
     derived: model_weights.Derived = undefined,
 };
 
+/// Test helper: the model one session reads, opened and bound but not yet carved into a session:
+/// `files` owns the bytes every other field points at.
+fn open_model(io: std.Io, gpa: std.mem.Allocator, hold: *Model_hold, shard: []const u8) !void {
+    hold.files = try gguf_model.open(io, gpa, shard);
+    hold.config = try model_config.from_metadata(&hold.files.files[0]);
+    hold.binder = model_weights.Binder.init(&hold.files, &hold.config);
+    hold.bound = try hold.binder.bind_model();
+    hold.derived = try hold.binder.derived();
+    assert(hold.files.shard_count == 1); // one shard carries the whole image
+    assert(hold.derived.key_len == hold.config.attention_key_length); // the head the config prices
+    assert(hold.derived.value_len == hold.config.attention_value_length); // and its value rows
+}
+
 /// Test helper: the session over the shard at `shard`, carved at `capacity` positions. `hold`
 /// outlives the session it returns: every tensor the walk reads is a view of `hold.files`.
 fn open_session(
@@ -38,12 +52,20 @@ fn open_session(
     shard: []const u8,
     capacity: u64,
 ) !Session {
-    hold.files = try gguf_model.open(io, gpa, shard);
-    hold.config = try model_config.from_metadata(&hold.files.files[0]);
-    hold.binder = model_weights.Binder.init(&hold.files, &hold.config);
-    hold.bound = try hold.binder.bind_model();
-    hold.derived = try hold.binder.derived();
-    return Session.init(gpa, &hold.config, &hold.binder, &hold.derived, &hold.bound, capacity);
+    try open_model(io, gpa, hold, shard);
+    const session: Session = try Session.init(
+        gpa,
+        &hold.config,
+        &hold.binder,
+        &hold.derived,
+        &hold.bound,
+        capacity,
+    );
+    // At most one state slot per block, and an attention run only where some block owns a cache --
+    // the pairing `init` builds, which a session over an attention-free image answers on its own.
+    assert(session.delta.len + session.cache.len <= session.config.block_count);
+    assert((session.attention != null) == (session.cache.len >= 1));
+    return session;
 }
 
 /// Test helper: the run image with a PLE mix at block 1, written to `dir` and named by the path
@@ -490,4 +512,80 @@ test "a new session holds its state at the start of its first sequence" {
     for (start.ple_conv.items) |value| try std.testing.expectEqual(@as(f32, 0), value);
     for (start.caches.items) |written| try std.testing.expectEqual(@as(u64, 0), written);
     try std.testing.expectEqual(@as(u64, 0), start.history); // no predecessor is in the window yet
+}
+
+test "a session with room for no position is refused, and one position prices one KV row" {
+    // `init` prices a cache row for every position of the window, so a session with room for none
+    // has no row to carve: it answers its own error rather than reaching `cache_elements`' guard on
+    // zero rows. One position is the narrowest session that builds: of this image's two blocks one
+    // owns a cache, and that cache holds exactly the row `cache_elements` prices for a single row.
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+    var dir: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    var file_buffer: [img.image_file_bytes_max]u8 = undefined;
+    var path_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    const image: []const u8 = try img.image_file(&file_buffer, &img.image_rows, 2, 2, 2);
+    try dir.dir.writeFile(io, .{ .sub_path = gguf_testing.fixture_shard_name, .data = image });
+    const shard = gguf_testing.tmp_path(&path_buffer, &dir, gguf_testing.fixture_shard_name);
+
+    var hold: Model_hold = .{};
+    defer gguf_model.close(&hold.files, io);
+    try open_model(io, gpa, &hold, shard);
+
+    try std.testing.expectError(
+        model_session.Error.NoPositions,
+        Session.init(gpa, &hold.config, &hold.binder, &hold.derived, &hold.bound, 0),
+    );
+    var one: Session = try Session.init(
+        gpa,
+        &hold.config,
+        &hold.binder,
+        &hold.derived,
+        &hold.bound,
+        1,
+    );
+    defer one.deinit(gpa);
+    assert(one.attention != null); // the image holds an attention block, so a run was carved
+    assert(one.cache.len == 1); // and exactly one of its two blocks owns a cache
+    try std.testing.expectEqual(@as(u64, 1), one.cache[0].cache.rows); // the one row it holds
+    // keys and values of one KV head of two values, one row each, plus that row's one score
+    try std.testing.expectEqual(@as(u64, 2 * 1 * 2 + 1), one.cache[0].memory.len);
+}
+
+test "a rope wider than the key head refuses the run and frees the mask carved with it" {
+    // `attention_run` carves its buffers, then its mask, then reads the rope parameters, so the
+    // mask is an allocation only the run's own `errdefer` can reach: `std.testing.allocator`
+    // reports what a refusal there leaves behind. The image's own counts carve a run; narrowing
+    // the key head under the rope the same metadata declares is the count that refuses it.
+    const io = std.testing.io;
+    const gpa = std.testing.allocator;
+    var dir: std.testing.TmpDir = std.testing.tmpDir(.{});
+    defer dir.cleanup();
+    var file_buffer: [img.image_file_bytes_max]u8 = undefined;
+    var path_buffer: [gguf_model.path_bytes_max]u8 = undefined;
+    const image: []const u8 = try img.image_file(&file_buffer, &img.image_rows, 2, 2, 2);
+    try dir.dir.writeFile(io, .{ .sub_path = gguf_testing.fixture_shard_name, .data = image });
+    const shard = gguf_testing.tmp_path(&path_buffer, &dir, gguf_testing.fixture_shard_name);
+
+    var hold: Model_hold = .{};
+    defer gguf_model.close(&hold.files, io);
+    try open_model(io, gpa, &hold, shard);
+    assert(hold.config.rope_dimension_count == 2); // the rope width the image's metadata declares
+
+    const intact: model_session.Attention_run = try model_session.attention_run(
+        gpa,
+        &hold.config,
+        &hold.derived,
+        2,
+    );
+    assert(intact.shape.head_elements == 2); // the head that rope width has to fit inside
+    gpa.free(intact.memory);
+    gpa.free(intact.mask);
+
+    hold.config.attention_key_length = 1; // narrower than the rope the same metadata declares
+    try std.testing.expectError(
+        model_attention.Error.RopeBeyondHead,
+        model_session.attention_run(gpa, &hold.config, &hold.derived, 2),
+    );
 }

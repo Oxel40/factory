@@ -204,36 +204,59 @@ pub fn write_digest_list(io: std.Io, tmp: *std.testing.TmpDir, names: []const []
     });
 }
 
+/// Test helper: one row of a capture's `nodes/index.tsv`: the file the row names and how many f32
+/// values that file holds -- the width the walk compares a buffer against.
+pub const Node_row = struct {
+    name: []const u8,
+    elements: u64, // units: f32 values the node's file holds
+};
+
+/// The widest node file a test writes, and the most rows a test writes: the buffers below are
+/// priced for this many of each, and the walk reads a node file of any width the index prices.
+const node_rows_max: u64 = 16;
+const node_elements_max: u64 = 8;
+
 /// Test helper: the `nodes/` directory of a capture that recorded the tensors its graph computed:
-/// one row of `nodes/index.tsv` per name of `names`, in that order, each node a file of `elements`
-/// f32 values, and `nodes/SHA256SUMS` holding the digest of each of those files under its bare
-/// name. A capture that recorded no nodes gets no directory at all.
+/// one row of `nodes/index.tsv` per row of `rows`, in that order, each node a file of its own
+/// `elements` f32 values, and `nodes/SHA256SUMS` holding the digest of each of those files under
+/// its bare name. The values of one node file are a run of its own, so two nodes of the same width
+/// hold different bytes and a walk that compared a node with another node's buffer meets values the
+/// file under its own name does not hold. A capture with no nodes recorded gets no directory.
 pub fn write_node_capture(
     io: std.Io,
     tmp: *std.testing.TmpDir,
-    names: []const []const u8,
-    elements: u64,
+    rows: []const Node_row,
 ) !void {
-    assert(names.len > 0); // a test that names no node writes no node directory
-    assert(names.len <= 8 and elements <= 8); // the buffers below are priced for eight of each
+    assert(rows.len > 0); // a test that names no node writes no node directory
+    assert(rows.len <= node_rows_max); // the buffers below are priced for this many rows
+    var widest: u64 = 0; // units: f32 values of the widest node file written below
+    for (rows) |row| widest = @max(widest, row.elements);
+    assert(widest <= node_elements_max); // and for a file this wide
     try tmp.dir.createDirPath(io, model_reference.node_dir_name);
 
-    var values: [8]f32 = .{ 1, 2, 3, 4, 5, 6, 7, 8 };
-    var bytes: [8 * 4]u8 = undefined;
-    const file_bytes: []const u8 = bytes[0..@intCast(elements * 4)]; // four bytes per value
-    for (values[0..@intCast(elements)], 0..) |value, at| {
-        std.mem.writeInt(u32, bytes[@intCast(at * 4)..][0..4], @bitCast(value), .little);
-    }
-
-    var index_buffer: [100 * 8]u8 = undefined; // one index row per name
-    var sums_buffer: [100 * 8]u8 = undefined; // one digest row per name
+    var index_buffer: [node_rows_max * 64]u8 = undefined; // one index row per name
+    var sums_buffer: [node_rows_max * 128]u8 = undefined; // one digest row per name
     var index_end: u64 = 0;
     var sums_end: u64 = 0;
-    for (names) |name| {
+    for (rows, 0..) |row, at| {
+        var values: [node_elements_max]f32 = undefined;
+        var bytes: [node_elements_max * 4]u8 = undefined;
+        const file_bytes: []const u8 = bytes[0..@intCast(row.elements * 4)]; // four bytes a value
+        for (values[0..@intCast(row.elements)], 0..) |*value, value_at| {
+            // A run of its own, and different for every row: a node compared with another node's
+            // buffer meets values no capture file holds.
+            value.* = @floatFromInt(at * node_elements_max + value_at + 1);
+            std.mem.writeInt(
+                u32,
+                bytes[@intCast(value_at * 4)..][0..4],
+                @bitCast(value.*),
+                .little,
+            );
+        }
         const index_row: []const u8 = std.fmt.bufPrint(
             index_buffer[@intCast(index_end)..],
             "{s}\tf32\t{d}\t1\t1\t1\n",
-            .{ name, elements },
+            .{ row.name, row.elements },
         ) catch unreachable; // a name of this length and four small extents
         index_end += @intCast(index_row.len);
 
@@ -242,7 +265,7 @@ pub fn write_node_capture(
         const sum_row: []const u8 = std.fmt.bufPrint(
             sums_buffer[@intCast(sums_end)..],
             "{x}  ./{s}\n",
-            .{ digest, name },
+            .{ digest, row.name },
         ) catch unreachable; // the buffer above is priced for one row per name
         sums_end += @intCast(sum_row.len);
 
@@ -250,7 +273,7 @@ pub fn write_node_capture(
         const sub_path: []const u8 = std.fmt.bufPrint(
             &path,
             "{s}/{s}",
-            .{ model_reference.node_dir_name, name },
+            .{ model_reference.node_dir_name, row.name },
         ) catch unreachable; // the node names below are shorter than the buffer
         try tmp.dir.writeFile(io, .{ .sub_path = sub_path, .data = file_bytes });
     }

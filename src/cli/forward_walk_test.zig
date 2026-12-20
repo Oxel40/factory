@@ -19,8 +19,8 @@ const Writer = std.Io.Writer;
 const check_model = forward_module.check_model;
 const mixer_run = forward_module.mixer_run;
 
-/// Test helper: the whole command over the image above, and the `nodes/` directory of `node_names`
-/// when the test wants a capture that recorded the tensors its graph computed.
+/// Test helper: the whole command over the image above, plus a `nodes/` capture of one file per row
+/// of `node_rows` when the test wants one that recorded the tensors its graph computed.
 /// Test helper: the whole command over the image above, with a capture whose `l_last-0.bin` holds
 /// the residual block 0 leaves and whose `ffn_moe_topk-0.bin` holds `recorded` as the experts block
 /// 0's gate kept -- or, when `recorded` is null, no routing file at all, which is a capture that
@@ -34,7 +34,7 @@ fn walk_image_capture(
     refused: *Writer,
     recorded: ?[]const u32,
     kept: i32,
-    node_names: ?[]const []const u8,
+    node_rows: ?[]const fixture.Node_row,
 ) !void {
     var captured_dir: std.testing.TmpDir = std.testing.tmpDir(.{});
     defer captured_dir.cleanup();
@@ -69,7 +69,7 @@ fn walk_image_capture(
         try fixture.write_routing(io, &captured_dir, 0, ids);
         listed += 1;
     }
-    if (node_names) |nodes| try fixture.write_node_capture(io, &captured_dir, nodes, 2);
+    if (node_rows) |nodes| try fixture.write_node_capture(io, &captured_dir, nodes);
     try fixture.write_digest_list(io, &captured_dir, names[0..listed]);
 
     var file_buffer: [img.image_file_bytes_max]u8 = undefined;
@@ -583,12 +583,12 @@ test "a capture that recorded nodes prints one line per row of its index, in tha
     var refused_list: std.ArrayList(u8) = .empty;
     var refused: Writer = try fixture.capture(std.testing.allocator, &refused_list);
 
-    const node_names: [3][]const u8 = .{
-        "0089-ffn_moe_weights-1.bin", // the line order is the index's, not the walk's
-        "0003-hc_perm-0.bin",
-        "0085-ffn_moe_probs-0.bin",
+    const node_rows: [3]fixture.Node_row = .{
+        .{ .name = "0089-ffn_moe_weights-1.bin", .elements = 2 }, // index order, not walk order
+        .{ .name = "0003-hc_perm-0.bin", .elements = 2 },
+        .{ .name = "0085-ffn_moe_probs-0.bin", .elements = 2 },
     };
-    try walk_image_capture(io, alloc, &out, &refused, null, 2, &node_names);
+    try walk_image_capture(io, alloc, &out, &refused, null, 2, &node_rows);
 
     var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
     defer printed.deinit(alloc);
@@ -607,6 +607,85 @@ test "a capture that recorded nodes prints one line per row of its index, in tha
     var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
     defer refused_written.deinit(alloc);
     try std.testing.expectEqualStrings("", refused_written.items);
+}
+
+test "every node the capture names for the recurrent block meets the buffer of its own name" {
+    // The index names the sixteen tensors the recurrent mixer wrote for block 0, each at the width
+    // that block's own buffer holds. Sixteen lines therefore carry numbers: a walk that filled one
+    // of the sixteen views from another buffer meets a node file whose values are that row's own,
+    // and a walk that left one of them unfilled answers `missing` for that row alone. The widths
+    // are the mixer's: the convolution's 6 channels, its two key rows and its `v` row of 2, one
+    // value per value head, and the one state matrix of 2 by 2.
+    const io = std.testing.io;
+    const alloc = std.testing.allocator;
+
+    var out_list: std.ArrayList(u8) = .empty;
+    var out: Writer = try fixture.capture(std.testing.allocator, &out_list);
+    var refused_list: std.ArrayList(u8) = .empty;
+    var refused: Writer = try fixture.capture(std.testing.allocator, &refused_list);
+
+    const node_rows: [16]fixture.Node_row = .{
+        .{ .name = "0004-linear_attn_qkv_mixed-0.bin", .elements = 6 },
+        .{ .name = "0006-conv_output_silu-0.bin", .elements = 6 },
+        .{ .name = "0007-q_conv-0.bin", .elements = 2 },
+        .{ .name = "0008-q_conv_predelta-0.bin", .elements = 2 },
+        .{ .name = "0009-k_conv-0.bin", .elements = 2 },
+        .{ .name = "0010-k_conv_predelta-0.bin", .elements = 2 },
+        .{ .name = "0011-v_conv_predelta-0.bin", .elements = 2 },
+        .{ .name = "0012-alpha-0.bin", .elements = 1 },
+        .{ .name = "0014-gate-0.bin", .elements = 1 },
+        .{ .name = "0015-beta-0.bin", .elements = 1 },
+        .{ .name = "0016-beta_sigmoid-0.bin", .elements = 1 },
+        .{ .name = "0018-new_state-0.bin", .elements = 4 },
+        .{ .name = "0019-attn_output-0.bin", .elements = 2 },
+        .{ .name = "0021-z-0.bin", .elements = 2 },
+        .{ .name = "0022-final_output-0.bin", .elements = 2 },
+        .{ .name = "0023-linear_attn_out-0.bin", .elements = 2 },
+    };
+    // The capture records the same experts the gate keeps, so no route line answers `missing`.
+    try walk_image_capture(io, alloc, &out, &refused, &[_]u32{ 0, 1 }, 2, &node_rows);
+
+    var printed: std.ArrayList(u8) = Writer.toArrayList(&out);
+    defer printed.deinit(alloc);
+    try std.testing.expectEqualStrings(
+        "input max_abs 0e0 rel_l2 0e0\n" ++
+            "ffn 0 route 0x1 x 2 match\n" ++ // the capture records the two experts the gate keeps
+            "ffn 1 route 0x1 x 2 missing\n" ++ // block 1 is an attention block, it names no expert
+            "layer 0 max_abs 0e0 rel_l2 0e0\n" ++
+            "layer 1 max_abs 0e0 rel_l2 0e0\n" ++
+            "node 0004-linear_attn_qkv_mixed-0.bin max_abs 6e0 rel_l2 1e0\n" ++
+            "node 0006-conv_output_silu-0.bin max_abs 1.4e1 rel_l2 1e0\n" ++
+            "node 0007-q_conv-0.bin max_abs 1.8e1 rel_l2 1e0\n" ++
+            "node 0008-q_conv_predelta-0.bin max_abs 2.6e1 rel_l2 1e0\n" ++
+            "node 0009-k_conv-0.bin max_abs 3.4e1 rel_l2 1e0\n" ++
+            "node 0010-k_conv_predelta-0.bin max_abs 4.2e1 rel_l2 1e0\n" ++
+            "node 0011-v_conv_predelta-0.bin max_abs 5e1 rel_l2 1e0\n" ++
+            "node 0012-alpha-0.bin max_abs 5.7e1 rel_l2 1e0\n" ++
+            "node 0014-gate-0.bin max_abs 6.237347674369812e1 rel_l2 9.59591949903048e-1\n" ++
+            "node 0015-beta-0.bin max_abs 7.3e1 rel_l2 1e0\n" ++
+            "node 0016-beta_sigmoid-0.bin max_abs 8.05e1 rel_l2 9.938271604938271e-1\n" ++
+            "node 0018-new_state-0.bin max_abs 9.2e1 rel_l2 1e0\n" ++
+            "node 0019-attn_output-0.bin max_abs 9.8e1 rel_l2 1e0\n" ++
+            "node 0021-z-0.bin max_abs 1.06e2 rel_l2 1e0\n" ++
+            "node 0022-final_output-0.bin max_abs 1.14e2 rel_l2 1e0\n" ++
+            "node 0023-linear_attn_out-0.bin max_abs 1.22e2 rel_l2 1e0\n" ++
+            "logits missing\n", // the capture holds no output row
+        printed.items,
+    );
+    var refused_written: std.ArrayList(u8) = Writer.toArrayList(&refused);
+    defer refused_written.deinit(alloc);
+    try std.testing.expectEqualStrings("", refused_written.items);
+
+    // The relation every line above shows: each of the sixteen names met a buffer of its own width,
+    // and none of them answered `missing`.
+    var compared: u64 = 0; // units: node lines that carry numbers rather than `missing`
+    var lines = std.mem.splitScalar(u8, printed.items, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.startsWith(u8, line, "node ") and !std.mem.endsWith(u8, line, "missing")) {
+            compared += 1;
+        }
+    }
+    assert(compared == node_rows.len); // the walk filled a buffer for every name the index gave
 }
 
 /// Test helper: the capture of the tests above with the two node lists written as `index_body` and
